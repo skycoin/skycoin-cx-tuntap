@@ -1,0 +1,1049 @@
+TUNTAP: IMPLEMENTATION PLAYBOOK
+Version 2, 2026-12-04
+Based on tuntap-design-proposal.txt, version 2
+
+
+======================================================================
+1. HOW TO USE THIS PLAYBOOK
+======================================================================
+
+  - Work through the milestones in section 6 in order. Each one has
+    a goal, the work, and a "done when" list that can be tested.
+  - Every milestone is followed by two review gates (names below).
+  - A milestone is closed only when its "done when" list passes and
+    both of its gates have passed.
+  - The rules in section 2 apply to every milestone.
+  - The points still open with the boss are in section 10. The plan
+    is built so that work can start without them.
+
+Names used in all tuntap documents:
+
+  M<n>   milestone: the work and its "done when" list (M0 to M10)
+  R<n>   tech and code review of milestone M<n> (R0 to R10),
+         section 7
+  S<n>   security review of milestone M<n> (S0 to S10), section 8
+
+The order is M0, R0, S0, M1, R1, S1, and so on. Milestone M<n> is
+closed only when R<n> and S<n> have both passed. The short list of
+all steps is in steps.txt.
+
+Starting decisions (from the proposal):
+
+  - Windows first, then macOS, Android, Linux.
+  - Adapter: Wintun on Windows. TUN (layer 3) on every platform.
+  - Transport: WireGuard with one hub. It stays replaceable, so SSH
+    can be added.
+  - "All system traffic" (full tunnel and network lock) is milestone
+    M6. Confirm it with the boss before starting M6.
+
+
+======================================================================
+2. FIXED RULES
+======================================================================
+
+Build rules (self-contained, offline, dependencies in the repo)
+
+  B1. One Go version, fixed in go.mod ("go" and "toolchain" lines).
+      The current release is Go 1.27.4.
+  B2. All Go dependencies are in vendor/ and committed.
+  B3. Every build runs with:
+        GOFLAGS=-mod=vendor     use only vendor/
+        GOPROXY=off             any download attempt fails
+        GOTOOLCHAIN=local       never fetch another Go version
+        CGO_ENABLED=0           server, CLI and GUI have no cgo
+  B4. No build script downloads anything. The web UI has no npm step
+      and loads no outside files (CDN, fonts).
+  B5. Binary files from others live only in third_party/. Each one is
+      listed in third_party/MANIFEST.txt with name, version, origin,
+      SHA-256 and licence. The build checks the SHA-256.
+  B6. The only cgo exception is the Android library (M8).
+  B7. Secrets, signing keys and certificates are never committed.
+
+Dependency rules
+
+  D1. A new dependency needs a written reason in the commit message:
+      why it is needed, its licence, that it is cgo-free, and that it
+      is still maintained.
+  D2. Prefer the standard library and golang.org/x.
+  D3. When vendor/ changes, the diff is reviewed like our own code.
+  D4. Do not copy code from Eddie or any other GPL project. Read it,
+      then write our own. Code from Tailscale (BSD-3) and
+      wireguard-go (MIT) may be reused with their licence notices.
+  D5. wintun.dll: only the official file from wintun.net, unchanged,
+      with its licence text next to it, and used only through its
+      API. Its licence allows shipping it under these conditions.
+
+Code rules
+
+  C1. OS-specific code is only in the platform packages (section 5.3),
+      in files named *_windows.go, *_darwin.go, *_linux.go and
+      *_android.go.
+      Note: Go also builds *_linux.go files for Android. Where Linux
+      and Android differ, use the line
+      "//go:build linux && !android".
+  C2. The packet path (device, filter, transport) imports nothing
+      from the CX manager, and the CX manager imports nothing from
+      the packet path.
+  C3. Every goroutine has an owner that stops it. Nothing keeps
+      running after the server's Stop returns.
+  C4. Errors are returned or logged, never dropped.
+  C5. Private keys never appear in logs, API replies or CLI output.
+  C6. gofmt, go vet and the tests pass before every commit to the
+      main branch.
+
+
+======================================================================
+3. REPOSITORY LAYOUT
+======================================================================
+
+  tuntap/
+    cmd/
+      tuntap-server/    the service
+      tuntap-cli/       command-line client of the local API
+      tuntap-gui/       web UI served on localhost
+    internal/
+      engine/           starts and stops all parts in order
+      device/           open the TUN adapter, per OS
+      filter/           lists, packet parser, connection table
+      transport/        the Transport interface
+      transport/wg/     WireGuard implementation
+      netcfg/           addresses, routes, DNS, per OS
+      lock/             network lock, per OS
+      api/              control API: handlers, client, types
+      ipc/              named pipe (Windows), Unix socket (others)
+      cxmgr/            CX instance supervisor
+      state/            state folder, config file, key storage
+      svc/              run as a service, install, uninstall, per OS
+      webui/            pages embedded into tuntap-gui
+    mobile/             Go package exported to the Android app (M8)
+    android/            Kotlin app (M8)
+    tools/
+      build/            build script, written in Go
+      check/            check script, written in Go
+    third_party/
+      MANIFEST.txt
+      wintun/0.14.1/amd64/wintun.dll   (also arm64, x86)
+      wintun/0.14.1/LICENSE.txt
+    vendor/             Go dependencies ("go mod vendor")
+    docs/
+      proposal, playbook, BUILD.md, SECURITY.md
+      design/           short design notes (section 7)
+      reviews/          review records: R<n>.md and S<n>.md
+    go.mod, go.sum
+
+
+======================================================================
+4. BUILD AND CHECK COMMANDS
+======================================================================
+
+The build and check scripts are Go programs, so the only tool needed
+on any OS is Go. There is no make and no shell script.
+
+  go run ./tools/build -os windows -arch amd64
+      - stops with a clear error if the installed Go version is not
+        the one in go.mod
+      - sets the B3 environment for everything it starts
+      - checks every file in third_party/ against MANIFEST.txt
+      - builds the three programs into out/windows_amd64/ with
+        -trimpath
+      - copies wintun.dll into the same folder (Windows only)
+
+  go run ./tools/check
+      - gofmt -l (must print nothing)
+      - go vet ./...
+      - staticcheck ./...
+      - go test ./...
+
+Notes:
+
+  - Windows programs can be built on the Mac. With CGO_ENABLED=0, Go
+    cross-compiles without any extra tool.
+  - staticcheck is added with a "tool" line in go.mod (Go 1.24 and
+    newer), so it is stored in vendor/ and runs as
+    "go tool staticcheck". Test in M0 that this works offline. If it
+    does not, run staticcheck only on a machine with internet.
+  - "go mod vendor" copies only the packages that our code imports.
+    wireguard-go lists large modules in its go.mod (for example
+    gVisor), but they stay out of vendor/ while we do not import
+    them.
+
+Checks that are not part of the offline build:
+
+  go test -race ./...
+      The race detector needs cgo, and a C compiler except on macOS.
+      Run it as a test only. The shipped programs stay cgo-free.
+  go test -fuzz=<name> -fuzztime=10m ./internal/filter
+      Fuzzing of the packet parser (from M3 on).
+  govulncheck ./...
+      Needs the online vulnerability database. Run it on a machine
+      with internet before each security review (S<n>).
+
+Proof of the offline build (in M0 and before every release):
+
+  1. Make a fresh clone on a machine with the network switched off.
+  2. Use an empty Go module cache (set GOMODCACHE to an empty
+     folder).
+  3. Run the build. It must succeed.
+
+
+======================================================================
+5. CORE DESIGN
+======================================================================
+
+These parts are fixed early, because every milestone builds on them.
+
+5.1 Packet path
+
+  adapter  <->  filter  <->  transport  <->  peers
+
+  - internal/device opens the adapter and returns a wireguard-go
+    tun.Device.
+  - internal/filter wraps that tun.Device and is a tun.Device itself.
+    Read (packets leaving the machine) and Write (packets arriving)
+    both pass the lists. A dropped packet is removed from the batch
+    and counted.
+    Example to read: Tailscale net/tstun/wrap.go.
+  - The transport receives the wrapped device. It never sees the
+    real one, so no packet can skip the filter.
+
+5.2 Transport interface (internal/transport)
+
+    type Transport interface {
+        Start(dev tun.Device) error    // begin moving packets
+        SetPeers(peers []Peer) error   // replace the peer list
+        Status() Status                // peers, handshakes, counters
+        Close() error
+    }
+
+  The first implementation, internal/transport/wg, uses wireguard-go:
+  device.NewDevice(dev, conn.NewDefaultBind(), logger), configured
+  with IpcSet (keys are written as hex in that text), then Up.
+  An SSH transport would be a second implementation of the same
+  interface.
+
+5.3 Platform layer (one implementation per OS)
+
+    internal/device    Open(name, mtu) (tun.Device, error)
+    internal/netcfg    Apply(config) and Reset(): addresses, routes,
+                       DNS
+    internal/lock      Enable(rules) and Disable(): network lock
+    internal/ipc       Listen() and Dial() on the local socket
+    internal/svc       run as a service, install, uninstall
+    internal/state     state folder with the right permissions, key
+                       storage
+
+  Everything else is the same code on every platform.
+
+5.4 Control API
+
+  HTTP + JSON over the local socket. All paths start with /v1.
+
+    GET     /v1/status
+    POST    /v1/up
+    POST    /v1/down
+    GET     /v1/peers
+    POST    /v1/peers
+    DELETE  /v1/peers/{key}
+    GET     /v1/allow          (the same three for /v1/deny)
+    POST    /v1/allow
+    DELETE  /v1/allow/{id}
+    GET     /v1/conns
+    GET     /v1/cx
+    POST    /v1/cx             (register an instance)
+    POST    /v1/cx/{name}/start      (also stop, restart)
+    GET     /v1/cx/{name}/logs
+    DELETE  /v1/cx/{name}
+
+  Access in version 1: only administrators (Windows) or root (macOS,
+  Linux) can open the socket. Read-only access for normal users can
+  be added later.
+
+  Every request body has a size limit. Every input is checked before
+  use. Errors have one JSON form: {"error": "..."}.
+
+5.5 State
+
+  One folder that only administrators or root can read:
+
+    Windows   %ProgramData%\tuntap
+    macOS     /Library/Application Support/tuntap
+    Linux     /var/lib/tuntap
+
+  It holds config.json (address, mode, peers, lists, CX instances),
+  the private key file and the logs. A file is written under a
+  temporary name and then renamed, so a crash cannot leave a
+  half-written file. config.json has a version number.
+
+
+======================================================================
+6. MILESTONES
+======================================================================
+
+Each milestone M<n> ends with two gates: the tech and code review
+R<n> (section 7) and the security review S<n> (section 8). The last
+column also says how deep the security review is.
+
+  Milestone                              Size    Gates
+  -------------------------------------  ------  --------------------
+  M0.  Repo and offline build            small   R0, S0 (light)
+  M1.  Windows: adapter, server, CLI     medium  R1, S1 (light)
+  M2.  Transport, two machines           medium  R2, S2 (light)
+  M3.  Allow / deny lists                medium  R3, S3 (full)
+  M4.  CX manager                        medium  R4, S4 (full)
+  M5.  Web GUI                           small   R5, S5 (full)
+  M6.  Windows: all system traffic       large   R6, S6 (full)
+  M7.  macOS                             medium  R7, S7 (light)
+  M8.  Android                           large   R8, S8 (full)
+  M9.  Linux                             medium  R9, S9 (light)
+  M10. Hardening and release             medium  R10, S10 (full, all)
+
+----------------------------------------------------------------------
+M0. Repo and offline build
+----------------------------------------------------------------------
+
+Goal: an empty project that already follows every build rule.
+
+Work:
+  - Create the repo with the layout of section 3.
+  - go.mod with the fixed Go version. Add wireguard-go
+    (golang.zx2c4.com/wireguard) and golang.org/x/sys. Run
+    "go mod vendor" and commit vendor/.
+  - Download the Wintun 0.14.1 ZIP from wintun.net once, by hand, on
+    a machine with internet. Check its SHA-256 against the value on
+    wintun.net:
+    07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51
+    Put the DLLs and the licence text into third_party/ and write
+    MANIFEST.txt.
+  - Write tools/build and tools/check (section 4).
+  - The three programs exist and only print their version.
+  - Write docs/BUILD.md: what must be installed, how to build.
+
+Done when:
+  - The offline proof of section 4 passes for windows/amd64 and for
+    the development machine.
+  - The build fails when one byte of a wintun.dll is changed.
+  - "go version -m" on a built program shows CGO_ENABLED=0.
+  - tools/check passes.
+  - A search of the repo finds no download command and no http link
+    in build scripts.
+
+Gates: R0, then S0 (light).
+
+----------------------------------------------------------------------
+M1. Windows: adapter, server, CLI
+----------------------------------------------------------------------
+
+Goal: the server runs as a Windows service, creates the adapter, and
+the CLI controls it.
+
+Work:
+  - device (Windows): set tun.WintunTunnelType to "Tuntap" and
+    tun.WintunStaticRequestedGUID to one fixed GUID, then call
+    tun.CreateTUN("tuntap", mtu). The fixed GUID stops Windows from
+    creating a new network profile on every start. Closing the
+    device removes the adapter.
+  - netcfg (Windows): set the address and the route for the tunnel
+    network with the winipcfg package.
+  - svc (Windows): run in a console for debugging and as a service
+    (golang.org/x/sys/windows/svc). Commands "install" and
+    "uninstall".
+  - ipc (Windows): named pipe with a security descriptor for SYSTEM
+    and Administrators only. The ipc/namedpipe package is part of
+    the wireguard-go module we already use, and it has a
+    ListenConfig.SecurityDescriptor field.
+  - api and cli: status, up, down.
+  - state: the folder with its permissions, config.json, a log file
+    with a size limit.
+  - Install folder under Program Files, so only administrators can
+    write there. wintun.dll sits next to tuntap-server.exe. The Go
+    binding loads it only from the program's folder or System32.
+
+Done when (on clean Windows 10 and Windows 11 machines, 64-bit):
+  - After "tuntap-server install" the service runs and the adapter
+    "tuntap" is listed by Get-NetAdapter with the configured address.
+  - "tuntap-cli down" removes the adapter. "tuntap-cli up" creates it
+    again.
+  - After the server process is killed and started again, exactly
+    one tuntap adapter exists.
+  - A normal user gets "access denied" from the CLI.
+  - After a reboot the service is running and the adapter is back.
+  - "uninstall" removes the service and the adapter.
+
+Gates: R1, then S1 (light).
+
+Read first: Tailscale net/tstun/tun_windows.go,
+cmd/tailscaled/tailscaled_windows.go, safesocket/pipe_windows.go.
+Eddie src/App.CLI.Windows.Elevated (the helper).
+
+----------------------------------------------------------------------
+M2. Transport, two machines
+----------------------------------------------------------------------
+
+Goal: two Windows machines reach each other through the tunnel.
+
+Work:
+  - The Transport interface and the WireGuard implementation
+    (section 5.2).
+  - Key pair made on first start with crypto/ecdh (X25519) from the
+    standard library. The private key stays in the state folder.
+  - Two roles from the same program: hub (listens on a UDP port,
+    knows all peers) and client (one peer, the hub).
+  - API and CLI: peer add, remove, list. "status" shows each peer
+    with last handshake and byte counters. A command shows our own
+    public key.
+  - The hub needs an inbound rule in Windows Firewall for its UDP
+    port. "install" adds it and "uninstall" removes it.
+
+Done when:
+  - Ping and a TCP transfer work in both directions between two
+    Windows machines.
+  - After a restart of either side the connection comes back without
+    manual steps.
+  - With a wrong key there is no connection, and "status" shows that
+    no handshake happened.
+  - The throughput is measured (for example with iperf3) and written
+    down. Later milestones compare against this number.
+  - A search of logs, API replies and CLI output finds no private
+    key.
+
+Gates: R2, then S2 (light).
+
+----------------------------------------------------------------------
+M3. Allow / deny lists
+----------------------------------------------------------------------
+
+Goal: the lists decide which traffic passes, and the CLI controls
+them.
+
+Before coding: a design note of at most one page in docs/design/
+(rule order, what address is matched, table size), reviewed first.
+
+Work:
+  - A small parser for IPv4 and IPv6 headers with the TCP, UDP and
+    ICMP basics. It must never crash on bad input.
+    Example to read: Tailscale net/packet.
+  - The filter as a tun.Device wrapper (section 5.1). Rules: deny
+    wins over allow. The default is a setting, shipped as "deny".
+    The address that is matched is the remote one: destination for
+    packets leaving, source for packets arriving.
+  - Packets that are not IP, or cannot be parsed, are dropped.
+  - A change of the lists swaps the whole rule set at once, so no
+    packet sees half of a change. Changes are saved.
+  - Connection table: addresses, ports, protocol, first and last
+    seen, packets, bytes, verdict. It has a maximum size and old
+    entries expire.
+  - API and CLI: allow and deny add, remove, list. conns.
+
+Done when:
+  - Table tests cover: allow only, deny only, overlapping ranges,
+    IPv4 and IPv6, the first and last address of a range, an empty
+    list with each default.
+  - A fuzz test of the parser runs for 10 minutes without a crash.
+  - On two machines: a denied address cannot be reached in either
+    direction, an allowed one can. A change works within one second
+    without restart, and is still there after a restart.
+  - "conns" shows allowed and denied attempts.
+  - The throughput with the filter on is compared with the M2
+    number. If it is more than about 10% lower, find out why.
+
+Gates: R3, then S3 (full).
+
+----------------------------------------------------------------------
+M4. CX manager
+----------------------------------------------------------------------
+
+Goal: the server starts, stops and supervises CX program instances
+outside the packet path.
+
+Before coding: a design note of at most one page (instance states,
+which account runs CX, limits), reviewed first.
+
+Work:
+  - First task: build the CX core ("make build-core") for Windows
+    and write down how. The CX repo is old (last update March 2023),
+    so plan time for this. If the boss wants the CX source in our
+    repo, add it under third_party/ and build it offline.
+  - cxmgr: a list of instances (name, .cx file, arguments, autostart,
+    restart policy). start, stop, restart, run. One child process per
+    instance.
+  - Output of each instance goes to a log file with a size limit.
+  - Stop: on macOS and Linux ask with SIGTERM and kill after a
+    timeout. Windows has no SIGTERM, so end the process after the
+    timeout.
+  - On Windows all CX processes are in a job object, so they end when
+    the server ends, and a memory limit can be set.
+  - The cx program is started directly with a list of arguments,
+    never through a shell.
+  - .cx files are accepted only from a folder that only
+    administrators can write.
+  - CX runs under a low-privilege account, not as SYSTEM or root. If
+    this is not ready in M4, record it as an open finding in S4. It
+    must be closed before S10 can pass.
+  - API and CLI: cx list, start, stop, restart, run, logs.
+  - A test checks rule C2 (no imports between cxmgr and the packet
+    path).
+
+Done when:
+  - Three instances run at once. "cx list" shows state and process
+    id for each.
+  - A CX program with an endless loop is stopped within the timeout.
+  - While CX programs use full CPU, the tunnel throughput stays
+    close to the M3 number.
+  - When a CX process is killed from outside, the list shows it as
+    exited, and the restart policy is followed.
+  - When the server stops, no CX process is left.
+  - "cx logs" works and the log files stay under their size limit.
+
+Gates: R4, then S4 (full).
+
+----------------------------------------------------------------------
+M5. Web GUI
+----------------------------------------------------------------------
+
+Goal: a browser page that shows the state and controls CX instances.
+
+Work:
+  - tuntap-gui serves pages that are embedded in the binary
+    (go:embed). It listens on 127.0.0.1 only, on a random port, and
+    opens the browser.
+  - It forwards requests to the server's local socket. In version 1
+    it therefore runs as administrator.
+  - Pages: status, peers, both lists, connections, CX instances with
+    start and stop. The lists are shown but not edited here, because
+    the boss asked for control by the CLI.
+  - Plain HTML, CSS and JavaScript. No framework, no outside files.
+  - Protection: a random token made at start, given to the browser
+    in the first URL and then kept in a cookie. Requests without it
+    are refused. The Host header must be 127.0.0.1 or localhost. The
+    Origin header is checked on every request that changes
+    something.
+
+Done when:
+  - The pages show live data and CX start and stop work.
+  - With the network cable out, everything still works, and the
+    browser's network tab shows no request to another host.
+  - A request without the token gets 403. A request with a wrong
+    Host header gets 403. A POST from another web page is refused.
+  - netstat shows the GUI listening only on 127.0.0.1.
+
+Gates: R5, then S5 (full).
+
+----------------------------------------------------------------------
+M6. Windows: all system traffic
+----------------------------------------------------------------------
+
+Confirm with the boss before starting (proposal, section 14,
+question 3).
+
+Goal: in full-tunnel mode all traffic of the machine goes through
+the filter, and nothing can go around the tunnel.
+
+Before coding: a design note of at most one page (routes, DNS, the
+lock rules, behaviour after a crash), reviewed first.
+
+Work:
+  - Full-tunnel mode in netcfg: default routes into the adapter for
+    IPv4 and IPv6. The connection to the hub itself must not go into
+    the tunnel: add a route for the hub's address through the
+    physical gateway.
+  - DNS: set the DNS servers on the adapter.
+  - lock (Windows): rules in the Windows Filtering Platform with
+    github.com/tailscale/wf, under our own provider and sublayer.
+    Allow: loopback, traffic on the tuntap adapter, the server's own
+    connection to the hub, DHCP. Block everything else, IPv4 and
+    IPv6, including DNS outside the tunnel.
+  - Behaviour after a crash is a setting:
+      "open"    the rules disappear when the server dies. Use this
+                during development, so that a bug cannot cut the
+                machine off.
+      "closed"  the rules stay until the server is back. Nothing
+                leaks, but the machine has no network until then.
+  - For the tests the hub can be a normal WireGuard server on Linux
+    with NAT, because our transport is standard WireGuard. Our own
+    Linux hub comes in M9.
+
+Done when:
+  - In full-tunnel mode a test server on the internet side sees the
+    hub's address, not the machine's own.
+  - Leak test: with the lock on and the tunnel down, a packet
+    capture outside the machine shows no IPv4, IPv6 or DNS traffic
+    except what the rules allow.
+  - A denied address is blocked for every program on the machine.
+  - Turning the lock off, and uninstalling, restore the normal
+    network. No rule of ours is left in the system.
+  - After a crash the behaviour matches the setting.
+
+Gates: R6, then S6 (full).
+
+Read first: Tailscale wf/firewall.go and
+wgengine/router/osrouter/router_windows.go. Eddie
+src/Lib.Platform.Windows/NetworkLockWfp.cs.
+
+----------------------------------------------------------------------
+M7. macOS
+----------------------------------------------------------------------
+
+Goal: everything from M1 to M6 on macOS.
+
+Work:
+  - device: tun.CreateTUN("utun", mtu).
+  - netcfg: addresses, routes and DNS with the system's own tools.
+  - svc: a launchd service running as root, install and uninstall.
+  - ipc: Unix socket that only root can open.
+  - lock: pf rules in our own anchor.
+  - cxmgr: CX runs under a low-privilege user.
+  - Builds for Intel and Apple Silicon.
+  - Note for M10: programs for other Macs must be signed and
+    notarized with an Apple Developer account. Keys stay outside the
+    repo.
+
+Done when:
+  - The "done when" lists of M1 to M6 pass on macOS, with the macOS
+    tools in place of the Windows ones.
+  - A Windows machine and a Mac reach each other through the tunnel.
+  - The offline proof passes for darwin/amd64 and darwin/arm64.
+
+Gates: R7, then S7 (light).
+
+Read first: Tailscale cmd/tailscaled/install_darwin.go and
+wgengine/router/osrouter/router_darwin.go. Eddie
+src/Lib.Platform.MacOS/NetworkLockOsxPf.cs.
+
+----------------------------------------------------------------------
+M8. Android
+----------------------------------------------------------------------
+
+Goal: an Android app that connects to the hub and enforces the lists.
+
+Before coding: a design note of at most one page (how Go is loaded,
+what the app stores, minimum Android version), reviewed first.
+
+Work:
+  - mobile/: a small Go package for the app: start with a file
+    descriptor and a config, stop, and the control API calls. It
+    opens the device with tun.CreateUnmonitoredTUNFromFD.
+  - android/: a Kotlin app with a class that extends
+    android.net.VpnService. Steps: VpnService.prepare (the user
+    agrees once), Builder with addAddress, addRoute, addDnsServer
+    and setMtu, then establish(), then hand the file descriptor to
+    Go.
+  - The transport's own sockets must be excluded from the tunnel
+    with VpnService.protect, or the traffic loops.
+  - Manifest: the service has the permission BIND_VPN_SERVICE, is
+    not exported, and has the intent filter android.net.VpnService.
+  - Screens: status, connect and disconnect, both lists (shown and
+    edited here, because Android has no CLI), connections.
+  - The private key is stored encrypted with the Android Keystore.
+  - Full tunnel: the route 0.0.0.0/0 (and ::/0) in the Builder.
+    Network lock: the user turns on "Always-on VPN" and "Block
+    connections without VPN" in the Android settings.
+  - CX on Android is not part of this milestone unless the boss asks
+    for it.
+  - Build: the Go code is built with cgo and the Android NDK. JDK,
+    Android SDK and NDK are installed on the build machine in fixed
+    versions, written in docs/BUILD.md. Try to keep Gradle's
+    libraries in a folder in the repo and run Gradle with --offline.
+    This is the one exception to rules B3 and B6.
+
+Done when:
+  - The app installs on a real phone and on an emulator.
+  - The phone reaches a Windows machine through the hub, and the
+    lists are enforced.
+  - The tunnel survives a change between Wi-Fi and mobile data.
+  - Disconnect leaves no VPN icon and no running service.
+  - The APK builds with the network switched off, on a machine that
+    has the tools listed in docs/BUILD.md.
+
+Gates: R8, then S8 (full).
+
+Read first: wireguard-android
+tunnel/src/main/java/com/wireguard/android/backend/GoBackend.java
+and tunnel/tools/libwg-go/api-android.go. tailscale-android
+libtailscale/ and android/src/main/java/com/tailscale/ipn/
+IPNService.kt.
+
+----------------------------------------------------------------------
+M9. Linux
+----------------------------------------------------------------------
+
+Goal: everything from M1 to M6 on Linux, plus our own hub with
+forwarding.
+
+Work:
+  - device: tun.CreateTUN on /dev/net/tun.
+  - netcfg: addresses and routes through netlink.
+  - svc: a systemd service, install and uninstall.
+  - ipc: Unix socket that only root can open.
+  - lock: nftables rules in our own table.
+  - Hub with forwarding: IP forwarding and NAT, so that full-tunnel
+    clients reach the internet through our own hub.
+  - cxmgr: CX runs under a low-privilege user.
+
+Done when:
+  - The "done when" lists of M1 to M6 pass on Linux.
+  - A Linux hub serves Windows, macOS and Android clients in
+    full-tunnel mode.
+  - The offline proof passes for linux/amd64 and linux/arm64.
+
+Gates: R9, then S9 (light).
+
+Read first: Tailscale wgengine/router/osrouter/router_linux.go and
+util/linuxfw. Eddie src/Lib.Platform.Linux/NetworkLockNftables.cs.
+
+----------------------------------------------------------------------
+M10. Hardening and release
+----------------------------------------------------------------------
+
+Goal: a version that can be given to other people.
+
+Work:
+  - Fix the findings still open from the earlier gates (R0 to R9,
+    S0 to S9).
+  - CX under a low-privilege account on every platform, if still
+    open.
+  - Stronger key storage: DPAPI on Windows, Keychain on macOS.
+  - Installers: Windows installer, macOS package, Linux archive,
+    Android APK.
+  - Signing: Windows code signing, Apple signing and notarization,
+    Android app signing. Keys stay outside the repo.
+  - Upgrade test: install the previous build, upgrade, and the state
+    is kept.
+  - Documents: user guide, admin guide, SECURITY.md, and one file
+    with all licence notices of the code and files from others.
+  - Tag the release.
+
+Done when:
+  - Every "done when" list from M1 to M9 passes again on the release
+    build.
+  - No high finding is open. Every medium finding is fixed, or the
+    boss has accepted it in writing.
+  - The offline proof passes on the tagged commit. Building the tag
+    twice gives identical files. If not, find out why.
+  - Install, upgrade and uninstall work on a clean machine of each
+    platform.
+
+Gates: R10, then S10 (full, whole project). S10 is the security
+review of everything. Fix what it finds and repeat it until it
+passes.
+
+
+======================================================================
+7. TECH AND CODE REVIEW (R)
+======================================================================
+
+R<n> is the tech and code review gate of milestone M<n>.
+
+When:
+
+  Every change    Before it goes to the main branch: run tools/check,
+                  read your own diff once, and get a second review.
+                  The second review can be a teammate. With Claude
+                  Code it can be the /code-review command.
+  Design note     Before M3, M4, M6 and M8: one page in docs/design/,
+                  reviewed before coding starts.
+  R<n>            At the end of milestone M<n>: go through the
+                  checklist below. Write the result to
+                  docs/reviews/R<n>.md.
+
+Checklist:
+
+  Build rules
+    [ ] The offline proof passes.
+    [ ] No new download, no cgo outside the Android library.
+    [ ] Every new dependency follows D1 to D5. The vendor/ diff was
+        read.
+    [ ] third_party/MANIFEST.txt is complete and the hashes match.
+
+  Design
+    [ ] OS-specific code is only in the platform packages (C1).
+    [ ] The import rule between cxmgr and the packet path holds (C2).
+    [ ] The interfaces of section 5 did not change without a reason
+        written in the commit.
+    [ ] The API change is backward compatible, or the reason is
+        written down.
+
+  Code
+    [ ] Every goroutine is stopped by its owner (C3).
+    [ ] Every opened thing is closed on every path: files, sockets,
+        adapters, firewall rules, child processes.
+    [ ] No error is dropped (C4). Error messages say what failed and
+        on what.
+    [ ] Shared data is protected. "go test -race" passes.
+    [ ] No private key or other secret in logs or replies (C5).
+    [ ] Inputs from the API, the config file and the network are
+        checked before use.
+
+  Tests
+    [ ] New code has unit tests. The packet parser has a fuzz test.
+    [ ] The milestone's "done when" list was run on real machines,
+        and the results are written in the review record.
+    [ ] The throughput number was measured and compared.
+
+  Documents
+    [ ] docs/BUILD.md and the CLI help match the code.
+    [ ] New settings and API paths are described.
+
+Review record (docs/reviews/R<n>.md):
+
+  date, commit, reviewer
+  checklist result
+  findings: number, what, how serious, who fixes it, state
+  decision: pass / pass after fixes / fail
+
+R<n> passes only with the decision "pass".
+
+
+======================================================================
+8. SECURITY REVIEW (S)
+======================================================================
+
+S<n> is the security review gate of milestone M<n>.
+
+8.1 What we protect, and from whom
+
+  We protect:
+    - the private keys
+    - control over the adapter, the routes and the firewall
+    - the right to start programs through the CX manager
+    - the traffic, and the rule that the lists are always applied
+
+  Possible attackers:
+    - a normal user or a malicious program on the same machine
+    - another machine on the network or on the internet
+    - a peer inside the tunnel
+    - a CX program
+    - a web page open in the user's browser (against the GUI)
+    - a changed dependency or binary file
+
+  Borders that every review looks at:
+    - local user          ->  server, through the local socket
+    - network             ->  server, through the transport
+    - CX program          ->  server and operating system
+    - browser             ->  tuntap-gui
+    - files from others   ->  our build
+
+8.2 Checklist by area
+
+  Service and files (from M1)
+    [ ] Program files are in a folder only administrators can write.
+    [ ] The state folder can be read only by administrators or root.
+    [ ] wintun.dll sits in the program's folder, which only
+        administrators can write. Its hash was checked by the build.
+    [ ] The service path is quoted. Install and uninstall leave no
+        writable leftovers.
+
+  Local API (from M1)
+    [ ] The socket can be opened only by administrators or root.
+        Test it with a normal user.
+    [ ] The server has no TCP listener for the API.
+    [ ] Request size limits. Every field is checked.
+    [ ] No API call returns a private key.
+
+  Transport and keys (from M2)
+    [ ] No cryptography of our own. wireguard-go is used unchanged.
+    [ ] Keys come from the system's random source.
+    [ ] The key file has the strictest permissions.
+    [ ] Peers are accepted only by their public key.
+
+  Filter (from M3)
+    [ ] The parser was fuzzed and never reads outside the packet.
+    [ ] Packets that cannot be parsed are dropped.
+    [ ] Deny wins. The default is "deny". Both directions pass the
+        filter.
+    [ ] If the lists cannot be loaded, the server passes no traffic
+        (fails closed) and says so in "status".
+    [ ] No path from the adapter to the transport skips the filter.
+    [ ] The connection table has a size limit, so a flood of packets
+        cannot use up the memory.
+
+  CX manager (from M4)
+    [ ] CX programs are code from others. They run under a
+        low-privilege account.
+    [ ] Only administrators can register or start an instance.
+    [ ] .cx files come only from the protected folder. Paths with
+        ".." or links pointing outside it are refused.
+    [ ] No shell is used to start a process.
+    [ ] Memory and log limits are set. A stuck program can be
+        killed.
+    [ ] The CX process gets a clean environment and no open handles
+        of the server.
+
+  GUI (from M5)
+    [ ] Listens only on 127.0.0.1.
+    [ ] Token required. Host header checked. Origin checked on
+        changes.
+    [ ] No outside scripts, styles or fonts. A Content-Security-Policy
+        header is set.
+    [ ] Values shown in the page are escaped (names, log lines,
+        addresses).
+
+  Network lock (from M6)
+    [ ] IPv4, IPv6 and DNS leak tests pass.
+    [ ] The crash behaviour matches the setting.
+    [ ] Our rules are removed completely on uninstall.
+    [ ] Our rules do not delete or change rules of other programs.
+
+  Android (M8)
+    [ ] The VPN service is not exported and needs BIND_VPN_SERVICE.
+    [ ] The key is stored with the Android Keystore, not in plain
+        files or preferences.
+    [ ] The app asks only for the permissions it needs.
+    [ ] The transport sockets are protected from the tunnel.
+
+  Build and supply chain (every milestone)
+    [ ] vendor/ changes were read.
+    [ ] Every binary file is in MANIFEST.txt with origin and hash.
+    [ ] No secret in the repo. Search the whole history before the
+        release.
+    [ ] govulncheck was run on a machine with internet. Findings in
+        code that we call are fixed or explained.
+
+  Logs and privacy (every milestone)
+    [ ] No packet contents in logs.
+    [ ] No keys or tokens in logs.
+    [ ] Log files have a size limit.
+
+8.3 When and how
+
+  Light review (S0, S1, S2, S7, S9)
+    Go through the areas that the milestone touched. Run govulncheck.
+
+  Full review (S3, S4, S5, S6, S8, and the whole project in S10)
+    - Go through every area that exists so far.
+    - Try the attacks by hand: a normal user against the socket, bad
+      packets against the filter, a hostile .cx file and path against
+      the CX manager, a hostile web page against the GUI, leak tests
+      against the lock.
+    - Run the fuzz tests for at least one hour.
+    - With Claude Code, run the /security-review command on the
+      branch as a second opinion.
+    - If possible, the reviewer is not the person who wrote the code.
+
+  Record (docs/reviews/S<n>.md)
+    date, commit, reviewer, areas checked, attacks tried, findings,
+    decision: pass / fail
+
+  Findings
+    high     an attacker gets administrator rights, a key, or traffic
+             around the filter or the lock. It blocks the gate.
+    medium   a weakness that needs another fault to be used. Fix it
+             before the release, or the boss accepts it in writing.
+    low      everything else. Keep a list and fix it when working in
+             that area.
+
+  Each finding gets a number, a description, the affected files, the
+  fix and the test that proves the fix.
+
+  S<n> passes when no high finding is open.
+
+
+======================================================================
+9. TEST MACHINES
+======================================================================
+
+  From M1    Two Windows machines (virtual machines are fine): one
+             Windows 10 and one Windows 11, 64-bit. Take a snapshot
+             of the clean state and go back to it before each
+             install test.
+  From M6    One Linux machine with a normal WireGuard server and
+             NAT as the test hub. A way to capture packets outside
+             the Windows machine (on the host or on the hub).
+  From M7    One Mac. Intel and Apple Silicon if both are available.
+  From M8    One Android phone and the emulator.
+  From M9    Two Linux machines.
+
+Development can stay on the Mac. Go builds the Windows and Linux
+programs there.
+
+
+======================================================================
+10. OPEN POINTS AND RISKS
+======================================================================
+
+Open with the boss (proposal, section 14):
+
+  - "openssh one": adapter or SSH transport. The transport is
+    replaceable, so the answer changes only internal/transport.
+  - Full tunnel and network lock: needed before M6 starts.
+  - TUN only, or TAP too.
+  - Details of the lists (default, which address is matched). Needed
+    before M3.
+  - CX: what the programs should do with the tunnel, graphics
+    libraries, CX on Android, CX source in our repo. Needed before
+    M4.
+  - Licence of the project. Needed before the first code is reused
+    from Tailscale or wireguard-go.
+
+Risks:
+
+  - CX may be hard to build today, and harder on Windows. It is the
+    first task of M4, so the problem shows early.
+  - github.com/tailscale/wf says its API is not stable. Our copy in
+    vendor/ does not change by itself, so this only matters when we
+    update it.
+  - Android cannot follow all build rules: it needs cgo, and its
+    build tools cannot be stored in the repo.
+  - The macOS version cannot go into the Mac App Store without a
+    different design.
+  - Wintun creates adapters only with administrator rights, and some
+    antivirus programs react to new network drivers. Test on a
+    machine with a common antivirus before the release.
+  - A wrong lock rule can cut a machine off from the network. Use
+    virtual machines with snapshots, and the "open" crash setting,
+    while developing M6.
+
+
+======================================================================
+11. WHAT TO READ
+======================================================================
+
+Libraries we use
+
+  golang.zx2c4.com/wireguard            tun, device, conn,
+  (github.com/WireGuard/wireguard-go)   ipc/namedpipe. MIT
+  golang.zx2c4.com/wintun               Go binding for wintun.dll.
+                                        MIT. Comes in with the tun
+                                        package
+  golang.zx2c4.com/wireguard/windows    only the package
+                                        tunnel/winipcfg. MIT
+  github.com/tailscale/wf               Windows Filtering Platform.
+                                        BSD-3. From M6
+  golang.org/x/sys                      Windows service, system calls
+
+Examples to read (do not import)
+
+  Tailscale (BSD-3)
+    net/tstun/wrap.go                   filter wrapped around the
+                                        TUN device
+    net/packet                          packet parser
+    wgengine/filter                     packet filter
+    ipn/localapi, safesocket,           local API, socket, who may
+    ipn/ipnauth                         connect
+    cmd/tailscaled                      service on each OS
+    wgengine/router/osrouter            routes on each OS
+    net/dns                             DNS on each OS
+    wf/firewall.go                      Windows firewall rules
+    client/web                          web UI
+
+  Eddie (GPL v3: read only, copy nothing)
+    src/App.CLI.Windows.Elevated        privileged helper, adapter
+                                        creation, firewall calls
+    src/Lib.Platform.Windows/NetworkLockWfp.cs
+    src/Lib.Platform.MacOS/NetworkLockOsxPf.cs
+    src/Lib.Platform.Linux/NetworkLockNftables.cs
+    deploy/                             how shipped files are kept
+                                        in the repo
+
+  Android
+    wireguard-android                   GoBackend.java,
+                                        libwg-go/api-android.go
+    tailscale-android                   libtailscale/,
+                                        IPNService.kt
+
+Official documents
+
+  go.dev/ref/mod                        vendoring, the tool line
+  go.dev/doc/toolchain                  GOTOOLCHAIN
+  go.dev/doc/articles/race_detector     race detector and cgo
+  wintun.net                            download, hash, licence
+  developer.android.com                 VpnService

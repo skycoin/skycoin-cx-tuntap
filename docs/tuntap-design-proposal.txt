@@ -1,0 +1,779 @@
+TUNTAP: DESIGN PROPOSAL AND OPTIONS
+Version 2, 2026-12-04
+
+
+======================================================================
+0. WHAT CHANGED SINCE VERSION 1
+======================================================================
+
+Version 2 adds your answers of 2026-12-04:
+
+  - Platforms: Windows, macOS, Android, Linux, in this order.
+    Version 1 assumed Linux first and had no Android.
+  - Build rules: self-contained, offline build, all dependencies in
+    the repo if possible (new section 11).
+  - Eddie (AirVPN's client) as a second example next to Tailscale
+    (section 5).
+  - Control of all system traffic, from your Kagi research
+    (section 9).
+  - The transport is now a separate, replaceable part, so SSH can be
+    used if that is what "openssh one" means (section 6).
+  - New section 12 on what each platform needs.
+  - The questions in section 14 are updated.
+
+The implementation steps are in a separate file, tuntap-playbook.txt.
+
+
+======================================================================
+1. SUMMARY
+======================================================================
+
+Goal: a Go tool that creates a virtual network interface (TUN/TAP),
+modelled on Tailscale, with Eddie as the example for the adapter. It
+has a server, a CLI and a GUI, an allow/deny IP list controlled from
+the CLI, and it runs CX program instances that stay outside the main
+traffic path. It runs on Windows, macOS, Android and Linux. The repo
+builds offline and holds its own dependencies.
+
+Answer to the cgo question: yes on Windows, macOS and Linux, no on
+Android.
+
+  - Desktop: the TUN library that Tailscale uses (the wireguard-go
+    "tun" package) has no cgo. Server, CLI and GUI are built with
+    CGO_ENABLED=0.
+  - Android: the Go code is loaded into a small Kotlin app as a
+    native library. That needs cgo and the Android NDK. WireGuard's
+    and Tailscale's Android apps both work this way.
+
+Recommended option for each decision:
+
+  Section and decision      Recommendation
+  ------------------------  ------------------------------------------
+  4. TUN/TAP library        wireguard-go "tun" package, TUN only in
+                            version 1. On Windows: Wintun
+  5. Tailscale and Eddie    Copy the architecture of both, import only
+                            small libraries, copy no Eddie code (GPL)
+  6. Transport              Replaceable part. WireGuard first, one
+                            server as hub. SSH possible later
+  7. Server / CLI / API     One privileged server. CLI and GUI talk to
+                            it over a local socket with HTTP + JSON
+  8. GUI                    Web UI on desktop, native app on Android
+  9. Lists, system traffic  Packet filter inside the server, deny
+                            wins. Full tunnel plus an OS firewall
+                            lock for all system traffic
+  10. CX programs           Separate child processes supervised by the
+                            server, never in the packet path
+  11. Build rules           Go modules in vendor/, binary files in
+                            third_party/ with checksums, no downloads
+                            during the build
+  12. Platforms             Windows, macOS, Android, Linux
+
+Section 14 lists the points where I need your decision.
+
+
+======================================================================
+2. REQUIREMENTS AS I UNDERSTAND THEM
+======================================================================
+
+From your first message:
+
+  R1.  TUN/TAP in Go. Check whether it can be cgo-free.
+  R2.  Tailscale as the base and example.
+  R3.  Three parts: tuntap server, tuntap cli, tuntap gui.
+  R4.  Allowed and denied IP lists for connections, controlled by the
+       CLI.
+  R5.  The server runs CX program instances: start, stop, run.
+  R6.  The main traffic path does not go through CX.
+
+From your later messages:
+
+  R7.  Self-contained.
+  R8.  Offline build.
+  R9.  All dependencies in the repo if possible.
+  R10. Platforms: Windows, macOS, Android, Linux.
+  R11. The Eddie tun/tap adapter as the example.
+
+My assumptions (please correct them if wrong):
+
+  A1. "Server" is the background service that owns the network
+      interface on each machine. One machine can also act as the hub
+      that the other machines connect to.
+  A2. TUN (IP packets, layer 3) is enough for version 1. TAP (Ethernet
+      frames, layer 2) is an optional later step.
+  A3. The platform list is also the order of work: Windows first.
+  A4. CX means Skycoin CX (github.com/skycoin/cx).
+  A5. "but its openssh one": I read this as "Eddie's adapter is the
+      OpenVPN one". Eddie has no OpenSSH adapter (section 5). We copy
+      Eddie's approach but use our own adapter. If you meant that the
+      tunnel should run over SSH, section 6 covers that.
+  A6. Your Kagi question ("tunneling/filtering/controlling all system
+      traffic") means the tool must be able to route and filter all
+      traffic of the machine, not only the traffic between tuntap
+      machines (section 9).
+
+
+======================================================================
+3. ARCHITECTURE OVERVIEW
+======================================================================
+
+Desktop (Windows, macOS, Linux):
+
+  tuntap-cli --+
+               |   local socket (HTTP + JSON)
+  tuntap-gui --+------------------+
+                                  |
+                                  v
+  +---------------- tuntap-server (root / admin) ----------------+
+  |                                                              |
+  |  Control API  <-->  state file (lists, peers, CX instances)  |
+  |                                                              |
+  |  MAIN PATH, Go only:                                         |
+  |  TUN adapter <-> allow/deny filter <-> transport <-> peers   |
+  |                                                              |
+  |  PLATFORM LAYER, one implementation per OS:                  |
+  |  adapter, addresses and routes, DNS, firewall lock, service  |
+  |                                                              |
+  |  CX MANAGER, side path: start / stop / run / status / logs   |
+  |       |                |                                     |
+  +-------|----------------|-------------------------------------+
+          v                v
+     cx process 1     cx process 2    ...   (separate processes)
+
+Android:
+
+  Kotlin app (screens + Android VPN service)
+       |
+       |  gives the TUN file descriptor to
+       v
+  the same Go code (filter, transport, control API) as a library
+
+Rules that hold for every option below:
+
+  - Only the server needs root or administrator rights, because
+    creating a TUN interface requires them. It runs as a system
+    service (Windows service, launchd, systemd).
+  - The CLI and the GUI never touch the interface or the state file
+    directly, only the server's API.
+  - Packets never pass through CX code.
+  - All OS-specific code sits in the platform layer. Filter,
+    transport, control API and CX manager are the same code on every
+    platform.
+  - On Android there is no root and no CLI. The app takes the place
+    of the service and the GUI.
+
+
+======================================================================
+4. OPTIONS: TUN/TAP LIBRARY AND CGO
+======================================================================
+
+Option A: wireguard-go "tun" package (what Tailscale uses)
+  + Pure Go on Windows, macOS, Linux, FreeBSD and OpenBSD. I checked
+    the source: no platform file imports cgo.
+  + On Android it accepts the file descriptor that Android's VPN
+    service provides.
+  + MIT licence.
+  - TUN only, no TAP.
+  - On Windows it needs the Wintun driver, which is one extra file
+    (wintun.dll) next to the program.
+
+Option B: songgao/water
+  + Pure Go. TUN and TAP on Linux. BSD-3 licence.
+  - macOS: TUN only. Windows: needs the OpenVPN TAP driver installed.
+  - Little maintenance (last update July 2024).
+
+Option C: our own code on top of golang.org/x/sys
+  + Pure Go, full control, no third-party library. On Linux, TUN and
+    TAP are a few system calls.
+  - We repeat the per-OS work that Option A has already done and
+    tested (macOS utun, Windows driver handling, offload).
+
+Option D: cgo binding to C code
+  + Only needed for special cases, for example Apple's vmnet
+    framework on macOS.
+  - We lose simple cross-compilation and static binaries, and need a
+    C toolchain for every target.
+
+Option E: no kernel interface (userspace network stack, as in
+Tailscale's tsnet and "userspace-networking" mode)
+  + No root rights and no driver.
+  - Other programs on the machine cannot use it as a normal network
+    interface. It does not meet R1 alone. Possible extra mode later.
+
+TUN and TAP support per platform:
+
+  Platform  TUN (layer 3)               TAP (layer 2)
+  --------  --------------------------  ------------------------------
+  Windows   yes, pure Go + wintun.dll   only with OpenVPN's TAP driver
+                                        (tap-windows6), as Eddie uses
+  macOS     yes, pure Go (utun)         no native support. Workaround
+                                        with "feth" interface pairs
+                                        (as ZeroTier does). I found no
+                                        ready Go library.
+  Android   yes, through Android's      not available. Android's VPN
+            VPN service. Needs cgo      service is layer 3 only
+            and a Kotlin app
+  Linux     yes, pure Go                yes, pure Go
+
+Tailscale's own TAP support is Linux-only and marked "experimental
+(demo)" in its source.
+
+The Windows adapter has two choices:
+
+  Wintun (recommended)
+    + One signed file, wintun.dll, placed next to the program. No
+      separate driver installation step.
+    + Works from pure Go. Closing the adapter removes it.
+    + Its licence allows shipping the official DLL together with
+      software that uses it through its API.
+    - TUN only.
+
+  OpenVPN TAP driver, tap-windows6 (what Eddie uses for OpenVPN)
+    + TAP, so layer 2 is possible.
+    - A kernel driver that must be installed on the machine. Eddie
+      ships the driver files (tap0901.sys, .inf, .cat) and creates
+      the adapter with OpenVPN's tapctl.exe.
+    - GPL v2.
+
+Where cgo can still appear in the project:
+  - The Android library (section 12).
+  - GUI toolkits (section 8).
+  - CX built with its graphics libraries (section 10).
+None of these is in the desktop server or CLI.
+
+Note: Skywire's go.mod already lists both songgao/water and
+wireguard-go, so neither is a new dependency for Skycoin code.
+
+Recommendation: Option A, TUN only in version 1, with Wintun on
+Windows. Use the OpenVPN TAP driver only if layer 2 on Windows is
+required. If layer 2 is needed on Linux, add TAP there with a small
+amount of our own code (Option C style), which is what Tailscale did.
+
+
+======================================================================
+5. OPTIONS: HOW TO USE TAILSCALE AND EDDIE
+======================================================================
+
+5.1 Tailscale
+
+Option A: reference only
+  Copy the structure (service + CLI + local API + a filter wrapped
+  around the TUN device). Write our own code. Import only wireguard-go.
+  + Small codebase that we fully understand. Few dependencies, so
+    the vendor folder in our repo stays small (R9).
+  - More code to write ourselves.
+
+Option B: import selected Tailscale packages (BSD-3 licence)
+  For example net/tstun (TUN wrapper with filter hooks) and
+  wgengine/filter (packet filter).
+  + Less code to write. The parts are proven in production.
+  - They are internal building blocks, not a supported public API, so
+    a Tailscale update can break our build.
+  - They pull in a large dependency tree, and all of it would have to
+    be stored in our repo.
+
+Option C: fork tailscaled and modify it
+  + Fastest way to a full mesh VPN: connections through NAT, relay
+    servers and key exchange are already done.
+  - Very large codebase (thousands of files).
+  - Built around Tailscale's control server. We would have to run our
+    own (for example Headscale).
+  - Hard to keep in sync with upstream changes.
+
+Recommendation: Option A, using the Option B packages as reading
+material. Option C only makes sense if the goal is a complete
+Tailscale-like mesh network as fast as possible.
+
+5.2 Eddie
+
+Eddie is AirVPN's open-source VPN client (github.com/AirVPN/Eddie)
+for Windows, macOS and Linux, with a separate Android app. It is
+written in C# and C++ and licensed under GPL v3. I read its source on
+2026-12-04.
+
+What we copy from Eddie as an approach:
+  - A privileged helper that runs as a service, and a UI and a CLI
+    without special rights. This is the same split as our server,
+    CLI and GUI.
+  - The helper installs the driver, creates the adapter under Eddie's
+    own name and removes the adapters it created.
+  - "Network Lock": firewall rules that control all system traffic.
+    It uses the Windows Filtering Platform on Windows, pf on macOS,
+    and nftables or iptables on Linux.
+  - Everything it ships is stored in its repo, per OS and CPU (folder
+    "deploy"). This matches R9.
+
+What we do not take from Eddie:
+  - Code. Eddie is GPL v3, so copying its code would require our
+    project to be GPL v3 too. We read it and write our own.
+  - Its adapter. Eddie's Windows adapters belong to other programs:
+    the OpenVPN TAP driver (tap0901), the OpenVPN DCO driver and
+    WireGuard's driver.
+
+About "openssh one": Eddie has no OpenSSH adapter. It uses OpenSSH
+only in its "SSH" connection mode. In that mode it starts the ssh
+program as a port forward, and OpenVPN connects through that port.
+The adapter in that mode is still OpenVPN's.
+
+
+======================================================================
+6. OPTIONS: TRANSPORT BETWEEN MACHINES
+======================================================================
+
+The transport is a separate part behind one small interface. The
+adapter and the filter do not know which transport is used, so it
+can be replaced later without touching them.
+
+Option A: WireGuard through the wireguard-go library
+  + Encryption, key exchange and roaming are solved.
+  + Same Go module as the TUN package.
+  + Each peer has a public key and its own "allowed IPs", which fits
+    R4.
+  + Standard protocol, so a normal WireGuard server can act as the
+    hub during tests.
+  - UDP only. Some networks block UDP.
+
+Option B: our own tunnel over TLS/TCP or QUIC
+  + Passes almost any firewall (TCP port 443). Simple client/server
+    model.
+  - We design authentication and packet framing ourselves.
+  - TCP inside TCP is slow on bad links.
+
+Option C: Tailscale's full transport (direct connections through NAT,
+plus relay servers)
+  + Two machines behind NAT can connect without a public server.
+  - Only realistic together with the fork (section 5, Option C).
+
+Option D: SSH (if "openssh one" means Eddie's SSH mode)
+  Packets travel inside an SSH connection. With Go's SSH library
+  (golang.org/x/crypto/ssh, pure Go) no external ssh program is
+  needed, which fits R7.
+  + TCP, so it passes most firewalls. Standard SSH keys.
+  - TCP inside TCP is slow on bad links.
+  - We design the packet framing ourselves.
+  Eddie does it differently: it runs the external ssh program as a
+  port forward and sends OpenVPN through it.
+
+Recommendation: Option A with one hub. One server has a public
+address and the other machines connect to it. Direct connections
+between machines behind NAT can be a later step. Option D can be
+added as a second transport if you want SSH.
+
+
+======================================================================
+7. OPTIONS: SERVER, CLI AND CONTROL API
+======================================================================
+
+Tailscale's pattern: the "tailscaled" service owns everything. The
+"tailscale" CLI is a thin client that talks to the service over a
+local socket (Unix socket on Linux and macOS, named pipe on Windows)
+using HTTP. Eddie has the same split. I propose it too. The open
+choice is the API style.
+
+Option A: HTTP + JSON over a Unix socket / Windows named pipe
+  + Simple. Can be tested with curl. The GUI uses the same API.
+  + No network port is opened. File permissions on the socket decide
+    who may control the server.
+
+Option B: gRPC over the same socket
+  + Typed API and streaming.
+  - Extra toolchain (protobuf) and more dependencies to store in the
+    repo, for little gain here.
+
+Option C: HTTP on a localhost TCP port with a token
+  + Easiest for a browser GUI.
+  - Any local program can reach the port, so we must protect the
+    token.
+
+Recommendation: Option A. In version 1 only administrators (root)
+may open the socket.
+
+Sketch of the CLI:
+
+  tuntap-cli status
+  tuntap-cli up | down
+  tuntap-cli peer add | remove | list
+  tuntap-cli allow add <ip-or-range>
+  tuntap-cli allow remove <ip-or-range>
+  tuntap-cli allow list
+  tuntap-cli deny add | remove | list     (same form as "allow")
+  tuntap-cli conns        (current connections, allowed and denied)
+  tuntap-cli cx list
+  tuntap-cli cx start | stop | restart <name>
+  tuntap-cli cx run <file.cx> [arguments]
+  tuntap-cli cx logs <name>
+
+
+======================================================================
+8. OPTIONS: GUI
+======================================================================
+
+Desktop:
+
+Option A: web UI
+  tuntap-gui is a small Go program that serves the pages on localhost
+  and forwards requests to the server's local socket. Tailscale has
+  the same thing ("tailscale web").
+  + Pure Go. The pages are embedded in the binary, with no outside
+    files, so it also works offline (R8).
+  + Same on Windows, macOS and Linux.
+  - Runs in a browser. No tray icon.
+
+Option B: Wails (Go backend, web page in a native window)
+  + Looks like a desktop program. Reuses the web UI from Option A.
+  - Needs cgo on macOS and Linux.
+
+Option C: Fyne (GUI toolkit written in Go)
+  + One language for everything.
+  - Needs cgo (OpenGL). Does not look native.
+
+Option D: native program per OS (Swift, WinUI)
+  This is what Tailscale does on macOS and Windows.
+  + Best user experience.
+  - Three codebases. Too much for version 1.
+
+Recommendation for desktop: Option A. A tray icon can be added later.
+Whatever we choose, the GUI is a separate program, so the server and
+the CLI stay cgo-free.
+
+Android: a native Kotlin app. It is required in any case, because
+only an app can start Android's VPN service. The app is the GUI.
+
+
+======================================================================
+9. OPTIONS: ALLOW / DENY IP LIST AND ALL SYSTEM TRAFFIC
+======================================================================
+
+9.1 The lists
+
+Behaviour in every option:
+  - Two lists, allowed and denied. An entry is one IP address or a
+    range (CIDR), IPv4 or IPv6.
+  - The lists are changed through the server's API, so by the CLI.
+    The GUI shows them through the same API.
+  - A change takes effect at once, without restart, and is saved in
+    the state file.
+  - The server keeps a table of current connections with the verdict,
+    so "tuntap-cli conns" shows allowed and denied connections.
+
+Where the lists are enforced:
+
+Option A: filter inside the server, between the TUN device and the
+transport (Tailscale does this in its TUN wrapper)
+  + Same code on every platform, pure Go.
+  + Easy to count and show what was allowed or denied.
+  - One lookup per packet (small cost).
+
+Option B: operating system firewall, programmed by the server
+  + Kernel speed.
+  - A different implementation on every OS.
+  - Can clash with the user's own firewall rules. Harder to report.
+
+Option C: only at connection time (accept or reject a peer by its
+key and address, as WireGuard's "allowed IPs" do)
+  + Simplest.
+  - Coarse. It decides who may connect, not what flows inside the
+    tunnel.
+
+Recommendation: Option A for the traffic, plus Option C for who may
+connect at all.
+
+How the two lists combine:
+
+  Option 1: default deny. Only addresses in the allowed list pass.
+            The denied list makes exceptions inside an allowed range.
+  Option 2: default allow. Everything passes except the denied list.
+
+Recommendation: deny always wins over allow. The default is a setting,
+shipped as "default deny".
+
+9.2 All system traffic
+
+Two modes:
+
+  Split tunnel. Only the traffic between tuntap machines goes
+  through the adapter. Everything else uses the normal network. The
+  lists control the tunnel traffic only.
+
+  Full tunnel. The default route points into the adapter, so all
+  traffic of the machine passes the server's filter. The lists then
+  control all system traffic, and the connection list shows all of
+  it.
+
+Full tunnel needs two more things:
+
+  A network lock. Firewall rules in the operating system block any
+  traffic that tries to go around the tunnel. One implementation per
+  platform:
+
+    Windows   Windows Filtering Platform. Go library
+              github.com/tailscale/wf: pure Go, BSD-3, used by
+              Tailscale in production, API not declared stable
+    macOS     pf
+    Linux     nftables
+    Android   the system settings "Always-on VPN" and "Block
+              connections without VPN"
+
+  A hub that forwards. The hub must pass the traffic on to the
+  internet (NAT). This is simple on a Linux hub and harder on a
+  Windows or macOS hub.
+
+Options:
+
+  Option 1: split tunnel only. Smallest, but does not meet A6.
+  Option 2: split tunnel first, then full tunnel and network lock as
+            a later step on each platform.
+  Option 3: full tunnel from the first step. Slower start, because
+            routing, DNS and firewall code are needed before anything
+            can be shown.
+
+Recommendation: Option 2.
+
+
+======================================================================
+10. OPTIONS: CX PROGRAM INSTANCES
+======================================================================
+
+What I checked in the CX source:
+  - A CX program is run with the "cx" command (cx program.cx) inside
+    CX's own virtual machine. The command has flags for maximum heap
+    and stack size.
+  - The default build (make build) includes graphics and audio
+    libraries (OpenGL, GLFW, OpenAL) that need cgo and C libraries.
+    They sit behind a build tag ("cxfx"), and "make build-core"
+    leaves them out. I have not test-built the core without cgo.
+  - The repository was last updated in March 2023.
+
+Option A: child processes
+  The server starts one "cx" process per instance and supervises it.
+  + tuntap stays cgo-free whatever CX needs.
+  + A CX crash or endless loop cannot hurt the tunnel. A stuck
+    program can always be killed.
+  + Memory limits per instance (CX heap flags, OS limits).
+  + The CX processes can run under a low-privilege account, while
+    the server keeps its administrator rights.
+  - Each instance costs a process (some memory and start time).
+
+Option B: CX runtime embedded in the server
+  Import the CX Go packages and run each program in a goroutine.
+  + No extra binary. Tight integration.
+  - CX's build requirements enter the server.
+  - A goroutine cannot be killed from outside, so a panic or a busy
+    loop in CX affects the tunnel. This works against R6.
+  - The cx command keeps the loaded program in a package-level
+    variable, so CX looks designed for one program per process.
+    Several instances in one process would probably need changes in
+    CX (not tested).
+  - CX code would run with the server's administrator rights.
+
+Option C: separate CX manager service
+  The server talks to it over an API.
+  + Strongest isolation. Can be updated independently.
+  - A second service and a second API to install and maintain.
+
+Recommendation: Option A.
+
+How R6 (main path does not go through CX) is met:
+  Packets travel only TUN device -> filter -> transport, all in Go.
+  The CX manager is a separate part of the server that only starts
+  and stops processes. If a CX program needs network information
+  later, the server sends it a copy or an event (connection opened,
+  connection closed, counters) over a local socket. CX is never placed
+  in line, so a slow CX program cannot slow down traffic.
+
+What the server stores for each instance:
+  name, .cx file, arguments, autostart yes/no, restart policy (never,
+  on failure, always), state, process id, start time, exit code and
+  the most recent log lines. "Stop" asks the process to end first
+  and kills it after a timeout.
+
+CX and the build rules (R9): the CX source can be stored in our repo
+as a fixed copy and built from there. I have not test-built it.
+
+Open point: how should CX programs use the tunnel?
+  1. Supervised only, no special link to the network.
+  2. Their own network traffic goes through the tunnel.
+  3. They receive events or copies of traffic from the server.
+  4. They control tuntap through the same API as the CLI.
+The design supports 1 from the start. 2, 3 and 4 are add-ons that do
+not change the main path.
+
+
+======================================================================
+11. BUILD RULES: SELF-CONTAINED, OFFLINE, DEPENDENCIES IN THE REPO
+======================================================================
+
+How I read R7, R8 and R9:
+
+  - Self-contained: after a clone, the repo holds everything needed
+    to build and run, except the compilers.
+  - Offline build: the build never uses the network.
+  - Dependencies in the repo: every library and every file from
+    others that the build needs is committed.
+
+How this is done:
+
+  Go libraries     Copied into the vendor/ folder with "go mod vendor"
+                   and committed. The build is forced to use only
+                   that folder, and downloads are switched off
+                   (GOFLAGS=-mod=vendor, GOPROXY=off).
+  Go version       Fixed in go.mod. Go is told never to fetch another
+                   version (GOTOOLCHAIN=local).
+  Binary files     For example wintun.dll. Kept in third_party/ with
+                   version, origin, SHA-256 and licence. The build
+                   checks the SHA-256.
+  Web UI           Plain files embedded in the Go binary. No npm, no
+                   files loaded from the internet.
+  Build scripts    Written in Go, so only Go is needed. They download
+                   nothing.
+  Proof            A fresh clone must build on a machine with the
+                   network switched off and an empty Go cache.
+
+What cannot be in the repo (the limits of "if possible"):
+
+  - The Go compiler. It must be installed on the build machine, in
+    the fixed version.
+  - Android SDK, NDK, JDK and Gradle. They are too large. They are
+    installed on the build machine in fixed versions. Gradle's
+    libraries can probably be kept in a folder in the repo with
+    Gradle in offline mode. I have not tested this yet.
+  - Signing certificates and keys. They must never be in a repo.
+
+Effect on the other decisions: these rules favour few and small
+dependencies. That supports pure Go, "Tailscale as reference only"
+(section 5) and the web UI without a JavaScript framework.
+
+
+======================================================================
+12. PLATFORMS
+======================================================================
+
+Windows (first)
+  Adapter        Wintun, through the wireguard-go "tun" package
+  Service        Windows service
+  Network setup  addresses, routes and DNS through the Windows API
+                 (Go package winipcfg from WireGuard for Windows,
+                 MIT, pure Go)
+  Network lock   Windows Filtering Platform
+  Local socket   named pipe, administrators only
+  GUI            web UI
+  cgo            none
+
+macOS
+  Adapter        built-in utun interface
+  Service        launchd service running as root
+  Network setup  the system's own tools
+  Network lock   pf
+  Local socket   Unix socket, root only
+  GUI            web UI
+  cgo            none
+  Note           The open-source tailscaled runs on macOS in the same
+                 way. Apple's App Store requires a different design
+                 (Network Extension, in Swift or Objective-C), so
+                 this version is for direct installation only.
+
+Android
+  Adapter        from Android's VPN service. The app asks the user
+                 for permission once. No root is needed.
+  Service        the Kotlin app hosts the Go code as a library
+  Network setup  addresses, routes and DNS are given to the VPN
+                 service when it starts
+  Network lock   the system settings "Always-on VPN" and "Block
+                 connections without VPN"
+  Control        no CLI. The lists are shown and edited in the app,
+                 through the same control API
+  cgo            required (Go library built with the Android NDK)
+  CX programs    open point, see section 14
+
+Linux
+  Adapter        /dev/net/tun
+  Service        systemd service running as root
+  Network setup  netlink
+  Network lock   nftables
+  Local socket   Unix socket, root only
+  GUI            web UI
+  cgo            none
+
+
+======================================================================
+13. BUILD ORDER
+======================================================================
+
+The details, with tests and reviews for each step, are in
+tuntap-playbook.txt.
+
+  M0.  Repo and offline build.
+  M1.  Windows: adapter, server as a service, CLI.
+  M2.  Transport between two machines.
+  M3.  Allow / deny filter and the connection list.
+  M4.  CX manager.
+  M5.  Web GUI.
+  M6.  Windows: all system traffic (full tunnel, network lock).
+  M7.  macOS.
+  M8.  Android.
+  M9.  Linux.
+  M10. Hardening and release.
+
+Each milestone M<n> is followed by two review gates: R<n>, the tech
+and code review, and S<n>, the security review. The order is M0, R0,
+S0, M1, R1, S1, and so on. The short list of all steps is in
+steps.txt.
+
+
+======================================================================
+14. DECISIONS NEEDED FROM YOU
+======================================================================
+
+  1.  "openssh one": did you mean the adapter (I assumed: Eddie's
+      OpenVPN TAP adapter as the example, built with Wintun), or that
+      the tunnel should run over SSH?
+  2.  Is TUN only (layer 3) fine for version 1? Android cannot do
+      layer 2 at all. If TAP is required, on which platforms?
+  3.  All system traffic: is full tunnel with a network lock
+      required? If yes, which OS runs the hub that forwards the
+      traffic to the internet?
+  4.  Tailscale: reference only (recommended), or a fork?
+  5.  Transport: is WireGuard with one hub server fine? Or must two
+      machines behind NAT connect directly from the start?
+  6.  Allow / deny list: is "default deny" fine? Should the lists
+      match a peer's address inside the tunnel, its real internet
+      address, or both?
+  7.  CX: which of the four uses in section 10 do you need? Do the CX
+      programs need the graphics libraries? Should CX also run on
+      Android? Should the CX source be stored in our repo?
+  8.  GUI: is a web UI enough on desktop, or is a native window or
+      tray icon required?
+  9.  Android: is it fine that Android needs cgo and a Kotlin app? On
+      Android the lists would be edited in the app, because there is
+      no CLI.
+  10. Which licence will our project have? It decides which code we
+      may reuse.
+
+
+======================================================================
+15. SOURCES CHECKED (2026-12-04)
+======================================================================
+
+  - github.com/WireGuard/wireguard-go     tun package per OS, device,
+                                          conn, ipc/namedpipe
+  - git.zx2c4.com/wintun-go, wintun.net   Go binding, Wintun 0.14.1,
+                                          licence of the prebuilt DLL
+  - github.com/WireGuard/wireguard-windows   tunnel/winipcfg
+  - github.com/tailscale/tailscale        Makefile, net/tstun,
+                                          feature/tap, wgengine/filter,
+                                          ipn/localapi, client/web,
+                                          cmd/systray, wf, safesocket
+  - github.com/tailscale/wf               README, source
+  - github.com/AirVPN/Eddie               full text search of the
+                                          source, helper for Windows,
+                                          deploy folder, licence list
+  - gitlab.com/AirVPN/EddieAndroid        file list only
+  - github.com/WireGuard/wireguard-android   Go bridge, VPN service
+  - github.com/tailscale/tailscale-android   Makefile, libtailscale
+  - go.dev                                modules reference
+                                          (vendoring), toolchain,
+                                          race detector
+  - github.com/songgao/water              README, repository activity
+  - github.com/skycoin/cx                 README, Makefile, cmd/cx
+  - github.com/skycoin/skywire            go.mod
+  - zerotier.com                          "How ZeroTier Eliminated
+                                          Kernel Extensions on MacOS"

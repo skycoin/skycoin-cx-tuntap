@@ -1,0 +1,154 @@
+TUNTAP: STEPS
+Version 2, 2026-12-04
+All milestones and review gates from tuntap-playbook.txt, in order.
+
+
+======================================================================
+NAMES
+======================================================================
+
+  M<n>   milestone: the work and its "done when" list (M0 to M10)
+  R<n>   tech and code review of milestone M<n> (R0 to R10)
+  S<n>   security review of milestone M<n> (S0 to S10)
+
+The order is M0, R0, S0, M1, R1, S1, and so on. Milestone M<n> is
+closed only when R<n> and S<n> have both passed.
+
+
+======================================================================
+HOW THE GATES WORK
+======================================================================
+
+R<n>: tech and code review (playbook, section 7)
+  Do:         run tools/check, run the "done when" list of M<n> on
+              real machines, go through the checklist.
+  Write to:   docs/reviews/R<n>.md
+  Pass when:  the decision in the record is "pass".
+
+S<n>: security review (playbook, section 8)
+  Do light:   go through the areas the milestone touched, run
+              govulncheck.
+  Do full:    go through every area that exists so far, try the
+              attacks by hand, run the fuzz tests for at least one
+              hour.
+  Write to:   docs/reviews/S<n>.md
+  Pass when:  no high finding is open. A medium finding must be
+              fixed before the release, or accepted by the boss in
+              writing.
+
+
+======================================================================
+STEPS
+======================================================================
+
+Repo and offline build
+
+  [ ] M0   Repo layout, go.mod and vendor/, Wintun files with
+           checksums, build and check scripts, three programs that
+           print their version, BUILD.md.
+  [ ] R0   Tech and code review of M0.
+  [ ] S0   Security review of M0 (light).
+           Areas: build and supply chain.
+
+Windows: adapter, server, CLI
+
+  [ ] M1   Wintun adapter, server as a Windows service, named pipe
+           for administrators, CLI with status, up, down.
+  [ ] R1   Tech and code review of M1.
+  [ ] S1   Security review of M1 (light).
+           Areas: service and files, local API, build and supply
+           chain, logs.
+
+Transport, two machines
+
+  [ ] M2   Transport interface, WireGuard implementation, keys, hub
+           and client roles, peer commands.
+  [ ] R2   Tech and code review of M2.
+  [ ] S2   Security review of M2 (light).
+           Areas: transport and keys, local API, build and supply
+           chain, logs.
+
+Allow / deny lists
+
+  Before M3: design note (one page), reviewed. The boss's answer on
+  the list details is needed (default, which address).
+
+  [ ] M3   Packet parser, filter around the adapter, rules (deny
+           wins), connection table, allow, deny and conns commands.
+  [ ] R3   Tech and code review of M3.
+  [ ] S3   Security review of M3 (full).
+           Areas: filter, plus every area from S0 to S2.
+
+CX manager
+
+  Before M4: design note (one page), reviewed. The boss's answer on
+  CX is needed (use of the tunnel, graphics libraries, source in our
+  repo).
+
+  [ ] M4   Build the CX core for Windows, instance list, start,
+           stop, restart, run, logs, limits, low-privilege account.
+  [ ] R4   Tech and code review of M4.
+  [ ] S4   Security review of M4 (full).
+           Areas: CX manager, plus every area from S0 to S3.
+
+Web GUI
+
+  [ ] M5   tuntap-gui on 127.0.0.1 with embedded pages, token, Host
+           and Origin checks, pages for status, peers, lists,
+           connections and CX.
+  [ ] R5   Tech and code review of M5.
+  [ ] S5   Security review of M5 (full).
+           Areas: GUI, plus every area from S0 to S4.
+
+Windows: all system traffic
+
+  Before M6: confirmation from the boss that full tunnel and network
+  lock are wanted. Design note (one page), reviewed.
+
+  [ ] M6   Full-tunnel routes, DNS, network lock with the Windows
+           Filtering Platform, crash setting, test hub.
+  [ ] R6   Tech and code review of M6.
+  [ ] S6   Security review of M6 (full).
+           Areas: network lock, plus every area from S0 to S5.
+
+macOS
+
+  [ ] M7   utun adapter, launchd service, Unix socket, routes and
+           DNS, pf lock, CX under a low-privilege user, builds for
+           Intel and Apple Silicon.
+  [ ] R7   Tech and code review of M7.
+  [ ] S7   Security review of M7 (light).
+           Areas: service and files, local API, network lock, CX
+           manager, build and supply chain, logs, all on macOS.
+
+Android
+
+  Before M8: design note (one page), reviewed.
+
+  [ ] M8   Go package for the app, Kotlin app with the Android VPN
+           service, screens, key in the Android Keystore, build with
+           the NDK.
+  [ ] R8   Tech and code review of M8.
+  [ ] S8   Security review of M8 (full).
+           Areas: Android, plus every area from S0 to S7.
+
+Linux
+
+  [ ] M9   /dev/net/tun adapter, systemd service, Unix socket,
+           netlink, nftables lock, hub with forwarding and NAT, CX
+           under a low-privilege user.
+  [ ] R9   Tech and code review of M9.
+  [ ] S9   Security review of M9 (light).
+           Areas: service and files, local API, network lock, CX
+           manager, build and supply chain, logs, all on Linux.
+
+Hardening and release
+
+  [ ] M10  Fix the findings still open from R0 to R9 and S0 to S9,
+           stronger key storage, installers, signing, upgrade test,
+           documents, release tag.
+  [ ] R10  Tech and code review of M10. Every "done when" list from
+           M1 to M9 is run again on the release build.
+  [ ] S10  Security review of the whole project (full).
+           Areas: all. No high finding open. Every medium finding
+           fixed or accepted by the boss in writing.
