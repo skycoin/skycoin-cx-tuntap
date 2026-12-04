@@ -1,0 +1,37 @@
+# Files from others (playbook, rule B5).
+#
+# One line per file, with five fields separated by " | ":
+#
+#   path      from the repository root, always under third_party/
+#   version   version of the package the file comes from
+#   origin    where the package came from, and the file's path inside it
+#   sha256    SHA-256 of the file. tools/build stops if one byte differs.
+#   licence   the licence of the file
+#
+# Empty lines and lines that start with "#" are comments.
+#
+# Every file under third_party/ must be listed here, except this file.
+# Every listed file must be there with its SHA-256. tools/build checks
+# both.
+#
+# To add or update a file: download the package once, by hand, on a
+# machine with internet. Check the SHA-256 of the package against the
+# value that its source publishes. Put the file here unchanged, with its
+# licence text next to it. docs/BUILD.md has the steps.
+
+# Wintun 0.14.1: the TUN driver of Windows.
+#
+# The ZIP from wintun.net, https://www.wintun.net/builds/wintun-0.14.1.zip,
+# has the SHA-256 that wintun.net publishes:
+#
+#   07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51
+#
+# The DLLs are the official ones, unchanged. They are shipped only next
+# to software that uses them through their API (rule D5). The ARM32 DLL
+# of the ZIP is not taken: no target of this project uses it.
+
+# path | version | origin | sha256 | licence
+third_party/wintun/0.14.1/amd64/wintun.dll | 0.14.1 | https://www.wintun.net/builds/wintun-0.14.1.zip (wintun/bin/amd64/wintun.dll) | e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce | Prebuilt Binaries License of WireGuard LLC, in third_party/wintun/0.14.1/LICENSE.txt
+third_party/wintun/0.14.1/arm64/wintun.dll | 0.14.1 | https://www.wintun.net/builds/wintun-0.14.1.zip (wintun/bin/arm64/wintun.dll) | f7ba89005544be9d85231a9e0d5f23b2d15b3311667e2dad0debd344918a3f80 | Prebuilt Binaries License of WireGuard LLC, in third_party/wintun/0.14.1/LICENSE.txt
+third_party/wintun/0.14.1/x86/wintun.dll | 0.14.1 | https://www.wintun.net/builds/wintun-0.14.1.zip (wintun/bin/x86/wintun.dll) | d694fa46ab4cfebcb2632d094c7aa97278eef2f8052438621766d863ae98a931 | Prebuilt Binaries License of WireGuard LLC, in third_party/wintun/0.14.1/LICENSE.txt
+third_party/wintun/0.14.1/LICENSE.txt | 0.14.1 | https://www.wintun.net/builds/wintun-0.14.1.zip (wintun/LICENSE.txt) | 183adac21e7d96c508c8fd34d394b7b6708bc81564ad1bad61ab66143a008cd2 | Prebuilt Binaries License of WireGuard LLC: this is the licence text
