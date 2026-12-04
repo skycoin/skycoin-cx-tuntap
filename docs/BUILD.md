@@ -17,6 +17,10 @@ dependencies are in `vendor/`. The files from others are in
 `third_party/`. Server, CLI and GUI have no cgo, so no C compiler is
 needed.
 
+Set the build environment below before running `go run ./tools/build`
+or `go run ./tools/check`. The outer `go run` starts before either
+tool can set its own environment.
+
 ## Build
 
 From the root of the repository:
@@ -30,15 +34,18 @@ For another target:
 
     go run ./tools/build -os windows -arch amd64
 
-| `-os`     | `-arch`                 | Output folder           |
-|-----------|-------------------------|-------------------------|
+| `-os`     | `-arch`                | Output folder          |
+|-----------|------------------------|------------------------|
 | `windows` | `amd64`, `arm64`, `386` | `out/windows_<arch>/`   |
 | `darwin`  | `amd64`, `arm64`        | `out/darwin_<arch>/`    |
 | `linux`   | `amd64`, `arm64`        | `out/linux_<arch>/`     |
 
 `386` is what Go calls x86. Any target can be built on any of the
-three systems, because nothing uses cgo. On Windows the programs end
-with `.exe`, and `wintun.dll` is copied next to them.
+three systems because the build uses no cgo. Without target flags,
+the default follows the installed Go toolchain's OS and architecture.
+For Windows the programs end with `.exe`, and `wintun.dll` and its
+`LICENSE.txt` are copied next to them. M0's version stubs do not use
+Wintun, so its build output is for local verification only.
 
 The build script does five things, in this order:
 
@@ -52,11 +59,11 @@ The build script does five things, in this order:
 4. It builds the three programs with `-trimpath`, so that no path of
    the build machine is in them.
 5. For Windows it copies `wintun.dll` for the target's architecture
-   next to the programs, and checks the SHA-256 of the copy.
+   and its licence next to the programs, and checks their SHA-256 hashes.
 
 ## Build environment
 
-Every build runs with these variables (rule B3):
+Every build runs with these variables (rule B3, and `GOWORK`):
 
 | Variable       | Value           | Meaning                             |
 |----------------|-----------------|-------------------------------------|
@@ -64,16 +71,22 @@ Every build runs with these variables (rule B3):
 | `GOPROXY`      | `off`           | Any download attempt fails.         |
 | `GOTOOLCHAIN`  | `local`         | Another Go version is never fetched.|
 | `CGO_ENABLED`  | `0`             | Server, CLI and GUI have no cgo.    |
+| `GOWORK`       | `off`           | A `go.work` above is ignored.       |
+
+`GOWORK=off` is not in rule B3, but it keeps B2 true. Go looks for a
+`go.work` file in every folder above the repository. If it finds one
+with a `vendor/` next to it, it takes the dependencies from that
+`vendor/` and not from ours, and says nothing (finding S0-01).
 
 `tools/build` and `tools/check` set them for everything they start.
 For a go command that you give by hand, set them in the shell first.
 macOS and Linux:
 
-    export GOFLAGS=-mod=vendor GOPROXY=off GOTOOLCHAIN=local CGO_ENABLED=0
+    export GOFLAGS=-mod=vendor GOPROXY=off GOTOOLCHAIN=local CGO_ENABLED=0 GOWORK=off
 
 Windows PowerShell:
 
-    $env:GOFLAGS = "-mod=vendor"; $env:GOPROXY = "off"; $env:GOTOOLCHAIN = "local"; $env:CGO_ENABLED = "0"
+    $env:GOFLAGS = "-mod=vendor"; $env:GOPROXY = "off"; $env:GOTOOLCHAIN = "local"; $env:CGO_ENABLED = "0"; $env:GOWORK = "off"
 
 ## Check
 
@@ -105,7 +118,13 @@ Fuzzing of the packet parser, from M3 on.
     govulncheck ./...
 
 Needs the online vulnerability database. Run it on a machine with
-internet before each security review (`S<n>`).
+internet before each security review (`S<n>`). govulncheck must be
+built with the Go version of `go.mod`: one built with an older Go
+cannot read this module and stops with "package requires newer Go
+version". Build it with that Go, in a shell without the build
+environment, because this step downloads:
+
+    go install golang.org/x/vuln/cmd/govulncheck@latest
 
 ## What a built program says about itself
 
@@ -130,6 +149,7 @@ everything from the repository:
 
     git clone <address of the repository> tuntap-proof
     cd tuntap-proof
+    export GOFLAGS=-mod=vendor GOPROXY=off GOTOOLCHAIN=local CGO_ENABLED=0 GOWORK=off
     export GOMODCACHE=$(mktemp -d) GOCACHE=$(mktemp -d)
     go run ./tools/build -os windows -arch amd64
     go run ./tools/build
@@ -173,9 +193,10 @@ What to know:
   `go mod vendor`. `deps.go` pins wireguard-go and `golang.org/x/sys`
   until M1 imports them. Remove a line from it when real code imports
   that package.
-- To confirm that `vendor/` has no cgo, this must print nothing:
-
-      grep -rlE '^\s*"C"\s*$' vendor --include='*.go'
+- Check that binaries for each supported target report `CGO_ENABLED=0`
+  with `go version -m`. Vendoring includes files for unsupported systems
+  such as AIX and GNU Hurd, so finding a cgo file in `vendor/` alone does
+  not mean that a supported target uses it.
 
 - Do not copy code of Eddie or of another GPL project (rule D4).
 

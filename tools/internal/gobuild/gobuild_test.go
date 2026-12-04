@@ -23,6 +23,7 @@ func TestWithVarsSetsEachVariableOnce(t *testing.T) {
 func TestEnvSetsTheBuildRules(t *testing.T) {
 	t.Setenv("GOFLAGS", "-mod=mod")
 	t.Setenv("GOPROXY", "direct")
+	t.Setenv("GOWORK", filepath.Join(t.TempDir(), "go.work"))
 
 	env := Env("GOOS=windows")
 
@@ -31,6 +32,7 @@ func TestEnvSetsTheBuildRules(t *testing.T) {
 		"GOPROXY":     "off",
 		"GOTOOLCHAIN": "local",
 		"CGO_ENABLED": "0",
+		"GOWORK":      "off",
 		"GOOS":        "windows",
 	}
 	for name, value := range want {

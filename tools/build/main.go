@@ -11,7 +11,7 @@
 //   - checks every file in third_party/ against MANIFEST.txt (rule B5);
 //   - builds tuntap-server, tuntap-cli and tuntap-gui into
 //     out/<os>_<arch>/ with -trimpath;
-//   - copies wintun.dll next to them for Windows.
+//   - copies wintun.dll and its licence next to them for Windows.
 //
 // It downloads nothing.
 package main
@@ -145,27 +145,38 @@ func build(goBin, root string, t target, out string) error {
 	return gobuild.Run(goBin, root, args, "GOOS="+t.osName, "GOARCH="+t.arch)
 }
 
-// copyWintun puts the Wintun DLL for arch next to the programs and
-// checks that the copy has the SHA-256 of MANIFEST.txt.
+// copyWintun puts the Wintun DLL for arch and its licence next to the
+// programs and checks the copies against MANIFEST.txt.
 func copyWintun(root string, entries []manifestEntry, arch, out string) error {
-	rel := thirdPartyDir + "/wintun/" + wintunVersion + "/" + arch + "/wintun.dll"
-	var entry *manifestEntry
-	for i := range entries {
-		if entries[i].Path == rel {
-			entry = &entries[i]
-		}
-	}
-	if entry == nil {
-		return fmt.Errorf("%s is not in MANIFEST.txt", rel)
-	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	base := thirdPartyDir + "/wintun/" + wintunVersion + "/"
+	for _, rel := range []string{base + arch + "/wintun.dll", base + "LICENSE.txt"} {
+		if err := copyManifestFile(root, out, rel, entries); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyManifestFile(root, out, rel string, entries []manifestEntry) error {
+	var want string
+	for _, entry := range entries {
+		if entry.Path == rel {
+			want = entry.SHA256
+			break
+		}
+	}
+	if want == "" {
+		return fmt.Errorf("%s is not in MANIFEST.txt", rel)
+	}
+	src := filepath.Join(root, filepath.FromSlash(rel))
+	data, err := os.ReadFile(src)
 	if err != nil {
 		return err
 	}
-	dst := filepath.Join(out, "wintun.dll")
+	dst := filepath.Join(out, filepath.Base(src))
 	if err := os.WriteFile(dst, data, 0o644); err != nil {
 		return err
 	}
@@ -173,8 +184,8 @@ func copyWintun(root string, entries []manifestEntry, arch, out string) error {
 	if err != nil {
 		return err
 	}
-	if sum != entry.SHA256 {
-		return fmt.Errorf("%s: its SHA-256 is %s, MANIFEST.txt says %s", relPath(root, dst), sum, entry.SHA256)
+	if sum != want {
+		return fmt.Errorf("%s: its SHA-256 is %s, MANIFEST.txt says %s", relPath(root, dst), sum, want)
 	}
 	return nil
 }

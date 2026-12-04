@@ -163,13 +163,16 @@ func TestCheckManifestFindsAChangedByte(t *testing.T) {
 	// must fail when one byte of a file is changed.
 	rel := thirdPartyDir + "/w/1/amd64/w.dll"
 	root := makeRepo(t, map[string]string{rel: "driver v1"})
-	entries, _ := readManifest(root)
+	entries, err := readManifest(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if err := checkManifest(root, entries); err != nil {
 		t.Fatalf("checkManifest gave %v before the change, want no error", err)
 	}
 	writeFile(t, root, rel, "driver v2")
-	err := checkManifest(root, entries)
+	err = checkManifest(root, entries)
 	if err == nil || !strings.Contains(err.Error(), rel+" does not match MANIFEST.txt") {
 		t.Errorf("checkManifest gave error %v, want one that says that %s does not match MANIFEST.txt", err, rel)
 	}

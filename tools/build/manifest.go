@@ -33,13 +33,13 @@ type manifestEntry struct {
 
 // readManifest reads third_party/MANIFEST.txt in root. The entries come
 // back sorted by path.
-func readManifest(root string) ([]manifestEntry, error) {
-	f, err := os.Open(filepath.Join(root, filepath.FromSlash(manifestPath)))
+func readManifest(root string) (_ []manifestEntry, err error) {
+	file, err := os.Open(filepath.Join(root, filepath.FromSlash(manifestPath)))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", manifestPath, err)
 	}
-	defer f.Close()
-	entries, err := parseManifest(f)
+	defer closeFile(file, &err)
+	entries, err := parseManifest(file)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", manifestPath, err)
 	}
@@ -174,15 +174,21 @@ func checkManifest(root string, entries []manifestEntry) error {
 }
 
 // sha256File returns the SHA-256 of a file, in lower-case hex.
-func sha256File(name string) (string, error) {
-	f, err := os.Open(name)
+func sha256File(name string) (_ string, err error) {
+	file, err := os.Open(name)
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer closeFile(file, &err)
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := io.Copy(h, file); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func closeFile(file *os.File, err *error) {
+	if closeErr := file.Close(); closeErr != nil {
+		*err = errors.Join(*err, closeErr)
+	}
 }

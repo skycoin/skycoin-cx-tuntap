@@ -12,23 +12,30 @@ import (
 	"strings"
 )
 
-// buildVars are the environment variables of rule B3. The tools start
-// every program with them, so that:
+// buildVars are the environment variables of rule B3, and GOWORK=off.
+// The tools start every program with them, so that:
 //
 //	GOFLAGS=-mod=vendor   only vendor/ is used
 //	GOPROXY=off           any download attempt fails
 //	GOTOOLCHAIN=local     another Go version is never fetched
 //	CGO_ENABLED=0         server, CLI and GUI have no cgo
+//	GOWORK=off            a go.work file in a folder above the
+//	                      repository is ignored. With one, and a
+//	                      vendor/ next to it, Go would take the
+//	                      dependencies from that vendor/ and not from
+//	                      ours (finding S0-01).
 var buildVars = []string{
 	"GOFLAGS=-mod=vendor",
 	"GOPROXY=off",
 	"GOTOOLCHAIN=local",
 	"CGO_ENABLED=0",
+	"GOWORK=off",
 }
 
 // Env returns the environment of this process with the variables of
-// rule B3 set, followed by extra ones in the form "NAME=value".
-// Each variable is set once: a value that is already there is replaced.
+// rule B3 and GOWORK=off set (see buildVars), followed by extra ones in
+// the form "NAME=value". Each variable is set once: a value that is
+// already there is replaced.
 func Env(extra ...string) []string {
 	vars := append(append([]string{}, buildVars...), extra...)
 	return withVars(os.Environ(), vars)

@@ -1,3 +1,23 @@
 # Build output of tools/build (playbook, section 4)
 /out/
 .DS_Store
+
+# Secrets, signing keys and certificates are never committed (rule B7,
+# finding S0-03). These patterns only catch mistakes: a scan for secrets
+# before each release is still needed. A public file that must be
+# committed, for example a test certificate, is added with "git add -f"
+# and the reason in the commit message.
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.snk
+*.mobileprovision
+*.p8
+id_rsa*
+id_ecdsa*
+id_ed25519*

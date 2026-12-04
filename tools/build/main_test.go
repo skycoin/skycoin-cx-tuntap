@@ -39,7 +39,7 @@ func TestParseTarget(t *testing.T) {
 			wantError: `unexpected argument "extra"`,
 		},
 		{
-			args:      []string{"-arch", "386"},
+			args:      []string{"-os", "linux", "-arch", "386"},
 			wantError: "is not a target", // 386 only exists for Windows
 		},
 	}
@@ -101,8 +101,11 @@ func TestParseTargetNamesEveryTargetOnce(t *testing.T) {
 }
 
 func TestCopyWintun(t *testing.T) {
-	rel := thirdPartyDir + "/wintun/" + wintunVersion + "/x86/wintun.dll"
-	root := makeRepo(t, map[string]string{rel: "a 386 driver"})
+	base := thirdPartyDir + "/wintun/" + wintunVersion
+	root := makeRepo(t, map[string]string{
+		base + "/x86/wintun.dll": "a 386 driver",
+		base + "/LICENSE.txt":    "the Wintun licence",
+	})
 	entries, err := readManifest(root)
 	if err != nil {
 		t.Fatal(err)
@@ -112,12 +115,14 @@ func TestCopyWintun(t *testing.T) {
 	if err := copyWintun(root, entries, "x86", out); err != nil {
 		t.Fatalf("copyWintun: %v", err)
 	}
-	data, err := os.ReadFile(filepath.Join(out, "wintun.dll"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != "a 386 driver" {
-		t.Errorf("the copy holds %q, want %q", data, "a 386 driver")
+	for name, want := range map[string]string{"wintun.dll": "a 386 driver", "LICENSE.txt": "the Wintun licence"} {
+		data, err := os.ReadFile(filepath.Join(out, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != want {
+			t.Errorf("the copy of %s holds %q, want %q", name, data, want)
+		}
 	}
 
 	// An architecture without a DLL in MANIFEST.txt is an error.
