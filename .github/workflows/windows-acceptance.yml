@@ -33,6 +33,7 @@ jobs:
           cache: false
 
       - name: The acceptance script parses
+        id: parse
         run: |
           $tokens = $null
           $errors = $null
@@ -44,7 +45,9 @@ jobs:
           }
           Write-Host 'The acceptance script parses.'
 
+      # When the script or the build fails, nothing else can run.
       - name: Build for windows/amd64
+        id: build
         run: go run ./tools/build -os windows -arch amd64
         env:
           GOFLAGS: -mod=vendor
@@ -53,7 +56,13 @@ jobs:
           CGO_ENABLED: "0"
           GOWORK: "off"
 
+      # The checks go on after one of them failed, so that one run says
+      # something about every check. GitHub then calls a failed check
+      # "success". The last step, the verdict, fails the job when a check
+      # did not succeed. It names each check by the outcome of its step:
+      # GitHub gives an empty list when all steps are asked for at once.
       - name: The Windows-only unit tests
+        id: unit
         continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step unit-tests
         env:
@@ -64,49 +73,62 @@ jobs:
           GOWORK: "off"
 
       - name: The machine
+        id: machine
         continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step machine
 
       - name: The program files go to Program Files
+        id: files
         continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step files
 
       - name: Row 1, install
+        id: row1
         continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step install
 
       - name: R1-07, a server that fails before it is ready
+        id: startup
         continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step startup-failure
 
       - name: Row 2, down and up
+        id: row2
         continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step down-up
 
       - name: Row 3, the process of the service is killed
+        id: row3
         continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step kill-restart
 
       - name: R1-04, install again over a running service
+        id: reinstall
         continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step reinstall
 
       - name: R1-03, another adapter has the address
+        id: conflict
         continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step address-conflict
 
       - name: Row 4, a standard user
+        id: row4
         continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step standard-user
 
       - name: Row 5, reboot
+        id: row5
+        continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step reboot-not-possible
 
-      - name: Row 6, uninstall, also an adapter that a killed server left
+      - name: Row 6, uninstall
+        id: uninstall
         continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step uninstall
 
       - name: The opt-in test of the real service
+        id: servicetest
         continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step service-test
         env:
@@ -120,19 +142,32 @@ jobs:
         if: always()
         run: ./.github/windows-acceptance.ps1 -Step cleanup
 
-      # The checks go on after one of them failed, so that one run says
-      # everything. This step fails the job when one of them did.
+      # SAID names every step whose outcome is not "success", with that
+      # outcome: "failure", or "skipped" when it could not run.
       - name: The verdict
         if: always()
         env:
-          STEPS: ${{ toJSON(steps) }}
+          SAID: >-
+            ${{
+            (steps.parse.outcome != 'success' && 'the parse check of the script: ' + steps.parse.outcome + '; ' || '') +
+            (steps.build.outcome != 'success' && 'the build: ' + steps.build.outcome + '; ' || '') +
+            (steps.unit.outcome != 'success' && 'the Windows-only unit tests: ' + steps.unit.outcome + '; ' || '') +
+            (steps.machine.outcome != 'success' && 'the machine: ' + steps.machine.outcome + '; ' || '') +
+            (steps.files.outcome != 'success' && 'the program files: ' + steps.files.outcome + '; ' || '') +
+            (steps.row1.outcome != 'success' && 'row 1, install: ' + steps.row1.outcome + '; ' || '') +
+            (steps.startup.outcome != 'success' && 'R1-07, a server that fails before it is ready: ' + steps.startup.outcome + '; ' || '') +
+            (steps.row2.outcome != 'success' && 'row 2, down and up: ' + steps.row2.outcome + '; ' || '') +
+            (steps.row3.outcome != 'success' && 'row 3, the process of the service is killed: ' + steps.row3.outcome + '; ' || '') +
+            (steps.reinstall.outcome != 'success' && 'R1-04, install again: ' + steps.reinstall.outcome + '; ' || '') +
+            (steps.conflict.outcome != 'success' && 'R1-03, another adapter has the address: ' + steps.conflict.outcome + '; ' || '') +
+            (steps.row4.outcome != 'success' && 'row 4, a standard user: ' + steps.row4.outcome + '; ' || '') +
+            (steps.row5.outcome != 'success' && 'row 5, reboot: ' + steps.row5.outcome + '; ' || '') +
+            (steps.uninstall.outcome != 'success' && 'row 6, uninstall: ' + steps.uninstall.outcome + '; ' || '') +
+            (steps.servicetest.outcome != 'success' && 'the opt-in test of the real service: ' + steps.servicetest.outcome + '; ' || '')
+            }}
         run: |
-          $all = $env:STEPS | ConvertFrom-Json
-          $failed = @($all.PSObject.Properties |
-            Where-Object { $_.Value.outcome -eq 'failure' } |
-            ForEach-Object { $_.Name })
-          if ($failed.Count -gt 0) {
-            Write-Host "FAILED: $($failed -join ', ')"
-            throw "$($failed.Count) step(s) failed: $($failed -join ', ')"
+          if ($env:SAID) {
+            Write-Host "NOT PASSED: $env:SAID"
+            throw "Not passed: $env:SAID"
           }
           Write-Host 'Every step passed.'
