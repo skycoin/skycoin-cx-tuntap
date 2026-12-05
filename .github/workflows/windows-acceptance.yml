@@ -148,23 +148,21 @@ jobs:
         if: always()
         env:
           SAID: >-
-            ${{
-            (steps.parse.outcome != 'success' && 'the parse check of the script: ' + steps.parse.outcome + '; ' || '') +
-            (steps.build.outcome != 'success' && 'the build: ' + steps.build.outcome + '; ' || '') +
-            (steps.unit.outcome != 'success' && 'the Windows-only unit tests: ' + steps.unit.outcome + '; ' || '') +
-            (steps.machine.outcome != 'success' && 'the machine: ' + steps.machine.outcome + '; ' || '') +
-            (steps.files.outcome != 'success' && 'the program files: ' + steps.files.outcome + '; ' || '') +
-            (steps.row1.outcome != 'success' && 'row 1, install: ' + steps.row1.outcome + '; ' || '') +
-            (steps.startup.outcome != 'success' && 'R1-07, a server that fails before it is ready: ' + steps.startup.outcome + '; ' || '') +
-            (steps.row2.outcome != 'success' && 'row 2, down and up: ' + steps.row2.outcome + '; ' || '') +
-            (steps.row3.outcome != 'success' && 'row 3, the process of the service is killed: ' + steps.row3.outcome + '; ' || '') +
-            (steps.reinstall.outcome != 'success' && 'R1-04, install again: ' + steps.reinstall.outcome + '; ' || '') +
-            (steps.conflict.outcome != 'success' && 'R1-03, another adapter has the address: ' + steps.conflict.outcome + '; ' || '') +
-            (steps.row4.outcome != 'success' && 'row 4, a standard user: ' + steps.row4.outcome + '; ' || '') +
-            (steps.row5.outcome != 'success' && 'row 5, reboot: ' + steps.row5.outcome + '; ' || '') +
-            (steps.uninstall.outcome != 'success' && 'row 6, uninstall: ' + steps.uninstall.outcome + '; ' || '') +
-            (steps.servicetest.outcome != 'success' && 'the opt-in test of the real service: ' + steps.servicetest.outcome + '; ' || '')
-            }}
+            ${{ steps.parse.outcome != 'success' && format('{0}: {1}; ', 'the parse check of the script', steps.parse.outcome) || '' }}
+            ${{ steps.build.outcome != 'success' && format('{0}: {1}; ', 'the build', steps.build.outcome) || '' }}
+            ${{ steps.unit.outcome != 'success' && format('{0}: {1}; ', 'the Windows-only unit tests', steps.unit.outcome) || '' }}
+            ${{ steps.machine.outcome != 'success' && format('{0}: {1}; ', 'the machine', steps.machine.outcome) || '' }}
+            ${{ steps.files.outcome != 'success' && format('{0}: {1}; ', 'the program files', steps.files.outcome) || '' }}
+            ${{ steps.row1.outcome != 'success' && format('{0}: {1}; ', 'row 1, install', steps.row1.outcome) || '' }}
+            ${{ steps.startup.outcome != 'success' && format('{0}: {1}; ', 'R1-07, a server that fails before it is ready', steps.startup.outcome) || '' }}
+            ${{ steps.row2.outcome != 'success' && format('{0}: {1}; ', 'row 2, down and up', steps.row2.outcome) || '' }}
+            ${{ steps.row3.outcome != 'success' && format('{0}: {1}; ', 'row 3, the process of the service is killed', steps.row3.outcome) || '' }}
+            ${{ steps.reinstall.outcome != 'success' && format('{0}: {1}; ', 'R1-04, install again', steps.reinstall.outcome) || '' }}
+            ${{ steps.conflict.outcome != 'success' && format('{0}: {1}; ', 'R1-03, another adapter has the address', steps.conflict.outcome) || '' }}
+            ${{ steps.row4.outcome != 'success' && format('{0}: {1}; ', 'row 4, a standard user', steps.row4.outcome) || '' }}
+            ${{ steps.row5.outcome != 'success' && format('{0}: {1}; ', 'row 5, reboot', steps.row5.outcome) || '' }}
+            ${{ steps.uninstall.outcome != 'success' && format('{0}: {1}; ', 'row 6, uninstall', steps.uninstall.outcome) || '' }}
+            ${{ steps.servicetest.outcome != 'success' && format('{0}: {1}; ', 'the opt-in test of the real service', steps.servicetest.outcome) || '' }}
         run: |
           if ($env:SAID) {
             Write-Host "NOT PASSED: $env:SAID"
