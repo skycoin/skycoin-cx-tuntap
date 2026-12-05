@@ -136,16 +136,27 @@ func serve(ctx context.Context, console bool, ready func()) (err error) {
 
 // uninstall removes the service and the adapter, and says what stays.
 func uninstall(stdout, stderr io.Writer) int {
-	// The Wintun driver says what it does to the standard logger. When
-	// all goes well that is chatter, like "Failed to find matching
-	// adapter name" for an adapter that is not there, which is the
-	// normal case after a clean stop. It is said only when something
-	// went wrong.
+	return uninstallWith(stdout, stderr, svc.Uninstall)
+}
+
+// uninstallWith is uninstall, with the work of removing given. So a test
+// stands in for the service control manager.
+//
+// The Wintun driver says what it does to the standard logger. When all
+// goes well that is chatter, like "Failed to find matching adapter name"
+// for an adapter that is not there, which is the normal case after a
+// clean stop. It is said only when something went wrong.
+//
+// The driver says some of it after its work is over: "Removed orphaned
+// adapter" came after Uninstall returned (seen on a runner of GitHub).
+// So when all went well, the standard logger keeps writing to the
+// buffer until the program ends, which is right after this.
+func uninstallWith(stdout, stderr io.Writer, remove func() error) int {
 	var said bytes.Buffer
 	log.SetOutput(&said)
-	err := svc.Uninstall()
-	log.SetOutput(os.Stderr)
+	err := remove()
 	if err != nil {
+		log.SetOutput(os.Stderr)
 		if text := strings.TrimSpace(said.String()); text != "" {
 			fmt.Fprintf(stderr, "%s: the Wintun driver said:\n%s\n", name,
 				text)
