@@ -550,9 +550,12 @@ function Assert-NothingLeft {
         # Windows only kept it in the list.
         Show-Adapter
         if ($IsWindows) {
-            Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
-                Where-Object { $_.InstanceId -like 'SWD\Wintun*' -or $_.FriendlyName -like '*tuntap*' } |
-                Format-Table Status, Class, FriendlyName, InstanceId -AutoSize |
+            # Present or not, and matched widely: with "SWD\Wintun*" and
+            # only what is present, the look found nothing at all on a
+            # Windows 11 machine, in a minute when an entry was listed.
+            Get-PnpDevice -ErrorAction SilentlyContinue |
+                Where-Object { $_.InstanceId -like '*Wintun*' -or $_.FriendlyName -like '*tuntap*' } |
+                Format-Table Status, Present, Class, FriendlyName, InstanceId -AutoSize |
                 Out-String | ForEach-Object { Write-Host $_ }
         }
         throw
