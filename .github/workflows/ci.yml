@@ -1,0 +1,88 @@
+# Continuous integration: the check of tools/check (rule C6) and the
+# build of tools/build, for every pull request and every push to main.
+# docs/BUILD.md says what each of them does.
+#
+# The jobs run on a Linux runner of GitHub. actions/setup-go puts the Go
+# of go.mod on it. tools/check and tools/build download nothing there
+# (rule B4): what they need is in the repository.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# The workflow only reads the repository.
+permissions:
+  contents: read
+
+jobs:
+  # gofmt, go vet, staticcheck and the tests.
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          # The "toolchain" line of go.mod names the only Go version
+          # that the tools accept (rule B1).
+          go-version-file: go.mod
+          # vendor/ holds every dependency, so there is nothing to cache.
+          cache: false
+      - run: go run ./tools/check
+        # The build environment of rule B3, and GOWORK=off, for the
+        # outer "go run": it starts before the tool can set it
+        # (docs/BUILD.md, "Build environment"). It is set here and not
+        # for the whole job. With GOTOOLCHAIN=local in its environment,
+        # setup-go takes the "go" line of go.mod and not the exact
+        # version of the "toolchain" line.
+        # "off" is in quotes so that it stays text in every YAML
+        # parser, and does not become the boolean false.
+        env:
+          GOFLAGS: -mod=vendor
+          GOPROXY: "off"
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+          GOWORK: "off"
+
+  # tools/build for each target of the playbook. Any target can be
+  # built on any system, because the build uses no cgo.
+  build:
+    name: Build ${{ matrix.os }}/${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    strategy:
+      # A target that fails does not stop the others.
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows
+            arch: amd64
+          - os: windows
+            arch: arm64
+          - os: windows
+            arch: "386"
+          - os: darwin
+            arch: amd64
+          - os: darwin
+            arch: arm64
+          - os: linux
+            arch: amd64
+          - os: linux
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go run ./tools/build -os ${{ matrix.os }} -arch ${{ matrix.arch }}
+        # The build environment, as in the job Check.
+        # "off" is in quotes so that it stays text in every YAML
+        # parser, and does not become the boolean false.
+        env:
+          GOFLAGS: -mod=vendor
+          GOPROXY: "off"
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+          GOWORK: "off"

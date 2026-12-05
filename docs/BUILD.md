@@ -126,6 +126,20 @@ environment, because this step downloads:
 
     go install golang.org/x/vuln/cmd/govulncheck@latest
 
+## Continuous integration
+
+GitHub Actions runs both commands for every pull request and for
+every push to the main branch. The workflow is
+`.github/workflows/ci.yml`.
+
+- `Check`: `go run ./tools/check`.
+- `Build`: `go run ./tools/build`, one job for each of the seven
+  targets.
+
+Both jobs run on Ubuntu. `actions/setup-go` puts the Go version of
+`go.mod` on the runner. `tools/check` and `tools/build` download
+nothing there either (rule B4).
+
 ## What a built program says about itself
 
     go version -m out/windows_amd64/tuntap-server.exe
