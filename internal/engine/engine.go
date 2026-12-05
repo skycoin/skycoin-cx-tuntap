@@ -29,8 +29,9 @@ type ConfigStore interface {
 }
 
 // NetworkConfigurer sets the address and the routes of the adapter.
+// Apply ends at once when its context ends.
 type NetworkConfigurer interface {
-	Apply(dev tun.Device, cfg netcfg.Config) error
+	Apply(ctx context.Context, dev tun.Device, cfg netcfg.Config) error
 	Reset(dev tun.Device, cfg netcfg.Config) error
 }
 
@@ -348,7 +349,7 @@ func (e *Engine) retry(ctx context.Context, policy retryPolicy,
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		dev, err := e.makeAdapter(cfg)
+		dev, err := e.makeAdapter(ctx, cfg)
 		if err == nil {
 			return dev, nil
 		}
@@ -371,14 +372,15 @@ func (e *Engine) retry(ctx context.Context, policy retryPolicy,
 }
 
 // makeAdapter makes the adapter and sets its address and routes. When the
-// second part fails, the adapter is gone again before the error is
-// returned.
-func (e *Engine) makeAdapter(cfg state.Config) (tun.Device, error) {
+// second part fails, or ctx ends while it runs, the adapter is gone again
+// before the error is returned.
+func (e *Engine) makeAdapter(ctx context.Context,
+	cfg state.Config) (tun.Device, error) {
 	dev, err := e.opts.Open(e.adapter, cfg.MTU)
 	if err != nil {
 		return nil, fmt.Errorf("making the adapter: %w", err)
 	}
-	if err := e.opts.Network.Apply(dev, networkOf(cfg)); err != nil {
+	if err := e.opts.Network.Apply(ctx, dev, networkOf(cfg)); err != nil {
 		err = fmt.Errorf("setting the address and the routes: %w", err)
 		if cerr := dev.Close(); cerr != nil { // removes the adapter
 			err = errors.Join(err,

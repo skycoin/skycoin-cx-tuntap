@@ -97,13 +97,39 @@ type fakeNet struct {
 	resets   []netcfg.Config
 	applyErr error
 	resetErr error
+	// waits makes Apply end only when its context ends, as the network
+	// configuration of Windows does after a boot. started is closed when
+	// Apply was called; applyCtx is then what Apply saw of its context.
+	waits    bool
+	started  chan struct{}
+	applyCtx error
 }
 
-func (n *fakeNet) Apply(_ tun.Device, cfg netcfg.Config) error {
+func (n *fakeNet) Apply(ctx context.Context, _ tun.Device,
+	cfg netcfg.Config) error {
+	n.mu.Lock()
+	n.applied = append(n.applied, cfg)
+	waits, err := n.waits, n.applyErr
+	if n.started != nil {
+		close(n.started)
+		n.started = nil
+	}
+	n.mu.Unlock()
+	if waits {
+		<-ctx.Done()
+		n.mu.Lock()
+		n.applyCtx = ctx.Err()
+		n.mu.Unlock()
+		return ctx.Err()
+	}
+	return err
+}
+
+// applySaw returns what Apply saw of its context.
+func (n *fakeNet) applySaw() error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.applied = append(n.applied, cfg)
-	return n.applyErr
+	return n.applyCtx
 }
 
 func (n *fakeNet) Reset(_ tun.Device, cfg netcfg.Config) error {
@@ -959,5 +985,38 @@ func TestRunEndsAtOnceWhileTheStartWaitsForWindows(t *testing.T) {
 	}
 	if strings.Contains(te.log.String(), "did not come up") {
 		t.Errorf("the log calls the ended start a failure:\n%s", te.log.String())
+	}
+}
+
+func TestUpEndsWhileTheAddressIsBeingSet(t *testing.T) {
+	// After a boot, setting the address waits for seconds until Windows
+	// is ready. A "down", or the stop of the server, must not wait for
+	// that: the wait ends with the context of the "up".
+	te := newTestEngine(t, downConfig())
+	te.net.waits = true
+	started := make(chan struct{}) // closed when the address is being set
+	te.net.started = started
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- te.e.Up(ctx) }()
+	<-started
+
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("up worked although it was ended")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("up waited for the address instead of ending")
+	}
+	if te.net.applySaw() == nil {
+		t.Error("the network configuration was not told to end")
+	}
+	if dev := te.lastDev(); dev == nil || !dev.isClosed() {
+		t.Error("the adapter is still there although the up was ended")
+	}
+	if asked := te.store.asked(); fmt.Sprint(asked) != "[true false]" {
+		t.Errorf("SetUp was asked for %v, want [true false]", asked)
 	}
 }

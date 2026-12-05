@@ -1,8 +1,10 @@
 package netcfg
 
 import (
+	"context"
 	"errors"
 	"net/netip"
+	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
 )
@@ -30,9 +32,39 @@ type Configurer struct{}
 
 // Apply sets the address, the routes and the MTU of cfg on the adapter dev.
 // Right after a boot, Windows needs a few seconds before the new adapter
-// takes them: Apply tries again until then.
-func (Configurer) Apply(dev tun.Device, cfg Config) error {
-	return apply(dev, cfg)
+// takes them: Apply tries again until then (see bootRetry), and ends at
+// once when ctx ends.
+func (Configurer) Apply(ctx context.Context, dev tun.Device,
+	cfg Config) error {
+	return apply(ctx, dev, cfg)
+}
+
+// bootRetry runs op again while it fails with notReady, as a new adapter
+// does for some seconds after a boot: until then Windows answers "not
+// found". It tries tries times in all, wait apart.
+//
+// When ctx ends, it ends at once: a "down" or the stop of the server
+// must not wait for it. The error then says both what op gave and that
+// ctx ended.
+func bootRetry(ctx context.Context, tries int, wait time.Duration,
+	notReady error, op func() error) error {
+	var last error
+	for try := 1; ; try++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		last = op()
+		if last == nil || !errors.Is(last, notReady) || try == tries {
+			return last
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errors.Join(last, ctx.Err())
+		case <-timer.C:
+		}
+	}
 }
 
 // Reset takes the address and the routes of cfg off the adapter dev.

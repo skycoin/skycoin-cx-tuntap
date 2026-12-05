@@ -3,6 +3,7 @@
 package netcfg
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -22,24 +23,18 @@ const (
 	bootWait  = time.Second
 )
 
-func apply(dev tun.Device, cfg Config) error {
+func apply(ctx context.Context, dev tun.Device, cfg Config) error {
 	luid, err := luidOf(dev)
 	if err != nil {
 		return err
 	}
-	var last error
-	for try := 1; ; try++ {
-		last = configure(luid, cfg)
-		if last == nil {
-			return nil
-		}
-		if !errors.Is(last, windows.ERROR_NOT_FOUND) || try == bootTries {
-			break
-		}
-		time.Sleep(bootWait)
+	err = bootRetry(ctx, bootTries, bootWait, windows.ERROR_NOT_FOUND,
+		func() error { return configure(luid, cfg) })
+	if err != nil {
+		return fmt.Errorf(
+			"setting the address and the routes of the adapter: %w", err)
 	}
-	return fmt.Errorf(
-		"setting the address and the routes of the adapter: %w", last)
+	return nil
 }
 
 // configure sets the routes, the address and the MTU of each address
