@@ -1,0 +1,25 @@
+//go:build linux
+
+package state
+
+import "os"
+
+// DefaultDir returns the state folder of Linux (playbook, section 5.5).
+func DefaultDir() string { return "/var/lib/tuntap" }
+
+// The state folder of Linux comes with M9. Until then, Open fails with
+// ErrUnsupported.
+
+func ensurePrivateDir(string) error { return ErrUnsupported }
+
+func createPrivateFile(string) (*os.File, error) {
+	return nil, ErrUnsupported
+}
+
+func appendPrivateFile(string) (*os.File, int64, error) {
+	return nil, 0, ErrUnsupported
+}
+
+func SecureTree(dir, dirSDDL, fileSDDL string) error { return ErrUnsupported }
+
+func IsAdmin() bool { return false }
