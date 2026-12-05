@@ -52,9 +52,10 @@ Repo and offline build
 
 Windows: adapter, server, CLI
 
-  Open from S0, to close in M1: S0-02. Raise golang.org/x/net to
-  v0.62.0 or newer when go.mod changes. The notes for S1 are at the
-  end of docs/reviews/S0.md.
+  From S0: S0-02 is fixed in M1. go.mod has golang.org/x/net v0.63.0,
+  and govulncheck on golang.zx2c4.com/wireguard/tun with GOOS=linux
+  finds nothing (the test of S0.md). S1 runs it again and closes the
+  finding. The notes for S1 are at the end of docs/reviews/S0.md.
 
   [ ] M1   Wintun adapter, server as a Windows service, named pipe
            for administrators, CLI with status, up, down.

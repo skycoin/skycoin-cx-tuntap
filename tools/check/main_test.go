@@ -12,7 +12,7 @@ func TestGoFilesFindsOnlyOurGoFiles(t *testing.T) {
 	// In the order of goFiles: sorted.
 	ours := []string{
 		"cmd/tuntap-cli/main.go",
-		"deps.go",
+		"cmd/tuntap-server/main.go",
 		"tools/build/manifest_test.go",
 	}
 	theirs := []string{
