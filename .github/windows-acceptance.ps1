@@ -16,7 +16,10 @@ param(
         'kill-restart', 'reinstall', 'address-conflict', 'standard-user',
         'reboot-not-possible', 'uninstall', 'service-test', 'unit-tests',
         'cleanup')]
-    [string]$Step
+    [string]$Step,
+    # For the script itself. A step runs in a process of its own, and
+    # this says that this is that process.
+    [switch]$Inner
 )
 
 $ErrorActionPreference = 'Stop'
@@ -85,6 +88,65 @@ function Invoke-Program {
     Write-Host "> $Path $($Arguments -join ' ')"
     & $Path @Arguments | ForEach-Object { Write-Host "  $_" }
     return $LASTEXITCODE
+}
+
+# Runs a program and waits for it, but no longer than Seconds: then it is
+# ended, with anything it started, and the step fails. What it printed goes
+# to the log. It returns the exit code and what was printed.
+function Invoke-Bounded {
+    param([string]$Path, [string[]]$Arguments = @(), [int]$Seconds = 90)
+    Write-Host "> $Path $($Arguments -join ' ')  (no longer than $Seconds seconds)"
+    $start = [Diagnostics.ProcessStartInfo]::new($Path)
+    $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    foreach ($argument in $Arguments) {
+        $start.ArgumentList.Add($argument)
+    }
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $start
+    $null = $process.Start()
+    $process.StandardInput.Close()
+    # The output is read while the program runs, so that a full pipe
+    # cannot keep it waiting.
+    $out = $process.StandardOutput.ReadToEndAsync()
+    $err = $process.StandardError.ReadToEndAsync()
+    $ended = $process.WaitForExit($Seconds * 1000)
+    if (-not $ended) {
+        try {
+            $process.Kill($true)
+        }
+        catch {
+            Write-Host "  ending it did not work: $($_.Exception.Message)"
+        }
+        $null = $process.WaitForExit(10000)
+    }
+    # Something it started may still hold the output open. The text that
+    # is there is taken; the rest is not waited for.
+    $null = [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($out, $err), 10000)
+    $outText = ''
+    $errText = ''
+    if ($out.IsCompletedSuccessfully) {
+        $outText = $out.Result
+    }
+    if ($err.IsCompletedSuccessfully) {
+        $errText = $err.Result
+    }
+    foreach ($line in ($outText -split '\r?\n')) {
+        if ($line.Length -gt 0) {
+            Write-Host "  $line"
+        }
+    }
+    foreach ($line in ($errText -split '\r?\n')) {
+        if ($line.Length -gt 0) {
+            Write-Host "  [error output] $line"
+        }
+    }
+    if (-not $ended) {
+        throw "$Path did not end in $Seconds seconds. It is ended now; what it said is above."
+    }
+    return [pscustomobject]@{ Code = $process.ExitCode; Out = $outText; Err = $errText }
 }
 
 function Show-Files {
@@ -271,9 +333,50 @@ function Step-Reinstall {
     Add-Summary '| R1-04. install again over a running service: the configuration is up to date and the service runs | PASS |'
 }
 
+# The adapter through which the machine reaches the rest of the world: the
+# one that carries the default route. A socket that is only connected says
+# which address the machine sends from; no packet goes out.
+function Get-DefaultRouteAdapter {
+    $socket = [System.Net.Sockets.Socket]::new(
+        [System.Net.Sockets.AddressFamily]::InterNetwork,
+        [System.Net.Sockets.SocketType]::Dgram,
+        [System.Net.Sockets.ProtocolType]::Udp)
+    try {
+        $socket.Connect([System.Net.IPAddress]::Parse('1.1.1.1'), 53)
+        $source = $socket.LocalEndPoint.Address
+    }
+    finally {
+        $socket.Dispose()
+    }
+    foreach ($nic in [System.Net.NetworkInterface.NetworkInterface]::GetAllNetworkInterfaces()) {
+        foreach ($entry in $nic.GetIPProperties().UnicastAddresses) {
+            if ($entry.Address.Equals($source)) {
+                return $nic
+            }
+        }
+    }
+    return $null
+}
+
+# The addresses of one adapter, each as "address/length".
+function Get-AdapterAddresses([string]$Id) {
+    $nic = [System.Net.NetworkInterface.NetworkInterface]::GetAllNetworkInterfaces() |
+        Where-Object { $_.Id -eq $Id } | Select-Object -First 1
+    if ($null -eq $nic) {
+        return @()
+    }
+    return @($nic.GetIPProperties().UnicastAddresses |
+        ForEach-Object { "$($_.Address)/$($_.PrefixLength)" })
+}
+
 function Step-AddressConflict {
-    # R1-03. When another adapter has the address, up says so and that
-    # adapter keeps the address.
+    # R1-03. Another adapter has the address. The other adapter must keep
+    # its configuration, whatever up does: refuse the address, or accept
+    # it because Windows does not mind a duplicate.
+    #
+    # This step changes nothing through the CIM cmdlets of the network:
+    # its first run sat on a call for half an hour, until GitHub ended
+    # the job. netsh puts the address there, and .NET reads.
     Ensure-Up
     $code = Invoke-Program $Cli 'down'
     if ($code -ne 0) {
@@ -281,64 +384,51 @@ function Step-AddressConflict {
     }
     Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'the adapter to be gone' 30
 
-    # The address goes on the adapter that carries the default route: a
-    # real adapter of this machine, on which the tools of Windows work.
-    $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-    if ($null -eq $route) {
+    $adapter = Get-DefaultRouteAdapter
+    if ($null -eq $adapter) {
         throw 'There is no adapter with a default route to put the address on.'
     }
-    $other = $route.InterfaceAlias
-    $index = $route.InterfaceIndex
-    Write-Host "The address $Address goes on the adapter $other (index $index) now."
-    $before = @(Get-NetIPAddress -InterfaceIndex $index -ErrorAction Stop |
-        ForEach-Object { "$($_.IPAddress)/$($_.PrefixLength)" })
+    $id = $adapter.Id
+    $index = $adapter.GetIPProperties().GetIPv4Properties().Index
+    $netsh = Join-Path $env:SystemRoot 'System32\netsh.exe'
+    Write-Host "The address $Address goes on the adapter $($adapter.Name) (index $index) now."
+    $before = @(Get-AdapterAddresses $id)
     Write-Host "Its addresses before: $($before -join ', ')"
     $put = $false
     try {
-        try {
-            New-NetIPAddress -InterfaceIndex $index -IPAddress $Address -PrefixLength 32 -ErrorAction Stop | Out-Null
-            Write-Host 'New-NetIPAddress put it there.'
-        }
-        catch {
-            Write-Host "New-NetIPAddress did not work ($($_.Exception.Message)). netsh is used."
-            & netsh interface ipv4 add address "name=$index" "addr=$Address" mask=255.255.255.255 |
-                ForEach-Object { Write-Host "  $_" }
-            if ($LASTEXITCODE -ne 0) {
-                throw "netsh could not put the address on $other (exit code $LASTEXITCODE)."
-            }
-        }
-        $put = $null -ne (Get-NetIPAddress -InterfaceIndex $index -IPAddress $Address -ErrorAction SilentlyContinue)
-        if (-not $put) {
-            throw "The address is not on the adapter $other."
+        $added = Invoke-Bounded $netsh @('interface', 'ipv4', 'add', 'address',
+            "name=$index", "addr=$Address", 'mask=255.255.255.255', 'store=active') 60
+        # The address is read back before anything else is looked at, so
+        # that it is taken off again even when netsh said something odd.
+        $put = @(Get-AdapterAddresses $id) -contains "$Address/32"
+        if ($added.Code -ne 0 -or -not $put) {
+            throw "netsh could not put the address on $($adapter.Name) (exit code $($added.Code))."
         }
 
-        $out = Join-Path $env:RUNNER_TEMP 'conflict.out.txt'
-        $err = Join-Path $env:RUNNER_TEMP 'conflict.err.txt'
-        $process = Start-Process -FilePath $Cli -ArgumentList 'up' -Wait -PassThru `
-            -RedirectStandardOutput $out -RedirectStandardError $err
-        Show-Files $out, $err
-        $said = Get-Content -Path $err -Raw
-        if ($process.ExitCode -eq 0) {
+        $up = Invoke-Bounded $Cli @('up') 120
+        if ($up.Code -eq 0) {
             # So Windows lets two adapters have one address.
             Write-Host 'up worked: Windows accepted the same address on two adapters.'
-            Get-NetIPAddress -IPAddress $Address -ErrorAction SilentlyContinue |
-                Format-Table InterfaceAlias, IPAddress, PrefixLength, AddressState, DadState -AutoSize |
-                Out-String | ForEach-Object { Write-Host $_ }
+            foreach ($nic in [System.Net.NetworkInterface.NetworkInterface]::GetAllNetworkInterfaces()) {
+                $hits = @($nic.GetIPProperties().UnicastAddresses |
+                    Where-Object { $_.Address.ToString() -eq $Address })
+                if ($hits.Count -gt 0) {
+                    Write-Host "  $($nic.Name) has $Address/$($hits[0].PrefixLength)."
+                }
+            }
             $how = 'Windows accepted the address on both adapters, so up worked and said nothing'
         }
-        elseif ($said -match 'already in use') {
+        elseif ($up.Err -match 'already in use') {
             $how = 'up refused the address and said that it is already in use'
             Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'the adapter that could not get its address to be gone' 30
         }
         else {
-            throw "up failed for another reason than the address (exit code $($process.ExitCode))."
+            throw "up failed for another reason than the address (exit code $($up.Code))."
         }
 
-        # What the row asks: the other adapter is as it was, and still
-        # has the address.
-        $after = @(Get-NetIPAddress -InterfaceIndex $index -ErrorAction Stop |
-            ForEach-Object { "$($_.IPAddress)/$($_.PrefixLength)" })
+        # What the row asks: the other adapter is as it was, and still has
+        # the address.
+        $after = @(Get-AdapterAddresses $id)
         Write-Host "Its addresses after: $($after -join ', ')"
         if ($after -notcontains "$Address/32") {
             throw 'The address was taken off the other adapter.'
@@ -350,7 +440,16 @@ function Step-AddressConflict {
     }
     finally {
         if ($put) {
-            Remove-NetIPAddress -InterfaceIndex $index -IPAddress $Address -Confirm:$false -ErrorAction SilentlyContinue
+            try {
+                $removed = Invoke-Bounded $netsh @('interface', 'ipv4', 'delete', 'address',
+                    "name=$index", "addr=$Address", 'store=active') 60
+                if ($removed.Code -ne 0) {
+                    Write-Host "Taking the address off $($adapter.Name) again gave exit code $($removed.Code)."
+                }
+            }
+            catch {
+                Write-Host "Taking the address off $($adapter.Name) again did not work: $($_.Exception.Message)"
+            }
         }
     }
     $code = Invoke-Program $Cli 'up'
@@ -394,13 +493,39 @@ function Step-RebootNotPossible {
     Add-Summary '| 5. Reboot with up saved | NOT RUN: a hosted runner cannot reboot |'
 }
 
+# Says that uninstall left nothing: no service, and no adapter.
+function Assert-NothingLeft {
+    $service = Get-Service -Name tuntap -ErrorAction SilentlyContinue
+    if ($null -ne $service) {
+        throw "The service is still there, in state $($service.Status)."
+    }
+    Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'every adapter to be gone' 60
+}
+
 function Step-Uninstall {
     Ensure-Up
 
+    # As an administrator does it: the service runs, and the adapter is up.
+    $code = Invoke-Program $Server 'uninstall'
+    if ($code -ne 0) {
+        throw "uninstall gave exit code $code."
+    }
+    Assert-NothingLeft
+    Add-Summary '| 6. Uninstall while the service runs and the adapter is up: the service and the adapter are both gone | PASS |'
+
+    # Once more, to see what uninstall finds after a crash: the server is
+    # killed, and Windows does not start it again.
+    $code = Invoke-Program $Server 'install'
+    if ($code -ne 0) {
+        throw "install gave exit code $code."
+    }
+    Wait-Until { Test-Service 'Running' } 'the service to be running' 30
+    Wait-Until { Test-TuntapIsUp } 'the adapter to be up with its address' 120
+
     # For now Windows must not start the service again after it fails.
     # Then the process is killed, and what happens to its adapter is
-    # watched. The exit code is looked at: when the setting did not take,
-    # Windows would start the service again under this check.
+    # watched. The exit code of sc.exe is looked at: when the setting did
+    # not take, Windows would start the service again under this check.
     $said = (& sc.exe failure tuntap 'reset=' '0' 'actions=""' 2>&1 | ForEach-Object { "$_" }) -join ' '
     $code = $LASTEXITCODE
     Write-Host "sc.exe failure: $said (exit code $code)"
@@ -442,23 +567,19 @@ function Step-Uninstall {
 
     $code = Invoke-Program $Server 'uninstall'
     if ($code -ne 0) {
-        throw "uninstall gave exit code $code."
+        throw "uninstall gave exit code $code after the kill."
     }
-    $service = Get-Service -Name tuntap -ErrorAction SilentlyContinue
-    if ($null -ne $service) {
-        throw "The service is still there, in state $($service.Status)."
-    }
-    Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'every adapter to be gone' 60
+    Assert-NothingLeft
     if ($count -gt 0) {
-        $how = "The service is gone, and so is the adapter that the killed server left behind ($count after 20 seconds)."
+        $how = "After a crash. The service is gone, and so is the adapter that the killed server left behind ($count after 20 seconds)."
     }
     elseif ($seen -gt 0) {
-        $how = "The service is gone and no adapter is left. Windows took the adapter of the killed server away by itself, $gone seconds after the kill. So uninstall had no leftover adapter to remove."
+        $how = "After a crash. The service is gone and no adapter is left. Windows took the adapter of the killed server away by itself, $gone seconds after the kill, so uninstall had no adapter to remove."
     }
     else {
-        $how = 'The service is gone and no adapter is left. Windows took the adapter of the killed server away by itself before the first look, a second after the kill. So uninstall had no leftover adapter to remove.'
+        $how = 'After a crash. The service is gone and no adapter is left. Windows took the adapter of the killed server away by itself before the first look, a second after the kill, so uninstall had no adapter to remove.'
     }
-    Add-Summary "| 6. Uninstall: $how | PASS |"
+    Add-Summary "| 6. Uninstall, once more: $how | PASS |"
 }
 
 function Step-ServiceTest {
@@ -496,8 +617,8 @@ function Step-UnitTests {
 function Step-Cleanup {
     $log = Join-Path $env:ProgramData 'tuntap\tuntap.log'
     if (Test-Path -Path $log -PathType Leaf) {
-        Write-Host "--- The last 60 lines of the log of the server ($log) ---"
-        Get-Content -Path $log -Tail 60 | ForEach-Object { Write-Host "  $_" }
+        Write-Host "--- The last 150 lines of the log of the server ($log) ---"
+        Get-Content -Path $log -Tail 150 | ForEach-Object { Write-Host "  $_" }
     }
     Write-Host '--- The last events of tuntap in the event log ---'
     Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'tuntap' } -MaxEvents 20 -ErrorAction SilentlyContinue |
@@ -512,28 +633,64 @@ function Step-Cleanup {
     Remove-LocalUser -Name $StandardUser -ErrorAction SilentlyContinue
 }
 
+# How long a step may take at most, in seconds. A step that takes longer is
+# ended and fails. So a call that never returns cannot take the whole job,
+# with its log: GitHub ends a job that runs too long, and its log is lost.
+$StepSeconds = @{
+    machine = 45
+    files = 45
+    unit-tests = 180
+    install = 180
+    startup-failure = 240
+    down-up = 150
+    kill-restart = 240
+    reinstall = 180
+    address-conflict = 300
+    standard-user = 150
+    reboot-not-possible = 20
+    uninstall = 330
+    service-test = 240
+    cleanup = 120
+}
+
 try {
-    switch ($Step) {
-        'machine' { Step-Machine }
-        'files' { Step-Files }
-        'install' { Step-Install }
-        'startup-failure' { Step-StartupFailure }
-        'down-up' { Step-DownUp }
-        'kill-restart' { Step-KillRestart }
-        'reinstall' { Step-Reinstall }
-        'address-conflict' { Step-AddressConflict }
-        'standard-user' { Step-StandardUser }
-        'reboot-not-possible' { Step-RebootNotPossible }
-        'uninstall' { Step-Uninstall }
-        'service-test' { Step-ServiceTest }
-        'unit-tests' { Step-UnitTests }
-        'cleanup' { Step-Cleanup }
+    if ($Inner) {
+        # This is the process of the step itself.
+        switch ($Step) {
+            'machine' { Step-Machine }
+            'files' { Step-Files }
+            'install' { Step-Install }
+            'startup-failure' { Step-StartupFailure }
+            'down-up' { Step-DownUp }
+            'kill-restart' { Step-KillRestart }
+            'reinstall' { Step-Reinstall }
+            'address-conflict' { Step-AddressConflict }
+            'standard-user' { Step-StandardUser }
+            'reboot-not-possible' { Step-RebootNotPossible }
+            'uninstall' { Step-Uninstall }
+            'service-test' { Step-ServiceTest }
+            'unit-tests' { Step-UnitTests }
+            'cleanup' { Step-Cleanup }
+        }
+    }
+    else {
+        # The step runs in a process of its own, for as long as it may take.
+        $run = Invoke-Bounded (Get-Process -Id $PID).Path @('-NoProfile', '-ExecutionPolicy', 'Bypass',
+            '-File', $PSCommandPath, '-Step', $Step, '-Inner') $StepSeconds[$Step]
+        if ($run.Code -ne 0) {
+            # The step said what went wrong: above, and in the summary.
+            throw "The step $Step gave exit code $($run.Code). What it said is above."
+        }
     }
 }
 catch {
     # A line in the summary of the job too, with what went wrong. One
-    # line: a new line would end the row of the table.
+    # line: a new line would end the row of the table. The step itself
+    # writes its own line in its own process; this is for a step that
+    # did not end in time.
     $message = "$($_.Exception.Message)" -replace '\|', '/' -replace '\s*[\r\n]+\s*', ' '
-    Add-Summary "| $Step | FAIL: $message |"
+    if ($Inner -or $message -notmatch '^The step .* gave exit code') {
+        Add-Summary "| $Step | FAIL: $message |"
+    }
     throw
 }
