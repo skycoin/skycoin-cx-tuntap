@@ -1,0 +1,109 @@
+# TEMPORARY, for the gate R1 of M1: the acceptance checks of Windows that
+# docs/reviews/R1.md asks for, on a Windows runner of GitHub. The steps are
+# in windows-acceptance.ps1 next to this file.
+#
+# Two limits of a hosted runner. It is Windows Server, and not Windows 10
+# or Windows 11. And it cannot reboot and go on with its job, so the row
+# "reboot" of R1 is not run here.
+#
+# Remove this file and windows-acceptance.ps1 when M1 is closed.
+name: Windows acceptance (temporary, R1)
+
+on:
+  pull_request:
+
+# The job only reads the repository. It changes the runner, which is
+# thrown away after the job.
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    name: M1 acceptance on a Windows runner
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: The acceptance script parses
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD '.github/windows-acceptance.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Host "line $($_.Extent.StartLineNumber): $($_.Message)" }
+            throw 'The acceptance script does not parse.'
+          }
+          Write-Host 'The acceptance script parses.'
+
+      - name: Build for windows/amd64
+        run: go run ./tools/build -os windows -arch amd64
+        env:
+          GOFLAGS: -mod=vendor
+          GOPROXY: "off"
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+          GOWORK: "off"
+
+      - name: The Windows-only unit tests
+        run: ./.github/windows-acceptance.ps1 -Step unit-tests
+        env:
+          GOFLAGS: -mod=vendor
+          GOPROXY: "off"
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+          GOWORK: "off"
+
+      - name: The machine
+        run: ./.github/windows-acceptance.ps1 -Step machine
+
+      - name: The program files go to Program Files
+        run: ./.github/windows-acceptance.ps1 -Step files
+
+      - name: Row 1, install
+        run: ./.github/windows-acceptance.ps1 -Step install
+
+      - name: R1-07, a server that fails before it is ready
+        run: ./.github/windows-acceptance.ps1 -Step startup-failure
+
+      - name: Row 2, down and up
+        run: ./.github/windows-acceptance.ps1 -Step down-up
+
+      - name: Row 3, the process of the service is killed
+        run: ./.github/windows-acceptance.ps1 -Step kill-restart
+
+      - name: R1-04, install again over a running service
+        run: ./.github/windows-acceptance.ps1 -Step reinstall
+
+      - name: R1-03, another adapter has the address
+        run: ./.github/windows-acceptance.ps1 -Step address-conflict
+
+      - name: Row 4, a standard user
+        run: ./.github/windows-acceptance.ps1 -Step standard-user
+
+      - name: Row 5, reboot
+        run: ./.github/windows-acceptance.ps1 -Step reboot-not-possible
+
+      - name: Row 6, uninstall, also an adapter that a killed server left
+        run: ./.github/windows-acceptance.ps1 -Step uninstall
+
+      - name: The opt-in test of the real service
+        run: ./.github/windows-acceptance.ps1 -Step service-test
+        env:
+          GOFLAGS: -mod=vendor
+          GOPROXY: "off"
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+          GOWORK: "off"
+
+      - name: The log of the server, and cleaning up the runner
+        if: always()
+        run: ./.github/windows-acceptance.ps1 -Step cleanup
