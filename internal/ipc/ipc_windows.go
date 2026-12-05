@@ -45,7 +45,10 @@ func listen() (net.Listener, error) {
 		}
 		switch {
 		case errors.Is(err, windows.ERROR_ALREADY_EXISTS),
-			errors.Is(err, windows.ERROR_FILE_EXISTS):
+			errors.Is(err, windows.ERROR_FILE_EXISTS),
+			errors.Is(err, windows.ERROR_PIPE_BUSY):
+			// "All pipe instances are busy" can only be said of a
+			// pipe that exists.
 			return nil, fmt.Errorf("%w: %w", ErrRunning, err)
 		case errors.Is(err, windows.ERROR_ACCESS_DENIED):
 			// Windows does not always say "already exists" for a pipe
