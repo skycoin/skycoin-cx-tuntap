@@ -49,3 +49,30 @@ func TestGoFilesFindsOnlyOurGoFiles(t *testing.T) {
 		t.Errorf("goFiles gave\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(ours, "\n"))
 	}
 }
+
+func TestOtherSystems(t *testing.T) {
+	// The systems whose files (*_windows.go and so on) this system does
+	// not compile must be reached by a cross check.
+	tests := []struct {
+		hostOS, hostArch string
+		want             string
+	}{
+		{"darwin", "amd64", "windows linux"},
+		{"darwin", "arm64", "windows darwin linux"},
+		{"linux", "amd64", "windows darwin"},
+		{"windows", "amd64", "darwin linux"},
+		{"windows", "arm64", "windows darwin linux"},
+	}
+	for _, tt := range tests {
+		if got := strings.Join(otherSystems(tt.hostOS, tt.hostArch), " "); got != tt.want {
+			t.Errorf("on %s/%s got %q, want %q", tt.hostOS, tt.hostArch, got, tt.want)
+		}
+	}
+	// Windows is always among them when it is not this system: most of
+	// the code for a system is in its files.
+	for _, tt := range tests {
+		if tt.hostOS != "windows" && !strings.Contains(strings.Join(otherSystems(tt.hostOS, tt.hostArch), " "), "windows") {
+			t.Errorf("on %s the Windows files are not checked", tt.hostOS)
+		}
+	}
+}

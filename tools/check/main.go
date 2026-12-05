@@ -5,8 +5,13 @@
 //
 //	gofmt -l     on our Go files; it must print nothing
 //	go vet ./...
-//	staticcheck ./...
+//	go tool staticcheck ./...
 //	go test ./...
+//
+// vet and staticcheck also run for every other target system, with GOOS
+// set. A file named *_windows.go is not compiled on macOS or Linux
+// otherwise, and most of the code for a system is in such files (rule
+// C1). The tests run only on this system.
 //
 // It stops at the first check that fails. Nothing is downloaded:
 // staticcheck is a tool in go.mod and comes from vendor/.
@@ -66,13 +71,21 @@ func run() error {
 	}
 	fmt.Println("Go " + goVersion + ", the version that go.mod fixes")
 
+	// The systems whose code is not compiled by the checks of this one.
+	others := otherSystems(runtime.GOOS, runtime.GOARCH)
+	named := strings.Join(others, ", ")
+
 	steps := []struct {
 		name string
 		run  func() error
 	}{
 		{"gofmt -l", func() error { return gofmt(goBin, root) }},
 		{"go vet ./...", func() error { return gobuild.Run(goBin, root, []string{"vet", "./..."}) }},
+		{"go vet ./... with GOOS set for " + named,
+			func() error { return vetFor(goBin, root, others) }},
 		{"go tool staticcheck ./...", func() error { return gobuild.Run(goBin, root, []string{"tool", "staticcheck", "./..."}) }},
+		{"staticcheck with GOOS set for " + named,
+			func() error { return staticcheckFor(goBin, root, others) }},
 		{"go test ./...", func() error { return gobuild.Run(goBin, root, []string{"test", "./..."}) }},
 	}
 	for _, step := range steps {
@@ -83,6 +96,77 @@ func run() error {
 	}
 	fmt.Println("tuntap check: all checks passed")
 	return nil
+}
+
+// otherSystems returns the target systems whose code the checks of this
+// system do not reach: every system in gobuild.Systems, except this one
+// when it has the architecture that the cross checks use.
+func otherSystems(hostOS, hostArch string) []string {
+	var others []string
+	for _, system := range gobuild.Systems {
+		if system == hostOS && hostArch == gobuild.CrossArch {
+			continue
+		}
+		others = append(others, system)
+	}
+	return others
+}
+
+// vetFor runs go vet with GOOS set for each of the systems.
+func vetFor(goBin, root string, systems []string) error {
+	for _, system := range systems {
+		fmt.Println("tuntap check: go vet ./... with GOOS=" + system)
+		if err := gobuild.Run(goBin, root, []string{"vet", "./..."},
+			"GOOS="+system, "GOARCH="+gobuild.CrossArch); err != nil {
+			return fmt.Errorf("with GOOS=%s: %w", system, err)
+		}
+	}
+	return nil
+}
+
+// staticcheckFor runs staticcheck with GOOS set for each of the systems.
+func staticcheckFor(goBin, root string, systems []string) error {
+	// "go tool" cannot be used for this: with GOOS set it builds
+	// staticcheck for that system, where it cannot run here. So the tool
+	// is built once, for this system, out of vendor/.
+	bin, cleanup, err := buildStaticcheck(goBin, root)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	for _, system := range systems {
+		fmt.Println("tuntap check: staticcheck ./... with GOOS=" + system)
+		cmd := exec.Command(bin, "./...")
+		cmd.Dir = root
+		cmd.Env = gobuild.Env("GOOS="+system, "GOARCH="+gobuild.CrossArch)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("with GOOS=%s: %w", system, err)
+		}
+	}
+	return nil
+}
+
+// buildStaticcheck builds staticcheck into a new temporary folder. It
+// returns the path of the program and a function that removes the folder.
+func buildStaticcheck(goBin, root string) (bin string, cleanup func(),
+	err error) {
+	dir, err := os.MkdirTemp("", "tuntap-check-")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup = func() { _ = os.RemoveAll(dir) }
+	bin = filepath.Join(dir, "staticcheck")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	staticcheckPath := "honnef.co/go/tools/cmd/staticcheck"
+	if err := gobuild.Run(goBin, root,
+		[]string{"build", "-o", bin, staticcheckPath}); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("building staticcheck: %w", err)
+	}
+	return bin, cleanup, nil
 }
 
 // gofmt lists the Go files of the repository that gofmt would change,
