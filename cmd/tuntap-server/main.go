@@ -1,19 +1,188 @@
 // Command tuntap-server is the service. It owns the TUN adapter, the
 // transport and the CX manager, and runs as administrator or root.
 //
-// For now it only prints its version.
+//	tuntap-server run         run in this console, for debugging
+//	tuntap-server service     run as the Windows service (Windows starts it so)
+//	tuntap-server install     install the service and start it
+//	tuntap-server uninstall   stop and remove the service
+//	tuntap-server version     print the version
+//
+// The CLI and the GUI talk to it over the local API (playbook, section
+// 5.4). On Windows the program files must be in the folder "tuntap" in
+// Program Files; docs/BUILD.md says how to install.
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"os"
+	"path/filepath"
+	"runtime"
 
+	"github.com/skycoin/tuntap/internal/engine"
+	"github.com/skycoin/tuntap/internal/ipc"
+	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/tuntap/internal/svc"
 	"github.com/skycoin/tuntap/internal/version"
 )
 
+const name = "tuntap-server"
+
 func main() {
-	if _, err := fmt.Println("tuntap-server", version.Version); err != nil {
-		fmt.Fprintln(os.Stderr, "tuntap-server:", err)
-		os.Exit(1)
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run runs the command in args. It returns the exit code: 0 when all went
+// well, 1 for an error, 2 for a command that does not work.
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		usage(stderr)
+		return 2
 	}
+	command, rest := args[0], args[1:]
+	takesNone := command != "help" && command != "version"
+	if takesNone && len(rest) != 0 {
+		fmt.Fprintf(stderr, "%s: %s takes no argument\n\n", name, command)
+		usage(stderr)
+		return 2
+	}
+
+	switch command {
+	case "run":
+		return failed(stderr, svc.RunConsole(func(ctx context.Context) error {
+			return serve(ctx, true)
+		}))
+	case "service":
+		return failed(stderr, svc.RunService(func(ctx context.Context) error {
+			return serve(ctx, false)
+		}))
+	case "install":
+		return install(stdout, stderr)
+	case "uninstall":
+		if err := svc.Uninstall(); err != nil {
+			return failed(stderr, err)
+		}
+		fmt.Fprintf(stdout, "%s\n",
+			`The service "tuntap" is removed. The adapter is gone with it.`)
+		fmt.Fprintf(stdout, "The program files stay, and so does the state "+
+			"folder %s (config.json and the log). "+
+			"Delete them by hand to remove everything.\n",
+			state.DefaultDir())
+		return 0
+	case "version", "-v", "--version":
+		fmt.Fprintln(stdout, name, version.Version)
+		return 0
+	case "help", "-h", "--help":
+		usage(stdout)
+		return 0
+	default:
+		fmt.Fprintf(stderr, "%s: %q is not a command\n\n", name, command)
+		usage(stderr)
+		return 2
+	}
+}
+
+// serve is the server: the state folder, the log, the local socket and the
+// engine. In a console the log also goes to the terminal.
+func serve(ctx context.Context, console bool) (err error) {
+	dir := state.DefaultDir()
+	store, err := state.Open(dir)
+	if err != nil {
+		return err
+	}
+	logFile, err := store.OpenLog()
+	if err != nil {
+		return fmt.Errorf("opening the log file in %s: %w", dir, err)
+	}
+	// An error of the close is not dropped (rule C4): it goes with the
+	// result to the caller, which says it in the event log or in the
+	// console.
+	defer func() {
+		if cerr := logFile.Close(); cerr != nil {
+			err = errors.Join(err,
+				fmt.Errorf("closing the log file: %w", cerr))
+		}
+	}()
+
+	var output io.Writer = logFile
+	if console {
+		output = io.MultiWriter(os.Stderr, logFile)
+	}
+	// The messages of the Wintun driver go to the standard logger too.
+	log.SetFlags(log.Ldate | log.Ltime | log.LUTC | log.Lmsgprefix)
+	log.SetPrefix(name + ": ")
+	log.SetOutput(output)
+	log.Printf("tuntap-server %s starts (%s)", version.Version,
+		runtime.GOOS+"/"+runtime.GOARCH)
+
+	listener, err := ipc.Listen()
+	if err != nil {
+		return fmt.Errorf("listening on the local socket: %w", err)
+	}
+	eng, err := engine.New(engine.Options{Store: store})
+	if err != nil {
+		return err
+	}
+	err = eng.Run(ctx, listener)
+	log.Printf("tuntap-server stopped")
+	return err
+}
+
+// install installs the service and says where everything is.
+func install(stdout, stderr io.Writer) int {
+	if err := svc.Install(svc.InstallOptions{}); err != nil {
+		return failed(stderr, err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return failed(stderr, err)
+	}
+	fmt.Fprintf(stdout, "%s\n",
+		`The service "tuntap" is installed and running. `+
+			`It starts again after a reboot.`)
+	fmt.Fprintf(stdout, "  Program:  %s\n", filepath.Dir(exe))
+	fmt.Fprintf(stdout, "  Config:   %s\n",
+		filepath.Join(state.DefaultDir(), state.ConfigFile))
+	fmt.Fprintf(stdout, "  Log:      %s\n",
+		filepath.Join(state.DefaultDir(), state.LogFile))
+	fmt.Fprintf(stdout, "%s\n",
+		`Show the adapter with "tuntap-cli status". `+
+			`Stop the service with "net stop tuntap".`)
+	return 0
+}
+
+// failed prints err and returns the exit code of an error. It says what to
+// do for the errors that every administrator meets once.
+func failed(stderr io.Writer, err error) int {
+	fmt.Fprintf(stderr, "%s: %v\n", name, err)
+	switch {
+	case errors.Is(err, state.ErrNotAdmin):
+		// The error says what to do.
+	case errors.Is(err, state.ErrUnsupported),
+		errors.Is(err, ipc.ErrUnsupported),
+		errors.Is(err, svc.ErrUnsupported):
+		fmt.Fprintln(stderr,
+			"tuntap runs as a service on Windows only until macOS (M7) "+
+				"and Linux (M9).")
+	case errors.Is(err, ipc.ErrRunning):
+		fmt.Fprintln(stderr,
+			"Only one tuntap-server can run. Stop it first, or remove the "+
+				"pipe of a program that ended wrongly.")
+	}
+	return 1
+}
+
+func usage(w io.Writer) {
+	fmt.Fprintln(w, `Usage: tuntap-server <command>
+
+  run         run the server in this console, for debugging (Ctrl+C stops it)
+  service     run as the Windows service; Windows starts the program with it
+  install     install the service and start it
+  uninstall   stop the service and remove it
+  version     print the version
+
+The server needs administrator rights.`)
 }
