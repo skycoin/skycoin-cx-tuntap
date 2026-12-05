@@ -284,6 +284,10 @@ In M0 and before every release (playbook, section 4):
 1. Make a fresh clone on a machine with the network switched off.
 2. Use an empty Go module cache: set `GOMODCACHE` to an empty folder.
 3. Run the build. It must succeed.
+4. Look in the module cache. It holds one small file at most, the
+   version of the commit of the repository itself: Go writes it when it
+   stamps the commit into the programs (`vcs.revision`). No module of
+   another project may be there.
 
 macOS and Linux, on a machine that still has network. `GOPROXY=off`
 makes every download fail. An empty `GOCACHE` makes the build compile
