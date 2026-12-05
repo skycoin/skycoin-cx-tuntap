@@ -506,8 +506,13 @@ function Step-StandardUser {
         $credential = [pscredential]::new("$env:COMPUTERNAME\$StandardUser", $secure)
         $out = Join-Path $env:RUNNER_TEMP 'standard.out.txt'
         $err = Join-Path $env:RUNNER_TEMP 'standard.err.txt'
+        # The new process gets a folder that every account can read.
+        # Without it, it gets the folder of this one. Where the repository
+        # is in the folder of an administrator, a standard user cannot go
+        # there, and the start fails with "The directory name is invalid"
+        # (seen on a Windows 11 machine).
         $process = Start-Process -FilePath $Cli -ArgumentList 'status' -Credential $credential -LoadUserProfile `
-            -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+            -WorkingDirectory $env:SystemRoot -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
         Show-Files $out, $err
         if ($process.ExitCode -ne 1) {
             throw "As a standard user the CLI gave exit code $($process.ExitCode); want 1."
@@ -537,7 +542,21 @@ function Assert-NothingLeft {
     if ($null -ne $service) {
         throw "The service is still there, in state $($service.Status)."
     }
-    Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'every adapter to be gone' 60
+    try {
+        Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'every adapter to be gone' 60
+    }
+    catch {
+        # What is still listed says whether an adapter stayed, or whether
+        # Windows only kept it in the list.
+        Show-Adapter
+        if ($IsWindows) {
+            Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+                Where-Object { $_.InstanceId -like 'SWD\Wintun*' -or $_.FriendlyName -like '*tuntap*' } |
+                Format-Table Status, Class, FriendlyName, InstanceId -AutoSize |
+                Out-String | ForEach-Object { Write-Host $_ }
+        }
+        throw
+    }
 }
 
 function Step-Uninstall {
