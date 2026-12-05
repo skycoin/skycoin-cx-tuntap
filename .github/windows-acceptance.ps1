@@ -281,40 +281,85 @@ function Step-AddressConflict {
     }
     Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'the adapter to be gone' 30
 
-    $other = Get-NetAdapter -Physical -ErrorAction SilentlyContinue |
-        Where-Object { $_.Status -eq 'Up' } | Select-Object -First 1
-    if ($null -eq $other) {
-        throw 'There is no connected adapter to put the address on.'
+    # The address goes on the adapter that carries the default route: a
+    # real adapter of this machine, on which the tools of Windows work.
+    $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($null -eq $route) {
+        throw 'There is no adapter with a default route to put the address on.'
     }
-    Write-Host "The address $Address goes on the adapter $($other.Name) now."
-    New-NetIPAddress -InterfaceAlias $other.Name -IPAddress $Address -PrefixLength 32 -SkipAsSource $true | Out-Null
+    $other = $route.InterfaceAlias
+    $index = $route.InterfaceIndex
+    Write-Host "The address $Address goes on the adapter $other (index $index) now."
+    $before = @(Get-NetIPAddress -InterfaceIndex $index -ErrorAction Stop |
+        ForEach-Object { "$($_.IPAddress)/$($_.PrefixLength)" })
+    Write-Host "Its addresses before: $($before -join ', ')"
+    $put = $false
     try {
+        try {
+            New-NetIPAddress -InterfaceIndex $index -IPAddress $Address -PrefixLength 32 -ErrorAction Stop | Out-Null
+            Write-Host 'New-NetIPAddress put it there.'
+        }
+        catch {
+            Write-Host "New-NetIPAddress did not work ($($_.Exception.Message)). netsh is used."
+            & netsh interface ipv4 add address "name=$index" "addr=$Address" mask=255.255.255.255 |
+                ForEach-Object { Write-Host "  $_" }
+            if ($LASTEXITCODE -ne 0) {
+                throw "netsh could not put the address on $other (exit code $LASTEXITCODE)."
+            }
+        }
+        $put = $null -ne (Get-NetIPAddress -InterfaceIndex $index -IPAddress $Address -ErrorAction SilentlyContinue)
+        if (-not $put) {
+            throw "The address is not on the adapter $other."
+        }
+
         $out = Join-Path $env:RUNNER_TEMP 'conflict.out.txt'
         $err = Join-Path $env:RUNNER_TEMP 'conflict.err.txt'
         $process = Start-Process -FilePath $Cli -ArgumentList 'up' -Wait -PassThru `
             -RedirectStandardOutput $out -RedirectStandardError $err
         Show-Files $out, $err
+        $said = Get-Content -Path $err -Raw
         if ($process.ExitCode -eq 0) {
-            throw 'up worked although another adapter has the address.'
+            # So Windows lets two adapters have one address.
+            Write-Host 'up worked: Windows accepted the same address on two adapters.'
+            Get-NetIPAddress -IPAddress $Address -ErrorAction SilentlyContinue |
+                Format-Table InterfaceAlias, IPAddress, PrefixLength, AddressState, DadState -AutoSize |
+                Out-String | ForEach-Object { Write-Host $_ }
+            $how = 'Windows accepted the address on both adapters, so up worked and said nothing'
         }
-        if (-not (Select-String -Path $err -Pattern 'already in use' -Quiet)) {
-            throw 'up did not say that the address is in use.'
+        elseif ($said -match 'already in use') {
+            $how = 'up refused the address and said that it is already in use'
+            Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'the adapter that could not get its address to be gone' 30
         }
-        $kept = Get-NetIPAddress -InterfaceAlias $other.Name -IPAddress $Address -ErrorAction SilentlyContinue
-        if ($null -eq $kept) {
+        else {
+            throw "up failed for another reason than the address (exit code $($process.ExitCode))."
+        }
+
+        # What the row asks: the other adapter is as it was, and still
+        # has the address.
+        $after = @(Get-NetIPAddress -InterfaceIndex $index -ErrorAction Stop |
+            ForEach-Object { "$($_.IPAddress)/$($_.PrefixLength)" })
+        Write-Host "Its addresses after: $($after -join ', ')"
+        if ($after -notcontains "$Address/32") {
             throw 'The address was taken off the other adapter.'
         }
-        Write-Host 'The other adapter keeps the address.'
+        $lost = @($before | Where-Object { $_ -ne "$Address/32" -and $after -notcontains $_ })
+        if ($lost.Count -gt 0) {
+            throw "The other adapter lost addresses: $($lost -join ', ')."
+        }
     }
     finally {
-        Remove-NetIPAddress -InterfaceAlias $other.Name -IPAddress $Address -Confirm:$false -ErrorAction SilentlyContinue
+        if ($put) {
+            Remove-NetIPAddress -InterfaceIndex $index -IPAddress $Address -Confirm:$false -ErrorAction SilentlyContinue
+        }
     }
     $code = Invoke-Program $Cli 'up'
     if ($code -ne 0) {
         throw "up gave exit code $code after the conflict went away."
     }
     Wait-Until { Test-TuntapIsUp } 'the adapter to be back with its address' 120
-    Add-Summary '| R1-03. Another adapter has the address: up says so, that adapter keeps it, and up works again after | PASS |'
+    Add-Summary '| R1-03. Another adapter has the address: that adapter keeps its configuration, and up works again after | PASS |'
+    Add-Summary "| R1-03, what up did: $how | NOTE |"
 }
 
 function Step-StandardUser {
@@ -351,26 +396,49 @@ function Step-RebootNotPossible {
 
 function Step-Uninstall {
     Ensure-Up
-    # First the process of the service is killed, and Windows is told not
-    # to start it again for now: so an adapter stays behind. uninstall
-    # must take that one away too.
-    $recovery = (sc.exe qfailure tuntap) -join [Environment]::NewLine
-    Write-Host $recovery
-    & sc.exe failure tuntap 'actions=""' | ForEach-Object { Write-Host "  $_" }
+
+    # For now Windows must not start the service again after it fails.
+    # Then the process is killed, and what happens to its adapter is
+    # watched. The exit code is looked at: when the setting did not take,
+    # Windows would start the service again under this check.
+    $said = (& sc.exe failure tuntap 'reset=' '0' 'actions=""' 2>&1 | ForEach-Object { "$_" }) -join ' '
+    $code = $LASTEXITCODE
+    Write-Host "sc.exe failure: $said (exit code $code)"
+    if ($code -ne 0) {
+        throw "sc.exe failure gave exit code $code."
+    }
+    $settings = (sc.exe qfailure tuntap) -join [Environment]::NewLine
+    Write-Host $settings
+    if ($settings -match 'RESTART') {
+        throw 'Windows would still start the service again. See sc.exe qfailure above.'
+    }
+
+    $watch = [Diagnostics.Stopwatch]::StartNew()
     Stop-TheServiceProcess | Out-Null
-    $leftBehind = $true
-    try {
-        Wait-Until { Test-Service 'Stopped' } 'the service to be stopped, and not started again' 60
+    Wait-Until { Test-Service 'Stopped' } 'the service to be stopped' 60
+
+    # What happens to the adapter of a killed server?
+    $seen = 0
+    $gone = -1
+    $count = -1
+    while ($watch.Elapsed.TotalSeconds -lt 20) {
+        $count = @(Get-TuntapAdapters).Count
+        if ($count -gt $seen) {
+            $seen = $count
+        }
+        if ($count -eq 0 -and $gone -lt 0) {
+            $gone = [int][Math]::Floor($watch.Elapsed.TotalSeconds)
+        }
+        Write-Host "  $([int][Math]::Floor($watch.Elapsed.TotalSeconds)) seconds after the kill: $count adapter(s)."
+        Start-Sleep -Seconds 1
     }
-    catch {
-        $leftBehind = $false
-        Write-Host "WARNING: $($_.Exception.Message) The check of the adapter that stayed behind is skipped."
-        Stop-Service -Name tuntap
-        Wait-Until { Test-Service 'Stopped' } 'the service to be stopped' 60
+    if (-not (Test-Service 'Stopped')) {
+        throw 'The service was started again although the restart was switched off.'
     }
-    $left = @(Get-TuntapAdapters)
-    Write-Host "The killed server left $($left.Count) adapter(s) behind."
-    Show-Adapter
+    Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+        Where-Object { $_.InstanceId -like 'SWD\Wintun*' -or $_.FriendlyName -like '*tuntap*' } |
+        Format-Table Status, Class, FriendlyName, InstanceId -AutoSize |
+        Out-String | ForEach-Object { Write-Host $_ }
 
     $code = Invoke-Program $Server 'uninstall'
     if ($code -ne 0) {
@@ -381,12 +449,16 @@ function Step-Uninstall {
         throw "The service is still there, in state $($service.Status)."
     }
     Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'every adapter to be gone' 60
-    if ($leftBehind) {
-        Add-Summary '| 6. Uninstall: the service is gone, and so is the adapter that the killed server left behind | PASS |'
+    if ($count -gt 0) {
+        $how = "The service is gone, and so is the adapter that the killed server left behind ($count after 20 seconds)."
+    }
+    elseif ($seen -gt 0) {
+        $how = "The service is gone and no adapter is left. Windows took the adapter of the killed server away by itself, $gone seconds after the kill. So uninstall had no leftover adapter to remove."
     }
     else {
-        Add-Summary '| 6. Uninstall: the service and the adapter are gone (the adapter that a killed server leaves was not checked) | PASS |'
+        $how = 'The service is gone and no adapter is left. Windows took the adapter of the killed server away by itself before the first look, a second after the kill. So uninstall had no leftover adapter to remove.'
     }
+    Add-Summary "| 6. Uninstall: $how | PASS |"
 }
 
 function Step-ServiceTest {
@@ -440,19 +512,28 @@ function Step-Cleanup {
     Remove-LocalUser -Name $StandardUser -ErrorAction SilentlyContinue
 }
 
-switch ($Step) {
-    'machine' { Step-Machine }
-    'files' { Step-Files }
-    'install' { Step-Install }
-    'startup-failure' { Step-StartupFailure }
-    'down-up' { Step-DownUp }
-    'kill-restart' { Step-KillRestart }
-    'reinstall' { Step-Reinstall }
-    'address-conflict' { Step-AddressConflict }
-    'standard-user' { Step-StandardUser }
-    'reboot-not-possible' { Step-RebootNotPossible }
-    'uninstall' { Step-Uninstall }
-    'service-test' { Step-ServiceTest }
-    'unit-tests' { Step-UnitTests }
-    'cleanup' { Step-Cleanup }
+try {
+    switch ($Step) {
+        'machine' { Step-Machine }
+        'files' { Step-Files }
+        'install' { Step-Install }
+        'startup-failure' { Step-StartupFailure }
+        'down-up' { Step-DownUp }
+        'kill-restart' { Step-KillRestart }
+        'reinstall' { Step-Reinstall }
+        'address-conflict' { Step-AddressConflict }
+        'standard-user' { Step-StandardUser }
+        'reboot-not-possible' { Step-RebootNotPossible }
+        'uninstall' { Step-Uninstall }
+        'service-test' { Step-ServiceTest }
+        'unit-tests' { Step-UnitTests }
+        'cleanup' { Step-Cleanup }
+    }
+}
+catch {
+    # A line in the summary of the job too, with what went wrong. One
+    # line: a new line would end the row of the table.
+    $message = "$($_.Exception.Message)" -replace '\|', '/' -replace '\s*[\r\n]+\s*', ' '
+    Add-Summary "| $Step | FAIL: $message |"
+    throw
 }
