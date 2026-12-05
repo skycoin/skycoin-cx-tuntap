@@ -247,12 +247,13 @@ func TestInstallAndUninstall(t *testing.T) {
 // handler.
 func TestExecuteTellsWindowsOnlyWhatIsTrue(t *testing.T) {
 	allowReady := make(chan struct{})
-	h := &handler{run: func(ctx context.Context, ready func()) error {
-		<-allowReady
-		ready()
-		<-ctx.Done()
-		return nil
-	}}
+	h := &handler{noEventLog: true,
+		run: func(ctx context.Context, ready func()) error {
+			<-allowReady
+			ready()
+			<-ctx.Done()
+			return nil
+		}}
 	r := make(chan svc.ChangeRequest)
 	s := make(chan svc.Status, 8)
 	done := make(chan uint32, 1)
@@ -303,9 +304,12 @@ func TestExecuteTellsWindowsOnlyWhatIsTrue(t *testing.T) {
 // TestExecuteDoesNotRunAServiceThatFailsBeforeItIsReady: the manager never
 // hears "running", and the exit code is 1.
 func TestExecuteDoesNotRunAServiceThatFailsBeforeItIsReady(t *testing.T) {
-	h := &handler{run: func(context.Context, func()) error {
-		return errors.New("the state folder belongs to another account")
-	}}
+	// Not the real event log: that would put a false error in the event
+	// log of the machine that runs the tests.
+	h := &handler{noEventLog: true,
+		run: func(context.Context, func()) error {
+			return errors.New("the state folder belongs to another account")
+		}}
 	r := make(chan svc.ChangeRequest)
 	s := make(chan svc.Status, 8)
 	done := make(chan uint32, 1)

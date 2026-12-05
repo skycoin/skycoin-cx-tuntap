@@ -350,6 +350,9 @@ func runService(run RunFunc) error {
 type handler struct {
 	run      RunFunc
 	eventLog *eventlog.Log // nil when it could not be opened
+	// noEventLog is for the tests. They must not write to the event log
+	// of the machine: report goes to the standard logger then.
+	noEventLog bool
 }
 
 // Execute is the service, as golang.org/x/sys/windows/svc calls it. It
@@ -362,12 +365,15 @@ type handler struct {
 // server is about to fail.
 func (h *handler) Execute(_ []string, r <-chan svc.ChangeRequest,
 	s chan<- svc.Status) (bool, uint32) {
-	if el, err := eventlog.Open(Name); err == nil {
-		h.eventLog = el
-		defer logClose("the event log", el)
-	} else {
-		// report sends the messages to the log of the server instead.
-		log.Printf("the event log of Windows cannot be opened: %v", err)
+	if !h.noEventLog {
+		if el, err := eventlog.Open(Name); err == nil {
+			h.eventLog = el
+			defer logClose("the event log", el)
+		} else {
+			// report sends the messages to the log of the server
+			// instead.
+			log.Printf("the event log of Windows cannot be opened: %v", err)
+		}
 	}
 
 	// What the manager asks. A stop goes to the loop as a closed
