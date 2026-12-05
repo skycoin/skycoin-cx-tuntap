@@ -453,6 +453,41 @@ func TestUpWhenTheSettingCannotBeSaved(t *testing.T) {
 	}
 }
 
+func TestFailedUpKeepsTheRunningAdapter(t *testing.T) {
+	for _, operation := range []string{"load", "save"} {
+		t.Run(operation, func(t *testing.T) {
+			te := newTestEngine(t, downConfig())
+			if err := te.e.Up(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			dev := te.lastDev()
+			applied := te.e.Status()
+			wantErr := errors.New("config unavailable")
+			te.store.cfg.Address = netip.MustParseAddr("10.10.0.77")
+			switch operation {
+			case "load":
+				te.store.loadErr = wantErr
+			case "save":
+				te.store.setErr = wantErr
+			}
+			if err := te.e.Up(context.Background()); !errors.Is(err, wantErr) {
+				t.Fatalf("up gave %v, want %v", err, wantErr)
+			}
+			if st := te.e.Status(); st.State != api.StateUp ||
+				st.Address != applied.Address || !strings.Contains(st.Error, wantErr.Error()) {
+				t.Errorf("up lost the applied state: %+v", st)
+			}
+			te.store.loadErr, te.store.setErr = nil, nil
+			if err := te.e.Down(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if !dev.isClosed() {
+				t.Error("down did not close the original adapter")
+			}
+		})
+	}
+}
+
 func TestDownWhenTheSettingCannotBeSaved(t *testing.T) {
 	te := newTestEngine(t, downConfig())
 	if err := te.e.Up(context.Background()); err != nil {
@@ -666,9 +701,8 @@ func TestRunTakesTheAdapterAwayWhenTheServerStops(t *testing.T) {
 	if !te.store.cfg.Up {
 		t.Error("the stop of the server turned the setting off")
 	}
-	// The start saved "up" (it was "up" already); the stop saved nothing.
-	if asked := te.store.asked(); fmt.Sprint(asked) != "[true]" {
-		t.Errorf("SetUp was asked for %v, want [true]: the stop of the server must not save", asked)
+	if asked := te.store.asked(); len(asked) != 0 {
+		t.Errorf("SetUp was asked for %v; startup and shutdown must not save", asked)
 	}
 	if st := te.e.Status(); st.State != api.StateDown || st.Busy {
 		t.Errorf("after Run returned the status is %+v", st)
@@ -880,8 +914,8 @@ func TestDownEndsTheUpOfTheStart(t *testing.T) {
 	if st := statusOf(t, client); st.State != api.StateDown || st.Busy || st.Error != "" {
 		t.Errorf("after down the status is %+v", st)
 	}
-	if asked := te.store.asked(); fmt.Sprint(asked) != "[true false]" {
-		t.Errorf("SetUp was asked for %v, want [true false]", asked)
+	if asked := te.store.asked(); fmt.Sprint(asked) != "[false]" {
+		t.Errorf("SetUp was asked for %v, want [false]", asked)
 	}
 	if cfg, _ := te.store.Load(); cfg.Up {
 		t.Error("the setting is still up after down")
@@ -917,8 +951,8 @@ func TestRunEndsAtOnceWhileTheStartWaitsForWindows(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("Run waited for the start instead of ending it")
 	}
-	if asked := te.store.asked(); fmt.Sprint(asked) != "[true]" {
-		t.Errorf("SetUp was asked for %v, want [true]: the setting stays as it was", asked)
+	if asked := te.store.asked(); len(asked) != 0 {
+		t.Errorf("SetUp was asked for %v; startup should leave the setting alone", asked)
 	}
 	if st := te.e.Status(); st.State != api.StateDown || st.Busy {
 		t.Errorf("after Run the status is %+v", st)

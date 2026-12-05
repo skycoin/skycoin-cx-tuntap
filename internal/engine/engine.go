@@ -142,9 +142,7 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// The config is read before the API answers, so that "status" says
-	// from its first answer on whether config.json can be used. The
-	// goroutine gets its own copies: err is used again below.
+	e.opMu.Lock()
 	loaded, loadErr := e.opts.Store.Load()
 	if loadErr != nil {
 		loaded = state.Config{} // what Load gave with the error is not used
@@ -154,10 +152,23 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 	e.mu.Unlock()
 
 	started := make(chan struct{})
-	go func(cfg state.Config, err error) {
-		defer close(started)
-		e.start(ctx, cfg, err)
-	}(loaded, loadErr)
+	if loadErr == nil && loaded.Up {
+		startCtx, stop := e.beginUp(ctx)
+		go func() {
+			defer close(started)
+			defer e.opMu.Unlock()
+			defer stop()
+			e.start(startCtx, loaded)
+		}()
+	} else {
+		e.opMu.Unlock()
+		close(started)
+		if loadErr != nil {
+			e.log.Printf("config.json cannot be used, so the adapter stays down: %v", loadErr)
+		} else {
+			e.log.Printf("the adapter is down, as config.json says")
+		}
+	}
 
 	err := api.NewServer(e, e.log.Printf).Serve(ctx, ln)
 
@@ -169,23 +180,14 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 	return err
 }
 
-// start brings the adapter up when config.json says so. cfg and err are
-// what Run read there; Run keeps them for "status".
-func (e *Engine) start(ctx context.Context, cfg state.Config, err error) {
-	if err != nil {
-		e.log.Printf(
-			"config.json cannot be used, so the adapter stays down: %v", err)
-		return
-	}
-	if !cfg.Up {
-		e.log.Printf("the adapter is down, as config.json says")
-		return
-	}
+// start restores the saved state before any API change. The caller holds opMu.
+func (e *Engine) start(ctx context.Context, cfg state.Config) {
 	e.log.Printf("bringing the adapter %q up, as config.json says "+
 		"(address %s, routes %v, mtu %d)",
 		e.adapter, cfg.Address, cfg.Routes, cfg.MTU)
-	if _, err := e.up(ctx, e.startRetry); err != nil &&
-		!errors.Is(err, context.Canceled) {
+	dev, err := e.retry(ctx, e.startRetry, cfg)
+	e.setResult(cfg, dev, err)
+	if err != nil && !errors.Is(err, context.Canceled) {
 		e.log.Printf("the adapter did not come up: %v", err)
 	}
 }
@@ -227,11 +229,14 @@ func (e *Engine) Up(ctx context.Context) error {
 
 // Down takes the adapter down and saves that it should be down. When it is
 // down already, only the setting is made sure of.
-func (e *Engine) Down(context.Context) error {
+func (e *Engine) Down(ctx context.Context) error {
 	e.log.Printf("down: asked through the API")
 	e.stopUp()
 	e.opMu.Lock()
 	defer e.opMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	e.setBusy(true)
 	defer e.setBusy(false)
 
@@ -247,25 +252,27 @@ func (e *Engine) Down(context.Context) error {
 	return err
 }
 
-// up is the whole of "up", for the API and for the start.
+// up applies and saves the change requested through the API.
 func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 	tun.Device, error) {
 	e.stopUp() // an older "up" of the start ends before this one
 	e.opMu.Lock()
 	defer e.opMu.Unlock()
 
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	e.mu.Lock()
-	e.cancelUp, e.busy = cancel, true
-	e.mu.Unlock()
-	defer e.setBusy(false)
+	ctx, stop := e.beginUp(ctx)
+	defer stop()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
+	running := e.device()
 	cfg, err := e.opts.Store.Load()
 	if err != nil {
-		// Nothing is made with a config that cannot be used, and
-		// nothing is changed.
-		e.setResult(state.Config{}, nil, err)
+		applied := state.Config{}
+		if running != nil {
+			applied = e.config()
+		}
+		e.setResult(applied, running, err)
 		return nil, err
 	}
 	// The setting is saved first: when the adapter comes up and the save
@@ -273,12 +280,14 @@ func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 	// a reboot.
 	wasUp := cfg.Up
 	if err := e.opts.Store.SetUp(true); err != nil {
-		e.setResult(cfg, e.device(),
-			fmt.Errorf("saving that the adapter should be up: %w", err))
+		err = fmt.Errorf("saving that the adapter should be up: %w", err)
+		if running != nil {
+			cfg = e.config()
+		}
+		e.setResult(cfg, running, err)
 		return nil, err
 	}
 
-	running := e.device()
 	if running == nil {
 		var dev tun.Device
 		dev, err = e.retry(ctx, policy, cfg)
@@ -317,6 +326,17 @@ func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 	return running, nil
 }
 
+func (e *Engine) beginUp(ctx context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	e.mu.Lock()
+	e.cancelUp, e.busy = cancel, true
+	e.mu.Unlock()
+	return ctx, func() {
+		cancel()
+		e.setBusy(false)
+	}
+}
+
 // retry makes the adapter, and tries it again while Windows does not let
 // it through yet. When ctx ends, the error says that too: an "up" that
 // was ended on purpose is not a failure of the adapter.
@@ -325,6 +345,9 @@ func (e *Engine) retry(ctx context.Context, policy retryPolicy,
 	begin := time.Now()
 	wait := policy.min
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		dev, err := e.makeAdapter(cfg)
 		if err == nil {
 			return dev, nil

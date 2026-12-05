@@ -265,9 +265,13 @@ runs as administrator. The server reads the file at every `up`, so
 that you edited is lost when the server saves the `up` setting. An `up`
 while the adapter is up already leaves the adapter as it is: `status`
 shows the address, the routes and the MTU that the adapter has, and the
-log says that the file changed. A file that cannot be used does not
-stop the server: the adapter stays down and `tuntap-cli status` says
-what is wrong.
+log says that the file changed. If the file cannot be read at startup,
+the adapter stays down. If it becomes invalid while the adapter is
+running, `up` reports the error and leaves the adapter running with its
+applied settings. `tuntap-cli status` reports the error in both cases.
+
+If Windows reports an address conflict, choose a different address in
+`config.json`. The server leaves the other adapter's address in place.
 
 ### Debugging in a console
 

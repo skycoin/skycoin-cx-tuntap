@@ -101,60 +101,16 @@ func setRoutes(luid winipcfg.LUID, family winipcfg.AddressFamily,
 	return nil
 }
 
-// setAddresses gives the interface its address. Windows answers "already
-// exists" when the address is still on an adapter that is not connected,
-// which a crash can leave behind. The address is taken off that adapter,
-// and then set again.
+// setAddresses gives the interface its address without changing any other adapter.
 func setAddresses(luid winipcfg.LUID, family winipcfg.AddressFamily,
 	address netip.Prefix) error {
 	err := luid.SetIPAddressesForFamily(family, []netip.Prefix{address})
-	if !errors.Is(err, windows.ERROR_OBJECT_ALREADY_EXISTS) {
-		if err != nil {
-			return fmt.Errorf("setting the address %s: %w", address.Addr(), err)
-		}
-		return nil
+	if errors.Is(err, windows.ERROR_OBJECT_ALREADY_EXISTS) {
+		return fmt.Errorf("the address %s is already in use; "+
+			"give tuntap another address in config.json: %w", address.Addr(), err)
 	}
-	if err := dropStaleAddress(family, address.Addr()); err != nil {
-		return fmt.Errorf("the address %s exists already, "+
-			"and could not be taken off the old adapter: %w",
-			address.Addr(), err)
-	}
-	if err := luid.SetIPAddressesForFamily(family,
-		[]netip.Prefix{address}); err != nil {
-		if errors.Is(err, windows.ERROR_OBJECT_ALREADY_EXISTS) {
-			// No adapter that is not connected had the address, so one
-			// that is connected has it: Windows does not take it off
-			// there.
-			return fmt.Errorf("the address %s is on another adapter "+
-				"that is up. Give tuntap another address in config.json, "+
-				"or take it off that adapter: %w", address.Addr(), err)
-		}
-		return fmt.Errorf("setting the address %s: %w", address.Addr(), err)
-	}
-	return nil
-}
-
-// dropStaleAddress takes addr off every adapter that is not connected.
-func dropStaleAddress(family winipcfg.AddressFamily, addr netip.Addr) error {
-	interfaces, err := winipcfg.GetAdaptersAddresses(family,
-		winipcfg.GAAFlagDefault)
 	if err != nil {
-		return err
-	}
-	for _, iface := range interfaces {
-		if iface.OperStatus == winipcfg.IfOperStatusUp {
-			continue
-		}
-		for a := iface.FirstUnicastAddress; a != nil; a = a.Next {
-			ip, ok := netip.AddrFromSlice(a.Address.IP())
-			if !ok || ip != addr {
-				continue
-			}
-			if err := iface.LUID.DeleteIPAddress(
-				netip.PrefixFrom(ip, int(a.OnLinkPrefixLength))); err != nil {
-				return fmt.Errorf("adapter %q: %w", iface.FriendlyName(), err)
-			}
-		}
+		return fmt.Errorf("setting the address %s: %w", address.Addr(), err)
 	}
 	return nil
 }

@@ -60,6 +60,8 @@ Windows: adapter, server, CLI
   [ ] M1   Wintun adapter, server as a Windows service, named pipe
            for administrators, CLI with status, up, down.
   [ ] R1   Tech and code review of M1.
+           Review recorded in docs/reviews/R1.md. The gate has not
+           passed; Windows 10 and 11 tests and open fixes remain.
   [ ] S1   Security review of M1 (light).
            Areas: service and files, local API, build and supply
            chain, logs.

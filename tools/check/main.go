@@ -83,7 +83,9 @@ func run() error {
 		{"go vet ./...", func() error { return gobuild.Run(goBin, root, []string{"vet", "./..."}) }},
 		{"go vet ./... with GOOS set for " + named,
 			func() error { return vetFor(goBin, root, others) }},
-		{"go tool staticcheck ./...", func() error { return gobuild.Run(goBin, root, []string{"tool", "staticcheck", "./..."}) }},
+		{"go tool staticcheck ./...", func() error {
+			return runStaticcheck(exec.Command(goBin, "tool", "staticcheck", "./..."), root)
+		}},
 		{"staticcheck with GOOS set for " + named,
 			func() error { return staticcheckFor(goBin, root, others) }},
 		{"go test ./...", func() error { return gobuild.Run(goBin, root, []string{"test", "./..."}) }},
@@ -136,15 +138,27 @@ func staticcheckFor(goBin, root string, systems []string) error {
 	defer cleanup()
 	for _, system := range systems {
 		fmt.Println("tuntap check: staticcheck ./... with GOOS=" + system)
-		cmd := exec.Command(bin, "./...")
-		cmd.Dir = root
-		cmd.Env = gobuild.Env("GOOS="+system, "GOARCH="+gobuild.CrossArch)
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		if err := cmd.Run(); err != nil {
+		if err := runStaticcheck(exec.Command(bin, "./..."), root,
+			"GOOS="+system, "GOARCH="+gobuild.CrossArch); err != nil {
 			return fmt.Errorf("with GOOS=%s: %w", system, err)
 		}
 	}
 	return nil
+}
+
+func runStaticcheck(cmd *exec.Cmd, root string, env ...string) error {
+	cmd.Dir = root
+	cmd.Env = gobuild.Env(env...)
+	output, err := cmd.CombinedOutput()
+	if len(output) != 0 {
+		if _, writeErr := os.Stderr.Write(output); writeErr != nil {
+			err = errors.Join(err, writeErr)
+		}
+	}
+	if strings.Contains(string(output), "matched no packages") {
+		err = errors.Join(err, errors.New("staticcheck did not analyze any packages"))
+	}
+	return err
 }
 
 // buildStaticcheck builds staticcheck into a new temporary folder. It

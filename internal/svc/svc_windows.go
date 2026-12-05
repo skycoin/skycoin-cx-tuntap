@@ -168,7 +168,9 @@ func install(opts InstallOptions) (err error) {
 	s, err := m.OpenService(Name)
 	switch {
 	case err == nil:
-		// It is installed already: bring its configuration up to date.
+		defer func() { err = closeError(err, "the service", s.Close()) }()
+		config.BinaryPathName = syscall.EscapeArg(exe) + " " + ServiceCommand
+		config.ServiceStartName = "LocalSystem"
 		if err := s.UpdateConfig(config); err != nil {
 			return fmt.Errorf("updating the service: %w", err)
 		}
@@ -178,10 +180,10 @@ func install(opts InstallOptions) (err error) {
 		if s, err = m.CreateService(Name, exe, config, ServiceCommand); err != nil {
 			return fmt.Errorf("making the service: %w", err)
 		}
+		defer func() { err = closeError(err, "the service", s.Close()) }()
 	default:
 		return fmt.Errorf("opening the service: %w", err)
 	}
-	defer func() { err = closeError(err, "the service", s.Close()) }()
 
 	if err := s.SetRecoveryActions(recoveryActions,
 		failureResetPeriod); err != nil {
@@ -256,12 +258,17 @@ func uninstall() (err error) {
 	}
 	if s != nil {
 		defer func() { err = closeError(err, "the service", s.Close()) }()
-		if st, err := s.Query(); err == nil && st.State != svc.Stopped {
+		st, err := s.Query()
+		if err != nil {
+			return fmt.Errorf("checking whether the service is running: %w", err)
+		}
+		if st.State != svc.Stopped && st.State != svc.StopPending {
 			_, err := s.Control(svc.Stop)
 			// A stop that Windows got already is not an error:
 			// the service is stopping.
 			if err != nil &&
-				!errors.Is(err, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL) {
+				!errors.Is(err, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL) &&
+				!errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
 				return fmt.Errorf("asking the service to stop: %w", err)
 			}
 		}

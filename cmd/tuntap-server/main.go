@@ -118,13 +118,13 @@ func serve(ctx context.Context, console bool) (err error) {
 	log.Printf("tuntap-server %s starts (%s)", version.Version,
 		runtime.GOOS+"/"+runtime.GOARCH)
 
-	listener, err := ipc.Listen()
-	if err != nil {
-		return fmt.Errorf("listening on the local socket: %w", err)
-	}
 	eng, err := engine.New(engine.Options{Store: store})
 	if err != nil {
 		return err
+	}
+	listener, err := ipc.Listen()
+	if err != nil {
+		return fmt.Errorf("listening on the local socket: %w", err)
 	}
 	err = eng.Run(ctx, listener)
 	log.Printf("tuntap-server stopped")
