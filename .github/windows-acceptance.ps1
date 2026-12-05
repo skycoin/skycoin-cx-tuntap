@@ -348,7 +348,7 @@ function Get-DefaultRouteAdapter {
     finally {
         $socket.Dispose()
     }
-    foreach ($nic in [System.Net.NetworkInterface.NetworkInterface]::GetAllNetworkInterfaces()) {
+    foreach ($nic in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
         foreach ($entry in $nic.GetIPProperties().UnicastAddresses) {
             if ($entry.Address.Equals($source)) {
                 return $nic
@@ -360,7 +360,7 @@ function Get-DefaultRouteAdapter {
 
 # The addresses of one adapter, each as "address/length".
 function Get-AdapterAddresses([string]$Id) {
-    $nic = [System.Net.NetworkInterface.NetworkInterface]::GetAllNetworkInterfaces() |
+    $nic = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
         Where-Object { $_.Id -eq $Id } | Select-Object -First 1
     if ($null -eq $nic) {
         return @()
@@ -398,9 +398,23 @@ function Step-AddressConflict {
     try {
         $added = Invoke-Bounded $netsh @('interface', 'ipv4', 'add', 'address',
             "name=$index", "addr=$Address", 'mask=255.255.255.255', 'store=active') 60
-        # The address is read back before anything else is looked at, so
-        # that it is taken off again even when netsh said something odd.
-        $put = @(Get-AdapterAddresses $id) -contains "$Address/32"
+        # The addresses are read back before anything else is looked at, so
+        # that the new one is taken off again even when netsh said something
+        # odd.
+        $now = @(Get-AdapterAddresses $id)
+        $put = $now -contains "$Address/32"
+        $taken = @($before | Where-Object { $now -notcontains $_ })
+        if ($taken.Count -gt 0) {
+            # netsh changed the adapter itself. The runner reaches its
+            # server over it, so it gets its configuration from DHCP again
+            # before this step fails.
+            Invoke-Bounded $netsh @('interface', 'ipv4', 'set', 'address',
+                "name=$index", 'source=dhcp') 60 | Out-Null
+            Invoke-Bounded $netsh @('interface', 'ipv4', 'set', 'dnsservers',
+                "name=$index", 'source=dhcp') 60 | Out-Null
+            $put = $false
+            throw "netsh took addresses off the adapter $($adapter.Name): $($taken -join ', '). It asks DHCP again now."
+        }
         if ($added.Code -ne 0 -or -not $put) {
             throw "netsh could not put the address on $($adapter.Name) (exit code $($added.Code))."
         }
@@ -409,7 +423,7 @@ function Step-AddressConflict {
         if ($up.Code -eq 0) {
             # So Windows lets two adapters have one address.
             Write-Host 'up worked: Windows accepted the same address on two adapters.'
-            foreach ($nic in [System.Net.NetworkInterface.NetworkInterface]::GetAllNetworkInterfaces()) {
+            foreach ($nic in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
                 $hits = @($nic.GetIPProperties().UnicastAddresses |
                     Where-Object { $_.Address.ToString() -eq $Address })
                 if ($hits.Count -gt 0) {
@@ -637,20 +651,20 @@ function Step-Cleanup {
 # ended and fails. So a call that never returns cannot take the whole job,
 # with its log: GitHub ends a job that runs too long, and its log is lost.
 $StepSeconds = @{
-    machine = 45
-    files = 45
-    unit-tests = 180
-    install = 180
-    startup-failure = 240
-    down-up = 150
-    kill-restart = 240
-    reinstall = 180
-    address-conflict = 300
-    standard-user = 150
-    reboot-not-possible = 20
-    uninstall = 330
-    service-test = 240
-    cleanup = 120
+    'machine' = 45
+    'files' = 45
+    'unit-tests' = 180
+    'install' = 180
+    'startup-failure' = 240
+    'down-up' = 150
+    'kill-restart' = 240
+    'reinstall' = 180
+    'address-conflict' = 300
+    'standard-user' = 150
+    'reboot-not-possible' = 20
+    'uninstall' = 330
+    'service-test' = 240
+    'cleanup' = 120
 }
 
 try {
