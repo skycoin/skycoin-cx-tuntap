@@ -4,12 +4,14 @@ package svc
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -234,5 +236,94 @@ func TestInstallAndUninstall(t *testing.T) {
 	// Uninstalling again is no error.
 	if err := Uninstall(); err != nil {
 		t.Fatalf("the second uninstall gave %v", err)
+	}
+}
+
+// TestExecuteTellsWindowsOnlyWhatIsTrue goes through the adapter to the
+// types of the real service control manager: "starting", and that the
+// service can be stopped from then on; "running" only once the server
+// called ready; a stop ends the service with exit code 0. This needs no
+// rights: the manager is faked with the two channels that svc gives the
+// handler.
+func TestExecuteTellsWindowsOnlyWhatIsTrue(t *testing.T) {
+	allowReady := make(chan struct{})
+	h := &handler{run: func(ctx context.Context, ready func()) error {
+		<-allowReady
+		ready()
+		<-ctx.Done()
+		return nil
+	}}
+	r := make(chan svc.ChangeRequest)
+	s := make(chan svc.Status, 8)
+	done := make(chan uint32, 1)
+	go func() {
+		_, code := h.Execute(nil, r, s)
+		done <- code
+	}()
+
+	first := <-s
+	if first.State != svc.StartPending || first.Accepts&svc.AcceptStop == 0 {
+		t.Errorf("first the manager is told %+v; want starting, and that the service can be stopped", first)
+	}
+	// The server has not called ready: the service is not running.
+	select {
+	case st := <-s:
+		t.Fatalf("the manager was told %s before the server was ready", stateName(st.State))
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// A question about the state is answered with what was asked.
+	asked := svc.Status{State: svc.StartPending, CheckPoint: 1}
+	r <- svc.ChangeRequest{Cmd: svc.Interrogate, CurrentStatus: asked}
+	if st := <-s; st != asked {
+		t.Errorf("the question about the state was answered with %+v, want %+v", st, asked)
+	}
+
+	close(allowReady)
+	st := <-s
+	if st.State != svc.Running || st.Accepts&svc.AcceptStop == 0 {
+		t.Errorf("after ready the manager is told %+v; want running", st)
+	}
+
+	// A stop that was asked for ends the service with exit code 0.
+	r <- svc.ChangeRequest{Cmd: svc.Stop}
+	if st := <-s; st.State != svc.StopPending {
+		t.Errorf("after the stop the manager is told %s, want stopping", stateName(st.State))
+	}
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Errorf("the exit code is %d, want 0", code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the service did not end when the manager asked it to stop")
+	}
+}
+
+// TestExecuteDoesNotRunAServiceThatFailsBeforeItIsReady: the manager never
+// hears "running", and the exit code is 1.
+func TestExecuteDoesNotRunAServiceThatFailsBeforeItIsReady(t *testing.T) {
+	h := &handler{run: func(context.Context, func()) error {
+		return errors.New("the state folder belongs to another account")
+	}}
+	r := make(chan svc.ChangeRequest)
+	s := make(chan svc.Status, 8)
+	done := make(chan uint32, 1)
+	go func() {
+		_, code := h.Execute(nil, r, s)
+		done <- code
+	}()
+	if st := <-s; st.State != svc.StartPending {
+		t.Errorf("first the manager is told %s, want starting", stateName(st.State))
+	}
+	select {
+	case st := <-s:
+		t.Fatalf("the manager was told %s although the server failed before it was ready", stateName(st.State))
+	case code := <-done:
+		if code != 1 {
+			t.Errorf("the exit code is %d, want 1", code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the service did not end although the server failed")
 	}
 }

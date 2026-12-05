@@ -53,14 +53,11 @@ const (
 	programFileSDDL = "O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;BU)"
 )
 
-// How long install and uninstall wait for the service, and how long the
-// service waits for the server when it stops.
+// How long install and uninstall wait for the service. How long the
+// service gives the server to stop is stopGrace, in svc.go.
 const (
 	startTimeout = 30 * time.Second
 	stopTimeout  = 60 * time.Second
-	// stopGrace is longer than the 10 seconds that the API waits for
-	// its requests (api.ShutdownTimeout).
-	stopGrace = 30 * time.Second
 )
 
 // When the service ends without being stopped, or ends with an error,
@@ -71,7 +68,7 @@ const (
 // count an orderly end with an exit code too
 // (SetRecoveryActionsOnNonCrashFailures). A stop that was asked for
 // ends with exit code 0, so that Windows does not start the service
-// again after "net stop" (handler.Execute).
+// again after "net stop" (serviceLoop, in svc.go).
 var (
 	recoveryActions = []mgr.RecoveryAction{
 		{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
@@ -79,12 +76,6 @@ var (
 		{Type: mgr.ServiceRestart, Delay: time.Minute},
 	}
 	failureResetPeriod uint32 = 24 * 60 * 60 // seconds
-)
-
-// Event identifiers, as EventCreate.exe numbers them.
-const (
-	eventWarning uint32 = 2
-	eventError   uint32 = 3
 )
 
 // eventLogSourcesKey is where Windows keeps the sources of the
@@ -305,7 +296,12 @@ func waitService(s *mgr.Service, want svc.State,
 			return nil
 		}
 		if want == svc.Running && st.State == svc.Stopped {
-			return fmt.Errorf("it stopped again with exit code %d", st.Win32ExitCode)
+			// The service is "running" only once the server is ready
+			// (serviceLoop). So it failed before that, and said why.
+			return fmt.Errorf("it stopped again with exit code %d, "+
+				"before the server was ready. The event log says why "+
+				"(Event Viewer, Windows Logs, Application)",
+				st.Win32ExitCode)
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("after %v it is still %s", timeout, stateName(st.State))
@@ -356,8 +352,14 @@ type handler struct {
 	eventLog *eventlog.Log // nil when it could not be opened
 }
 
-// Execute runs the server until Windows stops it. It returns only after
-// the server returned, or after stopGrace.
+// Execute is the service, as golang.org/x/sys/windows/svc calls it. It
+// returns when the service ends. The life of the server is in
+// serviceLoop (svc.go); this adds what is Windows: the states as the
+// service control manager takes them, its requests, and the event log.
+//
+// The service is "running" for Windows only once the server called ready
+// (serviceLoop). So "install" cannot say that all went well while the
+// server is about to fail.
 func (h *handler) Execute(_ []string, r <-chan svc.ChangeRequest,
 	s chan<- svc.Status) (bool, uint32) {
 	if el, err := eventlog.Open(Name); err == nil {
@@ -368,72 +370,52 @@ func (h *handler) Execute(_ []string, r <-chan svc.ChangeRequest,
 		log.Printf("the event log of Windows cannot be opened: %v", err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	serverDone := make(chan error, 1)
-	go func() { serverDone <- h.run(ctx) }()
-
-	s <- svc.Status{State: svc.StartPending,
-		WaitHint: uint32((5 * time.Second).Milliseconds())}
-	s <- svc.Status{State: svc.Running,
-		Accepts: svc.AcceptStop | svc.AcceptShutdown}
-
-	for {
-		select {
-		case c := <-r:
+	// What the manager asks. A stop goes to the loop as a closed
+	// channel; a question about the state is answered here. done ends
+	// this when the loop has returned.
+	stop, done := make(chan struct{}), make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			var c svc.ChangeRequest
+			select {
+			case <-done:
+				return
+			case c = <-r:
+			}
 			switch c.Cmd {
-			case svc.Stop, svc.Shutdown:
-				hint := uint32((stopGrace + 5*time.Second).Milliseconds())
-				s <- svc.Status{State: svc.StopPending, CheckPoint: 1, WaitHint: hint}
-				cancel()
-				err, timedOut := waitServer(serverDone, stopGrace)
-				switch {
-				case timedOut:
-					h.report(eventlog.Warning, eventWarning,
-						"tuntap did not stop in time. It is ended.")
-				case err != nil:
-					// Said in the event log. The exit code stays 0:
-					// Windows must not start the service again after
-					// a stop that was asked for (recoveryActions).
-					h.report(eventlog.Error, eventError,
-						fmt.Sprintf("tuntap ended with an error when it "+
-							"was stopped: %v", err))
-				}
-				return false, 0
 			case svc.Interrogate:
-				s <- c.CurrentStatus
+				select {
+				case s <- c.CurrentStatus:
+				case <-done:
+					return
+				}
+			case svc.Stop, svc.Shutdown:
+				close(stop)
+				return
 			}
-		case err := <-serverDone:
-			// The server ended although nobody asked. The exit code
-			// says that it ended with an error, and Windows starts it
-			// again (recoveryActions).
-			if err != nil {
-				h.report(eventlog.Error, eventError,
-					fmt.Sprintf("tuntap ended with an error: %v", err))
-			}
-			return false, exitCode(err)
 		}
-	}
+	}()
+	return false, serviceLoop(h.run, stop, toSCM{s}, stopGrace, h.report)
 }
 
-// waitServer waits for the server to return, at most grace.
-func waitServer(done <-chan error,
-	grace time.Duration) (err error, timedOut bool) {
-	select {
-	case err := <-done:
-		return err, false
-	case <-time.After(grace):
-		return nil, true
-	}
+// toSCM reports the states of the service to the service control manager.
+type toSCM struct{ s chan<- svc.Status }
+
+func (t toSCM) starting(waitHint time.Duration) {
+	t.s <- svc.Status{State: svc.StartPending,
+		Accepts:  svc.AcceptStop | svc.AcceptShutdown,
+		WaitHint: uint32(waitHint.Milliseconds())}
 }
 
-// exitCode is 0 for no error and 1 for an error. With the exit code 1
-// Windows starts the service again (see recoveryActions).
-func exitCode(err error) uint32 {
-	if err != nil {
-		return 1
-	}
-	return 0
+func (t toSCM) running() {
+	t.s <- svc.Status{State: svc.Running,
+		Accepts: svc.AcceptStop | svc.AcceptShutdown}
+}
+
+func (t toSCM) stopping(waitHint time.Duration) {
+	t.s <- svc.Status{State: svc.StopPending, CheckPoint: 1,
+		WaitHint: uint32(waitHint.Milliseconds())}
 }
 
 // report writes msg to the event log. When the event log is not open, or
@@ -447,9 +429,9 @@ func (h *handler) report(kind uint16, id uint32, msg string) {
 	}
 	var err error
 	switch kind {
-	case eventlog.Error:
+	case eventErrorKind:
 		err = h.eventLog.Error(id, msg)
-	case eventlog.Warning:
+	case eventWarningKind:
 		err = h.eventLog.Warning(id, msg)
 	default:
 		err = h.eventLog.Info(id, msg)
@@ -500,5 +482,8 @@ func runConsole(run RunFunc) error {
 	defer stop()
 	fmt.Fprintln(os.Stderr,
 		"tuntap-server runs in this console until Ctrl+C is pressed.")
-	return run(ctx)
+	return run(ctx, func() {
+		fmt.Fprintln(os.Stderr,
+			"tuntap-server is ready: the CLI can connect now.")
+	})
 }

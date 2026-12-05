@@ -52,12 +52,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	switch command {
 	case "run":
-		return failed(stderr, svc.RunConsole(func(ctx context.Context) error {
-			return serve(ctx, true)
+		return failed(stderr, svc.RunConsole(func(ctx context.Context,
+			ready func()) error {
+			return serve(ctx, true, ready)
 		}))
 	case "service":
-		return failed(stderr, svc.RunService(func(ctx context.Context) error {
-			return serve(ctx, false)
+		return failed(stderr, svc.RunService(func(ctx context.Context,
+			ready func()) error {
+			return serve(ctx, false, ready)
 		}))
 	case "install":
 		return install(stdout, stderr)
@@ -87,7 +89,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 // serve is the server: the state folder, the log, the local socket and the
 // engine. In a console the log also goes to the terminal.
-func serve(ctx context.Context, console bool) (err error) {
+//
+// ready is called once, when clients can connect: the state folder, the
+// log and the local socket exist. A service is "running" only then.
+func serve(ctx context.Context, console bool, ready func()) (err error) {
 	dir := state.DefaultDir()
 	store, err := state.Open(dir)
 	if err != nil {
@@ -126,6 +131,11 @@ func serve(ctx context.Context, console bool) (err error) {
 	if err != nil {
 		return fmt.Errorf("listening on the local socket: %w", err)
 	}
+	// Everything exists that a client needs. The adapter comes after
+	// this: after a boot that takes minutes, and the service must be
+	// running meanwhile.
+	log.Printf("tuntap-server is ready: the local socket listens")
+	ready()
 	err = eng.Run(ctx, listener)
 	log.Printf("tuntap-server stopped")
 	return err
