@@ -480,10 +480,24 @@ function Step-AddressConflict {
 
 function Step-StandardUser {
     Ensure-Up
+    # The user is made with net.exe, and not with New-LocalUser. That
+    # cmdlet is in a module of Windows that cannot be used in PowerShell 7
+    # as a rule: on a Windows 11 machine, with PowerShell 7.7, it failed
+    # with "Could not load type
+    # Microsoft.PowerShell.Telemetry.Internal.TelemetryAPI". On the runner
+    # it worked. net.exe works everywhere.
     $password = [guid]::NewGuid().ToString('N') + 'aA1!'
     $secure = ConvertTo-SecureString -String $password -AsPlainText -Force
-    Remove-LocalUser -Name $StandardUser -ErrorAction SilentlyContinue
-    New-LocalUser -Name $StandardUser -Password $secure -AccountNeverExpires -Description 'Temporary: the R1 acceptance check' | Out-Null
+    $net = Join-Path $env:SystemRoot 'System32\net.exe'
+    # What a run that was interrupted left is removed first.
+    & $net user $StandardUser /delete 2>&1 | Out-Null
+    # The password is not said.
+    $said = @(& $net user $StandardUser $password /add /expires:never /passwordchg:no 2>&1 |
+        ForEach-Object { "$_" })
+    $code = $LASTEXITCODE
+    if ($code -ne 0) {
+        throw "net.exe user /add gave exit code ${code}: $($said -join ' ')"
+    }
     try {
         $credential = [pscredential]::new("$env:COMPUTERNAME\$StandardUser", $secure)
         $out = Join-Path $env:RUNNER_TEMP 'standard.out.txt'
@@ -499,7 +513,10 @@ function Step-StandardUser {
         }
     }
     finally {
-        Remove-LocalUser -Name $StandardUser -ErrorAction SilentlyContinue
+        $said = @(& $net user $StandardUser /delete 2>&1 | ForEach-Object { "$_" })
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "The user $StandardUser was not removed: $($said -join ' '). Remove it by hand: net user $StandardUser /delete"
+        }
     }
     Wait-Until { Test-Service 'Running' } 'the service to be still running' 10
     Add-Summary '| 4. A standard user gets access denied, and the service keeps running | PASS |'
@@ -671,7 +688,8 @@ function Step-Cleanup {
     }
     Get-NetIPAddress -IPAddress $Address -ErrorAction SilentlyContinue |
         Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
-    Remove-LocalUser -Name $StandardUser -ErrorAction SilentlyContinue
+    $net = Join-Path $env:SystemRoot 'System32\net.exe'
+    & $net user $StandardUser /delete 2>&1 | Out-Null
 }
 
 # How long a step may take at most, in seconds. A step that takes longer is
