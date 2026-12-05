@@ -388,160 +388,45 @@ function Step-Reinstall {
     Add-Summary '| R1-04. install again over a running service: the configuration is up to date and the service runs | PASS |'
 }
 
-# The adapter through which the machine reaches the rest of the world: the
-# one that carries the default route. A socket that is only connected says
-# which address the machine sends from; no packet goes out.
-function Get-DefaultRouteAdapter {
-    $socket = [System.Net.Sockets.Socket]::new(
-        [System.Net.Sockets.AddressFamily]::InterNetwork,
-        [System.Net.Sockets.SocketType]::Dgram,
-        [System.Net.Sockets.ProtocolType]::Udp)
-    try {
-        $socket.Connect([System.Net.IPAddress]::Parse('1.1.1.1'), 53)
-        $source = $socket.LocalEndPoint.Address
-    }
-    finally {
-        $socket.Dispose()
-    }
-    foreach ($nic in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
-        foreach ($entry in $nic.GetIPProperties().UnicastAddresses) {
-            if ($entry.Address.Equals($source)) {
-                return $nic
-            }
-        }
-    }
-    return $null
-}
-
-# The addresses of one adapter, each as "address/length".
-function Get-AdapterAddresses([string]$Id) {
-    $nic = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
-        Where-Object { $_.Id -eq $Id } | Select-Object -First 1
-    if ($null -eq $nic) {
-        return @()
-    }
-    return @($nic.GetIPProperties().UnicastAddresses |
-        ForEach-Object { "$($_.Address)/$($_.PrefixLength)" })
-}
-
 function Step-AddressConflict {
-    # R1-03. Another adapter has the address. The other adapter must keep
-    # its configuration, whatever up does: refuse the address, or accept
-    # it because Windows does not mind a duplicate.
-    #
-    # This step changes nothing through the CIM cmdlets of the network:
-    # its first run sat on a call for half an hour, until GitHub ended
-    # the job. netsh puts the address there, and .NET reads.
-    Say 'making sure that the service runs and the adapter is up.'
-    Ensure-Up
-    Say 'taking the adapter down.'
-    $code = Invoke-Program $Cli 'down'
-    if ($code -ne 0) {
-        throw "down gave exit code $code."
+    # R1-03. Two Wintun adapters, made by a test of the repository
+    # (internal/netcfg): the second asks for the address of the first.
+    # So no adapter of the runner is touched. The first versions of this
+    # step put the address on the adapter that carries the default route.
+    # That turns DHCP off on it, and the runner lost its network.
+    Say 'making sure that the service runs.'
+    if (-not (Test-Service 'Running')) {
+        Invoke-Program $Server 'install' | Out-Null
+        Wait-Until { Test-Service 'Running' } 'the service to be running' 30
     }
+    Say 'taking the adapter down, so that only the test has the address.'
+    Invoke-Program $Cli 'down' | Out-Null
     Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'the adapter to be gone' 30
 
-    Say 'looking for the adapter that carries the default route.'
-    $adapter = Get-DefaultRouteAdapter
-    if ($null -eq $adapter) {
-        throw 'There is no adapter with a default route to put the address on.'
+    Say 'running TestAddressOfAnotherAdapter.'
+    $env:TUNTAP_SERVICE_TEST = '1'
+    $lines = @(& go test -count=1 -run TestAddressOfAnotherAdapter -v ./internal/netcfg 2>&1 |
+        ForEach-Object { "$_" })
+    $code = $LASTEXITCODE
+    $lines |
+        Where-Object { $_ -match '^(=== RUN|--- |ok |FAIL|panic)|_test\.go:\d+: ' } |
+        ForEach-Object { Write-Host "  $_" }
+    Say 'the test is over.'
+    Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'the adapters of the test to be gone' 30
+    if ($code -ne 0) {
+        throw "TestAddressOfAnotherAdapter gave exit code $code."
     }
-    $id = $adapter.Id
-    $index = $adapter.GetIPProperties().GetIPv4Properties().Index
-    $netsh = Join-Path $env:SystemRoot 'System32\netsh.exe'
-    Write-Host "The address $Address goes on the adapter $($adapter.Name) (index $index) now."
-    $before = @(Get-AdapterAddresses $id)
-    Write-Host "Its addresses before: $($before -join ', ')"
-    $put = $false
-    try {
-        Say "netsh puts the address on the adapter $($adapter.Name)."
-        $added = Invoke-Bounded $netsh @('interface', 'ipv4', 'add', 'address',
-            "name=$index", "addr=$Address", 'mask=255.255.255.255', 'store=active') 60
-        # The addresses are read back before anything else is looked at, so
-        # that the new one is taken off again even when netsh said something
-        # odd.
-        $now = @(Get-AdapterAddresses $id)
-        $put = $now -contains "$Address/32"
-        $taken = @($before | Where-Object { $now -notcontains $_ })
-        if ($taken.Count -gt 0) {
-            # netsh changed the adapter itself. The runner reaches its
-            # server over it, so it gets its configuration from DHCP again
-            # before this step fails.
-            Invoke-Bounded $netsh @('interface', 'ipv4', 'set', 'address',
-                "name=$index", 'source=dhcp') 60 | Out-Null
-            Invoke-Bounded $netsh @('interface', 'ipv4', 'set', 'dnsservers',
-                "name=$index", 'source=dhcp') 60 | Out-Null
-            $put = $false
-            throw "netsh took addresses off the adapter $($adapter.Name): $($taken -join ', '). It asks DHCP again now."
-        }
-        if ($added.Code -ne 0 -or -not $put) {
-            throw "netsh could not put the address on $($adapter.Name) (exit code $($added.Code))."
-        }
 
-        Say 'up is asked through the CLI.'
-        $up = Invoke-Bounded $Cli @('up') 120
-        Say "up gave exit code $($up.Code)."
-        if ($up.Code -eq 0) {
-            # So Windows lets two adapters have one address.
-            Write-Host 'up worked: Windows accepted the same address on two adapters.'
-            foreach ($nic in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
-                $hits = @($nic.GetIPProperties().UnicastAddresses |
-                    Where-Object { $_.Address.ToString() -eq $Address })
-                if ($hits.Count -gt 0) {
-                    Write-Host "  $($nic.Name) has $Address/$($hits[0].PrefixLength)."
-                }
-            }
-            $how = 'Windows accepted the address on both adapters, so up worked and said nothing'
-        }
-        elseif ($up.Err -match 'already in use') {
-            $how = 'up refused the address and said that it is already in use'
-        }
-        else {
-            throw "up failed for another reason than the address (exit code $($up.Code))."
-        }
-        # Said at once: when a later call never returns, this is still known.
-        Add-Summary "| R1-03, what up did: $how | NOTE |"
-        if ($up.Code -ne 0) {
-            Say 'waiting for the adapter that could not get its address to be gone.'
-            Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'the adapter that could not get its address to be gone' 30
-        }
-
-        # What the row asks: the other adapter is as it was, and still has
-        # the address.
-        Say "reading the addresses of the adapter $($adapter.Name) again."
-        $after = @(Get-AdapterAddresses $id)
-        Write-Host "Its addresses after: $($after -join ', ')"
-        if ($after -notcontains "$Address/32") {
-            throw 'The address was taken off the other adapter.'
-        }
-        $lost = @($before | Where-Object { $_ -ne "$Address/32" -and $after -notcontains $_ })
-        if ($lost.Count -gt 0) {
-            throw "The other adapter lost addresses: $($lost -join ', ')."
-        }
-    }
-    finally {
-        if ($put) {
-            try {
-                Say "netsh takes the address off the adapter $($adapter.Name) again."
-                $removed = Invoke-Bounded $netsh @('interface', 'ipv4', 'delete', 'address',
-                    "name=$index", "addr=$Address", 'store=active') 60
-                if ($removed.Code -ne 0) {
-                    Write-Host "Taking the address off $($adapter.Name) again gave exit code $($removed.Code)."
-                }
-            }
-            catch {
-                Write-Host "Taking the address off $($adapter.Name) again did not work: $($_.Exception.Message)"
-            }
-        }
-    }
-    Say 'up is asked again, now that the conflict is gone.'
+    Say 'up is asked again.'
     $code = Invoke-Program $Cli 'up'
     if ($code -ne 0) {
-        throw "up gave exit code $code after the conflict went away."
+        throw "up gave exit code $code after the test."
     }
-    Say 'waiting for the adapter to be back with its address.'
     Wait-Until { Test-TuntapIsUp } 'the adapter to be back with its address' 120
-    Add-Summary '| R1-03. Another adapter has the address: that adapter keeps its configuration, and up works again after | PASS |'
+    $result = $lines | Where-Object { $_ -match 'RESULT: ' } | Select-Object -First 1
+    $result = "$result" -replace '^.*RESULT: ', '' -replace '\|', '/'
+    Add-Summary '| R1-03. Another adapter has the address: that adapter keeps its addresses, its routes and its MTU | PASS |'
+    Add-Summary "| R1-03, what Windows did when the second adapter asked for the address: $result | NOTE |"
 }
 
 function Step-StandardUser {
@@ -701,11 +586,23 @@ function Step-Cleanup {
     $log = Join-Path $env:ProgramData 'tuntap\tuntap.log'
     if (Test-Path -Path $log -PathType Leaf) {
         Write-Host "--- The last 150 lines of the log of the server ($log) ---"
-        Get-Content -Path $log -Tail 150 | ForEach-Object { Write-Host "  $_" }
+        try {
+            Get-Content -Path $log -Tail 150 -ErrorAction Stop | ForEach-Object { Write-Host "  $_" }
+        }
+        catch {
+            Write-Host "  The log could not be read: $($_.Exception.Message)"
+        }
     }
+    # After uninstall the event source "tuntap" is gone, and looking for
+    # its events is an error then. What cannot be read is said.
     Write-Host '--- The last events of tuntap in the event log ---'
-    Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'tuntap' } -MaxEvents 20 -ErrorAction SilentlyContinue |
-        ForEach-Object { Write-Host "  $($_.TimeCreated)  $($_.Message)" }
+    try {
+        Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'tuntap' } -MaxEvents 20 -ErrorAction Stop |
+            ForEach-Object { Write-Host "  $($_.TimeCreated)  $($_.Message)" }
+    }
+    catch {
+        Write-Host "  The events could not be read: $($_.Exception.Message)"
+    }
 
     $service = Get-Service -Name tuntap -ErrorAction SilentlyContinue
     if ($null -ne $service) {

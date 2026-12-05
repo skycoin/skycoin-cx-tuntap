@@ -6,10 +6,8 @@
 # or Windows 11. And it cannot reboot and go on with its job, so the row
 # "reboot" of R1 is not run here.
 #
-# There are two jobs. The check of R1-03 sits in a call of Windows that
-# never returns, and a process that sits in such a call cannot be ended.
-# The runner then never ends the job, and the log of the whole job is
-# lost. So that check has a job and a runner of its own.
+# A step that puts the network of the runner out of order costs the log of
+# the whole job: the runner cannot report any more. No step may do that.
 #
 # Remove this file and windows-acceptance.ps1 when M1 is closed.
 name: Windows acceptance (temporary, R1)
@@ -28,7 +26,7 @@ jobs:
     runs-on: windows-latest
     # More than the limits of all the steps together, so that a step
     # that had to be ended does not cost the log of the whole job.
-    timeout-minutes: 50
+    timeout-minutes: 40
     defaults:
       run:
         shell: pwsh
@@ -114,6 +112,17 @@ jobs:
         continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step reinstall
 
+      - name: R1-03, another adapter has the address
+        id: conflict
+        continue-on-error: true
+        run: ./.github/windows-acceptance.ps1 -Step address-conflict
+        env:
+          GOFLAGS: -mod=vendor
+          GOPROXY: "off"
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+          GOWORK: "off"
+
       - name: Row 4, a standard user
         id: row4
         continue-on-error: true
@@ -141,6 +150,7 @@ jobs:
           GOWORK: "off"
 
       - name: The log of the server, and cleaning up the runner
+        id: cleanup
         if: always()
         run: ./.github/windows-acceptance.ps1 -Step cleanup
 
@@ -160,65 +170,18 @@ jobs:
             ${{ steps.row2.outcome != 'success' && format('{0}: {1}; ', 'row 2, down and up', steps.row2.outcome) || '' }}
             ${{ steps.row3.outcome != 'success' && format('{0}: {1}; ', 'row 3, the process of the service is killed', steps.row3.outcome) || '' }}
             ${{ steps.reinstall.outcome != 'success' && format('{0}: {1}; ', 'R1-04, install again', steps.reinstall.outcome) || '' }}
+            ${{ steps.conflict.outcome != 'success' && format('{0}: {1}; ', 'R1-03, another adapter has the address', steps.conflict.outcome) || '' }}
             ${{ steps.row4.outcome != 'success' && format('{0}: {1}; ', 'row 4, a standard user', steps.row4.outcome) || '' }}
             ${{ steps.row5.outcome != 'success' && format('{0}: {1}; ', 'row 5, reboot', steps.row5.outcome) || '' }}
             ${{ steps.uninstall.outcome != 'success' && format('{0}: {1}; ', 'row 6, uninstall', steps.uninstall.outcome) || '' }}
             ${{ steps.servicetest.outcome != 'success' && format('{0}: {1}; ', 'the opt-in test of the real service', steps.servicetest.outcome) || '' }}
+            ${{ steps.cleanup.outcome != 'success' && format('{0}: {1}; ', 'the log of the server, and cleaning up', steps.cleanup.outcome) || '' }}
         run: |
-          if ($env:SAID) {
-            Write-Host "NOT PASSED: $env:SAID"
-            throw "Not passed: $env:SAID"
+          # The lines of SAID fold into one with spaces between them: a
+          # job without a failure has spaces, and nothing else.
+          $said = "$env:SAID".Trim()
+          if ($said) {
+            Write-Host "NOT PASSED: $said"
+            throw "Not passed: $said"
           }
           Write-Host 'Every step passed.'
-
-  # One check, on a runner of its own: when it cannot be ended, GitHub
-  # ends this job after its time, and the other job keeps its log. Each
-  # step here fails the job. A step that did not end says so above, in
-  # the log, with what the step had said until then.
-  conflict:
-    name: R1-03, another adapter has the address
-    runs-on: windows-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: false
-
-      - name: The acceptance script parses
-        run: |
-          $tokens = $null
-          $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile(
-            (Join-Path $PWD '.github/windows-acceptance.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
-          if ($errors.Count -gt 0) {
-            $errors | ForEach-Object { Write-Host "line $($_.Extent.StartLineNumber): $($_.Message)" }
-            throw 'The acceptance script does not parse.'
-          }
-          Write-Host 'The acceptance script parses.'
-
-      - name: Build for windows/amd64
-        run: go run ./tools/build -os windows -arch amd64
-        env:
-          GOFLAGS: -mod=vendor
-          GOPROXY: "off"
-          GOTOOLCHAIN: local
-          CGO_ENABLED: "0"
-          GOWORK: "off"
-
-      - name: The machine
-        run: ./.github/windows-acceptance.ps1 -Step machine
-
-      - name: The program files go to Program Files
-        run: ./.github/windows-acceptance.ps1 -Step files
-
-      - name: R1-03, another adapter has the address
-        run: ./.github/windows-acceptance.ps1 -Step address-conflict
-
-      - name: The log of the server, and cleaning up the runner
-        if: always()
-        run: ./.github/windows-acceptance.ps1 -Step cleanup
