@@ -90,9 +90,38 @@ function Invoke-Program {
     return $LASTEXITCODE
 }
 
+# The standard streams of this process stay here: the child process of a
+# step does not get them. The runner waits with the end of a step until
+# every process that has them is gone. And a process that sits in a call
+# of Windows that never returns cannot be ended, not with a time limit.
+function Protect-Streams {
+    if (-not $IsWindows) {
+        return
+    }
+    Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class TuntapStreams
+{
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GetStdHandle(int which);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
+    public static void Keep(int which)
+    {
+        SetHandleInformation(GetStdHandle(which), 1, 0);
+    }
+}
+'@
+    foreach ($which in -10, -11, -12) {
+        [TuntapStreams]::Keep($which)
+    }
+}
+
 # Runs a program and waits for it, but no longer than Seconds: then it is
-# ended, with anything it started, and the step fails. What it printed goes
-# to the log. It returns the exit code and what was printed.
+# ended, with anything it started, and the step fails. What it prints goes
+# to the log as it says it, so that it is there when it never ends. It
+# returns the exit code and what was printed.
 function Invoke-Bounded {
     param([string]$Path, [string[]]$Arguments = @(), [int]$Seconds = 90)
     Write-Host "> $Path $($Arguments -join ' ')  (no longer than $Seconds seconds)"
@@ -108,45 +137,71 @@ function Invoke-Bounded {
     $process.StartInfo = $start
     $null = $process.Start()
     $process.StandardInput.Close()
-    # The output is read while the program runs, so that a full pipe
-    # cannot keep it waiting.
-    $out = $process.StandardOutput.ReadToEndAsync()
-    $err = $process.StandardError.ReadToEndAsync()
-    $ended = $process.WaitForExit($Seconds * 1000)
-    if (-not $ended) {
-        try {
-            $process.Kill($true)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $out = $process.StandardOutput.ReadLineAsync()
+    $err = $process.StandardError.ReadLineAsync()
+    $outOpen = $true
+    $errOpen = $true
+    $outText = [Text.StringBuilder]::new()
+    $errText = [Text.StringBuilder]::new()
+    $ended = $false
+    $killed = $false
+    $till = $Seconds
+    while ($true) {
+        if ($outOpen -and $out.IsCompleted) {
+            if (-not $out.IsCompletedSuccessfully -or $null -eq $out.Result) {
+                $outOpen = $false
+            }
+            else {
+                Write-Host "  $($out.Result)"
+                $null = $outText.AppendLine($out.Result)
+                $out = $process.StandardOutput.ReadLineAsync()
+            }
         }
-        catch {
-            Write-Host "  ending it did not work: $($_.Exception.Message)"
+        if ($errOpen -and $err.IsCompleted) {
+            if (-not $err.IsCompletedSuccessfully -or $null -eq $err.Result) {
+                $errOpen = $false
+            }
+            else {
+                Write-Host "  [error output] $($err.Result)"
+                $null = $errText.AppendLine($err.Result)
+                $err = $process.StandardError.ReadLineAsync()
+            }
         }
-        $null = $process.WaitForExit(10000)
-    }
-    # Something it started may still hold the output open. The text that
-    # is there is taken; the rest is not waited for.
-    $null = [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($out, $err), 10000)
-    $outText = ''
-    $errText = ''
-    if ($out.IsCompletedSuccessfully) {
-        $outText = $out.Result
-    }
-    if ($err.IsCompletedSuccessfully) {
-        $errText = $err.Result
-    }
-    foreach ($line in ($outText -split '\r?\n')) {
-        if ($line.Length -gt 0) {
-            Write-Host "  $line"
+        if ($process.HasExited -and -not $outOpen -and -not $errOpen) {
+            $ended = $true
+            break
         }
-    }
-    foreach ($line in ($errText -split '\r?\n')) {
-        if ($line.Length -gt 0) {
-            Write-Host "  [error output] $line"
+        if ($clock.Elapsed.TotalSeconds -ge $till) {
+            if ($till -gt $Seconds) {
+                break
+            }
+            # The limit is past. The program is ended, and what it still
+            # says is taken for ten seconds.
+            $killed = $true
+            try {
+                $process.Kill($true)
+            }
+            catch {
+                Write-Host "  ending it did not work: $($_.Exception.Message)"
+            }
+            $till = $Seconds + 10
         }
+        Start-Sleep -Milliseconds 100
     }
-    if (-not $ended) {
+    if ($killed) {
         throw "$Path did not end in $Seconds seconds. It is ended now; what it said is above."
     }
-    return [pscustomobject]@{ Code = $process.ExitCode; Out = $outText; Err = $errText }
+    if (-not $ended) {
+        throw "$Path ended, but something it started kept its output open for ten seconds. What was said is above."
+    }
+    return [pscustomobject]@{ Code = $process.ExitCode; Out = "$outText"; Err = "$errText" }
+}
+
+# Says where a step is, with the time. So the log names the call that
+# never returned, when there is one.
+function Say([string]$Text) {
+    Write-Host "[$([DateTime]::UtcNow.ToString('HH:mm:ss'))] $Text"
 }
 
 function Show-Files {
@@ -377,13 +432,16 @@ function Step-AddressConflict {
     # This step changes nothing through the CIM cmdlets of the network:
     # its first run sat on a call for half an hour, until GitHub ended
     # the job. netsh puts the address there, and .NET reads.
+    Say 'making sure that the service runs and the adapter is up.'
     Ensure-Up
+    Say 'taking the adapter down.'
     $code = Invoke-Program $Cli 'down'
     if ($code -ne 0) {
         throw "down gave exit code $code."
     }
     Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'the adapter to be gone' 30
 
+    Say 'looking for the adapter that carries the default route.'
     $adapter = Get-DefaultRouteAdapter
     if ($null -eq $adapter) {
         throw 'There is no adapter with a default route to put the address on.'
@@ -396,6 +454,7 @@ function Step-AddressConflict {
     Write-Host "Its addresses before: $($before -join ', ')"
     $put = $false
     try {
+        Say "netsh puts the address on the adapter $($adapter.Name)."
         $added = Invoke-Bounded $netsh @('interface', 'ipv4', 'add', 'address',
             "name=$index", "addr=$Address", 'mask=255.255.255.255', 'store=active') 60
         # The addresses are read back before anything else is looked at, so
@@ -419,7 +478,9 @@ function Step-AddressConflict {
             throw "netsh could not put the address on $($adapter.Name) (exit code $($added.Code))."
         }
 
+        Say 'up is asked through the CLI.'
         $up = Invoke-Bounded $Cli @('up') 120
+        Say "up gave exit code $($up.Code)."
         if ($up.Code -eq 0) {
             # So Windows lets two adapters have one address.
             Write-Host 'up worked: Windows accepted the same address on two adapters.'
@@ -434,14 +495,20 @@ function Step-AddressConflict {
         }
         elseif ($up.Err -match 'already in use') {
             $how = 'up refused the address and said that it is already in use'
-            Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'the adapter that could not get its address to be gone' 30
         }
         else {
             throw "up failed for another reason than the address (exit code $($up.Code))."
         }
+        # Said at once: when a later call never returns, this is still known.
+        Add-Summary "| R1-03, what up did: $how | NOTE |"
+        if ($up.Code -ne 0) {
+            Say 'waiting for the adapter that could not get its address to be gone.'
+            Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'the adapter that could not get its address to be gone' 30
+        }
 
         # What the row asks: the other adapter is as it was, and still has
         # the address.
+        Say "reading the addresses of the adapter $($adapter.Name) again."
         $after = @(Get-AdapterAddresses $id)
         Write-Host "Its addresses after: $($after -join ', ')"
         if ($after -notcontains "$Address/32") {
@@ -455,6 +522,7 @@ function Step-AddressConflict {
     finally {
         if ($put) {
             try {
+                Say "netsh takes the address off the adapter $($adapter.Name) again."
                 $removed = Invoke-Bounded $netsh @('interface', 'ipv4', 'delete', 'address',
                     "name=$index", "addr=$Address", 'store=active') 60
                 if ($removed.Code -ne 0) {
@@ -466,13 +534,14 @@ function Step-AddressConflict {
             }
         }
     }
+    Say 'up is asked again, now that the conflict is gone.'
     $code = Invoke-Program $Cli 'up'
     if ($code -ne 0) {
         throw "up gave exit code $code after the conflict went away."
     }
+    Say 'waiting for the adapter to be back with its address.'
     Wait-Until { Test-TuntapIsUp } 'the adapter to be back with its address' 120
     Add-Summary '| R1-03. Another adapter has the address: that adapter keeps its configuration, and up works again after | PASS |'
-    Add-Summary "| R1-03, what up did: $how | NOTE |"
 }
 
 function Step-StandardUser {
@@ -688,6 +757,7 @@ try {
         }
     }
     else {
+        Protect-Streams
         # The step runs in a process of its own, for as long as it may take.
         $run = Invoke-Bounded (Get-Process -Id $PID).Path @('-NoProfile', '-ExecutionPolicy', 'Bypass',
             '-File', $PSCommandPath, '-Step', $Step, '-Inner') $StepSeconds[$Step]
