@@ -62,10 +62,12 @@ Windows: adapter, server, CLI
   [ ] R1   Tech and code review of M1.
            Review recorded in docs/reviews/R1.md. The gate has not
            passed. The acceptance rows passed on a Windows Server
-           runner of GitHub, except the reboot (see the follow-up in
-           docs/reviews/R1.md). Windows 10 and 11 and the reboot
-           remain, and the reviewer must confirm the fixes of
-           R1-06 to R1-09.
+           runner of GitHub, except the reboot. On a Windows 11
+           machine by hand, rows 1 to 3 and the fix checks passed
+           (see the follow-up in docs/reviews/R1.md). Rows 4 and 5,
+           one check after a crash, the reboot, and all of
+           Windows 10 remain, and the reviewer must confirm the
+           fixes of R1-06 to R1-09.
   [ ] S1   Security review of M1 (light).
            Areas: service and files, local API, build and supply
            chain, logs.
