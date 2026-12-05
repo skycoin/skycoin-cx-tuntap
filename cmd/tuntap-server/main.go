@@ -13,6 +13,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/skycoin/tuntap/internal/engine"
 	"github.com/skycoin/tuntap/internal/ipc"
@@ -64,16 +66,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "install":
 		return install(stdout, stderr)
 	case "uninstall":
-		if err := svc.Uninstall(); err != nil {
-			return failed(stderr, err)
-		}
-		fmt.Fprintf(stdout, "%s\n",
-			`The service "tuntap" is removed. The adapter is gone with it.`)
-		fmt.Fprintf(stdout, "The program files stay, and so does the state "+
-			"folder %s (config.json and the log). "+
-			"Delete them by hand to remove everything.\n",
-			state.DefaultDir())
-		return 0
+		return uninstall(stdout, stderr)
 	case "version", "-v", "--version":
 		fmt.Fprintln(stdout, name, version.Version)
 		return 0
@@ -139,6 +132,33 @@ func serve(ctx context.Context, console bool, ready func()) (err error) {
 	err = eng.Run(ctx, listener)
 	log.Printf("tuntap-server stopped")
 	return err
+}
+
+// uninstall removes the service and the adapter, and says what stays.
+func uninstall(stdout, stderr io.Writer) int {
+	// The Wintun driver says what it does to the standard logger. When
+	// all goes well that is chatter, like "Failed to find matching
+	// adapter name" for an adapter that is not there, which is the
+	// normal case after a clean stop. It is said only when something
+	// went wrong.
+	var said bytes.Buffer
+	log.SetOutput(&said)
+	err := svc.Uninstall()
+	log.SetOutput(os.Stderr)
+	if err != nil {
+		if text := strings.TrimSpace(said.String()); text != "" {
+			fmt.Fprintf(stderr, "%s: the Wintun driver said:\n%s\n", name,
+				text)
+		}
+		return failed(stderr, err)
+	}
+	fmt.Fprintf(stdout, "%s\n",
+		`The service "tuntap" is removed. The adapter is gone with it.`)
+	fmt.Fprintf(stdout, "The program files stay, and so does the state "+
+		"folder %s (config.json and the log). "+
+		"Delete them by hand to remove everything.\n",
+		state.DefaultDir())
+	return 0
 }
 
 // install installs the service and says where everything is.
