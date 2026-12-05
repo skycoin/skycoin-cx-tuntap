@@ -8,6 +8,15 @@
 # A hosted runner is Windows Server, and it cannot reboot and go on with
 # its job. The row "reboot" of R1 needs a machine that stays.
 #
+# By hand, on any Windows machine, in PowerShell 7 that was started with
+# "Run as administrator":
+#
+#     $env:GITHUB_STEP_SUMMARY = "$HOME\Desktop\tuntap-summary.txt"
+#     $env:RUNNER_TEMP = $env:TEMP
+#     .\.github\windows-acceptance.ps1 -Step <name>
+#
+# A step runs in the root of the repository, from wherever it is started.
+#
 # Remove this file and the workflow when M1 is closed.
 
 param(
@@ -31,6 +40,9 @@ $Server = Join-Path $Program 'tuntap-server.exe'
 $Cli = Join-Path $Program 'tuntap-cli.exe'
 $Address = '10.10.0.2'
 $StandardUser = 'tuntap-standard'
+# The root of the repository: the folder above this script. A step runs
+# there, so that "out\windows_amd64" and "./internal/..." are found.
+$RepoRoot = Split-Path -Parent $PSScriptRoot
 
 # Waits until Test gives $true, at most Seconds. Then it gives up.
 function Wait-Until([scriptblock]$Test, [string]$What, [int]$Seconds = 60) {
@@ -134,10 +146,19 @@ public static class TuntapStreams
 # to the log as it says it, so that it is there when it never ends. It
 # returns the exit code and what was printed.
 function Invoke-Bounded {
-    param([string]$Path, [string[]]$Arguments = @(), [int]$Seconds = 90)
+    param([string]$Path, [string[]]$Arguments = @(), [int]$Seconds = 90,
+        [string]$WorkingDirectory = '')
     Write-Host "> $Path $($Arguments -join ' ')  (no longer than $Seconds seconds)"
+    if ($WorkingDirectory -eq '') {
+        $WorkingDirectory = (Get-Location).ProviderPath
+    }
+    # The folder is always given. Without it the program gets the working
+    # directory of this process, and that is not the same as the folder
+    # of PowerShell: a window that was started with "Run as administrator"
+    # begins in C:\Windows\System32, and "cd" does not change that.
     $start = [Diagnostics.ProcessStartInfo]::new($Path)
     $start.UseShellExecute = $false
+    $start.WorkingDirectory = $WorkingDirectory
     $start.RedirectStandardInput = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
@@ -215,6 +236,19 @@ function Say([string]$Text) {
     Write-Host "[$([DateTime]::UtcNow.ToString('HH:mm:ss'))] $Text"
 }
 
+# Stops when this process has no administrator rights. Every step needs
+# them on Windows. Without them, the steps failed one after the other,
+# each with a reason of its own, and none said the true one.
+function Assert-Elevated {
+    if (-not $IsWindows) {
+        return
+    }
+    $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'This window is not running as administrator. Open PowerShell 7 with "Run as administrator", and run the steps again.'
+    }
+}
+
 function Show-Files {
     param([string[]]$Paths)
     foreach ($path in $Paths) {
@@ -270,8 +304,12 @@ function Step-Machine {
 }
 
 function Step-Files {
+    $build = Join-Path $RepoRoot 'out\windows_amd64'
+    if (-not (Test-Path -LiteralPath (Join-Path $build 'tuntap-server.exe'))) {
+        throw "The build is not in out\windows_amd64. Build it first: go run ./tools/build -os windows -arch amd64"
+    }
     New-Item -ItemType Directory -Path $Program -Force | Out-Null
-    Copy-Item -Path 'out\windows_amd64\*' -Destination $Program -Force
+    Copy-Item -Path (Join-Path $build '*') -Destination $Program -Force
     Get-ChildItem -Path $Program | ForEach-Object {
         Write-Host "  $($_.Name)  $($_.Length) bytes"
     }
@@ -592,6 +630,12 @@ function Step-UnitTests {
         Where-Object { $_ -match '^(--- |ok |FAIL|panic)|_test\.go:\d+: ' } |
         ForEach-Object { Write-Host "  $_" }
     if ($code -ne 0) {
+        # Why it failed is in the lines that were not printed: those of
+        # go itself, as a rule.
+        $lines |
+            Where-Object { $_ -notmatch '^(=== RUN|--- PASS|\s+--- PASS)' } |
+            Select-Object -Last 40 |
+            ForEach-Object { Write-Host "  $_" }
         throw "go test gave exit code $code."
     }
     $passed = @($lines | Where-Object { $_ -match '^--- PASS' }).Count
@@ -652,7 +696,9 @@ $StepSeconds = @{
 
 try {
     if ($Inner) {
-        # This is the process of the step itself.
+        # This is the process of the step itself. It works in the root of
+        # the repository, also when it is started by hand.
+        Set-Location -LiteralPath $RepoRoot
         switch ($Step) {
             'machine' { Step-Machine }
             'files' { Step-Files }
@@ -671,10 +717,15 @@ try {
         }
     }
     else {
+        if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot 'go.mod') -PathType Leaf)) {
+            throw "This script is not in the folder .github of the repository: go.mod is not in $RepoRoot."
+        }
+        Assert-Elevated
         Protect-Streams
-        # The step runs in a process of its own, for as long as it may take.
+        # The step runs in a process of its own, in the root of the
+        # repository, for as long as it may take.
         $run = Invoke-Bounded (Get-Process -Id $PID).Path @('-NoProfile', '-ExecutionPolicy', 'Bypass',
-            '-File', $PSCommandPath, '-Step', $Step, '-Inner') $StepSeconds[$Step]
+            '-File', $PSCommandPath, '-Step', $Step, '-Inner') $StepSeconds[$Step] -WorkingDirectory $RepoRoot
         if ($run.Code -ne 0) {
             # The step said what went wrong: above, and in the summary.
             throw "The step $Step gave exit code $($run.Code). What it said is above."
