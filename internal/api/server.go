@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -28,8 +29,16 @@ type Server struct {
 	backend Backend
 	logf    LogFunc
 	http    *http.Server
-	// shutdownTimeout is how long Serve waits for the requests that run
-	// when the server stops.
+	// conns are the connections of the API. Serve waits until they have
+	// ended when the server stops.
+	conns *conns
+	// stopping ends when the server stops. Every request gets its
+	// context from it, so the work that a request started ends too.
+	// ServeHTTP reads it; Serve sets it before a request can come.
+	stopping context.Context
+	// shutdownTimeout is how long Serve gives the requests that run when
+	// the server stops: so long to end by themselves, and so long again
+	// to return after they were cut off.
 	shutdownTimeout time.Duration
 }
 
@@ -42,13 +51,20 @@ func NewServer(backend Backend, logf LogFunc) *Server {
 	if logf == nil {
 		logf = log.Printf
 	}
-	s := &Server{backend: backend, logf: logf, shutdownTimeout: ShutdownTimeout}
+	s := &Server{
+		backend:         backend,
+		logf:            logf,
+		conns:           newConns(),
+		stopping:        context.Background(), // never ends, until Serve says so
+		shutdownTimeout: ShutdownTimeout,
+	}
 	s.http = &http.Server{
 		Handler:           s,
 		ReadHeaderTimeout: headerTimeout,
 		ReadTimeout:       readTimeout,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
+		ConnState:         s.conns.state,
 		// No WriteTimeout: a handler may take minutes (see
 		// ShutdownTimeout).
 	}
@@ -56,33 +72,134 @@ func NewServer(backend Backend, logf LogFunc) *Server {
 }
 
 // Serve answers requests on ln until ctx ends, or until the listener fails.
-// When ctx ends, Serve waits for the requests that run (at most
-// ShutdownTimeout) and then closes the listener. It returns nil when ctx
-// ended, and the error of the listener otherwise. No goroutine of Serve is
-// left when it returns.
+//
+// Before it returns, every request has returned: the context of the
+// requests that run is ended, they get ShutdownTimeout to end by
+// themselves, and then their connections are closed. A request that
+// still does not return is said in the error that Serve gives. So no
+// work of the backend outlives Serve (rule C3).
+//
+// Serve returns nil when ctx ended, and the error of the listener
+// otherwise.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	stopping, stopRequests := context.WithCancel(context.Background())
+	s.stopping = stopping // before a request can come
+	defer stopRequests()
+
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- s.http.Serve(ln) }()
 
+	var err error
 	select {
-	case err := <-serveErr:
-		return listenerError(err)
+	case err = <-serveErr:
+		// The listener failed for good. The requests that run now are
+		// ended as when the server stops.
 	case <-ctx.Done():
 	}
+	stopRequests()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(),
 		s.shutdownTimeout)
 	defer cancel()
-	if err := s.http.Shutdown(shutdownCtx); err != nil {
-		// A request did not end in time. Close ends it.
+	if serr := s.http.Shutdown(shutdownCtx); serr != nil {
+		// A request did not end in time. Its connection is closed.
 		s.logf("api: a request did not end in %v when the server stopped: %v",
-			s.shutdownTimeout, err)
+			s.shutdownTimeout, serr)
 		if cerr := s.http.Close(); cerr != nil {
-			s.logf("api: closing the API: %v", cerr)
+			s.logf("api: closing the connections of the API: %v", cerr)
 		}
 	}
-	// Serve has returned, so nothing of the API runs any more.
-	return listenerError(<-serveErr)
+	if err == nil {
+		// Shutdown closed the listener, so Serve has returned.
+		err = listenerError(<-serveErr)
+	}
+	// The loop of Serve has ended, so no connection can come any more.
+	// One that it took in its last moment is closed now too.
+	if cerr := s.http.Close(); cerr != nil {
+		s.logf("api: closing the API: %v", cerr)
+	}
+
+	// What was cut off may still be returning. Wait for it.
+	waitCtx, cancelWait := context.WithTimeout(context.Background(),
+		s.shutdownTimeout)
+	defer cancelWait()
+	live, werr := s.conns.wait(waitCtx)
+	if werr != nil {
+		err = errors.Join(err, fmt.Errorf(
+			"%d connection(s) of the API did not end in %v",
+			live, s.shutdownTimeout))
+	}
+	return err
+}
+
+// withStop ends the context of the request when the server stops. The
+// returned function ends it in any case, when the request is over.
+func (s *Server) withStop(r *http.Request) (*http.Request, func()) {
+	ctx, cancel := context.WithCancel(r.Context())
+	stop := context.AfterFunc(s.stopping, cancel)
+	return r.WithContext(ctx), func() {
+		stop()
+		cancel()
+	}
+}
+
+// conns are the connections of the API. net/http reports a connection as
+// closed only after its request is answered, so when no connection is
+// left, no handler runs.
+type conns struct {
+	mu    sync.Mutex
+	live  map[net.Conn]struct{}
+	empty chan struct{} // closed while no connection is live
+}
+
+func newConns() *conns {
+	empty := make(chan struct{})
+	close(empty)
+	return &conns{empty: empty}
+}
+
+// state is ConnState of the http.Server.
+func (c *conns) state(conn net.Conn, st http.ConnState) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch st {
+	case http.StateNew:
+		if len(c.live) == 0 {
+			c.empty = make(chan struct{})
+		}
+		if c.live == nil {
+			c.live = make(map[net.Conn]struct{})
+		}
+		c.live[conn] = struct{}{}
+	case http.StateClosed, http.StateHijacked:
+		if _, ok := c.live[conn]; !ok {
+			return
+		}
+		delete(c.live, conn)
+		if len(c.live) == 0 {
+			close(c.empty)
+		}
+	}
+}
+
+// wait waits until no connection is live, at most until ctx ends. It
+// returns how many connections are still live.
+func (c *conns) wait(ctx context.Context) (live int, err error) {
+	for {
+		c.mu.Lock()
+		live, empty := len(c.live), c.empty
+		c.mu.Unlock()
+		if live == 0 {
+			return 0, nil
+		}
+		select {
+		case <-empty:
+		case <-ctx.Done():
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return len(c.live), ctx.Err()
+		}
+	}
 }
 
 // listenerError returns nil for the error that only says that the server
@@ -96,9 +213,14 @@ func listenerError(err error) error {
 
 // ServeHTTP answers one request.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	// Every body has a limit, also where no handler reads it.
 	r.Body = http.MaxBytesReader(w, r.Body, MaxRequestBytes)
+	// The request ends when the server stops, also when its connection
+	// stays open.
+	r, end := s.withStop(r)
+	defer end()
+
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 
 	var err error
 	switch r.URL.Path {
@@ -122,11 +244,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if se.code >= http.StatusInternalServerError {
 		s.logf("api: %s %s: %v", r.Method, r.URL.Path, se.err)
 	}
-	s.writeError(w, se.code, se.err.Error())
+	if werr := s.writeError(w, se.code, se.err.Error()); werr != nil {
+		// The client is gone, as a rule. Said, and not dropped (rule C4).
+		s.logf("api: %s %s: sending the error answer: %v", r.Method,
+			r.URL.Path, werr)
+	}
 }
 
-// writeError sends the one error form of the API, {"error": "..."}.
-func (s *Server) writeError(w http.ResponseWriter, code int, message string) {
+// writeError sends the one error form of the API, {"error": "..."}. It
+// returns the error of sending, when there is one.
+func (s *Server) writeError(w http.ResponseWriter, code int,
+	message string) error {
 	data, err := json.Marshal(Error{Code: code, Message: message})
 	if err != nil {
 		// Error holds a number and a string, so this does not happen.
@@ -134,7 +262,8 @@ func (s *Server) writeError(w http.ResponseWriter, code int, message string) {
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
-	_, _ = w.Write(append(data, '\n'))
+	_, err = w.Write(append(data, '\n'))
+	return err
 }
 
 // route runs handle when the request has the method. Any other method is
@@ -183,15 +312,21 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request,
 	return s.writeJSON(w, s.backend.Status())
 }
 
-// noBody returns an error when the request has a body. "up" and "down"
-// take none.
+// noBody returns an error when the request has a body, or when the body
+// cannot be read to find out. "up" and "down" take none, and a body that
+// is not known to be empty is not taken for one: the request is refused
+// before anything is done.
 func noBody(r *http.Request) error {
 	hasBody := r.ContentLength > 0
 	if r.ContentLength < 0 {
 		// The length is not known (chunked): read one byte to find
 		// out whether there is anything.
 		var one [1]byte
-		n, _ := io.ReadFull(r.Body, one[:])
+		n, err := io.ReadFull(r.Body, one[:])
+		if err != nil && !errors.Is(err, io.EOF) {
+			return fail(http.StatusBadRequest,
+				"the body of %s cannot be read: %v", r.URL.Path, err)
+		}
 		hasBody = n > 0
 	}
 	if hasBody {

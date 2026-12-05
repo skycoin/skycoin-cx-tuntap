@@ -12,8 +12,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -386,10 +388,12 @@ func TestServeEndsARequestThatDoesNotStop(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	cancel()
 
+	// Such a request is a defect in the backend: it must end when its
+	// context ends. The API does not hang on it, but says it.
 	select {
 	case err := <-done:
-		if err != nil {
-			t.Fatalf("Serve gave %v", err)
+		if err == nil || !strings.Contains(err.Error(), "did not end") {
+			t.Fatalf("Serve gave %v; it must say that a request did not end", err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Serve waited for a request that does not stop")
@@ -580,5 +584,266 @@ func TestNewServerLogsToTheStandardLoggerByDefault(t *testing.T) {
 	serve(t, NewServer(b, nil), http.MethodPost, UpPath, "", false)
 	if !strings.Contains(buf.String(), "logged failure") {
 		t.Fatalf("the failure was not logged; the log has %q", buf.String())
+	}
+}
+
+// stoppingBackend is a backend whose "up" ends when its context ends, as
+// the engine's does.
+type stoppingBackend struct {
+	fakeBackend
+	started chan struct{} // closed when Up was called
+	ended   chan struct{} // closed when Up saw that its context ended
+	returns chan struct{} // closed when Up returned
+}
+
+func newStoppingBackend() *stoppingBackend {
+	return &stoppingBackend{
+		started: make(chan struct{}),
+		ended:   make(chan struct{}),
+		returns: make(chan struct{}),
+	}
+}
+
+func (b *stoppingBackend) Up(ctx context.Context) error {
+	b.fakeBackend.mu.Lock()
+	b.fakeBackend.calls = append(b.fakeBackend.calls, "up")
+	b.fakeBackend.mu.Unlock()
+	close(b.started)
+	defer close(b.returns)
+	<-ctx.Done()
+	close(b.ended)
+	return ctx.Err()
+}
+
+// failAfterFirst is a listener that gives one connection and then fails
+// for good, as a pipe does that is taken away from the server. It fails
+// once after is closed: so the test says when.
+type failAfterFirst struct {
+	net.Listener
+	fails   error
+	after   <-chan struct{}
+	accepts atomic.Int32
+}
+
+func (l *failAfterFirst) Accept() (net.Conn, error) {
+	if l.accepts.Add(1) > 1 {
+		<-l.after
+		return nil, l.fails
+	}
+	return l.Listener.Accept()
+}
+
+// checkUpReturned says whether the work of the backend ended, and
+// returned, before Serve returned.
+func checkUpReturned(t *testing.T, b *stoppingBackend, what string) {
+	t.Helper()
+	select {
+	case <-b.ended:
+	default:
+		t.Errorf("%s: the work of the backend was not ended", what)
+	}
+	select {
+	case <-b.returns:
+	default:
+		t.Errorf("%s: Serve returned before the work of the backend returned", what)
+	}
+}
+
+// TestServeEndsTheWorkOfTheBackendWhenTheServerStops: the context of the
+// request is ended, and Serve returns only after the backend returned.
+func TestServeEndsTheWorkOfTheBackendWhenTheServerStops(t *testing.T) {
+	b := newStoppingBackend()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(b, t.Logf)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ctx, ln) }()
+
+	c := NewClient(tcpDialer(ln.Addr().String()))
+	answered := make(chan error, 1)
+	go func() {
+		_, err := c.Up(context.Background())
+		answered <- err
+	}()
+	<-b.started
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Serve gave %v when the context ended", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return when the context ended")
+	}
+	checkUpReturned(t, b, "after the context ended")
+	select {
+	case err := <-answered:
+		if err == nil {
+			t.Fatal("the request got an answer although its work was ended")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request was left hanging")
+	}
+}
+
+// TestServeEndsTheWorkOfTheBackendWhenTheListenerFails: the same when
+// the listener fails, and the error of the listener is still given.
+func TestServeEndsTheWorkOfTheBackendWhenTheListenerFails(t *testing.T) {
+	b := newStoppingBackend()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(b, t.Logf)
+	done := make(chan error, 1)
+	go func() {
+		// The listener fails once the work of the backend has begun.
+		done <- s.Serve(context.Background(), &failAfterFirst{
+			Listener: ln, fails: errors.New("the pipe is gone"),
+			after: b.started})
+	}()
+
+	c := NewClient(tcpDialer(ln.Addr().String()))
+	answered := make(chan error, 1)
+	go func() {
+		_, err := c.Up(context.Background())
+		answered <- err
+	}()
+
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "the pipe is gone") {
+			t.Fatalf("Serve gave %v, want the error of the listener", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return when the listener failed")
+	}
+	checkUpReturned(t, b, "after the listener failed")
+	select {
+	case err := <-answered:
+		if err == nil {
+			t.Fatal("the request got an answer although its work was ended")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request was left hanging")
+	}
+}
+
+// TestServeWaitsForARequestThatRunsWhenTheListenerFails: a request that
+// runs when the listener fails still gets its answer, and Serve waits for
+// it. (The request here ignores its context, so only the wait is tested.)
+func TestServeWaitsForARequestThatRunsWhenTheListenerFails(t *testing.T) {
+	b := &fakeBackend{status: upStatus}
+	release := make(chan struct{})
+	b.setUp(nil, release)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(b, t.Logf)
+	now := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- s.Serve(context.Background(), &failAfterFirst{
+			Listener: ln, fails: errors.New("the pipe is gone"),
+			after: now})
+	}()
+
+	c := NewClient(tcpDialer(ln.Addr().String()))
+	answered := make(chan error, 1)
+	go func() {
+		_, err := c.Up(context.Background())
+		answered <- err
+	}()
+	// The listener fails once the request runs.
+	waitForCalls(t, b, "up")
+	close(now)
+
+	select {
+	case err := <-done:
+		t.Fatalf("Serve returned (%v) while a request was still running", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "the pipe is gone") {
+			t.Fatalf("Serve gave %v, want the error of the listener", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return after the request ended")
+	}
+	select {
+	case err := <-answered:
+		if err != nil {
+			t.Fatalf("the request that ran when the listener failed got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request was left hanging")
+	}
+}
+
+func waitForCalls(t *testing.T, b *fakeBackend, call string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !slices.Contains(b.called(), call) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the backend did not get %q: it got %v", call, b.called())
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// failingReader is a body that cannot be read.
+type failingReader struct{ err error }
+
+func (r failingReader) Read([]byte) (int, error) { return 0, r.err }
+
+// TestABodyThatCannotBeReadIsRefused: a body of unknown length that
+// cannot be read is not taken for an empty one. The request is refused
+// before the backend is asked.
+func TestABodyThatCannotBeReadIsRefused(t *testing.T) {
+	b := &fakeBackend{status: upStatus}
+	s := NewServer(b, t.Logf)
+	req := httptest.NewRequest(http.MethodPost, "http://tuntap"+UpPath, nil)
+	req.Body = io.NopCloser(failingReader{err: errors.New("the connection broke")})
+	req.ContentLength = -1
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("up with a body that cannot be read answered %d: %s", rec.Code, rec.Body.String())
+	}
+	if e := decodeError(t, rec); !strings.Contains(e.Message, "cannot be read") || !strings.Contains(e.Message, "the connection broke") {
+		t.Errorf("the error is %q; it must say that the body cannot be read, and why", e.Message)
+	}
+	if calls := b.called(); len(calls) != 0 {
+		t.Errorf("the backend got %v; a request whose body cannot be read must not come to it", calls)
+	}
+}
+
+// failingWriter is a ResponseWriter whose client is gone.
+type failingWriter struct{ *httptest.ResponseRecorder }
+
+func (w failingWriter) Write([]byte) (int, error) {
+	return 0, errors.New("the client is gone")
+}
+
+// TestAnErrorAnswerThatCannotBeSentIsSaid: the error of sending an
+// error answer is logged, and not dropped (rule C4).
+func TestAnErrorAnswerThatCannotBeSentIsSaid(t *testing.T) {
+	var lines []string
+	s := NewServer(&fakeBackend{}, func(format string, args ...any) {
+		lines = append(lines, fmt.Sprintf(format, args...))
+	})
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(failingWriter{rec},
+		httptest.NewRequest(http.MethodGet, "http://tuntap/nothing", nil))
+	joined := strings.Join(lines, "\n")
+	if !strings.Contains(joined, "sending the error answer") || !strings.Contains(joined, "the client is gone") {
+		t.Errorf("nothing says that the error answer could not be sent; the log is:\n%s", joined)
 	}
 }

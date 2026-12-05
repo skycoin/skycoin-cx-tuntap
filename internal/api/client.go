@@ -92,7 +92,10 @@ func (c *Client) call(ctx context.Context, method, path string) (Status,
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		resp.Body.Close() // nothing was read that matters
+		// The error of the close is not dropped (rule C4).
+		if cerr := resp.Body.Close(); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
 		return Status{}, fmt.Errorf(
 			"reading the answer of %s %s: %w", method, path, err)
 	}
