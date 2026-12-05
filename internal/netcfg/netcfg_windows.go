@@ -130,16 +130,49 @@ func setInterface(luid winipcfg.LUID, family winipcfg.AddressFamily,
 	return nil
 }
 
+// reset takes the address and the routes of the adapter off. The adapter
+// goes away right after. What matters is that nothing is left, and not
+// that every single entry answered when it was taken off.
 func reset(dev tun.Device, _ Config) error {
 	luid, err := luidOf(dev)
 	if err != nil {
 		return err
 	}
+	named := func(what string, err error) error {
+		if err == nil {
+			return nil
+		}
+		return fmt.Errorf("%s: %w", what, err)
+	}
 	return errors.Join(
-		luid.FlushRoutes(windows.AF_INET),
-		luid.FlushRoutes(windows.AF_INET6),
-		luid.FlushIPAddresses(windows.AF_UNSPEC),
+		named("taking the IPv4 routes off",
+			flushRoutes(luid, windows.AF_INET)),
+		named("taking the IPv6 routes off",
+			flushRoutes(luid, windows.AF_INET6)),
+		named("taking the addresses off",
+			luid.FlushIPAddresses(windows.AF_UNSPEC)),
 	)
+}
+
+// flushRoutes takes every route of the interface off.
+//
+// Windows makes routes of its own next to ours: for the address, and for
+// the broadcast of our route. When a route goes, Windows takes the routes
+// that depend on it with it. So "not found" for one of them is no
+// failure. It is one only when something is left: then the second try
+// says so too.
+func flushRoutes(luid winipcfg.LUID, family winipcfg.AddressFamily) error {
+	err := luid.FlushRoutes(family)
+	if err == nil || !isGone(err) {
+		return err
+	}
+	return luid.FlushRoutes(family)
+}
+
+// isGone says whether err means that something was not there any more.
+func isGone(err error) bool {
+	return errors.Is(err, windows.ERROR_NOT_FOUND) ||
+		errors.Is(err, windows.ERROR_FILE_NOT_FOUND)
 }
 
 // luidOf returns the Windows ID of the adapter of dev.
