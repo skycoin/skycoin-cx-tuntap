@@ -45,12 +45,22 @@ function Wait-Until([scriptblock]$Test, [string]$What, [int]$Seconds = 60) {
 }
 
 # The adapters that tuntap made, by name or by what Windows calls them.
+#
+# They are read through .NET, and not through the CIM cmdlets: on the
+# runner one of those did not return, once, right after uninstall.
 function Get-TuntapAdapters {
-    Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object {
-        $_.Name -eq 'tuntap' -or
-        $_.InterfaceDescription -like '*Wintun*' -or
-        $_.InterfaceDescription -like '*Tuntap*'
-    }
+    [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
+        Where-Object {
+            $_.Name -eq 'tuntap' -or
+            $_.Description -like '*Wintun*' -or
+            $_.Description -like '*Tuntap*'
+        }
+}
+
+# The addresses of one adapter, IPv4 and IPv6.
+function Get-Addresses($Adapter) {
+    return @($Adapter.GetIPProperties().UnicastAddresses |
+        ForEach-Object { $_.Address.ToString() })
 }
 
 # Says whether exactly one adapter "tuntap" is there, with its address.
@@ -59,8 +69,7 @@ function Test-TuntapIsUp {
     if ($adapters.Count -ne 1) {
         return $false
     }
-    $addresses = @(Get-NetIPAddress -InterfaceAlias 'tuntap' -AddressFamily IPv4 -ErrorAction SilentlyContinue)
-    return @($addresses | Where-Object { $_.IPAddress -eq $Address }).Count -eq 1
+    return (Get-Addresses $adapters[0]) -contains $Address
 }
 
 # Says whether the service exists and has the state.
@@ -71,11 +80,13 @@ function Test-Service([string]$State) {
 
 function Show-Adapter {
     Get-TuntapAdapters |
-        Format-Table Name, InterfaceDescription, Status, ifIndex -AutoSize |
+        Format-Table Name, Description, OperationalStatus, Id -AutoSize |
         Out-String | ForEach-Object { Write-Host $_ }
-    Get-NetIPAddress -InterfaceAlias 'tuntap' -ErrorAction SilentlyContinue |
-        Format-Table InterfaceAlias, IPAddress, PrefixLength -AutoSize |
-        Out-String | ForEach-Object { Write-Host $_ }
+    foreach ($adapter in Get-TuntapAdapters) {
+        foreach ($address in (Get-Addresses $adapter)) {
+            Write-Host "  address of $($adapter.Name): $address"
+        }
+    }
     Get-NetRoute -InterfaceAlias 'tuntap' -ErrorAction SilentlyContinue |
         Format-Table DestinationPrefix, NextHop, RouteMetric -AutoSize |
         Out-String | ForEach-Object { Write-Host $_ }
@@ -474,15 +485,18 @@ function Step-Uninstall {
     Ensure-Up
 
     # As an administrator does it: the service runs, and the adapter is up.
+    Say 'uninstall, while the service runs and the adapter is up.'
     $code = Invoke-Program $Server 'uninstall'
     if ($code -ne 0) {
         throw "uninstall gave exit code $code."
     }
+    Say 'looking whether the service and the adapter are both gone.'
     Assert-NothingLeft
     Add-Summary '| 6. Uninstall while the service runs and the adapter is up: the service and the adapter are both gone | PASS |'
 
     # Once more, to see what uninstall finds after a crash: the server is
     # killed, and Windows does not start it again.
+    Say 'installing again, to kill the server once.'
     $code = Invoke-Program $Server 'install'
     if ($code -ne 0) {
         throw "install gave exit code $code."
@@ -509,6 +523,7 @@ function Step-Uninstall {
     $watch = [Diagnostics.Stopwatch]::StartNew()
     Stop-TheServiceProcess | Out-Null
     Wait-Until { Test-Service 'Stopped' } 'the service to be stopped' 60
+    Say 'the server is killed. Its adapter is watched for 20 seconds.'
 
     # What happens to the adapter of a killed server?
     $seen = 0
@@ -533,10 +548,12 @@ function Step-Uninstall {
         Format-Table Status, Class, FriendlyName, InstanceId -AutoSize |
         Out-String | ForEach-Object { Write-Host $_ }
 
+    Say 'uninstall, after the crash.'
     $code = Invoke-Program $Server 'uninstall'
     if ($code -ne 0) {
         throw "uninstall gave exit code $code after the kill."
     }
+    Say 'uninstall ended. Looking whether the service and every adapter are gone.'
     Assert-NothingLeft
     if ($count -gt 0) {
         $how = "After a crash. The service is gone, and so is the adapter that the killed server left behind ($count after 20 seconds)."
