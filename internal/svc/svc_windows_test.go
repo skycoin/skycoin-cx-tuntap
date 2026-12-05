@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +166,7 @@ func TestInstallAndUninstall(t *testing.T) {
 	if !state.IsAdmin() {
 		t.Skip("this test needs administrator rights")
 	}
+	bringWintunDLL(t)
 	programFiles, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, windows.KF_FLAG_DEFAULT)
 	if err != nil {
 		t.Fatal(err)
@@ -329,5 +331,42 @@ func TestExecuteDoesNotRunAServiceThatFailsBeforeItIsReady(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("the service did not end although the server failed")
+	}
+}
+
+// bringWintunDLL puts wintun.dll next to the test program. The test
+// removes the adapter itself at the end, and the Go binding loads
+// wintun.dll only from the folder of the program, or System32: in
+// production that is the folder of tuntap-server.exe. The copy is in the
+// temporary folder of the test, which Go removes.
+func bringWintunDLL(t *testing.T) {
+	t.Helper()
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(filepath.Dir(program), "wintun.dll")
+	if _, err := os.Stat(target); err == nil {
+		return
+	}
+	// The names of the folders in third_party/wintun.
+	folder := runtime.GOARCH
+	if folder == "386" {
+		folder = "x86"
+	}
+	sources, err := filepath.Glob(filepath.Join("..", "..", "third_party",
+		"wintun", "*", folder, "wintun.dll"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sources) == 0 {
+		t.Fatalf("there is no wintun.dll for %s in third_party/wintun", runtime.GOARCH)
+	}
+	data, err := os.ReadFile(sources[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, data, 0o755); err != nil {
+		t.Fatal(err)
 	}
 }
