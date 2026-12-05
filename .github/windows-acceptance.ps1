@@ -486,7 +486,11 @@ function Step-StandardUser {
     # with "Could not load type
     # Microsoft.PowerShell.Telemetry.Internal.TelemetryAPI". On the runner
     # it worked. net.exe works everywhere.
-    $password = [guid]::NewGuid().ToString('N') + 'aA1!'
+    #
+    # The password has 12 characters. net.exe asks "Do you want to continue
+    # this operation?" for one of more than 14, and here nothing can answer
+    # that (seen on the runner, where the step failed with exit code -1).
+    $password = [guid]::NewGuid().ToString('N').Substring(0, 8) + 'aA1!'
     $secure = ConvertTo-SecureString -String $password -AsPlainText -Force
     $net = Join-Path $env:SystemRoot 'System32\net.exe'
     # What a run that was interrupted left is removed first.
