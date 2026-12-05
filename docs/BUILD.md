@@ -192,6 +192,12 @@ Linux (M9) do not run yet; the programs say so.
    Windows starts it again when it ends with an error. It makes the
    adapter `tuntap`.
 
+   Windows counts the service as running only once the server has its
+   state folder, its log and its local socket: `install` returns then.
+   The adapter comes after that, and can take minutes after a boot.
+   When the server fails before it is ready, `install` says so instead
+   of reporting success. The reason is in the Event Viewer.
+
 Check it:
 
     Get-Service tuntap
@@ -278,8 +284,9 @@ If Windows reports an address conflict, choose a different address in
     net stop tuntap
     "C:\Program Files\tuntap\tuntap-server.exe" run
 
-The log then goes to the console and to the log file. Only one server
-can run: a second one does not get the local socket.
+The log then goes to the console and to the log file. The console says
+when the server is ready and the CLI can connect. Only one server can
+run: a second one does not get the local socket.
 
 ## Proof of the offline build
 
@@ -430,6 +437,13 @@ Files. See "Running on Windows".
 **"wintun.dll was not found"** (from `tuntap-cli up`, or in the log).
 `wintun.dll` must be next to `tuntap-server.exe`. Copy it from the
 build output.
+
+**"the service did not come up: it stopped again with exit code 1,
+before the server was ready"** (from `tuntap-server install`). The
+server failed while it started, for example because a file in the
+state folder belongs to another account. The Event Viewer (Windows
+Logs, Application, source `tuntap`) has the reason. Windows starts the
+service again after a while, and it fails again until that is fixed.
 
 **The service is "running" but there is no adapter.** Run `tuntap-cli
 status`: it shows the error of the last `up`. After a boot the server
