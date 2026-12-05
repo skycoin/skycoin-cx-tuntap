@@ -34,15 +34,33 @@ func listen() (net.Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s is not a security descriptor: %w", pipeSDDL, err)
 	}
-	// The first pipe instance is made with FILE_CREATE: when the pipe
-	// exists already, this fails and no second server can come up.
-	ln, err := (&namedpipe.ListenConfig{SecurityDescriptor: sd}).Listen(pipeName)
-	if err != nil {
+	for tries := 0; ; tries++ {
+		// The first pipe instance is made with FILE_CREATE: when the
+		// pipe exists already, this fails and no second server can
+		// come up.
+		ln, err := (&namedpipe.ListenConfig{
+			SecurityDescriptor: sd}).Listen(pipeName)
+		if err == nil {
+			return ln, nil
+		}
 		switch {
 		case errors.Is(err, windows.ERROR_ALREADY_EXISTS),
 			errors.Is(err, windows.ERROR_FILE_EXISTS):
 			return nil, fmt.Errorf("%w: %w", ErrRunning, err)
 		case errors.Is(err, windows.ERROR_ACCESS_DENIED):
+			// Windows does not always say "already exists" for a pipe
+			// that exists: on Windows Server it says "access denied"
+			// to an administrator too (seen in CI). So look whether
+			// there is a pipe.
+			exists, lookupErr := pipeExists()
+			switch {
+			case exists:
+				return nil, fmt.Errorf("%w: %w", ErrRunning, err)
+			case lookupErr == nil && tries == 0:
+				// There is no pipe. Maybe the other server ended
+				// just now: try once more.
+				continue
+			}
 			// Only an administrator can make this pipe.
 			return nil, fmt.Errorf(
 				"%w: this process has no administrator rights, "+
@@ -50,7 +68,32 @@ func listen() (net.Listener, error) {
 		}
 		return nil, fmt.Errorf("making the named pipe: %w", err)
 	}
-	return ln, nil
+}
+
+// pipeExists says whether a pipe with the name of the server exists. It
+// asks for no access to it, and closes the handle at once, so it opens
+// nothing of the pipe. When looking fails for another reason than that
+// there is no pipe, it returns that error.
+func pipeExists() (bool, error) {
+	path16, err := windows.UTF16PtrFromString(pipeName)
+	if err != nil {
+		return false, err
+	}
+	h, err := windows.CreateFile(path16, 0, 0, nil, windows.OPEN_EXISTING,
+		windows.SECURITY_SQOS_PRESENT|windows.SECURITY_ANONYMOUS, 0)
+	if err == nil {
+		windows.CloseHandle(h)
+		return true, nil
+	}
+	switch {
+	case errors.Is(err, windows.ERROR_FILE_NOT_FOUND),
+		errors.Is(err, windows.ERROR_PATH_NOT_FOUND):
+		return false, nil
+	case errors.Is(err, windows.ERROR_PIPE_BUSY):
+		// Every instance is busy, so there is one.
+		return true, nil
+	}
+	return false, err
 }
 
 func dialContext(ctx context.Context) (net.Conn, error) {

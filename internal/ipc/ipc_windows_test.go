@@ -144,3 +144,24 @@ func isAdmin() bool {
 	member, err := windows.GetCurrentProcessToken().IsMember(sid)
 	return err == nil && member
 }
+
+// TestPipeExists: the server tells "a pipe is there" from "no pipe is
+// there" by looking, because Windows does not always say "already
+// exists" to a second server. This needs administrator rights, to make
+// the pipe. It is skipped when a tuntap server runs on this machine.
+func TestPipeExists(t *testing.T) {
+	if !isAdmin() {
+		t.Skip("this test needs administrator rights")
+	}
+	if exists, err := pipeExists(); err != nil || exists {
+		t.Skipf("a pipe of the server is there already (%v, %v): a tuntap server runs here", exists, err)
+	}
+	ln, err := Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if exists, err := pipeExists(); err != nil || !exists {
+		t.Errorf("with the pipe of the server there, pipeExists gives %v, %v; want true, nil", exists, err)
+	}
+}
