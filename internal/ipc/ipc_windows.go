@@ -1,0 +1,72 @@
+//go:build windows
+
+package ipc
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+
+	"golang.org/x/sys/windows"
+	"golang.zx2c4.com/wireguard/ipc/namedpipe"
+)
+
+// The named pipe of the server.
+//
+// The folder ProtectedPrefix\Administrators is reserved by Windows: only a
+// process with administrator rights can make a pipe in it. So no program
+// of a normal user can take the name before the server does, and answer
+// in its place.
+const pipeName = `\\.\pipe\ProtectedPrefix\Administrators\tuntap`
+
+// protectedPrefix is the start of every pipe name that only an
+// administrator can make.
+const protectedPrefix = `\\.\pipe\ProtectedPrefix\Administrators\`
+
+// pipeSDDL is who may open the pipe: SYSTEM and the Administrators group,
+// with all access, and nobody else (playbook, section 5.4). The access
+// list takes nothing from the default list of named pipes (P).
+const pipeSDDL = "D:P(A;;GA;;;SY)(A;;GA;;;BA)"
+
+func listen() (net.Listener, error) {
+	sd, err := windows.SecurityDescriptorFromString(pipeSDDL)
+	if err != nil {
+		return nil, fmt.Errorf("%s is not a security descriptor: %w", pipeSDDL, err)
+	}
+	// The first pipe instance is made with FILE_CREATE: when the pipe
+	// exists already, this fails and no second server can come up.
+	ln, err := (&namedpipe.ListenConfig{SecurityDescriptor: sd}).Listen(pipeName)
+	if err != nil {
+		switch {
+		case errors.Is(err, windows.ERROR_ALREADY_EXISTS),
+			errors.Is(err, windows.ERROR_FILE_EXISTS):
+			return nil, fmt.Errorf("%w: %w", ErrRunning, err)
+		case errors.Is(err, windows.ERROR_ACCESS_DENIED):
+			// Only an administrator can make this pipe.
+			return nil, fmt.Errorf(
+				"%w: this process has no administrator rights, "+
+					"or another program has the name: %w", ErrDenied, err)
+		}
+		return nil, fmt.Errorf("making the named pipe: %w", err)
+	}
+	return ln, nil
+}
+
+func dialContext(ctx context.Context) (net.Conn, error) {
+	conn, err := namedpipe.DialContext(ctx, pipeName)
+	if err == nil {
+		return conn, nil
+	}
+	switch {
+	case errors.Is(err, windows.ERROR_FILE_NOT_FOUND),
+		errors.Is(err, windows.ERROR_PATH_NOT_FOUND):
+		// No pipe of this name exists, so no server runs. A normal
+		// user gets this too when the pipe is not there, and
+		// "access denied" when it is.
+		return nil, ErrNotRunning
+	case errors.Is(err, windows.ERROR_ACCESS_DENIED):
+		return nil, fmt.Errorf("%w: %w", ErrDenied, err)
+	}
+	return nil, err
+}
