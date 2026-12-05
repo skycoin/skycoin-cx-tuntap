@@ -1,0 +1,10 @@
+# Text files use LF line endings in the repository and in every working
+# tree, so that they are the same on Windows, macOS and Linux.
+* text=auto eol=lf
+
+# These are copies of files from others. They stay byte for byte as they
+# came (playbook rules B2 and B5): a change of line endings would change
+# the SHA-256 of a file, and vendor/ would differ from what
+# "go mod vendor" wrote.
+vendor/** -text
+third_party/** -text

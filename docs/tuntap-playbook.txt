@@ -281,11 +281,13 @@ These parts are fixed early, because every milestone builds on them.
 
 Each milestone M<n> ends with two gates: the tech and code review
 R<n> (section 7) and the security review S<n> (section 8). The last
-column also says how deep the security review is.
+column also says how deep the security review is. A milestone that is
+closed has [x] after its name: its "done when" list passed and both
+of its gates passed.
 
   Milestone                              Size    Gates
   -------------------------------------  ------  --------------------
-  M0.  Repo and offline build            small   R0, S0 (light)
+  M0.  Repo and offline build  [x]       small   R0, S0 (light)
   M1.  Windows: adapter, server, CLI     medium  R1, S1 (light)
   M2.  Transport, two machines           medium  R2, S2 (light)
   M3.  Allow / deny lists                medium  R3, S3 (full)
@@ -328,6 +330,10 @@ Done when:
     in build scripts.
 
 Gates: R0, then S0 (light).
+
+Closed: 2026-12-04. R0 and S0 passed. The records are
+docs/reviews/R0.md and S0.md. One low finding is open for M1: S0-02
+(golang.org/x/net, see S0.md).
 
 ----------------------------------------------------------------------
 M1. Windows: adapter, server, CLI
