@@ -54,6 +54,7 @@ jobs:
           GOWORK: "off"
 
       - name: The Windows-only unit tests
+        continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step unit-tests
         env:
           GOFLAGS: -mod=vendor
@@ -63,39 +64,50 @@ jobs:
           GOWORK: "off"
 
       - name: The machine
+        continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step machine
 
       - name: The program files go to Program Files
+        continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step files
 
       - name: Row 1, install
+        continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step install
 
       - name: R1-07, a server that fails before it is ready
+        continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step startup-failure
 
       - name: Row 2, down and up
+        continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step down-up
 
       - name: Row 3, the process of the service is killed
+        continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step kill-restart
 
       - name: R1-04, install again over a running service
+        continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step reinstall
 
       - name: R1-03, another adapter has the address
+        continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step address-conflict
 
       - name: Row 4, a standard user
+        continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step standard-user
 
       - name: Row 5, reboot
         run: ./.github/windows-acceptance.ps1 -Step reboot-not-possible
 
       - name: Row 6, uninstall, also an adapter that a killed server left
+        continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step uninstall
 
       - name: The opt-in test of the real service
+        continue-on-error: true
         run: ./.github/windows-acceptance.ps1 -Step service-test
         env:
           GOFLAGS: -mod=vendor
@@ -107,3 +119,20 @@ jobs:
       - name: The log of the server, and cleaning up the runner
         if: always()
         run: ./.github/windows-acceptance.ps1 -Step cleanup
+
+      # The checks go on after one of them failed, so that one run says
+      # everything. This step fails the job when one of them did.
+      - name: The verdict
+        if: always()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          $all = $env:STEPS | ConvertFrom-Json
+          $failed = @($all.PSObject.Properties |
+            Where-Object { $_.Value.outcome -eq 'failure' } |
+            ForEach-Object { $_.Name })
+          if ($failed.Count -gt 0) {
+            Write-Host "FAILED: $($failed -join ', ')"
+            throw "$($failed.Count) step(s) failed: $($failed -join ', ')"
+          }
+          Write-Host 'Every step passed.'

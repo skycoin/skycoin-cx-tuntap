@@ -97,6 +97,20 @@ function Show-Files {
     }
 }
 
+# Makes sure that the service runs and that the adapter is up with its
+# address. It does something only when a step before failed and left
+# another state behind.
+function Ensure-Up {
+    if ((Test-Service 'Running') -and (Test-TuntapIsUp)) {
+        return
+    }
+    Write-Host 'The service or the adapter was not as an earlier step should have left it. It is brought up again.'
+    Invoke-Program $Server 'install' | Out-Null
+    Invoke-Program $Cli 'up' | Out-Null
+    Wait-Until { Test-Service 'Running' } 'the service to be running' 30
+    Wait-Until { Test-TuntapIsUp } 'the adapter to be up with its address' 120
+}
+
 # A line of the summary of the job, which the pull request shows.
 function Add-Summary([string]$Line) {
     Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $Line
@@ -219,6 +233,7 @@ function Stop-TheServiceProcess {
 }
 
 function Step-KillRestart {
+    Ensure-Up
     $before = Stop-TheServiceProcess
     Wait-Until { Test-Service 'Running' } 'Windows to start the service again' 150
     Wait-Until { Test-TuntapIsUp } 'the adapter to be back with its address' 150
@@ -239,6 +254,7 @@ function Step-KillRestart {
 }
 
 function Step-Reinstall {
+    Ensure-Up
     # R1-04. install again over a running service brings its
     # configuration up to date.
     $code = Invoke-Program $Server 'install'
@@ -258,6 +274,7 @@ function Step-Reinstall {
 function Step-AddressConflict {
     # R1-03. When another adapter has the address, up says so and that
     # adapter keeps the address.
+    Ensure-Up
     $code = Invoke-Program $Cli 'down'
     if ($code -ne 0) {
         throw "down gave exit code $code."
@@ -301,6 +318,7 @@ function Step-AddressConflict {
 }
 
 function Step-StandardUser {
+    Ensure-Up
     $password = [guid]::NewGuid().ToString('N') + 'aA1!'
     $secure = ConvertTo-SecureString -String $password -AsPlainText -Force
     Remove-LocalUser -Name $StandardUser -ErrorAction SilentlyContinue
@@ -332,6 +350,7 @@ function Step-RebootNotPossible {
 }
 
 function Step-Uninstall {
+    Ensure-Up
     # First the process of the service is killed, and Windows is told not
     # to start it again for now: so an adapter stays behind. uninstall
     # must take that one away too.
