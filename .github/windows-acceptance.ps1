@@ -180,7 +180,7 @@ function Step-StartupFailure {
     }
 
     # The event log says why.
-    $event = Get-WinEvent -LogName Application -ProviderName tuntap -MaxEvents 5 | Select-Object -First 1
+    $event = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'tuntap' } -MaxEvents 5 | Select-Object -First 1
     Write-Host "The last event of tuntap, at $($event.TimeCreated): $($event.Message)"
     if ($event.Message -notmatch 'ended with an error') {
         throw 'The event log does not say that the server ended with an error.'
@@ -409,7 +409,7 @@ function Step-Cleanup {
         Get-Content -Path $log -Tail 60 | ForEach-Object { Write-Host "  $_" }
     }
     Write-Host '--- The last events of tuntap in the event log ---'
-    Get-WinEvent -LogName Application -ProviderName tuntap -MaxEvents 20 -ErrorAction SilentlyContinue |
+    Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'tuntap' } -MaxEvents 20 -ErrorAction SilentlyContinue |
         ForEach-Object { Write-Host "  $($_.TimeCreated)  $($_.Message)" }
 
     $service = Get-Service -Name tuntap -ErrorAction SilentlyContinue
