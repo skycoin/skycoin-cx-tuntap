@@ -180,9 +180,9 @@ func TestOpenRefusesAFolderThatInstallDidNotMake(t *testing.T) {
 		[]byte(`{"version": 1, "address": "10.10.0.7", "mtu": 1420}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Open(dir); err == nil || !strings.Contains(err.Error(), "protection") {
+	if _, err := Open(dir); err == nil || !strings.Contains(err.Error(), "state folder") {
 		t.Fatalf("Open with a folder that install did not make gave %v; "+
-			"want an error about its protection", err)
+			"want the server to refuse it", err)
 	}
 }
 
@@ -192,7 +192,7 @@ func TestOpenRefusesAFolderThatInstallDidNotMake(t *testing.T) {
 func TestOpenRefusesAFolderAnotherAccountOwns(t *testing.T) {
 	requireAdminForTest(t)
 	dir := filepath.Join(t.TempDir(), "state")
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	if err := SecureTree(dir, dirSDDL, fileSDDL); err != nil {
 		t.Fatal(err)
 	}
 	users, err := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
