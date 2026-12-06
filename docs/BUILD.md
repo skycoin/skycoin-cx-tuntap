@@ -441,7 +441,8 @@ install`). The programs must be in the folder `tuntap` in Program
 Files. See "Running on Windows".
 
 **"the state folder: ... is owned by ..."** or **"the state folder:
-... does not have the protection that install gives it"** (from
+... does not have the protection that install gives the state
+folder"** (from
 `tuntap-server install`, or in the log when the service starts). The
 folder was not made by `install`, or its protection was changed after
 that. Another account could have put a `config.json` in it. Remove the
