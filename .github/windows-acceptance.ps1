@@ -129,17 +129,32 @@ function Show-Adapter {
 # a Windows 11 machine, and once on the runner, the list had "tuntap" for
 # more than a minute after uninstall, following a crash.
 function Show-Pnp {
-    if (-not $IsWindows) {
+    # Where Windows has no cmdlet for this, there is nothing to show.
+    if (-not (Get-Command Get-PnpDevice -ErrorAction SilentlyContinue)) {
         return
     }
-    Get-PnpDevice -ErrorAction SilentlyContinue |
-        Where-Object { $_.InstanceId -like 'SWD\Wintun*' -or $_.FriendlyName -like '*tuntap*' } |
-        Format-Table Status, Present, Class, FriendlyName, InstanceId -AutoSize |
-        Out-String -Width 200 | ForEach-Object { Write-Host $_ }
-    Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -like '*tuntap*' -or $_.InterfaceDescription -like '*Tuntap*' } |
-        Format-Table Name, InterfaceDescription, Status, ifIndex -AutoSize |
-        Out-String -Width 200 | ForEach-Object { Write-Host $_ }
+    # A look that fails is said, and is no error: this only shows. What is
+    # there is decided by Assert-NoAdapterIsThere, which says why it could
+    # not decide. So a look that fails here does not end the step before
+    # that check ran (seen in the first run of the self-check).
+    try {
+        Get-PnpDevice -ErrorAction Stop |
+            Where-Object { $_.InstanceId -like 'SWD\Wintun*' -or $_.FriendlyName -like '*tuntap*' } |
+            Format-Table Status, Present, Class, FriendlyName, InstanceId -AutoSize |
+            Out-String -Width 200 | ForEach-Object { Write-Host $_ }
+    }
+    catch {
+        Write-Host "The devices could not be listed: $($_.Exception.Message)"
+    }
+    try {
+        Get-NetAdapter -IncludeHidden -ErrorAction Stop |
+            Where-Object { $_.Name -like '*tuntap*' -or $_.InterfaceDescription -like '*Tuntap*' } |
+            Format-Table Name, InterfaceDescription, Status, ifIndex -AutoSize |
+            Out-String -Width 200 | ForEach-Object { Write-Host $_ }
+    }
+    catch {
+        Write-Host "The adapters could not be listed: $($_.Exception.Message)"
+    }
 }
 
 # Runs the program and returns its exit code. What it prints goes to the
@@ -910,6 +925,7 @@ function Remove-StandardUser {
 # A case that must fail passes only when the error says what it should:
 # an error for another reason is no proof.
 function Step-SelfCheck {
+    Say "PowerShell $($PSVersionTable.PSVersion) on $([System.Environment]::OSVersion.VersionString)."
     $script:Cases = 0
     $script:CheckFailed = @()
     $script:LongLookSeconds = 0
