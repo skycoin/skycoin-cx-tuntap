@@ -20,7 +20,7 @@ security review (S), and is closed only when both pass.
 | Milestone | What | State |
 |-----------|------|-------|
 | M0 | Repository and offline build | closed (R0, S0 passed) |
-| M1 | Windows: adapter, server, CLI | code is written; the tests on Windows machines and the reviews R1 and S1 are open |
+| M1 | Windows: adapter, server, CLI | closed (R1, S1 passed) |
 | M2 | Transport (WireGuard), two machines | open |
 | M3 | Allow / deny lists | open |
 | M4 | CX manager | open |
