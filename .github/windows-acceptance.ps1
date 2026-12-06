@@ -102,6 +102,29 @@ function Show-Adapter {
     Get-NetRoute -InterfaceAlias 'tuntap' -ErrorAction SilentlyContinue |
         Format-Table DestinationPrefix, NextHop, RouteMetric -AutoSize |
         Out-String | ForEach-Object { Write-Host $_ }
+    Show-Pnp
+}
+
+# What Windows itself has of the adapter: its device, and what the cmdlet
+# of Windows for adapters lists. A device that is not present is listed
+# here too, as a record that Windows keeps.
+#
+# So this says whether something that the list of network interfaces still
+# shows is an adapter, or only what Windows keeps of one that is gone. On
+# a Windows 11 machine, and once on the runner, the list had "tuntap" for
+# more than a minute after uninstall, following a crash.
+function Show-Pnp {
+    if (-not $IsWindows) {
+        return
+    }
+    Get-PnpDevice -ErrorAction SilentlyContinue |
+        Where-Object { $_.InstanceId -like 'SWD\Wintun*' -or $_.FriendlyName -like '*tuntap*' } |
+        Format-Table Status, Present, Class, FriendlyName, InstanceId -AutoSize |
+        Out-String -Width 200 | ForEach-Object { Write-Host $_ }
+    Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like '*tuntap*' -or $_.InterfaceDescription -like '*Tuntap*' } |
+        Format-Table Name, InterfaceDescription, Status, ifIndex -AutoSize |
+        Out-String -Width 200 | ForEach-Object { Write-Host $_ }
 }
 
 # Runs the program and returns its exit code. What it prints goes to the
@@ -547,19 +570,30 @@ function Assert-NothingLeft {
     }
     catch {
         # What is still listed says whether an adapter stayed, or whether
-        # Windows only kept it in the list.
+        # Windows only keeps it in the list.
         Show-Adapter
-        if ($IsWindows) {
-            # Present or not, and matched widely: with "SWD\Wintun*" and
-            # only what is present, the look found nothing at all on a
-            # Windows 11 machine, in a minute when an entry was listed.
-            Get-PnpDevice -ErrorAction SilentlyContinue |
-                Where-Object { $_.InstanceId -like '*Wintun*' -or $_.FriendlyName -like '*tuntap*' } |
-                Format-Table Status, Present, Class, FriendlyName, InstanceId -AutoSize |
-                Out-String | ForEach-Object { Write-Host $_ }
+        # Whether it goes away by itself is looked at for three minutes
+        # more. The step fails either way: uninstall was asked to take
+        # the adapter away, and the list said it was there a minute after.
+        $looked = [Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
+            $count = @(Get-TuntapAdapters).Count
+            $seconds = 60 + [int][Math]::Floor($looked.Elapsed.TotalSeconds)
+            if ($count -eq 0) {
+                Write-Host "Nothing is listed any more, $seconds seconds after uninstall ended."
+                break
+            }
+            if ($looked.Elapsed.TotalSeconds -ge 180) {
+                Write-Host "Still listed $seconds seconds after uninstall ended: $count."
+                break
+            }
+            Write-Host "  $seconds seconds after uninstall ended: $count still listed."
+            Start-Sleep -Seconds 30
         }
+        Show-Pnp
         throw
     }
+    Show-Pnp
 }
 
 function Step-Uninstall {
@@ -624,10 +658,7 @@ function Step-Uninstall {
     if (-not (Test-Service 'Stopped')) {
         throw 'The service was started again although the restart was switched off.'
     }
-    Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
-        Where-Object { $_.InstanceId -like 'SWD\Wintun*' -or $_.FriendlyName -like '*tuntap*' } |
-        Format-Table Status, Class, FriendlyName, InstanceId -AutoSize |
-        Out-String | ForEach-Object { Write-Host $_ }
+    Show-Pnp
 
     Say 'uninstall, after the crash.'
     $code = Invoke-Program $Server 'uninstall'
@@ -733,7 +764,7 @@ $StepSeconds = @{
     'address-conflict' = 300
     'standard-user' = 150
     'reboot-not-possible' = 20
-    'uninstall' = 330
+    'uninstall' = 480
     'service-test' = 240
     'cleanup' = 120
 }
