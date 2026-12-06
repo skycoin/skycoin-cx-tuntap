@@ -232,9 +232,15 @@ by hand to remove everything.
     \\.\pipe\ProtectedPrefix\Administrators\tuntap    the local socket
     Event Viewer, Windows Logs, Application     when the service did not start or ended with an error
 
-Only SYSTEM and Administrators can read the state folder. The server
-checks that at every start and repairs what an administrator owns; a
-file that another account owns makes it refuse to start.
+Only SYSTEM and Administrators can read the state folder. At every start
+the server checks that the folder is the one `install` made: owned by
+SYSTEM or Administrators, with the access list that `install` gives it.
+A folder that another account made, or that does not have this
+protection, makes it refuse to start: another account could have put a
+`config.json` in it, and the server would apply those routes as SYSTEM.
+An administrator must remove such a folder (or give it the protection of
+the server) and run `install` again. Do not make the folder by hand:
+`install` makes it.
 
 ### config.json
 
@@ -434,16 +440,25 @@ install`.
 install`). The programs must be in the folder `tuntap` in Program
 Files. See "Running on Windows".
 
+**"the state folder: ... is owned by ..."** or **"the state folder:
+... does not have the protection that install gives it"** (from
+`tuntap-server install`, or in the log when the service starts). The
+folder was not made by `install`, or its protection was changed after
+that. Another account could have put a `config.json` in it. Remove the
+folder (or give it the protection of the server) and run `install`
+again. See "What is where".
+
 **"wintun.dll was not found"** (from `tuntap-cli up`, or in the log).
 `wintun.dll` must be next to `tuntap-server.exe`. Copy it from the
 build output.
 
 **"the service did not come up: it stopped again with exit code 1,
 before the server was ready"** (from `tuntap-server install`). The
-server failed while it started, for example because a file in the
-state folder belongs to another account. The Event Viewer (Windows
-Logs, Application, source `tuntap`) has the reason. Windows starts the
-service again after a while, and it fails again until that is fixed.
+server failed while it started, for example because the protection of
+the state folder was changed after `install`. The Event Viewer
+(Windows Logs, Application, source `tuntap`) has the reason. Windows
+starts the service again after a while, and it fails again until that is
+fixed.
 
 **The service is "running" but there is no adapter.** Run `tuntap-cli
 status`: it shows the error of the last `up`. After a boot the server

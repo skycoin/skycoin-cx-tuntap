@@ -72,12 +72,14 @@ func DefaultDir() string {
 
 // ensurePrivateDir makes dir when there is none. It also makes sure that
 // dir, and everything in it, belongs to SYSTEM or Administrators and can be
-// used by no one else. A folder that another account made and filled is
-// taken over this way, as long as its protection lets administrators do
-// that: its content stays, but only administrators can reach it from
-// now on. An account that locked its folder against administrators keeps
-// it: Open fails then and says so, and an administrator must look at the
-// folder by hand.
+// used by no one else.
+//
+// It does not take over a folder that install did not make. Another account
+// could have made the folder and put a config.json in it, with routes of its
+// choosing, and the server runs as SYSTEM and would apply them. So a folder
+// that exists with another owner or another access list is refused: an
+// administrator must remove it, or give it the protection of the server, and
+// run install again (docs/BUILD.md).
 func ensurePrivateDir(dir string) error {
 	if err := requireAdmin(); err != nil {
 		return err
@@ -85,8 +87,82 @@ func ensurePrivateDir(dir string) error {
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("%s is not an absolute path", dir)
 	}
+	if err := checkStateDir(dir); err != nil {
+		return fmt.Errorf("the state folder: %w", err)
+	}
 	if err := SecureTree(dir, dirSDDL, fileSDDL); err != nil {
 		return fmt.Errorf("the state folder: %w", err)
+	}
+	return nil
+}
+
+// checkStateDir makes sure that dir is either not there yet, or is already
+// the protected folder that install made. The server does not take over a
+// folder that another account made: that account could have put a
+// config.json in it, and the server runs as SYSTEM and would apply it.
+func checkStateDir(dir string) error {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil // SecureTree makes it with dirSDDL
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a folder", dir)
+	}
+	h, err := openItem(dir, true)
+	if err != nil {
+		return err
+	}
+	err = refuseLink(h, dir)
+	if err == nil {
+		var found *windows.SECURITY_DESCRIPTOR
+		found, err = windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT,
+			windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+		if err == nil {
+			err = checkStateSecurity(found, dir)
+		}
+	}
+	if cerr := windows.CloseHandle(h); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// checkStateSecurity checks the owner and the access list of the state
+// folder. It needs no handle and no rights, so a test gives it made-up
+// security descriptors.
+func checkStateSecurity(found *windows.SECURITY_DESCRIPTOR, dir string) error {
+	owner, _, err := found.Owner()
+	if err != nil {
+		return fmt.Errorf("reading the owner of %s: %w", dir, err)
+	}
+	if owner == nil || !isTrusted(owner) {
+		who := "an account that Windows does not name"
+		if owner != nil {
+			who = owner.String()
+		}
+		return fmt.Errorf("%s is owned by %s, and not by SYSTEM or "+
+			"Administrators. The server uses only a state folder that "+
+			"install made: another account could have put a config.json "+
+			"in it. An administrator must remove the folder, or give it "+
+			"the protection of the server, and run install again", dir, who)
+	}
+	want, err := windows.SecurityDescriptorFromString(dirSDDL)
+	if err != nil {
+		return fmt.Errorf("%s is not a security descriptor: %w", dirSDDL, err)
+	}
+	other, err := hasOtherAccess(found, want)
+	if err != nil {
+		return fmt.Errorf("reading the protection of %s: %w", dir, err)
+	}
+	if other {
+		return fmt.Errorf("%s does not have the protection that install "+
+			"gives the state folder. The server does not take over a folder "+
+			"that another account could have filled. An administrator must "+
+			"remove the folder, or give it the protection of the server, and "+
+			"run install again", dir)
 	}
 	return nil
 }
@@ -97,9 +173,10 @@ func ensurePrivateDir(dir string) error {
 // account than SYSTEM or Administrators becomes theirs, because an owner
 // can always change the protection of his file.
 //
-// The server uses it for the state folder. "install" uses it for the
-// program folder (playbook, section 8.2: "Program files are in a folder
-// only administrators can write").
+// The server uses it for the state folder only after checkStateDir has
+// said that the folder is absent or already has the protection of install.
+// "install" uses it for the program folder (playbook, section 8.2:
+// "Program files are in a folder only administrators can write").
 func SecureTree(dir, dirSDDL, fileSDDL string) error {
 	dirSD, err := windows.SecurityDescriptorFromString(dirSDDL)
 	if err != nil {

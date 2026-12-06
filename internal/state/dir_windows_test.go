@@ -151,7 +151,7 @@ func TestOpenRefusesALink(t *testing.T) {
 	// A link in the folder would give the protection to the link and not
 	// to the file it points to.
 	dir := filepath.Join(t.TempDir(), "state")
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	if err := SecureTree(dir, dirSDDL, fileSDDL); err != nil {
 		t.Fatal(err)
 	}
 	target := filepath.Join(t.TempDir(), "target.txt")
@@ -166,15 +166,61 @@ func TestOpenRefusesALink(t *testing.T) {
 	}
 }
 
-func TestOpenRepairsTheProtectionOfAnAdminFolder(t *testing.T) {
+// TestOpenRefusesAFolderThatInstallDidNotMake: a folder made by hand has
+// the protection of its parent, and another account could have put a
+// config.json in it. The server does not take it over: it would apply the
+// routes of that file as SYSTEM.
+func TestOpenRefusesAFolderThatInstallDidNotMake(t *testing.T) {
 	requireAdminForTest(t)
-	// A folder that an administrator made by hand has the protection of
-	// its parent. Open gives it the protection of the server.
 	dir := filepath.Join(t.TempDir(), "state")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ConfigFile), []byte(`{"version": 1, "address": "10.10.0.7", "mtu": 1420}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ConfigFile),
+		[]byte(`{"version": 1, "address": "10.10.0.7", "mtu": 1420}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir); err == nil || !strings.Contains(err.Error(), "protection") {
+		t.Fatalf("Open with a folder that install did not make gave %v; "+
+			"want an error about its protection", err)
+	}
+}
+
+// TestOpenRefusesAFolderAnotherAccountOwns: even with the access list of
+// the server, a folder that another account owns is refused. That account
+// could still have put a config.json in it before the owner was changed.
+func TestOpenRefusesAFolderAnotherAccountOwns(t *testing.T) {
+	requireAdminForTest(t)
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	users, err := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION, users, nil, nil, nil); err != nil {
+		t.Skipf("this system does not let the test give the folder "+
+			"another owner: %v", err)
+	}
+	if _, err := Open(dir); err == nil || !strings.Contains(err.Error(), "owned by") {
+		t.Fatalf("Open with a folder that another account owns gave %v; "+
+			"want an error that says who owns it", err)
+	}
+}
+
+// TestOpenAcceptsTheFolderThatInstallMade: the folder is created with the
+// protection of install, as install does it. An administrator can put a
+// config.json in it, and Open keeps that config.
+func TestOpenAcceptsTheFolderThatInstallMade(t *testing.T) {
+	requireAdminForTest(t)
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := SecureTree(dir, dirSDDL, fileSDDL); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ConfigFile),
+		[]byte(`{"version": 1, "address": "10.10.0.7", "mtu": 1420}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s, err := Open(dir)
@@ -187,5 +233,42 @@ func TestOpenRepairsTheProtectionOfAnAdminFolder(t *testing.T) {
 	}
 	if c.Address.String() != "10.10.0.7" {
 		t.Fatalf("the config of the administrator was lost: %+v", c)
+	}
+}
+
+// TestCheckStateSecurity: checkStateSecurity is what decides whether the
+// state folder is the one that install made. Made-up security descriptors
+// cover the three answers without a folder.
+func TestCheckStateSecurity(t *testing.T) {
+	const dir = "C:\\ProgramData\\tuntap"
+	for _, tt := range []struct {
+		name string
+		sddl string
+		want string // "" for no error
+	}{
+		{name: "the protection of install", sddl: dirSDDL},
+		{name: "another account owns it",
+			sddl: `O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`,
+			want: "owned by"},
+		{name: "another access list",
+			sddl: `O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;GRGX;;;BU)`,
+			want: "protection"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			found, err := windows.SecurityDescriptorFromString(tt.sddl)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = checkStateSecurity(found, dir)
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("checkStateSecurity gave %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("checkStateSecurity gave %v, want an error with %q", err, tt.want)
+			}
+		})
 	}
 }
