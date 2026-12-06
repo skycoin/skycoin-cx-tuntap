@@ -79,6 +79,37 @@ function Say-Netsh {
     netsh advfirewall firewall show rule name="tuntap" | Out-Host
 }
 
+# Hold-Port starts a program of a moment that holds the UDP port, as
+# another program can, and gives its process. The program writes
+# "holding" to m2-hold-port.out when it has the port.
+function Hold-Port($port) {
+    $dir = [IO.Path]::GetTempPath()
+    $file = Join-Path $dir "m2-hold-port.ps1"
+    $out = Join-Path $dir "m2-hold-port.out"
+    $code = @'
+param($port)
+$u = [System.Net.Sockets.UdpClient]::new([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Any, $port))
+Write-Output "holding"
+Start-Sleep -Seconds 300
+'@
+    [IO.File]::WriteAllText($file, $code)
+    Remove-Item $out -ErrorAction SilentlyContinue
+    Start-Process pwsh -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $file, "$port") -PassThru -WindowStyle Hidden -RedirectStandardOutput $out
+}
+
+# Wait-PortHeld waits until the program of Hold-Port has the port, for at
+# most 30 seconds.
+function Wait-PortHeld {
+    $out = Join-Path ([IO.Path]::GetTempPath()) "m2-hold-port.out"
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline) {
+        $said = Get-Content $out -Raw -ErrorAction SilentlyContinue
+        if ("$said" -match "holding") { return $true }
+        Start-Sleep -Milliseconds 500
+    }
+    return $false
+}
+
 try {
     Say "install, as a client"
     Run-Program $server install
@@ -191,6 +222,47 @@ try {
         Write-Host $status
         throw "the engine did not make the rule anew, and on, when the hub came up. The log says why."
     }
+
+    Say "a hub comes back by itself when the service restarts, with its rule on"
+    Restart-Service tuntap
+    $status = Wait-StatusUp
+    $rule = Show-Rule "M2-26 (a hub is up again after a restart of the service, and its rule is on)"
+    if ($rule -ne $true) {
+        Write-Host $status
+        throw "the hub is not up with its rule on after a restart of the service. The log says why."
+    }
+    Write-Host $status
+
+    Say "another program has the UDP port of the hub"
+    $holder = Hold-Port 51820
+    try {
+        if (-not (Wait-PortHeld)) { throw "the other program did not take the port" }
+        Run-Program $cli down
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        & $cli up
+        $code = $LASTEXITCODE
+        $seconds = [int]$watch.Elapsed.TotalSeconds
+        Write-Host "RESULT M2-27 (above): up on a hub whose UDP port another program has gave exit code $code after $seconds seconds"
+        if ($code -eq 0) { throw "up went well although another program has the UDP port" }
+        if ($watch.Elapsed.TotalSeconds -gt 15) {
+            throw "up took $seconds seconds: the server tried again, although trying again cannot help"
+        }
+        & $cli status
+        $st = (& $cli status | Out-String)
+        if ($st -notmatch "cannot listen on the UDP port 51820") {
+            throw "the status does not say that the UDP port 51820 cannot be listened on"
+        }
+        Write-Host "RESULT M2-28 (above): the status says that the UDP port 51820 cannot be listened on"
+    } finally {
+        Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue
+    }
+    Run-Program $cli up
+    $status = Wait-StatusUp
+    $rule = Show-Rule "M2-29 (with the port free again, up brings the hub up, and its rule is on)"
+    if ($rule -ne $true) {
+        Write-Host $status
+        throw "with the port free again, the hub is not up with its rule on. The log says why."
+    }
 } finally {
     Say "uninstall"
     & $server uninstall
@@ -200,15 +272,15 @@ try {
 Say "what is left"
 $left = Get-NetFirewallRule -DisplayName "tuntap" -ErrorAction SilentlyContinue
 if ($left) { throw "the rule named tuntap is still there after uninstall" }
-Write-Host "RESULT M2-26: no rule named tuntap is left after uninstall"
+Write-Host "RESULT M2-30: no rule named tuntap is left after uninstall"
 $service = Get-Service tuntap -ErrorAction SilentlyContinue
 if ($service) { throw "the service tuntap is still there after uninstall" }
-Write-Host "RESULT M2-27: the service tuntap is gone after uninstall"
+Write-Host "RESULT M2-31: the service tuntap is gone after uninstall"
 $adapter = Get-NetAdapter -Name "tuntap" -ErrorAction SilentlyContinue
 if ($adapter) { throw "the adapter tuntap is still there after uninstall" }
-Write-Host "RESULT M2-28: no adapter tuntap is left after uninstall"
+Write-Host "RESULT M2-32: no adapter tuntap is left after uninstall"
 $files = Get-ChildItem $state | Select-Object -ExpandProperty Name
-Write-Host "RESULT M2-29: the state folder keeps: $($files -join ', ')"
+Write-Host "RESULT M2-33: the state folder keeps: $($files -join ', ')"
 Get-Content $config
 
 Say "the private key is in no log"
@@ -230,7 +302,7 @@ foreach ($log in $logs) {
     }
 }
 $names = ($logs | Select-Object -ExpandProperty Name) -join ", "
-Write-Host "RESULT M2-30: the private key, in $($forms.Count) forms, is in none of these logs: $names"
+Write-Host "RESULT M2-34: the private key, in $($forms.Count) forms, is in none of these logs: $names"
 
 Say "the log of the server"
 foreach ($log in $logs) {
