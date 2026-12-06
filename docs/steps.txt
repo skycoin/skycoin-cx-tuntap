@@ -74,6 +74,12 @@ Windows: adapter, server, CLI
 
 Transport, two machines
 
+  From S1: the private key comes in M2, and it stays in the state
+  folder. The check of S1-01 must hold then too: the server uses only
+  a state folder that install made. In M2 an injection there reaches
+  peers and keys, where it becomes a high issue (docs/reviews/S1.md,
+  S1-01 and "Not in M1").
+
   [ ] M2   Transport interface, WireGuard implementation, keys, hub
            and client roles, peer commands.
   [ ] R2   Tech and code review of M2.
@@ -162,6 +168,11 @@ Hardening and release
            documents, release tag.
   [ ] R10  Tech and code review of M10. Every "done when" list from
            M1 to M9 is run again on the release build.
+           Also on the Windows test machines, from R1 and S1: an
+           updated image of Windows 10 and Windows 11 with Memory
+           Integrity on (no run so far shows that the Wintun driver
+           works with it), and Get-AuthenticodeSignature on wintun.dll
+           on each machine: Valid, and signed by WireGuard LLC.
   [ ] S10  Security review of the whole project (full).
            Areas: all. No high finding open. Every medium finding
            fixed or accepted by the boss in writing.
