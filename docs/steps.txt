@@ -61,14 +61,17 @@ Windows: adapter, server, CLI
            for administrators, CLI with status, up, down.
   [ ] R1   Tech and code review of M1.
            Review recorded in docs/reviews/R1.md. The gate has not
-           passed: the reviewer must still decide. The acceptance
-           rows passed on a Windows Server runner of GitHub, except
-           the reboot. By hand they passed on a Windows 10 machine
-           and on a Windows 11 machine: all six on each, with two
-           questions open on Windows 11, an entry that stays listed
-           after a crash and a stop after the first reboot (see the
-           follow-up in docs/reviews/R1.md). The reviewer must also
-           confirm the fixes of R1-06 to R1-09.
+           passed: the decision is "fail". The acceptance is not
+           established on clean Windows 10 and Windows 11. The runs by
+           hand lack the snapshot provenance, the build hashes and the
+           transcripts, and are to be made again from a clean snapshot.
+           What stopped the service after the first reboot on Windows
+           11 is not known (R1-10). The fixes for R1-06, R1-09, R1-11,
+           R1-12 and R1-13 are in the commits after the review, with
+           tests, and tests for R1-03, R1-04 and R1-05; the runner of
+           GitHub passed every step with them (run 33). The reviewer
+           must confirm them (see "After the review of ce97c27" in
+           docs/reviews/R1.md).
   [ ] S1   Security review of M1 (light).
            Areas: service and files, local API, build and supply
            chain, logs.
