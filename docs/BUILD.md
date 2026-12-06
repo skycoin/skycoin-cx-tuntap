@@ -628,12 +628,14 @@ status`: it shows the error of the last `up`. After a boot the server
 tries for five minutes to make the adapter; while it does, `status`
 says so. The log and the Event Viewer have the details.
 
-**"listening on the UDP port 51820: ..."** (from `tuntap-cli up` on a
-hub, or in the log). Another program has the port. Give the hub another
-`port` in `config.json`. Windows lets two programs share one UDP port
-without a word, so `tuntap` asks for the port of a hub before WireGuard
-binds it, and exclusively. A program that comes later is not stopped from
-sharing the port: that is how WireGuard binds.
+**"cannot listen on the UDP port 51820: ..."** (from `tuntap-cli up` on a
+hub, or in `status` or the log after a boot). Another program has the
+port. The server says so at once, and does not try again. Give the hub
+another `port` in `config.json`, or end the other program and run
+`tuntap-cli up`. Windows lets two programs share one UDP port without a
+word, so `tuntap` asks for the port of a hub before WireGuard binds it,
+and exclusively. A program that comes later is not stopped from sharing
+the port: that is how WireGuard binds.
 
 **"the MTU ... is above 1984"** (from `tuntap-cli up`). On Windows the
 transport carries IP packets of at most 1984 bytes. Give the adapter a

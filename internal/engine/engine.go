@@ -568,9 +568,13 @@ func (e *Engine) retry(ctx context.Context, policy retryPolicy,
 		if cerr := ctx.Err(); cerr != nil {
 			return nil, nil, errors.Join(err, cerr)
 		}
-		// A peer with the public key of this machine is as wrong the
-		// next second as it is now.
-		if e.permanent(err) || errors.Is(err, state.ErrInvalid) ||
+		// A peer with the public key of this machine is as wrong the next
+		// second as it is now, and so is a UDP port that another program
+		// has: after a boot, the engine would otherwise try for minutes
+		// before it says so.
+		var port *transport.PortError
+		if e.permanent(err) || errors.As(err, &port) ||
+			errors.Is(err, state.ErrInvalid) ||
 			time.Since(begin) >= policy.budget {
 			return nil, nil, err
 		}

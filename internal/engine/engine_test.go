@@ -684,6 +684,32 @@ func TestUpStopsAtOnceWhenTryingAgainCannotHelp(t *testing.T) {
 	}
 }
 
+// TestUpSaysAtOnceWhenThePortIsTaken: a hub whose UDP port another program
+// has hears that at once. Trying again cannot help, and after a boot the
+// engine would otherwise try for five minutes before it says so.
+func TestUpSaysAtOnceWhenThePortIsTaken(t *testing.T) {
+	te := newTestEngine(t, hubConfig(false))
+	te.startErr = &transport.PortError{Port: hubPort,
+		Err: errors.New("listen udp :51820: bind: address already in use")}
+	begin := time.Now()
+	err := te.e.Up(context.Background())
+	var port *transport.PortError
+	if err == nil || !errors.As(err, &port) || port.Port != hubPort {
+		t.Fatalf("up gave %v, want the error of the UDP port %d", err, hubPort)
+	}
+	if len(te.trs) != 1 {
+		t.Errorf("%d transports were made for a port that another program has, "+
+			"want 1: trying again cannot help", len(te.trs))
+	}
+	if time.Since(begin) > 500*time.Millisecond {
+		t.Errorf("up took %v", time.Since(begin))
+	}
+	if st := te.e.Status(); !strings.Contains(st.Error,
+		"cannot listen on the UDP port") {
+		t.Errorf("the status does not say that the port is taken: %q", st.Error)
+	}
+}
+
 func TestUpGivesUpAfterItsBudget(t *testing.T) {
 	te := newTestEngine(t, downConfig())
 	te.fail = 1 << 30

@@ -162,14 +162,14 @@ func (t *Transport) Start(dev tun.Device) error {
 
 // listenError is the error of a Start that could not listen. A hub gets
 // its port from Up on, and the bind fails there when another program has
-// the port. Without a port, the same failure is only a start that failed.
+// the port: that is a PortError, since trying again cannot help. Without
+// a port, the same failure is only a start that failed.
 func (t *Transport) listenError(err error) error {
+	err = t.withoutSecrets(err)
 	if t.opts.Port == 0 {
-		return t.withoutSecrets(fmt.Errorf("starting WireGuard: %w", err))
+		return fmt.Errorf("starting WireGuard: %w", err)
 	}
-	return t.withoutSecrets(fmt.Errorf("listening on the UDP port %d: %w. "+
-		"Another program may have the port; give the hub another port in "+
-		"config.json", t.opts.Port, err))
+	return &transport.PortError{Port: t.opts.Port, Err: err}
 }
 
 // SetPeers gives the peers to WireGuard (see the Transport interface).

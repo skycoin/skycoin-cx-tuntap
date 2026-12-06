@@ -256,8 +256,9 @@ func TestStartTwiceIsAnError(t *testing.T) {
 }
 
 // TestStartFailsAndLeavesNothingRunning: when WireGuard cannot listen, the
-// device is closed, and the error names the port. WireGuard listens as
-// soon as it is given the port, so the error can come from there.
+// device is closed, and the error names the port. It can fail where the
+// port is asked for, and at Up. In both cases it is a PortError, so that
+// the engine does not try again.
 func TestStartFailsAndLeavesNothingRunning(t *testing.T) {
 	busy := errors.New("listen udp4 :51820: bind: address already in use")
 	tests := []struct {
@@ -284,6 +285,15 @@ func TestStartFailsAndLeavesNothingRunning(t *testing.T) {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("Start gave %q; it must say %q", err, want)
 				}
+			}
+			// What the system said stays reachable through the error.
+			if !errors.Is(err, busy) {
+				t.Errorf("the error does not wrap what the system said: %v", err)
+			}
+			var port *transport.PortError
+			if !errors.As(err, &port) || port.Port != 51820 {
+				t.Errorf("the error is %T (%v), want the error of the UDP port 51820",
+					err, err)
 			}
 			if !tt.dev.closed {
 				t.Error("the device of WireGuard is still running after a failed Start")

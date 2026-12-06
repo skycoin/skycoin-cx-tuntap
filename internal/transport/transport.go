@@ -7,6 +7,7 @@ package transport
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"time"
 
@@ -57,6 +58,26 @@ type Transport interface {
 	// does nothing: a transport that was not started has no adapter.
 	Close() error
 }
+
+// PortError is the error of a transport that could not listen on the UDP
+// port it was given. As a rule another program has the port, and trying
+// again a second later cannot change that: the engine stops trying and says
+// why.
+type PortError struct {
+	// Port is the UDP port that could not be listened on.
+	Port uint16
+	// Err is why: what was asked and what it said.
+	Err error
+}
+
+func (e *PortError) Error() string {
+	return fmt.Sprintf("cannot listen on the UDP port %d: %v. Another program "+
+		"may have the port; give the hub another port in config.json",
+		e.Port, e.Err)
+}
+
+// Unwrap is why the port could not be listened on.
+func (e *PortError) Unwrap() error { return e.Err }
 
 // Peer is one peer of the transport: another machine, by its public key.
 type Peer struct {
