@@ -90,10 +90,22 @@ Transport, two machines
 
   [ ] M2   Transport interface, WireGuard implementation, keys, hub
            and client roles, peer commands.
-           2026-12-07: the code is in its pull request. Still to do
-           before R2: the "done when" list on two Windows machines
-           (ping, TCP, restart, wrong key) and the throughput. The
-           firewall rule of the hub is not run on Windows yet.
+           2026-12-07: the code is in its pull request. What ran, on
+           one machine with Windows Server 2025, a runner of GitHub:
+           tools/check; TestFirewallRule and TestInstallAndUninstall
+           by hand; and the pass through the real service with the
+           CLI, from install as a client to uninstall as a hub. That
+           pass had the peers, the firewall rule made on and made anew
+           when it was taken away or switched off by hand, a restart
+           of the service, and "up" refused at once while another
+           program has the UDP port of the hub.
+           The runs on that machine found three faults that only
+           Windows shows. They are fixed: a rule that was made off, a
+           hub that came up on a port that another program had, and a
+           sentence with two full stops.
+           Still to do before R2: the "done when" list on two Windows
+           machines (ping, TCP, restart, wrong key) and the throughput.
+           TestAddressOfAnotherAdapter did not run again in M2.
            For R2 to say: an "up" through the API ends an "up" that
            runs. That is wanted for the one of the start, which can
            wait for minutes after a boot. But an "up" of an older
