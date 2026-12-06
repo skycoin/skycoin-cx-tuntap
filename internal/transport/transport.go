@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"strings"
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
@@ -71,9 +72,12 @@ type PortError struct {
 }
 
 func (e *PortError) Error() string {
-	return fmt.Sprintf("cannot listen on the UDP port %d: %v. Another program "+
+	// The errors of Windows end with a full stop. The sentence goes on
+	// after it, with one.
+	why := strings.TrimSuffix(fmt.Sprint(e.Err), ".")
+	return fmt.Sprintf("cannot listen on the UDP port %d: %s. Another program "+
 		"may have the port; give the hub another port in config.json",
-		e.Port, e.Err)
+		e.Port, why)
 }
 
 // Unwrap is why the port could not be listened on.
