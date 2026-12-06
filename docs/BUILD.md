@@ -150,6 +150,10 @@ every push to the main branch. The workflow is
   The Windows job is the only one that runs the Windows-only tests: the
   named pipe, the protection of the state folder and the security
   descriptors. Tests that need a real installation are skipped there.
+  Two of them run by hand on Windows, with administrator rights and
+  `TUNTAP_SERVICE_TEST=1`: `TestInstallAndUninstall` in `internal/svc`
+  and `TestAddressOfAnotherAdapter` in `internal/netcfg`. The comment
+  of each test says what it needs.
 - `Build`: `go run ./tools/build`, one job for each of the seven
   targets.
 
