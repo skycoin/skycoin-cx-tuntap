@@ -85,8 +85,11 @@ Windows: adapter, server, CLI
            removed it: R1-10 did not happen again, and its cause on the
            first machine is still not known. Still to do: R1-10 once
            more as it was (a new instance, its first reboot), the rows on
-           Windows 10, a clean snapshot before each install test, a
-           patched image, and the reviewer's confirmation.
+           Windows 10, the six rows on a new instance (there are no
+           snapshots on the cloud), and the reviewer's confirmation. A
+           patched image is not to be had there, and is taken off the list
+           for R1. The maintainer asks that R1-10 be closed; the reviewer
+           decides.
   [ ] S1   Security review of M1 (light).
            Areas: service and files, local API, build and supply
            chain, logs.
