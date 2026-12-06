@@ -183,10 +183,17 @@ func TestPipeExistsWithoutPipe(t *testing.T) {
 
 // TestPipeExistsSaysAFailedClose: when the handle of the look at the pipe
 // cannot be closed, the pipe is there all the same, and the error of the
-// close comes with what was done. A second server hears that one runs,
-// and gets that error too. Only the close is made up. This needs
-// administrator rights, to make the pipe, and is skipped when a tuntap
-// server runs on this machine.
+// close comes with what was done. A second server hears that one runs, and
+// gets that error too. Only the close is made up. This needs administrator
+// rights, to make the pipe, and is skipped when a tuntap server runs on
+// this machine.
+//
+// The listener accepts, as the server does. Only a listener that accepts
+// has an instance that a look can open. Without one, Windows answers the
+// look with "all pipe instances are busy", which says too that a pipe is
+// there, and nothing is opened (seen on the runner of GitHub). Between two
+// instances of the listener it answers that too. So the test waits for a
+// look that opened the pipe.
 func TestPipeExistsSaysAFailedClose(t *testing.T) {
 	if !isAdmin() {
 		t.Skip("this test needs administrator rights")
@@ -198,7 +205,21 @@ func TestPipeExistsSaysAFailedClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	accepting := make(chan struct{})
+	go func() {
+		defer close(accepting)
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			conn.Close()
+		}
+	}()
+	defer func() {
+		ln.Close()
+		<-accepting
+	}()
 
 	closeErr := errors.New("made up: the handle of the look did not close")
 	oldClose := closeHandle
@@ -213,10 +234,15 @@ func TestPipeExistsSaysAFailedClose(t *testing.T) {
 	}
 	t.Cleanup(func() { closeHandle = oldClose })
 
-	exists, err := pipeExists()
-	if !exists || !errors.Is(err, closeErr) ||
-		!strings.Contains(err.Error(), "closing the handle") {
-		t.Errorf("pipeExists gives %v, %v; want true, and the error of the close with what was done", exists, err)
+	var exists bool
+	var looked error
+	until(t, "a look that opened the pipe", func() bool {
+		exists, looked = pipeExists()
+		return looked != nil
+	})
+	if !exists || !errors.Is(looked, closeErr) ||
+		!strings.Contains(looked.Error(), "closing the handle") {
+		t.Errorf("pipeExists gives %v, %v; want true, and the error of the close with what was done", exists, looked)
 	}
 
 	// What a second server hears. Windows is not asked to make the pipe
@@ -226,11 +252,29 @@ func TestPipeExistsSaysAFailedClose(t *testing.T) {
 		return nil, windows.ERROR_ACCESS_DENIED
 	}
 	t.Cleanup(func() { makePipe = oldMake })
-	if _, err := Listen(); !errors.Is(err, ErrRunning) || !errors.Is(err, closeErr) {
-		t.Errorf("the second Listen gives %v; want that another server runs, with the error of the close in it", err)
+	var heard error
+	until(t, "a second server whose look opened the pipe", func() bool {
+		_, heard = Listen()
+		return errors.Is(heard, closeErr)
+	})
+	if !errors.Is(heard, ErrRunning) || !errors.Is(heard, closeErr) {
+		t.Errorf("the second Listen gives %v; want that another server runs, with the error of the close in it", heard)
 	}
-	if closed != 2 {
-		t.Errorf("the close was asked %d time(s); want 2: once in pipeExists, once in the second Listen", closed)
+	if closed < 2 {
+		t.Errorf("the close was asked %d time(s); want it at least twice: once in pipeExists, once in the second Listen", closed)
+	}
+}
+
+// until calls test so often, ten milliseconds apart, until it says true,
+// at most for five seconds. Then the test fails, and says what.
+func until(t *testing.T, what string, test func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !test() {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s did not happen in five seconds", what)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
