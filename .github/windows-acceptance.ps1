@@ -158,12 +158,14 @@ function Show-Pnp {
 }
 
 # Runs the program and returns its exit code. What it prints goes to the
-# log.
+# log, and so does the exit code.
 function Invoke-Program {
     param([string]$Path, [string[]]$Arguments = @())
     Write-Host "> $Path $($Arguments -join ' ')"
     & $Path @Arguments | ForEach-Object { Write-Host "  $_" }
-    return $LASTEXITCODE
+    $code = $LASTEXITCODE
+    Write-Host "  exit code: $code"
+    return $code
 }
 
 # The standard streams of this process stay here: the child process of a
@@ -570,6 +572,7 @@ function Step-StandardUser {
         $process = Start-Process -FilePath $Cli -ArgumentList 'status' -Credential $credential -LoadUserProfile `
             -WorkingDirectory $env:SystemRoot -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
         Show-Files $out, $err
+        Write-Host "  exit code of the CLI as $StandardUser`: $($process.ExitCode)"
         if ($process.ExitCode -ne 1) {
             throw "As a standard user the CLI gave exit code $($process.ExitCode); want 1."
         }
