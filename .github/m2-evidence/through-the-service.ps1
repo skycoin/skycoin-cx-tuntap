@@ -98,7 +98,7 @@ param($port, $kind)
 $ErrorActionPreference = "Stop"
 try {
     if ($kind -eq "dual") {
-        $u = [System.Net.Sockets.Socket]::new([System.Net.AddressFamily]::InterNetworkV6,
+        $u = [System.Net.Sockets.Socket]::new([System.Net.Sockets.AddressFamily]::InterNetworkV6,
             [System.Net.Sockets.SocketType]::Dgram, [System.Net.Sockets.ProtocolType]::Udp)
         $u.DualMode = $true
         $u.Bind([System.Net.IPEndPoint]::new([System.Net.IPAddress]::IPv6Any, $port))
