@@ -59,53 +59,12 @@ Windows: adapter, server, CLI
 
   [ ] M1   Wintun adapter, server as a Windows service, named pipe
            for administrators, CLI with status, up, down.
-  [ ] R1   Tech and code review of M1.
-           Review recorded in docs/reviews/R1.md. The gate has not
-           passed: the decision is "fail". The acceptance is not
-           established on clean Windows 10 and Windows 11. The runs by
-           hand lack the snapshot provenance, the build hashes and the
-           transcripts, and are to be made again from a clean snapshot.
-           What stopped the service after the first reboot on Windows
-           11 is not known (R1-10). The fixes for R1-06, R1-09, R1-11,
-           R1-12 and R1-13 are in the commits after the review, with
-           tests, and tests for R1-03, R1-04 and R1-05; the runner of
-           GitHub passed every step with them (run 33). The reviewer
-           must confirm them (see "After the review of ce97c27" in
-           docs/reviews/R1.md).
-           2026-12-06, later: on a second machine with Windows 11, at
-           d8c3c4d, the six rows are run with transcripts, exit codes
-           and the hashes of the build, and the entry that stays
-           listed after a crash is measured: it is the record of a device
-           that is not present, and no adapter ("On a second machine with
-           Windows 11" in the record). The part of R1-08 after a boot is
-           seen there, in two ways that were made to happen. The script
-           of the acceptance is changed for it, and the reviewer must say
-           whether that is right. At the reboot there, with the process
-           log of Windows on, nothing stopped the service and nothing
-           removed it: R1-10 did not happen again, and its cause on the
-           first machine is still not known. Still to do: R1-10 once
-           more as it was (a new instance, its first reboot), the rows on
-           Windows 10, the six rows on a new instance (there are no
-           snapshots on the cloud), and the reviewer's confirmation. A
-           patched image is not to be had there, and is taken off the list
-           for R1. The maintainer asks that R1-10 be closed; the reviewer
-           decides.
-           2026-12-06, later still: on a machine with Windows 10, at
-           5cea06c, with the run in one command (r1-run.ps1 in
-           .github/r1-by-hand), the six rows are run with transcripts, exit
-           codes and the hashes of the build, and pass there, all on one
-           new instance. Nothing stays listed after uninstall, also not
-           after a crash ("On a machine with Windows 10" in the record). The
-           part of R1-08 after a boot is made to happen there in the same
-           two ways, with the same result. At the reboot, with the process
-           log of Windows on, the service started 12 seconds after the
-           boot, and nothing stopped or removed it: R1-10 did not happen on
-           Windows 10 either, and its cause on the first machine is still
-           not known. The run stopped once, on a mistake in a script of
-           .github/r1-by-hand and not in the acceptance; it is fixed there.
-           Still to do: R1-10 once more as it was (a new instance of
-           Windows 11, its first reboot), the six rows on a new instance for
-           each test, and the reviewer's confirmation.
+  [x] R1   Tech and code review of M1.
+           2026-12-06, review of a9c7419: pass. The Windows 10 and
+           Windows 11 reports are accepted for all six rows. The
+           project decision waives further clean reset and first-boot
+           runs for R1. R1-10 is closed as a one-off issue on the
+           original Windows 11 machine. See docs/reviews/R1.md.
   [ ] S1   Security review of M1 (light).
            Areas: service and files, local API, build and supply
            chain, logs.

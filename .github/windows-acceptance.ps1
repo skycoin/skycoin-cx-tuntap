@@ -661,28 +661,25 @@ $script:LongLookSeconds = 180
 # Says what the list of network interfaces has of tuntap without an
 # address: the record of a device that is not present (see
 # Get-TuntapAdapters). It is no adapter, and the log says it is there.
-function Say-EntriesWithoutAddress {
+function Get-EntriesWithoutAddressNote {
     $kept = @(Get-ListedTuntap | Where-Object { -not (Test-HasAnAddress $_) })
     if ($kept.Count -gt 0) {
         $states = @($kept | ForEach-Object { "$($_.OperationalStatus)" } | Select-Object -Unique) -join ', '
         $text = 'The list of network interfaces has {0} entry/entries of tuntap without an address, in the state {1}: ' +
             'that is the record of a device that is not present, and no adapter.'
-        Write-Host ($text -f $kept.Count, $states)
+        return ($text -f $kept.Count, $states)
     }
 }
 
-# Says that uninstall left nothing: no service, no adapter as Windows counts
-# it, and no entry in the list of network interfaces. When an entry is still
-# listed a minute after uninstall, it looks on for LongLookSeconds and says
-# whether the list empties.
+# Checks that uninstall left no service or adapter. If an entry with an
+# address stays for a minute, it watches for LongLookSeconds more.
 #
 # It fails in every branch when the service is there, when Windows has a
 # device that is present, when Get-NetAdapter lists an adapter, and when
 # Windows cannot be asked. That is so also when nothing is listed a second
 # after uninstall.
 #
-# After a crash (AfterCrash), one thing may stay, and it is only reported:
-# an entry of the list of network interfaces without an adapter behind it.
+# After a crash (AfterCrash), an addressless entry is returned as a note.
 # The runner showed it in several runs, and a Windows 11 machine by hand:
 # after a killed server, Windows has no device of the adapter that is
 # present, and Get-NetAdapter lists nothing, but the list keeps "tuntap"
@@ -698,49 +695,43 @@ function Assert-NothingLeft([switch]$AfterCrash) {
         # Nothing is listed a second after uninstall. Windows is asked too:
         # the list of interfaces is not the only one that can be wrong.
         Write-Host 'OK: every adapter to be gone'
-        Say-EntriesWithoutAddress
-        Assert-NoAdapterIsThere
-        Show-Pnp
-        return
     }
-    try {
-        Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'every adapter to be gone' 60
-    }
-    catch {
-        # What is still listed says whether an adapter stayed, or whether
-        # Windows only keeps it in the list.
-        Show-Adapter
-        $looked = [Diagnostics.Stopwatch]::StartNew()
-        $stayed = ''
-        while ($true) {
-            $count = @(Get-TuntapAdapters).Count
-            $seconds = 60 + [int][Math]::Floor($looked.Elapsed.TotalSeconds)
-            if ($count -eq 0) {
-                Write-Host "Nothing is listed any more, $seconds seconds after uninstall ended."
-                $stayed = "nothing listed any more $seconds seconds after uninstall ended"
-                break
-            }
-            if ($looked.Elapsed.TotalSeconds -ge $script:LongLookSeconds) {
-                Write-Host "Still listed $seconds seconds after uninstall ended: $count."
-                $stayed = "still listed $seconds seconds after uninstall ended"
-                break
-            }
-            Write-Host "  $seconds seconds after uninstall ended: $count still listed."
-            Start-Sleep -Seconds 30
+    else {
+        try {
+            Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'every adapter to be gone' 60
         }
-        # Windows is asked before anything is decided: a device that is
-        # present, an adapter that Get-NetAdapter lists, or a look that
-        # failed ends the step with a failure.
-        Assert-NoAdapterIsThere
-        if (-not $AfterCrash) {
-            throw
+        catch {
+            Show-Adapter
+            $looked = [Diagnostics.Stopwatch]::StartNew()
+            while ($true) {
+                $count = @(Get-TuntapAdapters).Count
+                $seconds = 60 + [int][Math]::Floor($looked.Elapsed.TotalSeconds)
+                if ($count -eq 0) {
+                    Write-Host "No adapter is listed any more, $seconds seconds after uninstall ended."
+                    break
+                }
+                if ($looked.Elapsed.TotalSeconds -ge $script:LongLookSeconds) {
+                    Write-Host "Still listed $seconds seconds after uninstall ended: $count."
+                    break
+                }
+                Write-Host "  $seconds seconds after uninstall ended: $count still listed."
+                Start-Sleep -Seconds 30
+            }
+            if (-not $AfterCrash -or $count -gt 0) {
+                Assert-NoAdapterIsThere
+                throw
+            }
         }
-        Write-Host 'Only an entry of the list of interfaces stays. It is reported, and not failed: see the comment at Assert-NothingLeft.'
-        return "After a crash. The service is gone, and no adapter is there as Windows counts it: it has no device of the adapter that is present, and Get-NetAdapter lists nothing. But the list of network interfaces had tuntap after uninstall: $stayed"
     }
-    # The list emptied by itself, within the minute.
     Assert-NoAdapterIsThere
     Show-Pnp
+    $stale = Get-EntriesWithoutAddressNote
+    if ($stale) {
+        Write-Host $stale
+        if ($AfterCrash) {
+            return "After a crash. The service and the adapter are gone. $stale"
+        }
+    }
 }
 
 # Says whether go test wrote that the named test passed. A test that was
@@ -1000,6 +991,9 @@ function Step-SelfCheck {
         if ($script:Fake.NoAddress) {
             New-EntryWithoutAddress
         }
+        if ($script:Fake.WithAddress) {
+            New-EntryWithAddress
+        }
     }
     # Entries of the list that can be asked for their address, as the real
     # ones can. The one without an address is what the list has after a
@@ -1063,7 +1057,7 @@ function Step-SelfCheck {
     # must fail, and the error must say FailsWith.
     function Expect([string]$Name, [hashtable]$Set, [scriptblock]$Do, [string]$FailsWith = '') {
         $script:Cases++
-        $script:Fake = @{ Service = $false; ServiceFails = $false; Listed = $false; NoAddress = $false
+        $script:Fake = @{ Service = $false; ServiceFails = $false; Listed = $false; NoAddress = $false; WithAddress = $false
             Present = $false
             NetLists = $false; PnpFails = $false; AdapterFails = $false; Removed = $false
             Changed = $false; Changes = $false; StateFails = $false }
@@ -1123,12 +1117,14 @@ function Step-SelfCheck {
     Expect 'after a crash, the look at the adapters failed' @{ AdapterFails = $true } { Assert-NothingLeft -AfterCrash } $notAsked
     Say 'the check for what uninstall left, when an entry stays in the list'
     Expect 'an entry stays' @{ Listed = $true } { Assert-NothingLeft } 'Gave up after'
-    Expect 'after a crash, an entry stays and no adapter is behind it' @{ Listed = $true } $note
+    Expect 'after a crash, an entry with an unreadable address stays' @{ Listed = $true } { Assert-NothingLeft -AfterCrash } 'Gave up after'
+    Expect 'after a crash, an addressed entry stays' @{ WithAddress = $true } { Assert-NothingLeft -AfterCrash } 'Gave up after'
     Expect 'after a crash, an entry stays and a device is present' @{ Listed = $true; Present = $true } { Assert-NothingLeft -AfterCrash } $device
     Expect 'after a crash, an entry stays and the look at the adapters failed' @{ Listed = $true; AdapterFails = $true } { Assert-NothingLeft -AfterCrash } $notAsked
     Say 'an entry of the list that has no address: the record of a device that is not present'
     Expect 'it is listed alone: no adapter is there' @{ NoAddress = $true } { Assert-NothingLeft }
-    Expect 'it is listed alone, after a crash' @{ NoAddress = $true } { Assert-NothingLeft -AfterCrash }
+    Expect 'it is listed alone, after a crash: record a note' @{ NoAddress = $true } $note
+    Expect 'it is listed after a crash and the Windows query failed' @{ NoAddress = $true; AdapterFails = $true } { Assert-NothingLeft -AfterCrash } $notAsked
     Expect 'it does not make the adapter up' @{ NoAddress = $true } { if (Test-TuntapIsUp) { throw 'it says up.' } }
     Expect 'it and a device that is present: that is an adapter' @{ NoAddress = $true; Present = $true } { Assert-NothingLeft } $device
     Expect 'an entry without an address is no adapter' $none {
