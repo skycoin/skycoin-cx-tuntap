@@ -238,7 +238,9 @@ func TestOpenAcceptsTheFolderThatInstallMade(t *testing.T) {
 
 // TestCheckStateSecurity: checkStateSecurity is what decides whether the
 // state folder is the one that install made. Made-up security descriptors
-// cover the three answers without a folder.
+// cover the answers without a folder: the two owners that install can
+// give, SYSTEM and Administrators, are accepted with the access list of
+// install; another owner is refused, and so is another access list.
 func TestCheckStateSecurity(t *testing.T) {
 	const dir = "C:\\ProgramData\\tuntap"
 	for _, tt := range []struct {
@@ -247,8 +249,11 @@ func TestCheckStateSecurity(t *testing.T) {
 		want string // "" for no error
 	}{
 		{name: "the protection of install", sddl: dirSDDL},
+		{name: "SYSTEM owns it",
+			sddl: `O:SYG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`},
 		{name: "another account owns it",
-			sddl: `O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`,
+			// BU is BUILTIN\Users, as in TestOpenRefusesAFolderAnotherAccountOwns.
+			sddl: `O:BUG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`,
 			want: "owned by"},
 		{name: "another access list",
 			sddl: `O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;GRGX;;;BU)`,
