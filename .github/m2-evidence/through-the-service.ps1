@@ -56,20 +56,27 @@ function Wait-StatusUp {
     throw "the adapter did not come up in 120 seconds. The status is:`n$out"
 }
 
-# Show-Rule says what rule Windows has for "tuntap" in its firewall, and
-# gives $false when there is none.
+# Show-Rule says what rule Windows has for "tuntap" in its firewall. It
+# gives $null when there is none, and whether the rule is on when there is
+# one: a rule that is off lets no client in.
 function Show-Rule($what) {
     $rule = Get-NetFirewallRule -DisplayName "tuntap" -ErrorAction SilentlyContinue
     if (-not $rule) {
         Write-Host "RESULT $what`: there is no rule named tuntap in the firewall"
-        return $false
+        return $null
     }
     $port = $rule | Get-NetFirewallPortFilter
-    $text = ("RESULT {0}: the rule is enabled={1}, {2}, {3}, protocol {4}, " +
-        "local port {5}, profile {6}") -f $what, $rule.Enabled, $rule.Direction,
+    $on = $rule.Enabled.ToString() -eq "True"
+    $text = ("RESULT {0}: the rule is on={1}, {2}, {3}, protocol {4}, " +
+        "local port {5}, profile {6}") -f $what, $on, $rule.Direction,
         $rule.Action, $port.Protocol, ($port.LocalPort -join ","), $rule.Profile
     Write-Host $text
-    return $true
+    return $on
+}
+
+# Say-Netsh lets netsh say what it sees in the rule, for the record.
+function Say-Netsh {
+    netsh advfirewall firewall show rule name="tuntap" | Out-Host
 }
 
 try {
@@ -77,7 +84,7 @@ try {
     Run-Program $server install
     $status = Wait-StatusUp
     $rule = Show-Rule "M2-10 (a client needs no firewall rule)"
-    if ($rule) { throw "a client has a firewall rule" }
+    if ($null -ne $rule) { throw "a client has a firewall rule" }
 
     Say "status, as a client"
     Write-Host $status
@@ -128,6 +135,10 @@ try {
     Run-Program $server install
     $status = Wait-StatusUp
     $rule = Show-Rule "M2-17 (install makes the firewall rule of a hub)"
+    Say-Netsh
+    if ($rule -ne $true) {
+        throw "install did not make a rule that is on for the hub. netsh says above what it made"
+    }
 
     Say "status, as a hub"
     Write-Host $status
@@ -156,16 +167,29 @@ try {
     Write-Host "RESULT M2-21: the peer is removed"
 
     Say "the rule is taken away by hand, and the server makes it when the hub comes up"
-    if ($rule) { Remove-NetFirewallRule -DisplayName "tuntap" }
+    if ($null -ne $rule) { Remove-NetFirewallRule -DisplayName "tuntap" }
     $rule = Show-Rule "M2-22 (the rule taken away by hand)"
-    if ($rule) { throw "the rule could not be taken away by hand" }
+    if ($null -ne $rule) { throw "the rule could not be taken away by hand" }
     Run-Program $cli down
     Run-Program $cli up
     $status = Wait-StatusUp
     $rule = Show-Rule "M2-23 (the engine makes the rule when a hub comes up)"
-    if (-not $rule) {
+    if ($rule -ne $true) {
         Write-Host $status
-        throw "the engine did not make the rule when the hub came up. The log says why."
+        throw "the engine did not make a rule that is on when the hub came up. The log says why."
+    }
+
+    Say "the rule is switched off by hand, and the server makes it anew when the hub comes up"
+    Disable-NetFirewallRule -DisplayName "tuntap"
+    $rule = Show-Rule "M2-24 (the rule switched off by hand)"
+    if ($rule -ne $false) { throw "the rule could not be switched off by hand" }
+    Run-Program $cli down
+    Run-Program $cli up
+    $status = Wait-StatusUp
+    $rule = Show-Rule "M2-25 (the engine makes the rule anew, and on, when the hub comes up)"
+    if ($rule -ne $true) {
+        Write-Host $status
+        throw "the engine did not make the rule anew, and on, when the hub came up. The log says why."
     }
 } finally {
     Say "uninstall"
@@ -176,15 +200,15 @@ try {
 Say "what is left"
 $left = Get-NetFirewallRule -DisplayName "tuntap" -ErrorAction SilentlyContinue
 if ($left) { throw "the rule named tuntap is still there after uninstall" }
-Write-Host "RESULT M2-24: no rule named tuntap is left after uninstall"
+Write-Host "RESULT M2-26: no rule named tuntap is left after uninstall"
 $service = Get-Service tuntap -ErrorAction SilentlyContinue
 if ($service) { throw "the service tuntap is still there after uninstall" }
-Write-Host "RESULT M2-25: the service tuntap is gone after uninstall"
+Write-Host "RESULT M2-27: the service tuntap is gone after uninstall"
 $adapter = Get-NetAdapter -Name "tuntap" -ErrorAction SilentlyContinue
 if ($adapter) { throw "the adapter tuntap is still there after uninstall" }
-Write-Host "RESULT M2-26: no adapter tuntap is left after uninstall"
+Write-Host "RESULT M2-28: no adapter tuntap is left after uninstall"
 $files = Get-ChildItem $state | Select-Object -ExpandProperty Name
-Write-Host "RESULT M2-27: the state folder keeps: $($files -join ', ')"
+Write-Host "RESULT M2-29: the state folder keeps: $($files -join ', ')"
 Get-Content $config
 
 Say "the private key is in no log"
@@ -206,7 +230,7 @@ foreach ($log in $logs) {
     }
 }
 $names = ($logs | Select-Object -ExpandProperty Name) -join ", "
-Write-Host "RESULT M2-28: the private key, in $($forms.Count) forms, is in none of these logs: $names"
+Write-Host "RESULT M2-30: the private key, in $($forms.Count) forms, is in none of these logs: $names"
 
 Say "the log of the server"
 foreach ($log in $logs) {
