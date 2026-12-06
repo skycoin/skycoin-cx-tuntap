@@ -116,7 +116,9 @@ func serve(ctx context.Context, console bool, ready func()) (err error) {
 	log.Printf("tuntap-server %s starts (%s)", version.Version,
 		runtime.GOOS+"/"+runtime.GOARCH)
 
-	eng, err := engine.New(engine.Options{Store: store})
+	// The firewall rule of a hub is made by the engine after the hub
+	// came up, so that it is right whatever config.json says now.
+	eng, err := engine.New(engine.Options{Store: store, Firewall: svc.Firewall{}})
 	if err != nil {
 		return err
 	}
@@ -166,7 +168,7 @@ func uninstallWith(stdout, stderr io.Writer, remove func() error) int {
 	fmt.Fprintf(stdout, "%s\n",
 		`The service "tuntap" is removed. The adapter is gone with it.`)
 	fmt.Fprintf(stdout, "The program files stay, and so does the state "+
-		"folder %s (config.json and the log). "+
+		"folder %s (config.json, the private key and the log). "+
 		"Delete them by hand to remove everything.\n",
 		state.DefaultDir())
 	return 0
@@ -190,7 +192,8 @@ func install(stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "  Log:      %s\n",
 		filepath.Join(state.DefaultDir(), state.LogFile))
 	fmt.Fprintf(stdout, "%s\n",
-		`Show the adapter with "tuntap-cli status". `+
+		`Show the adapter with "tuntap-cli status", and the public key of `+
+			`this machine with "tuntap-cli key". `+
 			`Stop the service with "net stop tuntap".`)
 	return 0
 }
