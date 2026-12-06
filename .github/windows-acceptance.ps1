@@ -692,7 +692,11 @@ function Step-ServiceTest {
     if ($null -ne $service) {
         throw "The service is still there after the test, in state $($service.Status)."
     }
-    Add-Summary '| TestInstallAndUninstall: the real service installed and removed again, with its settings checked | PASS |'
+    # A start and a stop by the book came after the crash of row 6. This
+    # says whether that cleared an entry that stayed in the list.
+    Say 'looking at the list of interfaces after the test.'
+    Show-Adapter
+    Add-Summary "| TestInstallAndUninstall: the real service installed and removed again, with its settings checked; the list of network interfaces names tuntap $(@(Get-TuntapAdapters).Count) time(s) after it | PASS |"
 }
 
 function Step-UnitTests {
@@ -747,6 +751,8 @@ function Step-Cleanup {
         Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
     $net = Join-Path $env:SystemRoot 'System32\net.exe'
     & $net user $StandardUser /delete 2>&1 | Out-Null
+    Say 'looking at the list of interfaces at the end.'
+    Show-Adapter
 }
 
 # How long a step may take at most, in seconds. A step that takes longer is
