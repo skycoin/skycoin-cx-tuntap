@@ -80,31 +80,80 @@ function Say-Netsh {
 }
 
 # Hold-Port starts a program of a moment that holds the UDP port, as
-# another program can, and gives its process. The program writes
-# "holding" to m2-hold-port.out when it has the port.
-function Hold-Port($port) {
+# another program can, and gives its process. The program writes to
+# m2-hold-port.out what became of it: "holding" when it has the port, and
+# "failed:" with the words of Windows when it does not get it. PowerShell
+# goes on to the next statement after one that failed, so the program says
+# it only inside try, and the script believes only what it wrote.
+#
+# A holder of the kind v4 has a socket of IPv4 on every address, as most
+# programs do. One of the kind dual has one socket for both families, as
+# a program of Go makes for ":port".
+function Hold-Port($port, $kind) {
     $dir = [IO.Path]::GetTempPath()
     $file = Join-Path $dir "m2-hold-port.ps1"
     $out = Join-Path $dir "m2-hold-port.out"
     $code = @'
-param($port)
-$u = [System.Net.Sockets.UdpClient]::new([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Any, $port))
-Write-Output "holding"
+param($port, $kind)
+$ErrorActionPreference = "Stop"
+try {
+    if ($kind -eq "dual") {
+        $u = [System.Net.Sockets.Socket]::new([System.Net.AddressFamily]::InterNetworkV6,
+            [System.Net.Sockets.SocketType]::Dgram, [System.Net.Sockets.ProtocolType]::Udp)
+        $u.DualMode = $true
+        $u.Bind([System.Net.IPEndPoint]::new([System.Net.IPAddress]::IPv6Any, $port))
+    } else {
+        $u = [System.Net.Sockets.UdpClient]::new(
+            [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Any, $port))
+    }
+    Write-Output "holding"
+} catch {
+    $why = $_.Exception
+    while ($why.InnerException) { $why = $why.InnerException }
+    Write-Output "failed: $($why.Message)"
+    exit 1
+}
 Start-Sleep -Seconds 300
 '@
     [IO.File]::WriteAllText($file, $code)
     Remove-Item $out -ErrorAction SilentlyContinue
-    Start-Process pwsh -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $file, "$port") -PassThru -WindowStyle Hidden -RedirectStandardOutput $out
+    Start-Process pwsh -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $file, "$port", $kind) -PassThru -WindowStyle Hidden -RedirectStandardOutput $out
 }
 
-# Wait-PortHeld waits until the program of Hold-Port has the port, for at
-# most 30 seconds.
+# Wait-PortHeld gives what the program of Hold-Port wrote, once it wrote
+# something, for at most 30 seconds. It gives "" when it wrote nothing.
 function Wait-PortHeld {
     $out = Join-Path ([IO.Path]::GetTempPath()) "m2-hold-port.out"
     $deadline = (Get-Date).AddSeconds(30)
     while ((Get-Date) -lt $deadline) {
         $said = Get-Content $out -Raw -ErrorAction SilentlyContinue
-        if ("$said" -match "holding") { return $true }
+        if ("$said".Trim()) { return "$said".Trim() }
+        Start-Sleep -Milliseconds 500
+    }
+    return ""
+}
+
+# Say-Endpoints lets Windows say which UDP endpoints have the port of the
+# hub, and which process has each one, for the record.
+function Say-Endpoints($what) {
+    $rows = @(Get-NetUDPEndpoint -LocalPort 51820 -ErrorAction SilentlyContinue)
+    if ($rows.Count -eq 0) {
+        Write-Host "RESULT ${what}: no UDP endpoint has the port 51820"
+        return
+    }
+    foreach ($row in $rows) {
+        $who = (Get-Process -Id $row.OwningProcess -ErrorAction SilentlyContinue).ProcessName
+        Write-Host "RESULT ${what}: UDP $($row.LocalAddress):$($row.LocalPort) is had by process $($row.OwningProcess), $who"
+    }
+}
+
+# Wait-PortFree waits until no UDP endpoint has the port of the hub, for
+# at most 15 seconds. It says whether that is so.
+function Wait-PortFree {
+    $deadline = (Get-Date).AddSeconds(15)
+    while ((Get-Date) -lt $deadline) {
+        $rows = @(Get-NetUDPEndpoint -LocalPort 51820 -ErrorAction SilentlyContinue)
+        if ($rows.Count -eq 0) { return $true }
         Start-Sleep -Milliseconds 500
     }
     return $false
@@ -234,31 +283,56 @@ try {
     Write-Host $status
 
     Say "another program has the UDP port of the hub"
-    $holder = Hold-Port 51820
-    try {
-        if (-not (Wait-PortHeld)) { throw "the other program did not take the port" }
-        Run-Program $cli down
-        $watch = [Diagnostics.Stopwatch]::StartNew()
-        & $cli up
-        $code = $LASTEXITCODE
-        $seconds = [int]$watch.Elapsed.TotalSeconds
-        Write-Host "RESULT M2-27 (above): up on a hub whose UDP port another program has gave exit code $code after $seconds seconds"
-        if ($code -eq 0) { throw "up went well although another program has the UDP port" }
-        if ($watch.Elapsed.TotalSeconds -gt 15) {
-            throw "up took $seconds seconds: the server tried again, although trying again cannot help"
-        }
-        & $cli status
-        $st = (& $cli status | Out-String)
-        if ($st -notmatch "cannot listen on the UDP port 51820") {
-            throw "the status does not say that the UDP port 51820 cannot be listened on"
-        }
-        Write-Host "RESULT M2-28 (above): the status says that the UDP port 51820 cannot be listened on"
-    } finally {
-        Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue
+    # Another program can get the port only while the hub is down. While
+    # the hub is up, what Windows tells the other program is kept here.
+    $holder = Hold-Port 51820 v4
+    $said = Wait-PortHeld
+    Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue
+    Write-Host "RESULT M2-27: while the hub is up, another program that wants the UDP port 51820 says: $said"
+    Run-Program $cli down
+    if (-not (Wait-PortFree)) {
+        Say-Endpoints "M2-28 (something still has the port after down)"
+        throw "something still has the UDP port 51820 after down"
     }
+    Say-Endpoints "M2-28 (after down, the UDP port 51820 is free)"
+
+    foreach ($kind in "v4", "dual") {
+        $holder = Hold-Port 51820 $kind
+        try {
+            $said = Wait-PortHeld
+            if ($said -notmatch "^holding") {
+                throw "the other program, of the kind $kind, did not get the port. It says: $said"
+            }
+            Say-Endpoints "M2-29 (the port is had by another program, of the kind $kind)"
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            & $cli up
+            $code = $LASTEXITCODE
+            $seconds = [int]$watch.Elapsed.TotalSeconds
+            Write-Host "RESULT M2-30 (above): up, while another program of the kind $kind has the UDP port, gave exit code $code after $seconds seconds"
+            if ($code -eq 0) {
+                throw "up went well although another program of the kind $kind has the UDP port"
+            }
+            if ($watch.Elapsed.TotalSeconds -gt 15) {
+                throw "up took $seconds seconds: the server tried again, although trying again cannot help"
+            }
+            & $cli status
+            $st = (& $cli status | Out-String)
+            if ($st -notmatch "cannot listen on the UDP port 51820") {
+                throw "the status does not say that the UDP port 51820 cannot be listened on"
+            }
+            Write-Host "RESULT M2-31 (above): the status says that the UDP port 51820 cannot be listened on"
+        } finally {
+            Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue
+        }
+    }
+    if (-not (Wait-PortFree)) {
+        Say-Endpoints "M2-32 (something still has the port after the other program is gone)"
+        throw "the UDP port 51820 is still had by something after the other program is gone"
+    }
+    Say-Endpoints "M2-32 (with the other program gone, the UDP port 51820 is free)"
     Run-Program $cli up
     $status = Wait-StatusUp
-    $rule = Show-Rule "M2-29 (with the port free again, up brings the hub up, and its rule is on)"
+    $rule = Show-Rule "M2-33 (with the port free again, up brings the hub up, and its rule is on)"
     if ($rule -ne $true) {
         Write-Host $status
         throw "with the port free again, the hub is not up with its rule on. The log says why."
@@ -272,15 +346,15 @@ try {
 Say "what is left"
 $left = Get-NetFirewallRule -DisplayName "tuntap" -ErrorAction SilentlyContinue
 if ($left) { throw "the rule named tuntap is still there after uninstall" }
-Write-Host "RESULT M2-30: no rule named tuntap is left after uninstall"
+Write-Host "RESULT M2-34: no rule named tuntap is left after uninstall"
 $service = Get-Service tuntap -ErrorAction SilentlyContinue
 if ($service) { throw "the service tuntap is still there after uninstall" }
-Write-Host "RESULT M2-31: the service tuntap is gone after uninstall"
+Write-Host "RESULT M2-35: the service tuntap is gone after uninstall"
 $adapter = Get-NetAdapter -Name "tuntap" -ErrorAction SilentlyContinue
 if ($adapter) { throw "the adapter tuntap is still there after uninstall" }
-Write-Host "RESULT M2-32: no adapter tuntap is left after uninstall"
+Write-Host "RESULT M2-36: no adapter tuntap is left after uninstall"
 $files = Get-ChildItem $state | Select-Object -ExpandProperty Name
-Write-Host "RESULT M2-33: the state folder keeps: $($files -join ', ')"
+Write-Host "RESULT M2-37: the state folder keeps: $($files -join ', ')"
 Get-Content $config
 
 Say "the private key is in no log"
@@ -302,7 +376,7 @@ foreach ($log in $logs) {
     }
 }
 $names = ($logs | Select-Object -ExpandProperty Name) -join ", "
-Write-Host "RESULT M2-34: the private key, in $($forms.Count) forms, is in none of these logs: $names"
+Write-Host "RESULT M2-38: the private key, in $($forms.Count) forms, is in none of these logs: $names"
 
 Say "the log of the server"
 foreach ($log in $logs) {
