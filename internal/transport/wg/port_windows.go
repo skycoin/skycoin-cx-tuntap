@@ -17,30 +17,33 @@ const soExclusiveAddrUse = ^windows.SO_REUSEADDR
 
 // portIsFree says whether a hub can listen on the UDP port.
 //
-// Windows lets a second socket bind a UDP port that another one has: the
-// two share it, and a packet goes to one of them, with no word to anybody.
-// WireGuard binds without SO_EXCLUSIVEADDRUSE, so its bind does not fail
-// when another program has the port. So the port is asked for first, and
-// exclusively: that fails when anything has it.
+// Windows lets a second socket bind a UDP port that another one has, and
+// the two share it: a packet goes to one of them, with no word to anybody
+// (Microsoft, "Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE"). WireGuard
+// binds without SO_EXCLUSIVEADDRUSE, so its bind does not fail then.
+//
+// So the port is asked for first, with SO_EXCLUSIVEADDRUSE: that bind
+// fails when anything has the port. The socket is one for IPv4 and for IPv6
+// together, as the sockets of most programs are, Go's among them, and
+// Windows makes the checks of such a socket on both stacks. Asked with one
+// socket for IPv4 and one for IPv6, a port was said to be free that a
+// program had (seen on a runner of GitHub, in
+// TestStartFailsWhenThePortIsTaken).
 //
 // Nothing stops a program that comes later from sharing the port, since the
 // socket of WireGuard is not exclusive. That is how WireGuard binds.
 func portIsFree(port uint16) error {
-	for _, network := range []string{"udp4", "udp6"} {
-		holder, err := listenExclusive(network, port)
-		if err != nil {
-			return err
-		}
-		if err := holder.Close(); err != nil {
-			return err
-		}
+	holder, err := listenExclusive(port)
+	if err != nil {
+		return err
 	}
-	return nil
+	return holder.Close()
 }
 
-// listenExclusive makes a UDP socket on the port that lets no other socket
-// bind it, as a program does that means to own a port. The caller closes it.
-func listenExclusive(network string, port uint16) (net.PacketConn, error) {
+// listenExclusive makes a UDP socket on the port, for IPv4 and for IPv6,
+// that lets no other socket bind it, as a program does that means to own a
+// port. The caller closes it.
+func listenExclusive(port uint16) (net.PacketConn, error) {
 	var lc net.ListenConfig
 	lc.Control = func(_, _ string, c syscall.RawConn) error {
 		var err error
@@ -50,6 +53,6 @@ func listenExclusive(network string, port uint16) (net.PacketConn, error) {
 		})
 		return err
 	}
-	return lc.ListenPacket(context.Background(), network,
+	return lc.ListenPacket(context.Background(), "udp",
 		fmt.Sprintf(":%d", port))
 }

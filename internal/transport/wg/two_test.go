@@ -420,19 +420,20 @@ func said(kinds map[string]int) string {
 }
 
 // TestCloseLeavesNoGoroutineOfWireGuard (rule C3): when Close returns, no
-// goroutine of WireGuard runs any more. WireGuard lets the workers of a
-// device and the closers of its queues end by themselves after Device.Close,
-// so the test waits for them, and says what still runs when they do not.
+// goroutine of WireGuard may be left. WireGuard lets the workers of a device
+// and the closers of its queues end by themselves after Device.Close, so the
+// test gives them a moment.
+//
+// This is the last test of the real device in the package. So it says too
+// when an earlier test left a goroutine behind: there may be none before it
+// makes its own.
 func TestCloseLeavesNoGoroutineOfWireGuard(t *testing.T) {
-	before := wireguardKinds()
-	numbers := func(kinds map[string]int) (n int) {
-		for _, count := range kinds {
-			n += count
-		}
-		return n
+	if left := wireguardGone(5 * time.Second); len(left) > 0 {
+		t.Fatalf("goroutines of WireGuard run before this test made a device, "+
+			"so an earlier test left them behind. What they do:\n%s", said(left))
 	}
 	hub, client := connected(t)
-	if numbers(wireguardKinds()) <= numbers(before) {
+	if len(wireguardKinds()) == 0 {
 		t.Fatal("no goroutine of WireGuard was counted; the test proves nothing")
 	}
 	for _, n := range []*node{hub, client} {
@@ -440,12 +441,20 @@ func TestCloseLeavesNoGoroutineOfWireGuard(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for after := wireguardKinds(); numbers(after) > numbers(before); after = wireguardKinds() {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d goroutines of WireGuard run after Close (before: %d). "+
-				"What they do:\n%s\nBefore, there were:\n%s",
-				numbers(after), numbers(before), said(after), said(before))
+	if left := wireguardGone(5 * time.Second); len(left) > 0 {
+		t.Fatalf("goroutines of WireGuard run after Close. What they do:\n%s",
+			said(left))
+	}
+}
+
+// wireguardGone waits, for at most as long as wait says, until no goroutine
+// of WireGuard runs. It gives what still runs then.
+func wireguardGone(wait time.Duration) map[string]int {
+	deadline := time.Now().Add(wait)
+	for {
+		left := wireguardKinds()
+		if len(left) == 0 || time.Now().After(deadline) {
+			return left
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
