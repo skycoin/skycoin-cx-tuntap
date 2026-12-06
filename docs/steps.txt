@@ -90,6 +90,22 @@ Windows: adapter, server, CLI
            patched image is not to be had there, and is taken off the list
            for R1. The maintainer asks that R1-10 be closed; the reviewer
            decides.
+           2026-12-06, later still: on a machine with Windows 10, at
+           5cea06c, with the run in one command (r1-run.ps1 in
+           .github/r1-by-hand), the six rows are run with transcripts, exit
+           codes and the hashes of the build, and pass there, all on one
+           new instance. Nothing stays listed after uninstall, also not
+           after a crash ("On a machine with Windows 10" in the record). The
+           part of R1-08 after a boot is made to happen there in the same
+           two ways, with the same result. At the reboot, with the process
+           log of Windows on, the service started 12 seconds after the
+           boot, and nothing stopped or removed it: R1-10 did not happen on
+           Windows 10 either, and its cause on the first machine is still
+           not known. The run stopped once, on a mistake in a script of
+           .github/r1-by-hand and not in the acceptance; it is fixed there.
+           Still to do: R1-10 once more as it was (a new instance of
+           Windows 11, its first reboot), the six rows on a new instance for
+           each test, and the reviewer's confirmation.
   [ ] S1   Security review of M1 (light).
            Areas: service and files, local API, build and supply
            chain, logs.

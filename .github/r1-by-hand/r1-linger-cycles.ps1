@@ -38,7 +38,10 @@ function Cmdlets {
     $d = @(Get-PnpDevice | Where-Object { $_.Present -and ($_.InstanceId -like 'SWD\Wintun*' -or $_.FriendlyName -like '*tuntap*') }).Count
     return ('Get-NetAdapter {0}, device present {1}' -f $n, $d)
 }
-function Count($Text) { if ($Text -match 'count=(\d+)') { return [int]$Matches[1] } else { return -1 } }
+# A look is one line when nothing is listed, and one more for every entry
+# (r1-dotnet-list.ps1): the count is in the first. A -match of an array
+# sets no $Matches, so a look of an adapter that is up was read as none.
+function Count($Text) { $first = @($Text)[0]; if ($first -match 'count=(\d+)') { return [int]$Matches[1] } else { return -1 } }
 function Service {
     $s = Get-Service -Name tuntap -ErrorAction SilentlyContinue
     if ($s) { return "$($s.Status)" }
