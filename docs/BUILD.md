@@ -632,10 +632,10 @@ says so. The log and the Event Viewer have the details.
 hub, or in `status` or the log after a boot). Another program has the
 port. The server says so at once, and does not try again. Give the hub
 another `port` in `config.json`, or end the other program and run
-`tuntap-cli up`. Windows lets two programs share one UDP port without a
-word, so `tuntap` asks for the port of a hub before WireGuard binds it,
-and exclusively. A program that comes later is not stopped from sharing
-the port: that is how WireGuard binds.
+`tuntap-cli up`. On Windows the bind of WireGuard does not fail on a
+port that another socket has, so `tuntap` asks for the port of a hub
+before WireGuard binds it, and exclusively. That is asked once, before
+WireGuard binds: a socket that comes later is not stopped by it.
 
 **"the MTU ... is above 1984"** (from `tuntap-cli up`). On Windows the
 transport carries IP packets of at most 1984 bytes. Give the adapter a

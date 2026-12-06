@@ -30,8 +30,11 @@ const soExclusiveAddrUse = ^windows.SO_REUSEADDR
 // program had (seen on a runner of GitHub, in
 // TestStartFailsWhenThePortIsTaken).
 //
-// Nothing stops a program that comes later from sharing the port, since the
-// socket of WireGuard is not exclusive. That is how WireGuard binds.
+// The socket of WireGuard stays as WireGuard makes it, so this is asked
+// once, before WireGuard binds. Of a socket that comes later it says
+// nothing. On a runner of GitHub, one of another account could not bind
+// the port of a hub that was up: Windows said "Only one usage of each
+// socket address".
 func portIsFree(port uint16) error {
 	holder, err := listenExclusive(port)
 	if err != nil {
