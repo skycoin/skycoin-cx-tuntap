@@ -1,0 +1,328 @@
+package state
+
+import (
+	"errors"
+	"io/fs"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// testStore returns a store in a new temporary folder. Its files are made
+// with the functions of this system, because the real ones need
+// administrator rights on Windows; they have their own test there.
+func testStore(t *testing.T) *Store {
+	t.Helper()
+	s := &Store{dir: t.TempDir()}
+	s.create = func(path string) (*os.File, error) {
+		return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	}
+	s.openAppend = func(path string) (*os.File, int64, error) {
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+		if err != nil {
+			return nil, 0, err
+		}
+		info, err := f.Stat()
+		if err != nil {
+			f.Close()
+			return nil, 0, err
+		}
+		return f, info.Size(), nil
+	}
+	return s
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestLoadWithoutFileGivesDefaultAndWritesNothing(t *testing.T) {
+	s := testStore(t)
+	got, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := DefaultConfig(); !sameConfig(got, want) {
+		t.Fatalf(" got %+v\nwant %+v", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(s.Dir(), ConfigFile)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Load wrote %s (error: %v)", ConfigFile, err)
+	}
+}
+
+func TestSaveThenLoad(t *testing.T) {
+	s := testStore(t)
+	want := DefaultConfig()
+	want.Address = netip.MustParseAddr("10.10.0.30")
+	want.MTU = 1280
+	want.Up = false
+	if err := s.Save(want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameConfig(got, want) {
+		t.Fatalf(" got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestSaveWritesWhatAnAdministratorCanReadAndEdit(t *testing.T) {
+	s := testStore(t)
+	if err := s.Save(DefaultConfig()); err != nil {
+		t.Fatal(err)
+	}
+	text := readFile(t, filepath.Join(s.Dir(), ConfigFile))
+	want := `{
+  "version": 1,
+  "address": "10.10.0.2",
+  "routes": [
+    "10.10.0.0/24"
+  ],
+  "mtu": 1420,
+  "up": true
+}
+`
+	if text != want {
+		t.Fatalf("config.json is:\n%s\nwant:\n%s", text, want)
+	}
+}
+
+func TestSaveRefusesWhatCannotBeUsed(t *testing.T) {
+	s := testStore(t)
+	bad := DefaultConfig()
+	bad.Address = netip.Addr{}
+	if err := s.Save(bad); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("an invalid config was saved (error: %v)", err)
+	}
+	if names := listDir(t, s.Dir()); len(names) != 0 {
+		t.Fatalf("Save left files behind: %v", names)
+	}
+}
+
+func TestSetUpChangesOnlyUp(t *testing.T) {
+	s := testStore(t)
+	c := DefaultConfig()
+	c.Address = netip.MustParseAddr("10.10.0.44")
+	c.MTU = 1300
+	if err := s.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	for _, up := range []bool{false, true, true} {
+		if err := s.SetUp(up); err != nil {
+			t.Fatalf("SetUp(%v): %v", up, err)
+		}
+		got, err := s.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := c
+		want.Up = up
+		if !sameConfig(got, want) {
+			t.Fatalf("after SetUp(%v):\n got %+v\nwant %+v", up, got, want)
+		}
+	}
+}
+
+func TestSetUpWritesTheFileWhenThereIsNone(t *testing.T) {
+	s := testStore(t)
+	if err := s.SetUp(false); err != nil {
+		t.Fatal(err)
+	}
+	want := DefaultConfig()
+	want.Up = false
+	got, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameConfig(got, want) {
+		t.Fatalf(" got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestSetUpKeepsAnEditOfTheFile(t *testing.T) {
+	// An administrator changes the address while the server is down.
+	// "up" then stores the setting and keeps the address.
+	s := testStore(t)
+	c := DefaultConfig()
+	c.Up = false
+	if err := s.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	edited := `{"version": 1, "address": "10.10.0.99", "routes": ["10.10.0.0/24"], "mtu": 1420, "up": false}`
+	if err := os.WriteFile(filepath.Join(s.Dir(), ConfigFile), []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetUp(true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Address.String() != "10.10.0.99" || !got.Up {
+		t.Fatalf("after SetUp(true): %+v", got)
+	}
+}
+
+func TestSetUpDoesNotTouchAnInvalidFile(t *testing.T) {
+	s := testStore(t)
+	path := filepath.Join(s.Dir(), ConfigFile)
+	bad := `{"version": 1, "address": "10.10.0.300"}`
+	if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetUp(true); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("SetUp on an invalid file gave %v", err)
+	}
+	if got := readFile(t, path); got != bad {
+		t.Fatalf("SetUp changed the file:\n%s", got)
+	}
+}
+
+func TestSaveWritesUnderATemporaryName(t *testing.T) {
+	s := testStore(t)
+	var made []string
+	create := s.create
+	s.create = func(path string) (*os.File, error) {
+		made = append(made, filepath.Base(path))
+		return create(path)
+	}
+	if err := s.Save(DefaultConfig()); err != nil {
+		t.Fatal(err)
+	}
+	if len(made) != 1 || made[0] != ConfigFile+tempSuffix {
+		t.Fatalf("Save made these files: %v", made)
+	}
+	if names := listDir(t, s.Dir()); len(names) != 1 || names[0] != ConfigFile {
+		t.Fatalf("after Save the folder has %v", names)
+	}
+}
+
+func TestFailedSaveKeepsTheOldFile(t *testing.T) {
+	s := testStore(t)
+	old := DefaultConfig()
+	if err := s.Save(old); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(s.Dir(), ConfigFile)
+	before := readFile(t, path)
+
+	failure := errors.New("the disk is full")
+	s.create = func(string) (*os.File, error) { return nil, failure }
+	changed := old
+	changed.MTU = 1300
+	err := s.Save(changed)
+	if !errors.Is(err, failure) {
+		t.Fatalf("Save gave %v", err)
+	}
+	if got := readFile(t, path); got != before {
+		t.Fatalf("the failed Save changed the file:\n%s", got)
+	}
+	if names := listDir(t, s.Dir()); len(names) != 1 || names[0] != ConfigFile {
+		t.Fatalf("the failed Save left files behind: %v", names)
+	}
+
+	// A temporary file that a crash left behind does not stop the next
+	// Save, and is gone afterwards.
+	tmp := path + tempSuffix
+	if err := os.WriteFile(tmp, []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.create = func(p string) (*os.File, error) {
+		return os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	}
+	if err := s.Save(changed); err != nil {
+		t.Fatalf("Save after a crash: %v", err)
+	}
+	if names := listDir(t, s.Dir()); len(names) != 1 || names[0] != ConfigFile {
+		t.Fatalf("after the next Save the folder has %v", names)
+	}
+}
+
+func TestRemoveTemps(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		ConfigFile:          "config",
+		ConfigFile + ".tmp": "left by a crash",
+		"other.tmp":         "left by a crash",
+		"notes.txt":         "keep",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, "other.tmp")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "folder.tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := removeTemps(dir); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{
+		ConfigFile:        true,
+		"notes.txt":       true,
+		"folder.tmp":      true, // only files
+		"config.json.tmp": false,
+		"other.tmp":       false,
+	} {
+		_, err := os.Stat(filepath.Join(dir, name))
+		if exists := !errors.Is(err, fs.ErrNotExist); exists != want {
+			t.Errorf("%s exists: %v, want %v", name, exists, want)
+		}
+	}
+}
+
+// sameConfig reports whether a and b have the same fields. No routes and
+// an empty list of routes are the same.
+func sameConfig(a, b Config) bool {
+	if a.Version != b.Version || a.Address != b.Address || a.MTU != b.MTU || a.Up != b.Up {
+		return false
+	}
+	if len(a.Routes) != len(b.Routes) {
+		return false
+	}
+	for i := range a.Routes {
+		if a.Routes[i] != b.Routes[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func listDir(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+func TestErrorTexts(t *testing.T) {
+	// The text is what an administrator reads in the log and in "status".
+	_, err := ParseConfig([]byte(`{"version": 1, "address": "10.10.0.2", "routes": ["0.0.0.0/0"]}`))
+	want := `invalid config: route 0.0.0.0/0 is a default route. All traffic goes through the tunnel only in full-tunnel mode, which is milestone M6`
+	if err == nil || err.Error() != want {
+		t.Fatalf("got %v\nwant %s", err, want)
+	}
+	if !strings.Contains(ErrNotAdmin.Error(), "administrator") {
+		t.Fatalf("ErrNotAdmin does not say what to do: %v", ErrNotAdmin)
+	}
+}

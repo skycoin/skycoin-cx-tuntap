@@ -1,0 +1,495 @@
+//go:build windows
+
+package svc
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/eventlog"
+	"golang.org/x/sys/windows/svc/mgr"
+
+	"github.com/skycoin/tuntap/internal/device"
+	"github.com/skycoin/tuntap/internal/state"
+)
+
+// ProgramFolder is the one folder where the program files may be: "tuntap"
+// in Program Files. Only administrators can change what is in it, so no
+// other account can give the service (it runs as SYSTEM) another program
+// to run (playbook, M1 and section 8.2).
+const ProgramFolder = "tuntap"
+
+// ErrNotInProgramFolder says that the program files are not in the folder
+// that only administrators can change.
+var ErrNotInProgramFolder = errors.New(
+	"the program files are not in Program Files")
+
+// requiredFiles must be in the program folder. wintun.dll sits next to
+// tuntap-server.exe: the Go binding loads it only from there and from
+// System32.
+var requiredFiles = []string{
+	"tuntap-server.exe", "tuntap-cli.exe", "wintun.dll",
+}
+
+// The protection that install gives the program folder and its files:
+// SYSTEM and Administrators can do everything, normal users can read and
+// run (playbook, section 8.2: "Program files are in a folder only
+// administrators can write").
+const (
+	programDirSDDL  = "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;GRGX;;;BU)"
+	programFileSDDL = "O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;BU)"
+)
+
+// How long install and uninstall wait for the service. How long the
+// service gives the server to stop is stopGrace, in svc.go.
+const (
+	startTimeout = 30 * time.Second
+	stopTimeout  = 60 * time.Second
+)
+
+// When the service ends without being stopped, or ends with an error,
+// Windows starts it again: after 5 seconds twice, then after a minute
+// every time. A day without a failure starts the count again.
+//
+// By default Windows counts only a crash as a failure. install makes it
+// count an orderly end with an exit code too
+// (SetRecoveryActionsOnNonCrashFailures). A stop that was asked for
+// ends with exit code 0, so that Windows does not start the service
+// again after "net stop" (serviceLoop, in svc.go).
+var (
+	recoveryActions = []mgr.RecoveryAction{
+		{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
+		{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
+		{Type: mgr.ServiceRestart, Delay: time.Minute},
+	}
+	failureResetPeriod uint32 = 24 * 60 * 60 // seconds
+)
+
+// eventLogSourcesKey is where Windows keeps the sources of the
+// Application log. Install makes the key of our source once; made twice,
+// it fails.
+const eventLogSourcesKey = `SYSTEM\CurrentControlSet\Services\EventLog\Application`
+
+func requireAdmin() error {
+	if !state.IsAdmin() {
+		return state.ErrNotAdmin
+	}
+	return nil
+}
+
+func install(opts InstallOptions) (err error) {
+	if err := requireAdmin(); err != nil {
+		return err
+	}
+	exe := opts.ExePath
+	if exe == "" {
+		if exe, err = os.Executable(); err != nil {
+			return fmt.Errorf("finding the path of this program: %w", err)
+		}
+	}
+	if err := protectProgramFolder(exe); err != nil {
+		return err
+	}
+
+	// The state folder and config.json are made now, so that the
+	// administrator finds them, and nothing has to be made when the
+	// service starts.
+	store, err := state.Open(state.DefaultDir())
+	if err != nil {
+		return err
+	}
+	configFile := filepath.Join(store.Dir(), state.ConfigFile)
+	if _, err := os.Stat(configFile); errors.Is(err, fs.ErrNotExist) {
+		if err := store.Save(state.DefaultConfig()); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	} else if _, err := store.Load(); err != nil {
+		// What is there must be usable, or the service starts with
+		// the adapter down. Say it now.
+		return err
+	}
+
+	// A service has no console: what goes wrong before there is a log
+	// file goes to the event log. The source is made once: a second
+	// install keeps it.
+	known, err := eventSourceKnown(Name)
+	if err != nil {
+		return fmt.Errorf("asking the event log whether it knows %s: %w",
+			Name, err)
+	}
+	if !known {
+		events := uint32(eventlog.Error | eventlog.Warning | eventlog.Info)
+		if err := eventlog.InstallAsEventCreate(Name, events); err != nil {
+			return fmt.Errorf(
+				"registering %s as a source of the event log: %w", Name, err)
+		}
+	}
+
+	m, err := mgr.Connect()
+	if err != nil {
+		return fmt.Errorf("reaching the service control manager: %w", err)
+	}
+	defer func() {
+		err = closeError(err, "the connection to the service control manager",
+			m.Disconnect())
+	}()
+
+	config := mgr.Config{
+		ServiceType:  windows.SERVICE_WIN32_OWN_PROCESS,
+		StartType:    mgr.StartAutomatic, // the service runs again after a reboot
+		ErrorControl: mgr.ErrorNormal,
+		DisplayName:  Name,
+		Description:  "tuntap: the virtual network adapter and its control API",
+	}
+	s, err := m.OpenService(Name)
+	switch {
+	case err == nil:
+		defer func() { err = closeError(err, "the service", s.Close()) }()
+		config.BinaryPathName = syscall.EscapeArg(exe) + " " + ServiceCommand
+		config.ServiceStartName = "LocalSystem"
+		if err := s.UpdateConfig(config); err != nil {
+			return fmt.Errorf("updating the service: %w", err)
+		}
+	case errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST):
+		// mgr quotes the path of the program (playbook, section 8.2:
+		// "the service path is quoted").
+		if s, err = m.CreateService(Name, exe, config, ServiceCommand); err != nil {
+			return fmt.Errorf("making the service: %w", err)
+		}
+		defer func() { err = closeError(err, "the service", s.Close()) }()
+	default:
+		return fmt.Errorf("opening the service: %w", err)
+	}
+
+	if err := s.SetRecoveryActions(recoveryActions,
+		failureResetPeriod); err != nil {
+		return fmt.Errorf(
+			"setting what Windows does when the service fails: %w", err)
+	}
+	// The service also ends in an orderly way with an error. That must
+	// start it again too.
+	if err := s.SetRecoveryActionsOnNonCrashFailures(true); err != nil {
+		return fmt.Errorf(
+			"making Windows start the service again after an error: %w", err)
+	}
+	if err := s.Start(); err != nil &&
+		!errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
+		return fmt.Errorf("starting the service: %w", err)
+	}
+	if err := waitService(s, svc.Running, startTimeout); err != nil {
+		return fmt.Errorf("the service did not come up: %w", err)
+	}
+	return nil
+}
+
+// protectProgramFolder checks that the program files are where only
+// administrators can change them, and gives the folder its protection.
+func protectProgramFolder(exe string) error {
+	programFiles, err := windows.KnownFolderPath(
+		windows.FOLDERID_ProgramFiles, windows.KF_FLAG_DEFAULT)
+	if err != nil || programFiles == "" {
+		if err == nil {
+			err = errors.New("the path is empty")
+		}
+		return fmt.Errorf("finding where Program Files is: %w", err)
+	}
+	folder := filepath.Join(programFiles, ProgramFolder)
+	dir := filepath.Dir(exe)
+	if !strings.EqualFold(dir, folder) {
+		return fmt.Errorf("%w: they are in %s, and must be in %s "+
+			"(the folder %q in Program Files), where only administrators "+
+			"can change them. Copy them there and run install from there",
+			ErrNotInProgramFolder, dir, folder, ProgramFolder)
+	}
+	for _, name := range requiredFiles {
+		if _, err := os.Stat(filepath.Join(folder, name)); err != nil {
+			return fmt.Errorf("%s is not in %s: %w", name, folder, err)
+		}
+	}
+	if err := state.SecureTree(folder, programDirSDDL,
+		programFileSDDL); err != nil {
+		return fmt.Errorf("giving %s its protection: %w", folder, err)
+	}
+	return nil
+}
+
+func uninstall() (err error) {
+	if err := requireAdmin(); err != nil {
+		return err
+	}
+	m, err := mgr.Connect()
+	if err != nil {
+		return fmt.Errorf("reaching the service control manager: %w", err)
+	}
+	defer func() {
+		err = closeError(err, "the connection to the service control manager",
+			m.Disconnect())
+	}()
+
+	s, err := m.OpenService(Name)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		s = nil // it is not installed
+	} else if err != nil {
+		return fmt.Errorf("opening the service: %w", err)
+	}
+	if s != nil {
+		defer func() { err = closeError(err, "the service", s.Close()) }()
+		st, err := s.Query()
+		if err != nil {
+			return fmt.Errorf("checking whether the service is running: %w", err)
+		}
+		if st.State != svc.Stopped && st.State != svc.StopPending {
+			_, err := s.Control(svc.Stop)
+			// A stop that Windows got already is not an error:
+			// the service is stopping.
+			if err != nil &&
+				!errors.Is(err, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL) &&
+				!errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
+				return fmt.Errorf("asking the service to stop: %w", err)
+			}
+		}
+		if err := waitService(s, svc.Stopped, stopTimeout); err != nil {
+			return fmt.Errorf("the service did not stop: %w", err)
+		}
+		if err := s.Delete(); err != nil {
+			return fmt.Errorf("removing the service: %w", err)
+		}
+	}
+
+	// With the service gone the adapter is gone too: it exists only
+	// while the server runs. One that a crash left is removed now.
+	if err := device.Remove(device.Name); err != nil {
+		return err
+	}
+	if err := eventlog.Remove(Name); err != nil &&
+		!errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+		return fmt.Errorf("removing %s as a source of the event log: %w", Name, err)
+	}
+	return nil
+}
+
+// waitService waits until the service has the state want.
+func waitService(s *mgr.Service, want svc.State,
+	timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		st, err := s.Query()
+		if err != nil {
+			return err
+		}
+		if st.State == want {
+			return nil
+		}
+		if want == svc.Running && st.State == svc.Stopped {
+			// The service is "running" only once the server is ready
+			// (serviceLoop). So it failed before that, and said why.
+			return fmt.Errorf("it stopped again with exit code %d, "+
+				"before the server was ready. The event log says why "+
+				"(Event Viewer, Windows Logs, Application)",
+				st.Win32ExitCode)
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("after %v it is still %s", timeout, stateName(st.State))
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// stateName is a state of the service in words.
+func stateName(st svc.State) string {
+	switch st {
+	case svc.Stopped:
+		return "stopped"
+	case svc.StartPending:
+		return "starting"
+	case svc.StopPending:
+		return "stopping"
+	case svc.Running:
+		return "running"
+	case svc.ContinuePending:
+		return "continuing"
+	case svc.PausePending:
+		return "pausing"
+	case svc.Paused:
+		return "paused"
+	}
+	return fmt.Sprintf("in state %d", st)
+}
+
+func runService(run RunFunc) error {
+	inService, err := svc.IsWindowsService()
+	if err != nil {
+		return fmt.Errorf(
+			"finding out whether Windows started this program as a "+
+				"service: %w", err)
+	}
+	if !inService {
+		return errors.New(
+			`this program was not started by Windows as a service. ` +
+				`To run the server in a console, use "tuntap-server run"`)
+	}
+	return svc.Run(Name, &handler{run: run})
+}
+
+// handler is the service for golang.org/x/sys/windows/svc.
+type handler struct {
+	run      RunFunc
+	eventLog *eventlog.Log // nil when it could not be opened
+	// noEventLog is for the tests. They must not write to the event log
+	// of the machine: report goes to the standard logger then.
+	noEventLog bool
+}
+
+// Execute is the service, as golang.org/x/sys/windows/svc calls it. It
+// returns when the service ends. The life of the server is in
+// serviceLoop (svc.go); this adds what is Windows: the states as the
+// service control manager takes them, its requests, and the event log.
+//
+// The service is "running" for Windows only once the server called ready
+// (serviceLoop). So "install" cannot say that all went well while the
+// server is about to fail.
+func (h *handler) Execute(_ []string, r <-chan svc.ChangeRequest,
+	s chan<- svc.Status) (bool, uint32) {
+	if !h.noEventLog {
+		if el, err := eventlog.Open(Name); err == nil {
+			h.eventLog = el
+			defer logClose("the event log", el)
+		} else {
+			// report sends the messages to the log of the server
+			// instead.
+			log.Printf("the event log of Windows cannot be opened: %v", err)
+		}
+	}
+
+	// What the manager asks. A stop goes to the loop as a closed
+	// channel; a question about the state is answered here. done ends
+	// this when the loop has returned.
+	stop, done := make(chan struct{}), make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			var c svc.ChangeRequest
+			select {
+			case <-done:
+				return
+			case c = <-r:
+			}
+			switch c.Cmd {
+			case svc.Interrogate:
+				select {
+				case s <- c.CurrentStatus:
+				case <-done:
+					return
+				}
+			case svc.Stop, svc.Shutdown:
+				close(stop)
+				return
+			}
+		}
+	}()
+	return false, serviceLoop(h.run, stop, toSCM{s}, stopGrace, h.report)
+}
+
+// toSCM reports the states of the service to the service control manager.
+type toSCM struct{ s chan<- svc.Status }
+
+func (t toSCM) starting(waitHint time.Duration) {
+	t.s <- svc.Status{State: svc.StartPending,
+		Accepts:  svc.AcceptStop | svc.AcceptShutdown,
+		WaitHint: uint32(waitHint.Milliseconds())}
+}
+
+func (t toSCM) running() {
+	t.s <- svc.Status{State: svc.Running,
+		Accepts: svc.AcceptStop | svc.AcceptShutdown}
+}
+
+func (t toSCM) stopping(waitHint time.Duration) {
+	t.s <- svc.Status{State: svc.StopPending, CheckPoint: 1,
+		WaitHint: uint32(waitHint.Milliseconds())}
+}
+
+// report writes msg to the event log. When the event log is not open, or
+// does not take the message, it goes to the standard logger instead:
+// the server has sent that to its log file (rule C4: an error is never
+// dropped).
+func (h *handler) report(kind uint16, id uint32, msg string) {
+	if h.eventLog == nil {
+		log.Printf("the event log is not open. The message for it: %s", msg)
+		return
+	}
+	var err error
+	switch kind {
+	case eventErrorKind:
+		err = h.eventLog.Error(id, msg)
+	case eventWarningKind:
+		err = h.eventLog.Warning(id, msg)
+	default:
+		err = h.eventLog.Info(id, msg)
+	}
+	if err != nil {
+		log.Printf("the event log did not take a message: %v. "+
+			"The message: %s", err, msg)
+	}
+}
+
+// eventSourceKnown says whether the event log has a source with this
+// name.
+func eventSourceKnown(name string) (bool, error) {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE,
+		eventLogSourcesKey+`\`+name, registry.QUERY_VALUE)
+	if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, key.Close()
+}
+
+// closeError is for the end of a function that holds something open
+// (rule C4: an error is never dropped). It gives err, with the error of
+// the close added. Use it in a defer, with a named result:
+//
+//	defer func() { err = closeError(err, "the service", s.Close()) }()
+func closeError(err error, what string, closeErr error) error {
+	if closeErr == nil {
+		return err
+	}
+	return errors.Join(err, fmt.Errorf("closing %s: %w", what, closeErr))
+}
+
+// logClose closes c when the function ends. An error of the close goes
+// to the standard logger, as report does.
+func logClose(what string, c io.Closer) {
+	if err := c.Close(); err != nil {
+		log.Printf("closing %s: %v", what, err)
+	}
+}
+
+func runConsole(run RunFunc) error {
+	ctx, stop := signal.NotifyContext(context.Background(),
+		os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	fmt.Fprintln(os.Stderr,
+		"tuntap-server runs in this console until Ctrl+C is pressed.")
+	return run(ctx, func() {
+		fmt.Fprintln(os.Stderr,
+			"tuntap-server is ready: the CLI can connect now.")
+	})
+}

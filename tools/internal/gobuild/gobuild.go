@@ -32,6 +32,14 @@ var buildVars = []string{
 	"GOWORK=off",
 }
 
+// Systems are the operating systems that tools/build builds for, and so
+// the systems whose code must pass the checks of tools/check.
+var Systems = []string{"windows", "darwin", "linux"}
+
+// CrossArch is the architecture that tools/check uses for a system other
+// than this one. The checks on this system cover its own architecture.
+const CrossArch = "amd64"
+
 // Env returns the environment of this process with the variables of
 // rule B3 and GOWORK=off set (see buildVars), followed by extra ones in
 // the form "NAME=value". Each variable is set once: a value that is
