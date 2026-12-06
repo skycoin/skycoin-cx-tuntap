@@ -140,6 +140,11 @@ func (t *Transport) Start(dev tun.Device) error {
 			"Give the adapter a smaller MTU in config.json", mtu,
 			wgdevice.MaxContentSize))
 	}
+	if t.opts.Port != 0 {
+		if err := portIsFree(t.opts.Port); err != nil {
+			return refusing(dev, t.listenError(err))
+		}
+	}
 	d := newDevice(dev, t.logger())
 	err = d.IpcSet(t.deviceConfig())
 	if err == nil {
@@ -147,19 +152,24 @@ func (t *Transport) Start(dev tun.Device) error {
 	}
 	if err != nil {
 		d.Close()
-		// With a port, WireGuard listens as soon as it is given the port,
-		// and not at Up. So a port that another program has is said here.
-		if t.opts.Port != 0 {
-			return t.withoutSecrets(fmt.Errorf("listening on the UDP port %d: "+
-				"%w. Another program may have the port; give the hub another "+
-				"port in config.json", t.opts.Port, err))
-		}
-		return t.withoutSecrets(fmt.Errorf("starting WireGuard: %w", err))
+		return t.listenError(err)
 	}
 	t.dev, t.wait = d, d.Wait()
 	t.applied = map[key.Key]peer{}
 	t.unknown = false
 	return nil
+}
+
+// listenError is the error of a Start that could not listen. A hub gets
+// its port from Up on, and the bind fails there when another program has
+// the port. Without a port, the same failure is only a start that failed.
+func (t *Transport) listenError(err error) error {
+	if t.opts.Port == 0 {
+		return t.withoutSecrets(fmt.Errorf("starting WireGuard: %w", err))
+	}
+	return t.withoutSecrets(fmt.Errorf("listening on the UDP port %d: %w. "+
+		"Another program may have the port; give the hub another port in "+
+		"config.json", t.opts.Port, err))
 }
 
 // SetPeers gives the peers to WireGuard (see the Transport interface).

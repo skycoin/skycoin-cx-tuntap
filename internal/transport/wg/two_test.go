@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/netip"
 	"runtime/pprof"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -336,7 +338,10 @@ func TestNoPrivateKeyIsInALog(t *testing.T) {
 	}
 }
 
-// TestStartFailsWhenThePortIsTaken: the error names the port.
+// TestStartFailsWhenThePortIsTaken: the error names the port. Another
+// program holds the port with a plain UDP socket here, as most do. On
+// Windows that is not enough to make a bind fail (see portIsFree), so the
+// transport asks for the port there before WireGuard binds it.
 func TestStartFailsWhenThePortIsTaken(t *testing.T) {
 	taken, err := net.ListenPacket("udp", ":0")
 	if err != nil {
@@ -352,32 +357,82 @@ func TestStartFailsWhenThePortIsTaken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer tr.Close() // whatever Start ends with: no goroutine may stay
 	err = tr.Start(tuntest.NewChannelTUN().TUN())
 	if err == nil || !strings.Contains(err.Error(),
 		fmt.Sprintf("UDP port %d", port)) {
 		t.Fatalf("Start gave %v; it must say that the UDP port %d is taken",
 			err, port)
 	}
-	if err := tr.Close(); err != nil {
-		t.Fatal(err)
-	}
 }
 
-// wireguardGoroutines is how many goroutines run code of wireguard-go.
-func wireguardGoroutines() int {
-	var stacks bytes.Buffer
-	if err := pprof.Lookup("goroutine").WriteTo(&stacks, 1); err != nil {
-		return 0
+// wireguardKinds is, for each kind of stack, how many goroutines run code
+// of wireguard-go with it. A stack is given by its functions, from the one
+// that waits up to the one that runs last, and by no address. So one
+// goroutine that stays can be told from another.
+//
+// The profile of the goroutines (runtime/pprof, debug=1) has one block for
+// each kind of stack: how many goroutines have it, and then a line for each
+// function, with its address, its offset and its file.
+func wireguardKinds() map[string]int {
+	kinds := map[string]int{}
+	var all bytes.Buffer
+	if err := pprof.Lookup("goroutine").WriteTo(&all, 1); err != nil {
+		return kinds
 	}
-	return strings.Count(stacks.String(), "golang.zx2c4.com/wireguard")
+	for _, block := range strings.Split(all.String(), "\n\n") {
+		lines := strings.Split(block, "\n")
+		count, _, _ := strings.Cut(strings.TrimSpace(lines[0]), " @")
+		n, err := strconv.Atoi(count)
+		if err != nil {
+			continue // the first line of the profile says its total
+		}
+		var frames []string
+		for _, line := range lines[1:] {
+			// "#", the address, the function with its offset, the file.
+			fields := strings.Split(strings.TrimSpace(line), "\t")
+			if len(fields) < 3 {
+				continue
+			}
+			name, _, _ := strings.Cut(fields[2], "+")
+			frames = append(frames, name)
+		}
+		if slices.ContainsFunc(frames, isWireGuard) {
+			kinds[strings.Join(frames, "\n    ")] += n
+		}
+	}
+	return kinds
+}
+
+// isWireGuard says whether a function is of wireguard-go.
+func isWireGuard(name string) bool {
+	return strings.Contains(name, "golang.zx2c4.com/wireguard")
+}
+
+// said is what the goroutines of WireGuard do, as a text.
+func said(kinds map[string]int) string {
+	var lines []string
+	for kind, n := range kinds {
+		lines = append(lines, fmt.Sprintf("%d goroutines:\n    %s", n, kind))
+	}
+	slices.Sort(lines)
+	return strings.Join(lines, "\n")
 }
 
 // TestCloseLeavesNoGoroutineOfWireGuard (rule C3): when Close returns, no
-// goroutine of WireGuard runs any more.
+// goroutine of WireGuard runs any more. WireGuard lets the workers of a
+// device and the closers of its queues end by themselves after Device.Close,
+// so the test waits for them, and says what still runs when they do not.
 func TestCloseLeavesNoGoroutineOfWireGuard(t *testing.T) {
-	before := wireguardGoroutines()
+	before := wireguardKinds()
+	numbers := func(kinds map[string]int) (n int) {
+		for _, count := range kinds {
+			n += count
+		}
+		return n
+	}
 	hub, client := connected(t)
-	if wireguardGoroutines() <= before {
+	if numbers(wireguardKinds()) <= numbers(before) {
 		t.Fatal("no goroutine of WireGuard was counted; the test proves nothing")
 	}
 	for _, n := range []*node{hub, client} {
@@ -386,10 +441,11 @@ func TestCloseLeavesNoGoroutineOfWireGuard(t *testing.T) {
 		}
 	}
 	deadline := time.Now().Add(5 * time.Second)
-	for wireguardGoroutines() > before {
+	for after := wireguardKinds(); numbers(after) > numbers(before); after = wireguardKinds() {
 		if time.Now().After(deadline) {
-			t.Fatalf("%d goroutines of WireGuard run after Close (before: %d)",
-				wireguardGoroutines(), before)
+			t.Fatalf("%d goroutines of WireGuard run after Close (before: %d). "+
+				"What they do:\n%s\nBefore, there were:\n%s",
+				numbers(after), numbers(before), said(after), said(before))
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
