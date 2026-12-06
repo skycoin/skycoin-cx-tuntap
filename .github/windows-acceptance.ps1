@@ -64,13 +64,46 @@ function Wait-Until([scriptblock]$Test, [string]$What, [int]$Seconds = 60) {
 #
 # They are read through .NET, and not through the CIM cmdlets: on the
 # runner one of those did not return, once, right after uninstall.
+#
+# An entry of that list is an adapter here only when it has an address.
+# Since .NET 9 the list asks Windows for every NDIS interface, so it has
+# more than adapters: the filter modules of Windows, and the record of a
+# device that is not present. After a crash Windows keeps the record of
+# the adapter for minutes. The list has "tuntap" then, in the state
+# Unknown and without an address, while Get-NetAdapter, netsh, Windows
+# PowerShell 5.1 and the cmdlet for devices have nothing. A new
+# PowerShell 7 saw the entry too, so it is not one process keeping what
+# it saw first. Seen on a Windows 11 machine on 2026-12-06, for five
+# minutes after uninstall, the whole time that was watched
+# (docs/reviews/R1.md, "What stays listed"), and before that on the
+# runner: 240 seconds. Such an entry is no adapter: it has no address,
+# and no packet can go through it.
 function Get-TuntapAdapters {
+    Get-ListedTuntap | Where-Object { Test-HasAnAddress $_ }
+}
+
+# Every entry of the list of network interfaces that is named tuntap, or
+# that Windows calls a Wintun or a Tuntap adapter: with an address and
+# without.
+function Get-ListedTuntap {
     [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
         Where-Object {
             $_.Name -eq 'tuntap' -or
             $_.Description -like '*Wintun*' -or
             $_.Description -like '*Tuntap*'
         }
+}
+
+# Says whether an entry of the list of network interfaces has an
+# address. What cannot be asked is taken for having one, so that no
+# entry that may be an adapter is left out.
+function Test-HasAnAddress($Entry) {
+    try {
+        return @($Entry.GetIPProperties().UnicastAddresses).Count -gt 0
+    }
+    catch {
+        return $true
+    }
 }
 
 # The addresses of one adapter, IPv4 and IPv6.
@@ -625,6 +658,19 @@ function Assert-NoAdapterIsThere {
 # three minutes. The self-check of the script sets it to nothing.
 $script:LongLookSeconds = 180
 
+# Says what the list of network interfaces has of tuntap without an
+# address: the record of a device that is not present (see
+# Get-TuntapAdapters). It is no adapter, and the log says it is there.
+function Say-EntriesWithoutAddress {
+    $kept = @(Get-ListedTuntap | Where-Object { -not (Test-HasAnAddress $_) })
+    if ($kept.Count -gt 0) {
+        $states = @($kept | ForEach-Object { "$($_.OperationalStatus)" } | Select-Object -Unique) -join ', '
+        $text = 'The list of network interfaces has {0} entry/entries of tuntap without an address, in the state {1}: ' +
+            'that is the record of a device that is not present, and no adapter.'
+        Write-Host ($text -f $kept.Count, $states)
+    }
+}
+
 # Says that uninstall left nothing: no service, no adapter as Windows counts
 # it, and no entry in the list of network interfaces. When an entry is still
 # listed a minute after uninstall, it looks on for LongLookSeconds and says
@@ -652,6 +698,7 @@ function Assert-NothingLeft([switch]$AfterCrash) {
         # Nothing is listed a second after uninstall. Windows is asked too:
         # the list of interfaces is not the only one that can be wrong.
         Write-Host 'OK: every adapter to be gone'
+        Say-EntriesWithoutAddress
         Assert-NoAdapterIsThere
         Show-Pnp
         return
@@ -943,10 +990,31 @@ function Step-SelfCheck {
         if ($script:Fake.ServiceFails) { throw 'made up: the look at the services failed' }
         if ($script:Fake.Service) { [pscustomobject]@{ Name = 'tuntap'; Status = 'Stopped' } }
     }
-    function Get-TuntapAdapters {
+    # The list stands in here. Get-TuntapAdapters itself runs, with its
+    # look for the address. The entry of Listed cannot be asked for its
+    # address, so it is an adapter, as before this look was made.
+    function Get-ListedTuntap {
         if ($script:Fake.Listed) {
             [pscustomobject]@{ Name = 'tuntap'; Description = 'Tuntap Tunnel'; OperationalStatus = 'Down'; Id = '{G}' }
         }
+        if ($script:Fake.NoAddress) {
+            New-EntryWithoutAddress
+        }
+    }
+    # Entries of the list that can be asked for their address, as the real
+    # ones can. The one without an address is what the list has after a
+    # crash: the record of a device that is not present.
+    function New-EntryWithoutAddress {
+        $entry = [pscustomobject]@{ Name = 'tuntap'; Description = 'Tuntap Tunnel'; OperationalStatus = 'Unknown'; Id = '{G}' }
+        $entry | Add-Member -MemberType ScriptMethod -Name GetIPProperties -Value {
+            [pscustomobject]@{ UnicastAddresses = @() }
+        } -PassThru
+    }
+    function New-EntryWithAddress {
+        $entry = [pscustomobject]@{ Name = 'tuntap'; Description = 'Tuntap Tunnel'; OperationalStatus = 'Up'; Id = '{G}' }
+        $entry | Add-Member -MemberType ScriptMethod -Name GetIPProperties -Value {
+            [pscustomobject]@{ UnicastAddresses = @('10.10.0.2') }
+        } -PassThru
     }
     function Get-Addresses { param($Adapter) return @() }
     function Get-NetRoute {
@@ -995,7 +1063,8 @@ function Step-SelfCheck {
     # must fail, and the error must say FailsWith.
     function Expect([string]$Name, [hashtable]$Set, [scriptblock]$Do, [string]$FailsWith = '') {
         $script:Cases++
-        $script:Fake = @{ Service = $false; ServiceFails = $false; Listed = $false; Present = $false
+        $script:Fake = @{ Service = $false; ServiceFails = $false; Listed = $false; NoAddress = $false
+            Present = $false
             NetLists = $false; PnpFails = $false; AdapterFails = $false; Removed = $false
             Changed = $false; Changes = $false; StateFails = $false }
         foreach ($key in $Set.Keys) { $script:Fake[$key] = $Set[$key] }
@@ -1057,6 +1126,20 @@ function Step-SelfCheck {
     Expect 'after a crash, an entry stays and no adapter is behind it' @{ Listed = $true } $note
     Expect 'after a crash, an entry stays and a device is present' @{ Listed = $true; Present = $true } { Assert-NothingLeft -AfterCrash } $device
     Expect 'after a crash, an entry stays and the look at the adapters failed' @{ Listed = $true; AdapterFails = $true } { Assert-NothingLeft -AfterCrash } $notAsked
+    Say 'an entry of the list that has no address: the record of a device that is not present'
+    Expect 'it is listed alone: no adapter is there' @{ NoAddress = $true } { Assert-NothingLeft }
+    Expect 'it is listed alone, after a crash' @{ NoAddress = $true } { Assert-NothingLeft -AfterCrash }
+    Expect 'it does not make the adapter up' @{ NoAddress = $true } { if (Test-TuntapIsUp) { throw 'it says up.' } }
+    Expect 'it and a device that is present: that is an adapter' @{ NoAddress = $true; Present = $true } { Assert-NothingLeft } $device
+    Expect 'an entry without an address is no adapter' $none {
+        if (Test-HasAnAddress (New-EntryWithoutAddress)) { throw 'it says yes.' }
+    }
+    Expect 'an entry with an address is an adapter' $none {
+        if (-not (Test-HasAnAddress (New-EntryWithAddress))) { throw 'it says no.' }
+    }
+    Expect 'an entry that cannot be asked for its address is an adapter' $none {
+        if (-not (Test-HasAnAddress ([pscustomobject]@{ Name = 'tuntap' }))) { throw 'it says no.' }
+    }
     Say 'what counts as a passed test'
     Expect "go test wrote '--- PASS: TestX'" $none { & $passed @('=== RUN   TestX', '--- PASS: TestX (0.10s)', 'PASS') }
     Expect "go test wrote '--- SKIP: TestX' only" $none { & $notPassed @('=== RUN   TestX', '    x_test.go:1: it runs only when set', '--- SKIP: TestX (0.00s)', 'PASS') }
@@ -1070,7 +1153,7 @@ function Step-SelfCheck {
     if ($script:CheckFailed.Count -gt 0) {
         throw "The script is wrong in $($script:CheckFailed.Count) of $($script:Cases) made-up cases: $($script:CheckFailed -join '; ')."
     }
-    & $addSummary "| Self-check of the script: $($script:Cases) made-up cases, all as they must be. The check for what uninstall left fails on a present device, on an adapter that Get-NetAdapter lists, and on a look that failed, also when nothing is listed; a skipped test is no pass; the cleanup leaves the other adapters as they were | PASS |"
+    & $addSummary "| Self-check of the script: $($script:Cases) made-up cases, all as they must be. The check for what uninstall left fails on a present device, on an adapter that Get-NetAdapter lists, and on a look that failed, also when nothing is listed; an entry of the list without an address is no adapter; a skipped test is no pass; the cleanup leaves the other adapters as they were | PASS |"
 }
 
 # How long a step may take at most, in seconds. A step that takes longer is

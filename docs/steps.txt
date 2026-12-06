@@ -72,6 +72,21 @@ Windows: adapter, server, CLI
            GitHub passed every step with them (run 33). The reviewer
            must confirm them (see "After the review of ce97c27" in
            docs/reviews/R1.md).
+           2026-12-06, later: on a second machine with Windows 11, at
+           d8c3c4d, the six rows are run with transcripts, exit codes
+           and the hashes of the build, and the entry that stays
+           listed after a crash is measured: it is the record of a device
+           that is not present, and no adapter ("On a second machine with
+           Windows 11" in the record). The part of R1-08 after a boot is
+           seen there, in two ways that were made to happen. The script
+           of the acceptance is changed for it, and the reviewer must say
+           whether that is right. At the reboot there, with the process
+           log of Windows on, nothing stopped the service and nothing
+           removed it: R1-10 did not happen again, and its cause on the
+           first machine is still not known. Still to do: R1-10 once
+           more as it was (a new instance, its first reboot), the rows on
+           Windows 10, a clean snapshot before each install test, a
+           patched image, and the reviewer's confirmation.
   [ ] S1   Security review of M1 (light).
            Areas: service and files, local API, build and supply
            chain, logs.
