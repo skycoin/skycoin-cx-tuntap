@@ -6,6 +6,10 @@
 # TUNTAP_SERVICE_TEST=1, and a pass through the real service with the CLI
 # (the key, the peers, a hub and its firewall rule).
 #
+# The steps go on after one of them failed, so that one run says something
+# about every step. The last step, the verdict, fails the job when one did
+# not succeed.
+#
 # This workflow and .github/m2-evidence are removed before the pull
 # request of M2 is merged. What they showed is written in the pull request
 # (as with S1-02).
@@ -57,6 +61,8 @@ jobs:
       # that and no installation run here too. The tests that need a real
       # installation are skipped: TUNTAP_SERVICE_TEST is not set.
       - name: The check of the repository, on Windows
+        id: check
+        continue-on-error: true
         run: go run ./tools/check
         env:
           GOFLAGS: -mod=vendor
@@ -80,8 +86,10 @@ jobs:
           Copy-Item "out\windows_amd64\*" "C:\Program Files\tuntap\" -Force
           Get-ChildItem "C:\Program Files\tuntap" | ForEach-Object { Write-Host "  $($_.Name)  $($_.Length) bytes" }
 
-      # A test that is skipped proves nothing, so a skip ends the job.
+      # A test that is skipped proves nothing, so a skip ends the step.
       - name: The tests that run by hand
+        id: byhand
+        continue-on-error: true
         run: |
           go test -count=1 -run "TestFirewallRule|TestInstallAndUninstall" -v ./internal/svc | Tee-Object -FilePath by-hand.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -97,4 +105,15 @@ jobs:
           GOWORK: "off"
 
       - name: Through the real service with the CLI
+        id: service
+        continue-on-error: true
         run: ./.github/m2-evidence/through-the-service.ps1
+
+      - name: The verdict
+        if: always()
+        run: |
+          $outcomes = @{ check = '${{ steps.check.outcome }}'; 'by-hand tests' = '${{ steps.byhand.outcome }}'; 'the real service' = '${{ steps.service.outcome }}' }
+          $outcomes.GetEnumerator() | ForEach-Object { Write-Host "$($_.Key): $($_.Value)" }
+          $bad = $outcomes.GetEnumerator() | Where-Object { $_.Value -ne 'success' }
+          if ($bad) { Write-Error ('These steps did not succeed: ' + (($bad | ForEach-Object { $_.Key }) -join ', ')); exit 1 }
+          Write-Host 'RESULT: every step succeeded.'
