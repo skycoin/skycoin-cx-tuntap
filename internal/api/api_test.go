@@ -365,47 +365,124 @@ func TestServeWaitsForARequestThatRuns(t *testing.T) {
 	}
 }
 
-func TestServeEndsARequestThatDoesNotStop(t *testing.T) {
-	b := &fakeBackend{status: upStatus}
-	release := make(chan struct{})
-	b.setUp(nil, release)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := NewServer(b, t.Logf)
-	s.shutdownTimeout = 50 * time.Millisecond
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- s.Serve(ctx, ln) }()
+// stuckBackend is a backend whose "up" is like a call into the adapter:
+// it ends when it ends, and pays no attention to its context.
+type stuckBackend struct {
+	fakeBackend
+	started  chan struct{} // closed when "up" was called
+	goOn     chan struct{} // closed by the test: then "up" returns
+	returned chan struct{} // closed when "up" returned
+}
 
-	c := NewClient(tcpDialer(ln.Addr().String()))
-	answered := make(chan error, 1)
-	go func() {
-		_, err := c.Up(context.Background())
-		answered <- err
-	}()
-	time.Sleep(50 * time.Millisecond)
-	cancel()
-
-	// Such a request is a defect in the backend: it must end when its
-	// context ends. The API does not hang on it, but says it.
-	select {
-	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "did not end") {
-			t.Fatalf("Serve gave %v; it must say that a request did not end", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Serve waited for a request that does not stop")
+func newStuckBackend() *stuckBackend {
+	return &stuckBackend{
+		fakeBackend: fakeBackend{status: upStatus},
+		started:     make(chan struct{}),
+		goOn:        make(chan struct{}),
+		returned:    make(chan struct{}),
 	}
-	close(release)
-	select {
-	case err := <-answered:
-		if err == nil {
-			t.Fatal("the request got an answer although the server stopped")
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the request was left hanging")
+}
+
+func (b *stuckBackend) Up(context.Context) error {
+	b.mu.Lock()
+	b.calls = append(b.calls, "up")
+	b.mu.Unlock()
+	close(b.started)
+	<-b.goOn
+	close(b.returned)
+	return context.Canceled
+}
+
+// TestServeWaitsForARequestThatDoesNotStop: a request that pays no
+// attention to its context, as one can be that is inside a call into the
+// adapter. After shutdownTimeout its connection is closed, so its client
+// is not left waiting. The request runs on, and Serve returns only once it
+// has returned (rule C3). That is so both when the server stops and when
+// the listener fails. Serve says then that a request had to be cut off.
+func TestServeWaitsForARequestThatDoesNotStop(t *testing.T) {
+	gone := errors.New("the pipe is gone")
+	for _, tt := range []struct {
+		name string
+		// stopTheServer: the context of Serve ends with the request
+		// running. Otherwise the listener fails then.
+		stopTheServer bool
+		// what the error of Serve must say besides the cut-off request.
+		wantErr string
+	}{
+		{name: "when the server stops", stopTheServer: true},
+		{name: "when the listener fails", wantErr: gone.Error()},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			b := newStuckBackend()
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := NewServer(b, t.Logf)
+			s.shutdownTimeout = 50 * time.Millisecond
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			if tt.stopTheServer {
+				go func() { done <- s.Serve(ctx, ln) }()
+			} else {
+				go func() {
+					done <- s.Serve(context.Background(), &failAfterFirst{
+						Listener: ln, fails: gone, after: b.started})
+				}()
+			}
+
+			c := NewClient(tcpDialer(ln.Addr().String()))
+			answered := make(chan error, 1)
+			go func() {
+				_, err := c.Up(context.Background())
+				answered <- err
+			}()
+			<-b.started
+			if tt.stopTheServer {
+				cancel()
+			}
+
+			// After shutdownTimeout the connection of the request is
+			// closed: its client is not left waiting for it.
+			select {
+			case err := <-answered:
+				if err == nil {
+					t.Fatal("the request got an answer although the server stopped")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the client was left waiting for a request that does not stop")
+			}
+			// The request runs on, and so does Serve. It runs on longer
+			// than any time it was given: with a limit, it waited twice
+			// shutdownTimeout.
+			select {
+			case err := <-done:
+				t.Fatalf("Serve returned (%v) while the request was still running", err)
+			case <-time.After(10 * s.shutdownTimeout):
+			}
+			close(b.goOn)
+			select {
+			case err := <-done:
+				got := ""
+				if err != nil {
+					got = err.Error()
+				}
+				if !strings.Contains(got, "did not end in 50ms when the server stopped") ||
+					!strings.Contains(got, tt.wantErr) {
+					t.Fatalf("Serve gives %v; it must say that a request was cut off, and %q",
+						err, tt.wantErr)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Serve did not return after the request returned")
+			}
+			// The request had returned when Serve returned.
+			select {
+			case <-b.returned:
+			default:
+				t.Fatal("Serve returned before the request returned")
+			}
+		})
 	}
 }
 

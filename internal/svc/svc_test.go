@@ -246,12 +246,13 @@ func TestServiceThatDoesNotStopInTime(t *testing.T) {
 }
 
 // TestTheServiceGivesTheServerTimeToStop: the service gives the server at
-// least as long as the API takes at most to stop (two times its timeout,
-// see api.Server.Serve), and tells its manager how long it takes.
+// least the time in which the API lets a request that runs end by itself
+// (api.ShutdownTimeout, see api.Server.Serve), and tells its manager how
+// long it takes.
 func TestTheServiceGivesTheServerTimeToStop(t *testing.T) {
-	if stopGrace <= 2*api.ShutdownTimeout {
-		t.Errorf("the service gives the server %v to stop; the API alone can take %v",
-			stopGrace, 2*api.ShutdownTimeout)
+	if stopGrace <= api.ShutdownTimeout {
+		t.Errorf("the service gives the server %v to stop; the API gives a request that runs %v to end by itself",
+			stopGrace, api.ShutdownTimeout)
 	}
 	if stopWaitHint < stopGrace {
 		t.Errorf("the service says it stops in %v, and gives the server %v", stopWaitHint, stopGrace)

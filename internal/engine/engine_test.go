@@ -988,6 +988,74 @@ func TestRunEndsAtOnceWhileTheStartWaitsForWindows(t *testing.T) {
 	}
 }
 
+// TestRunWaitsForTheCallThatMakesTheAdapter: the server stops while the
+// start is inside the call that makes the adapter. Such a call cannot be
+// ended from outside, as a call into the driver of Windows cannot: it ends
+// when it ends. Run returns only once it returned, and what it made is gone
+// by then (rule C3). Whether the address is set after the call or the call
+// is all there is, makes no difference.
+func TestRunWaitsForTheCallThatMakesTheAdapter(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		// addressEndsWithContext: setting the address and the routes
+		// ends at once with the context, as the network configuration
+		// of Windows does. Otherwise it goes through.
+		addressEndsWithContext bool
+	}{
+		{name: "the address is set after the call"},
+		{name: "the address is not set, the context ended", addressEndsWithContext: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			te := newTestEngine(t, state.DefaultConfig())
+			te.block = make(chan struct{})
+			te.net.waits = tt.addressEndsWithContext
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() { done <- te.e.Run(ctx, ln) }()
+			waitFor(t, "the call that makes the adapter", func() bool {
+				opens, _ := te.count()
+				return opens == 1
+			})
+
+			cancel()
+			select {
+			case err := <-done:
+				t.Fatalf("Run returned (%v) while the adapter was still being made", err)
+			case <-time.After(300 * time.Millisecond):
+			}
+			close(te.block)
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("Run gave %v when the context ended", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Run did not return after the call ended")
+			}
+			if dev := te.lastDev(); dev == nil || !dev.isClosed() {
+				t.Error("the adapter that the call made is still there after Run returned")
+			}
+			if st := te.e.Status(); st.State != api.StateDown || st.Busy {
+				t.Errorf("after Run the status is %+v", st)
+			}
+			// The stop of the server changes nothing in config.json.
+			if !te.store.cfg.Up {
+				t.Error("the stop of the server turned the setting off")
+			}
+			if asked := te.store.asked(); len(asked) != 0 {
+				t.Errorf("SetUp was asked for %v; startup and shutdown must not save", asked)
+			}
+			if strings.Contains(te.log.String(), "did not come up") {
+				t.Errorf("the log calls the ended start a failure:\n%s", te.log.String())
+			}
+		})
+	}
+}
+
 func TestUpEndsWhileTheAddressIsBeingSet(t *testing.T) {
 	// After a boot, setting the address waits for seconds until Windows
 	// is ready. A "down", or the stop of the server, must not wait for

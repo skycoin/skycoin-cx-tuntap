@@ -71,7 +71,9 @@ func fail(code int, format string, args ...any) error {
 	return &serverError{code: code, err: fmt.Errorf(format, args...)}
 }
 
-// ShutdownTimeout is how long the server waits for the requests that run
-// when it stops. The server has no time limit for a request: "up" can take
-// minutes after a boot.
+// ShutdownTimeout is how long the server gives the requests that run when
+// it stops to end by themselves. After that their connections are closed,
+// and the server waits until they have returned (Server.Serve). While the
+// server runs, a request has no time limit: "up" can take minutes after a
+// boot.
 const ShutdownTimeout = 10 * time.Second

@@ -29,8 +29,13 @@ var ErrUnsupported = errors.New(
 // error.
 type RunFunc func(ctx context.Context, ready func()) error
 
-// stopGrace is how long the service gives the server to stop. It is longer
-// than the API takes at most to stop: two times api.ShutdownTimeout.
+// stopGrace is how long the service gives the server to stop. The API gives
+// a request that runs when it stops api.ShutdownTimeout to end by itself.
+// After that it waits until the request has returned, however long that
+// takes, since a call into the adapter cannot be ended from outside
+// (api.Server.Serve). So the service is the one that bounds the stop: when
+// the server has not stopped in stopGrace, the service ends, and with it
+// what still runs (serviceLoop).
 const stopGrace = 30 * time.Second
 
 // What the service tells its manager about how long it takes.

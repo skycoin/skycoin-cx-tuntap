@@ -37,8 +37,8 @@ type Server struct {
 	// ServeHTTP reads it; Serve sets it before a request can come.
 	stopping context.Context
 	// shutdownTimeout is how long Serve gives the requests that run when
-	// the server stops: so long to end by themselves, and so long again
-	// to return after they were cut off.
+	// the server stops to end by themselves. After that their connections
+	// are closed, and Serve waits until they have returned.
 	shutdownTimeout time.Duration
 }
 
@@ -73,14 +73,23 @@ func NewServer(backend Backend, logf LogFunc) *Server {
 
 // Serve answers requests on ln until ctx ends, or until the listener fails.
 //
-// Before it returns, every request has returned: the context of the
-// requests that run is ended, they get ShutdownTimeout to end by
-// themselves, and then their connections are closed. A request that
-// still does not return is said in the error that Serve gives. So no
-// work of the backend outlives Serve (rule C3).
+// Serve returns only when every request has returned, so no work of the
+// backend outlives it (rule C3). When the server stops, the context of the
+// requests that run is ended, and they get shutdownTimeout to end by
+// themselves. A request that is still running then is cut off from its
+// client: its connection is closed, so the client is not left waiting. The
+// request itself runs on. It can be inside a call into the adapter, and
+// that call cannot be ended from here: Serve waits until the request has
+// returned, however long that takes. Serve says in its error that a
+// request had to be cut off.
 //
-// Serve returns nil when ctx ended, and the error of the listener
-// otherwise.
+// So how long the stop of Serve takes is not bounded here. The service
+// gives the server a time to stop, and ends when it has not stopped by
+// then (stopGrace, in package svc).
+//
+// Serve returns nil when ctx ended and every request ended by itself. It
+// returns an error when the listener failed, or when a request had to be
+// cut off.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	stopping, stopRequests := context.WithCancel(context.Background())
 	s.stopping = stopping // before a request can come
@@ -101,33 +110,36 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(),
 		s.shutdownTimeout)
 	defer cancel()
-	if serr := s.http.Shutdown(shutdownCtx); serr != nil {
-		// A request did not end in time. Its connection is closed.
-		s.logf("api: a request did not end in %v when the server stopped: %v",
-			s.shutdownTimeout, serr)
-		if cerr := s.http.Close(); cerr != nil {
-			s.logf("api: closing the connections of the API: %v", cerr)
-		}
+	serr := s.http.Shutdown(shutdownCtx)
+	// Shutdown gives the error of its context when a request did not end
+	// in time. Any other error is from closing the listener.
+	cutOff := errors.Is(serr, context.DeadlineExceeded)
+	switch {
+	case cutOff:
+		s.logf("api: a request did not end in %v when the server stopped. "+
+			"Its connection is closed; Serve waits until the request returns",
+			s.shutdownTimeout)
+	case serr != nil:
+		s.logf("api: closing the listener of the API: %v", serr)
 	}
 	if err == nil {
 		// Shutdown closed the listener, so Serve has returned.
 		err = listenerError(<-serveErr)
 	}
 	// The loop of Serve has ended, so no connection can come any more.
-	// One that it took in its last moment is closed now too.
+	// This closes every connection that is left, also one with a request
+	// that runs: its client is not left waiting. The request runs on.
 	if cerr := s.http.Close(); cerr != nil {
 		s.logf("api: closing the API: %v", cerr)
 	}
 
-	// What was cut off may still be returning. Wait for it.
-	waitCtx, cancelWait := context.WithTimeout(context.Background(),
-		s.shutdownTimeout)
-	defer cancelWait()
-	live, werr := s.conns.wait(waitCtx)
-	if werr != nil {
+	// net/http reports a connection as closed only after the request in
+	// it returned. So this ends when every request has returned.
+	s.conns.wait()
+	if cutOff {
 		err = errors.Join(err, fmt.Errorf(
-			"%d connection(s) of the API did not end in %v",
-			live, s.shutdownTimeout))
+			"a request of the API did not end in %v when the server stopped; "+
+				"its connection was closed", s.shutdownTimeout))
 	}
 	return err
 }
@@ -182,23 +194,19 @@ func (c *conns) state(conn net.Conn, st http.ConnState) {
 	}
 }
 
-// wait waits until no connection is live, at most until ctx ends. It
-// returns how many connections are still live.
-func (c *conns) wait(ctx context.Context) (live int, err error) {
+// wait ends when no connection is live, so when no request runs. It ends
+// only then, and has no time limit: a request that pays no attention to
+// its context ends when it returns.
+func (c *conns) wait() {
 	for {
 		c.mu.Lock()
 		live, empty := len(c.live), c.empty
 		c.mu.Unlock()
 		if live == 0 {
-			return 0, nil
+			return
 		}
-		select {
-		case <-empty:
-		case <-ctx.Done():
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			return len(c.live), ctx.Err()
-		}
+		// A connection that comes in meanwhile makes a new channel.
+		<-empty
 	}
 }
 
