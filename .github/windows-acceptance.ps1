@@ -811,7 +811,7 @@ function Step-ServiceTest {
     # says whether that cleared an entry that stayed in the list.
     Say 'looking at the list of interfaces after the test.'
     Show-Adapter
-    Add-Summary "| TestInstallAndUninstall: the real service installed and removed again, with its settings checked; the list of network interfaces names tuntap $(@(Get-TuntapAdapters).Count) time(s) after it | PASS |"
+    Add-Summary "| TestInstallAndUninstall: the real service installed, installed again over other settings, and removed again while it runs, with its settings checked (R1-04); the list of network interfaces names tuntap $(@(Get-TuntapAdapters).Count) time(s) after it | PASS |"
 }
 
 function Step-UnitTests {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -159,6 +160,16 @@ func TestStateName(t *testing.T) {
 //	go test -run TestInstallAndUninstall -v ./internal/svc
 //
 // The program files must be in the folder "tuntap" in Program Files.
+//
+// It also shows what R1-04 asks of install: installed again over a
+// service, it brings the settings of the service up to date. So the
+// service gets another command, another account and another start type,
+// and is stopped. Installed again, it runs with the settings of install.
+//
+// And it looks at an update that fails: a service that is marked for
+// deletion refuses any change. install says that. It closes what it opened,
+// too: the service is gone once this test closes its own handle of it. A
+// handle that stayed open would keep it there.
 func TestInstallAndUninstall(t *testing.T) {
 	if os.Getenv("TUNTAP_SERVICE_TEST") == "" {
 		t.Skip("it runs only when TUNTAP_SERVICE_TEST is set: it installs the service")
@@ -175,10 +186,14 @@ func TestInstallAndUninstall(t *testing.T) {
 	if _, err := os.Stat(exe); err != nil {
 		t.Skipf("the program is not installed as a program: %v", err)
 	}
-
-	if err := Install(InstallOptions{ExePath: exe}); err != nil {
-		t.Fatal(err)
+	install := func(what string) {
+		t.Helper()
+		if err := Install(InstallOptions{ExePath: exe}); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
 	}
+
+	install("install")
 	installed := true
 	defer func() {
 		if installed {
@@ -197,35 +212,78 @@ func TestInstallAndUninstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the service is not there after install: %v", err)
 	}
-	// Not deferred: the handle has to be closed before uninstall, or
-	// Windows keeps the service as "marked for deletion".
+	// Not deferred: the handle has to be closed before the service can go
+	// away, or Windows keeps it as "marked for deletion".
+	checkSettings(t, s, exe)
 
-	st, err := s.Query()
-	if err != nil {
-		t.Fatal(err)
+	// R1-04. The service gets other settings than those of install, and is
+	// stopped. A service that was installed by an older version can have
+	// them.
+	stale := mgr.Config{
+		ServiceType:      windows.SERVICE_WIN32_OWN_PROCESS,
+		StartType:        mgr.StartManual,
+		ErrorControl:     mgr.ErrorNormal,
+		DisplayName:      "stale",
+		Description:      "stale",
+		BinaryPathName:   `"C:\stale\other.exe" stale`,
+		ServiceStartName: "LocalService",
 	}
-	if st.State != svc.Running {
-		t.Errorf("the service is %s after install, want running", stateName(st.State))
+	stopService(t, s)
+	if err := s.UpdateConfig(stale); err != nil {
+		t.Fatalf("giving the service other settings: %v", err)
 	}
 	cfg, err := s.Config()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.StartType != mgr.StartAutomatic {
-		t.Errorf("the service starts %d; it must start by itself after a reboot", cfg.StartType)
+	if cfg.BinaryPathName != stale.BinaryPathName || cfg.StartType != mgr.StartManual ||
+		isLocalSystem(cfg.ServiceStartName) {
+		t.Fatalf("the other settings did not take: Windows has the command %q, "+
+			"start type %d and the account %q", cfg.BinaryPathName,
+			cfg.StartType, cfg.ServiceStartName)
 	}
-	if !strings.HasPrefix(cfg.BinaryPathName, `"`) || !strings.HasSuffix(cfg.BinaryPathName, `" `+ServiceCommand) {
-		t.Errorf("the path of the service is %q; it must be the quoted path of the program followed by \"%s\"", cfg.BinaryPathName, ServiceCommand)
-	}
-	// Windows must start the service again after an error, not only
-	// after a crash.
-	if on, err := s.RecoveryActionsOnNonCrashFailures(); err != nil || !on {
-		t.Errorf("recovery after an orderly end with an error is %v (%v); it must be on", on, err)
-	}
-	if actions, err := s.RecoveryActions(); err != nil || len(actions) != len(recoveryActions) {
-		t.Errorf("Windows has %d recovery actions (%v), want %d", len(actions), err, len(recoveryActions))
-	}
+	t.Logf("RESULT R1-04: with other settings, the service has the command %q "+
+		"and the account %q", cfg.BinaryPathName, cfg.ServiceStartName)
 
+	install("install again, over a service with other settings")
+	checkSettings(t, s, exe)
+	if cfg, err = s.Config(); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("RESULT R1-04: installed again, the service has the command %q "+
+		"and the account %q, and is %s", cfg.BinaryPathName,
+		cfg.ServiceStartName, stateName(mustState(t, s).State))
+
+	// An update that fails. A service that is marked for deletion refuses
+	// any change, as long as a handle of it is open: this one.
+	if err := s.Delete(); err != nil {
+		t.Fatalf("marking the service for deletion: %v", err)
+	}
+	err = Install(InstallOptions{ExePath: exe})
+	if !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) ||
+		!strings.Contains(err.Error(), "updating the service") {
+		t.Fatalf("install over a service that is marked for deletion gives %v; "+
+			"want the error of the update", err)
+	}
+	t.Logf("RESULT R1-04: over a service that is marked for deletion, "+
+		"install says: %v", err)
+	// install said so and returned. It must have closed its handle: the
+	// service is gone once this one is closed, and only then.
+	stopService(t, s)
+	s.Close()
+	if _, err := m.OpenService(Name); !errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		t.Errorf("the service is still there after the last handle of it was "+
+			"closed (%v): a handle of it was left open", err)
+	}
+	installed = false
+
+	// Once more from the start, to take the service away while it runs.
+	install("install, after the service was gone")
+	installed = true
+	if s, err = m.OpenService(Name); err != nil {
+		t.Fatalf("the service is not there after the second install: %v", err)
+	}
+	checkSettings(t, s, exe)
 	s.Close()
 	if err := Uninstall(); err != nil {
 		t.Fatal(err)
@@ -238,6 +296,79 @@ func TestInstallAndUninstall(t *testing.T) {
 	// Uninstalling again is no error.
 	if err := Uninstall(); err != nil {
 		t.Fatalf("the second uninstall gave %v", err)
+	}
+}
+
+// checkSettings says whether the service is as install makes it: running,
+// starting by itself after a reboot, with the quoted path of the program
+// and the argument of the service, as LocalSystem, and with what Windows
+// does when it fails.
+func checkSettings(t *testing.T, s *mgr.Service, exe string) {
+	t.Helper()
+	st := mustState(t, s)
+	if st.State != svc.Running {
+		t.Errorf("the service is %s after install, want running", stateName(st.State))
+	}
+	cfg, err := s.Config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.StartType != mgr.StartAutomatic {
+		t.Errorf("the service starts %d; it must start by itself after a reboot", cfg.StartType)
+	}
+	if want := syscall.EscapeArg(exe) + " " + ServiceCommand; cfg.BinaryPathName != want {
+		t.Errorf("the path of the service is %q; it must be the quoted path of "+
+			"the program followed by %q: %q", cfg.BinaryPathName, ServiceCommand, want)
+	}
+	// R1-04: also over a service that had another account.
+	if !isLocalSystem(cfg.ServiceStartName) {
+		t.Errorf("the service runs as %q; install makes it run as LocalSystem",
+			cfg.ServiceStartName)
+	}
+	// Windows must start the service again after an error, not only
+	// after a crash.
+	if on, err := s.RecoveryActionsOnNonCrashFailures(); err != nil || !on {
+		t.Errorf("recovery after an orderly end with an error is %v (%v); it must be on", on, err)
+	}
+	if actions, err := s.RecoveryActions(); err != nil || len(actions) != len(recoveryActions) {
+		t.Errorf("Windows has %d recovery actions (%v), want %d", len(actions), err, len(recoveryActions))
+	}
+}
+
+// isLocalSystem says whether the account of the service is LocalSystem.
+// Windows can name an account with its authority in front of it.
+func isLocalSystem(account string) bool {
+	account = strings.ToLower(account)
+	return account == "localsystem" || strings.HasSuffix(account, `\localsystem`)
+}
+
+// mustState returns what Windows says of the state of the service.
+func mustState(t *testing.T, s *mgr.Service) svc.Status {
+	t.Helper()
+	st, err := s.Query()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// stopService asks the service to stop, and waits until it has.
+func stopService(t *testing.T, s *mgr.Service) {
+	t.Helper()
+	if _, err := s.Control(svc.Stop); err != nil {
+		t.Fatalf("asking the service to stop: %v", err)
+	}
+	deadline := time.Now().Add(stopTimeout)
+	for {
+		st := mustState(t, s)
+		if st.State == svc.Stopped {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the service is still %s %v after the stop was asked",
+				stateName(st.State), stopTimeout)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }
 
