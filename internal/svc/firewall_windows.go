@@ -62,6 +62,8 @@ const (
 	ruleSetPorts       = 18
 	ruleDirection      = 27
 	ruleSetDirection   = 28
+	ruleEnabled        = 33
+	ruleSetEnabled     = 34
 	ruleProfiles       = 37
 	ruleSetProfiles    = 38
 	ruleAction         = 41
@@ -76,6 +78,9 @@ const (
 	// NET_FW_PROFILE2_ALL: the domain, the private and the public
 	// profile. A hub must be reachable wherever the machine is.
 	everyProfile = 0x7fffffff
+	// variantOn is what COM says for true (VARIANT_TRUE): 16 bits, all
+	// set. A VARIANT_BOOL has 16 bits.
+	variantOn = 0xffff
 )
 
 // AllowHub makes the rule that lets UDP packets to port in, or leaves the
@@ -220,6 +225,7 @@ func (r *comObject) add(rule *comObject) error {
 // ruleProps is what a rule says of itself: what tuntap sets, and nothing
 // more.
 type ruleProps struct {
+	enabled   bool
 	protocol  int32
 	direction int32
 	action    int32
@@ -228,9 +234,10 @@ type ruleProps struct {
 }
 
 // isRuleFor says whether the rule is the one that lets UDP packets to
-// port in.
+// port in. It has to be on for that: Windows keeps a rule that is off,
+// and lets nothing through it.
 func (r ruleProps) isRuleFor(port uint16) bool {
-	return r.protocol == udp && r.direction == ruleInbound &&
+	return r.enabled && r.protocol == udp && r.direction == ruleInbound &&
 		r.action == ruleAllow && r.profiles == everyProfile &&
 		r.ports == strconv.Itoa(int(port))
 }
@@ -244,6 +251,12 @@ func (r *comObject) props() (ruleProps, error) {
 	}
 	defer freeBSTR(ports)
 	p.ports = bstrToString(ports)
+	// Enabled is a VARIANT_BOOL: 16 bits, and no more are written.
+	var on int16
+	if err := r.call(ruleEnabled, uintptr(unsafe.Pointer(&on))); err != nil {
+		return p, err
+	}
+	p.enabled = uint16(on) == variantOn
 	for _, get := range []struct {
 		at int
 		to *int32
@@ -267,6 +280,11 @@ func newRule(port uint16) (*comObject, error) {
 	if err == nil {
 		err = rule.set(ruleSetDescription,
 			"tuntap: the UDP port of the hub, where the clients reach it")
+	}
+	if err == nil {
+		// A new rule is off, as netfw.idl says. It lets nothing in
+		// until it is on.
+		err = rule.call(ruleSetEnabled, variantOn)
 	}
 	if err == nil {
 		err = rule.call(ruleSetProtocol, udp)

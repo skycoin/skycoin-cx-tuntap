@@ -37,9 +37,11 @@ func TestTheGUIDsAreThoseOfTheFirewall(t *testing.T) {
 
 // TestARuleIsTheWantedRuleOnlyWhenItIsAllOfIt: the rule stays as it is
 // only when every part of it is what tuntap makes. A rule that somebody
-// changed is made anew.
+// changed is made anew. A rule that is off is not the wanted one either:
+// the first run on Windows made a rule that was off, since a new rule is
+// off, and it looked like the wanted one to this test.
 func TestARuleIsTheWantedRuleOnlyWhenItIsAllOfIt(t *testing.T) {
-	wanted := ruleProps{protocol: udp, direction: ruleInbound,
+	wanted := ruleProps{enabled: true, protocol: udp, direction: ruleInbound,
 		action: ruleAllow, profiles: everyProfile, ports: "51820"}
 	if !wanted.isRuleFor(51820) {
 		t.Fatalf("%+v is not taken for the rule of the port 51820", wanted)
@@ -48,15 +50,17 @@ func TestARuleIsTheWantedRuleOnlyWhenItIsAllOfIt(t *testing.T) {
 		t.Error("the rule of the port 51820 is taken for the one of 51821")
 	}
 	for name, changed := range map[string]ruleProps{
-		"another protocol": {protocol: 6, direction: ruleInbound,
+		"off": {protocol: udp, direction: ruleInbound,
 			action: ruleAllow, profiles: everyProfile, ports: "51820"},
-		"outbound": {protocol: udp, direction: 2,
+		"another protocol": {enabled: true, protocol: 6, direction: ruleInbound,
 			action: ruleAllow, profiles: everyProfile, ports: "51820"},
-		"another action": {protocol: udp, direction: ruleInbound,
+		"outbound": {enabled: true, protocol: udp, direction: 2,
+			action: ruleAllow, profiles: everyProfile, ports: "51820"},
+		"another action": {enabled: true, protocol: udp, direction: ruleInbound,
 			action: 0, profiles: everyProfile, ports: "51820"},
-		"one profile": {protocol: udp, direction: ruleInbound,
+		"one profile": {enabled: true, protocol: udp, direction: ruleInbound,
 			action: ruleAllow, profiles: 2, ports: "51820"},
-		"other ports": {protocol: udp, direction: ruleInbound,
+		"other ports": {enabled: true, protocol: udp, direction: ruleInbound,
 			action: ruleAllow, profiles: everyProfile, ports: "51820-51821"},
 	} {
 		if changed.isRuleFor(51820) {
@@ -88,9 +92,11 @@ func TestComErrorSaysWhatItIs(t *testing.T) {
 //	set TUNTAP_SERVICE_TEST=1
 //	go test -run TestFirewallRule -v ./internal/svc
 //
-// TestFirewallRule makes the rule, and takes it away. Made again for the
-// same port, it stays as it is. Made for another port, there is one rule
-// and not two. Changed by somebody, it is made anew.
+// TestFirewallRule makes the rule, and takes it away. The rule is on: one
+// that is off lets no client in, and netsh says whether it is. Made again
+// for the same port, the rule stays as it is. Made for another port, there
+// is one rule and not two. Changed by somebody, or switched off, it is made
+// anew.
 func TestFirewallRule(t *testing.T) {
 	if os.Getenv("TUNTAP_SERVICE_TEST") == "" {
 		t.Skip("it runs only when TUNTAP_SERVICE_TEST is set: it changes the firewall of this machine")
@@ -114,8 +120,12 @@ func TestFirewallRule(t *testing.T) {
 		t.Fatalf("making the rule: %v", err)
 	}
 	props, found := theRule(t)
-	if !found || !props.isRuleFor(51820) {
-		t.Fatalf("the rule is %+v (found: %v), want the rule of the UDP port 51820", props, found)
+	if !found || !props.enabled {
+		t.Fatalf("the rule is %+v (found: %v): it must be on, or no client comes in",
+			props, found)
+	}
+	if !props.isRuleFor(51820) {
+		t.Fatalf("the rule is %+v, want the rule of the UDP port 51820", props)
 	}
 	t.Logf("RESULT M2: the firewall has the rule %q: %+v", Name, props)
 	if out := netshSays(t); out != "" {
@@ -141,8 +151,9 @@ func TestFirewallRule(t *testing.T) {
 		t.Errorf("after another port there are %d rules, want %d: one, and not two", got, before+1)
 	}
 
-	// Changed by somebody: made anew.
-	changeRuleByHand(t)
+	// Changed by somebody: made anew. The rule is for the private profile
+	// only now.
+	setRuleByHand(t, ruleSetProfiles, 2)
 	if props, found = theRule(t); !found || props.isRuleFor(51821) {
 		t.Fatalf("the rule was not changed by hand: %+v", props)
 	}
@@ -151,6 +162,23 @@ func TestFirewallRule(t *testing.T) {
 	}
 	if props, found = theRule(t); !found || !props.isRuleFor(51821) {
 		t.Errorf("the rule is %+v (found: %v), want the one of tuntap again", props, found)
+	}
+
+	// Switched off by somebody: made anew, and on.
+	setRuleByHand(t, ruleSetEnabled, 0)
+	if props, found = theRule(t); !found || props.enabled {
+		t.Fatalf("the rule was not switched off by hand: %+v", props)
+	}
+	if err := f.AllowHub(51821); err != nil {
+		t.Fatalf("making the rule anew after it was switched off: %v", err)
+	}
+	if props, found = theRule(t); !found || !props.isRuleFor(51821) {
+		t.Errorf("the rule is %+v (found: %v), want the one of tuntap again, and on",
+			props, found)
+	}
+	if got := countOfRules(t); got != before+1 {
+		t.Errorf("after the rule was switched off and made anew there are %d rules, want %d",
+			got, before+1)
 	}
 
 	// Away, and away again.
@@ -222,9 +250,10 @@ func countOfRules(t *testing.T) int32 {
 	return n
 }
 
-// changeRuleByHand changes the rule as an administrator can in the
-// firewall: it makes it a rule of the private profile only.
-func changeRuleByHand(t *testing.T) {
+// setRuleByHand changes the rule as an administrator can in the firewall:
+// the property at is given the value. For example the private profile only
+// (ruleSetProfiles, 2), or off (ruleSetEnabled, 0).
+func setRuleByHand(t *testing.T, at int, value uintptr) {
 	t.Helper()
 	err := withCOM(func() error {
 		rules, err := firewallRules()
@@ -242,7 +271,7 @@ func changeRuleByHand(t *testing.T) {
 			return err
 		}
 		defer rule.release()
-		return rule.call(ruleSetProfiles, 2)
+		return rule.call(at, value)
 	})
 	if err != nil {
 		t.Fatalf("changing the rule by hand: %v", err)
