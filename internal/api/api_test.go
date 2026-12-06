@@ -652,6 +652,73 @@ func TestClientIgnoresTheProxyOfTheEnvironment(t *testing.T) {
 	}
 }
 
+// answerTransport answers every request with the same response, without
+// going over a connection.
+type answerTransport struct{ resp *http.Response }
+
+func (a answerTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return a.resp, nil
+}
+
+// brokenBody is the body of an answer that cannot be read, and that cannot
+// be closed either. Each gives its own error.
+type brokenBody struct {
+	readErr  error // nil: the body ends without an error
+	closeErr error
+	reads    int
+	closes   int
+}
+
+func (b *brokenBody) Read([]byte) (int, error) {
+	b.reads++
+	if b.readErr == nil {
+		return 0, io.EOF
+	}
+	return 0, b.readErr
+}
+
+func (b *brokenBody) Close() error {
+	b.closes++
+	return b.closeErr
+}
+
+// TestClientKeepsBothErrorsOfTheAnswer: when the answer cannot be read,
+// its body is closed all the same. When that fails too, both errors are
+// given (rule C4). When only the close fails, its error is given.
+func TestClientKeepsBothErrorsOfTheAnswer(t *testing.T) {
+	readErr := errors.New("made up: the answer broke off")
+	closeErr := errors.New("made up: the body did not close")
+	for _, tt := range []struct {
+		name     string
+		readErr  error
+		closeErr error
+	}{
+		{name: "the answer cannot be read, and the body cannot be closed",
+			readErr: readErr, closeErr: closeErr},
+		{name: "the answer cannot be read", readErr: readErr},
+		{name: "the body cannot be closed", closeErr: closeErr},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body := &brokenBody{readErr: tt.readErr, closeErr: tt.closeErr}
+			c := &Client{http: &http.Client{Transport: answerTransport{
+				&http.Response{StatusCode: http.StatusOK, Status: "200 OK",
+					Body: body}}}}
+			_, err := c.Status(context.Background())
+			if err == nil {
+				t.Fatal("status gave no error")
+			}
+			for _, want := range []error{tt.readErr, tt.closeErr} {
+				if want != nil && !errors.Is(err, want) {
+					t.Errorf("status gives %v; it must have in it: %v", err, want)
+				}
+			}
+			if body.closes != 1 {
+				t.Errorf("the body was closed %d time(s), want once", body.closes)
+			}
+		})
+	}
+}
+
 func TestNewServerLogsToTheStandardLoggerByDefault(t *testing.T) {
 	var buf strings.Builder
 	log.SetOutput(&buf)
