@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
+	"strings"
 	"testing"
 	"time"
 	"unsafe"
@@ -163,5 +165,182 @@ func TestPipeExists(t *testing.T) {
 	defer ln.Close()
 	if exists, err := pipeExists(); err != nil || !exists {
 		t.Errorf("with the pipe of the server there, pipeExists gives %v, %v; want true, nil", exists, err)
+	}
+}
+
+// TestPipeExistsWithoutPipe: where no pipe is, the look says so and
+// nothing else. This needs no rights: a pipe that does not exist is not
+// found for everyone.
+func TestPipeExistsWithoutPipe(t *testing.T) {
+	exists, err := pipeExists()
+	if exists {
+		t.Skip("a pipe of the server is there: a tuntap server runs here")
+	}
+	if err != nil {
+		t.Fatalf("without a pipe the look gives %v", err)
+	}
+}
+
+// TestPipeExistsSaysAFailedClose: when the handle of the look at the pipe
+// cannot be closed, the pipe is there all the same, and the error of the
+// close comes with what was done. A second server hears that one runs,
+// and gets that error too. Only the close is made up. This needs
+// administrator rights, to make the pipe, and is skipped when a tuntap
+// server runs on this machine.
+func TestPipeExistsSaysAFailedClose(t *testing.T) {
+	if !isAdmin() {
+		t.Skip("this test needs administrator rights")
+	}
+	if exists, err := pipeExists(); err != nil || exists {
+		t.Skipf("a pipe of the server is there already (%v, %v): a tuntap server runs here", exists, err)
+	}
+	ln, err := Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	closeErr := errors.New("made up: the handle of the look did not close")
+	oldClose := closeHandle
+	closed := 0
+	closeHandle = func(h windows.Handle) error {
+		closed++
+		// The handle is really closed: the test must not leak it.
+		if err := oldClose(h); err != nil {
+			t.Errorf("closing the handle for real gives %v", err)
+		}
+		return closeErr
+	}
+	t.Cleanup(func() { closeHandle = oldClose })
+
+	exists, err := pipeExists()
+	if !exists || !errors.Is(err, closeErr) ||
+		!strings.Contains(err.Error(), "closing the handle") {
+		t.Errorf("pipeExists gives %v, %v; want true, and the error of the close with what was done", exists, err)
+	}
+
+	// What a second server hears. Windows is not asked to make the pipe
+	// here: that answer is given. The look at the pipe is the real one.
+	oldMake := makePipe
+	makePipe = func(*windows.SECURITY_DESCRIPTOR) (net.Listener, error) {
+		return nil, windows.ERROR_ACCESS_DENIED
+	}
+	t.Cleanup(func() { makePipe = oldMake })
+	if _, err := Listen(); !errors.Is(err, ErrRunning) || !errors.Is(err, closeErr) {
+		t.Errorf("the second Listen gives %v; want that another server runs, with the error of the close in it", err)
+	}
+	if closed != 2 {
+		t.Errorf("the close was asked %d time(s); want 2: once in pipeExists, once in the second Listen", closed)
+	}
+}
+
+// nowhereListener stands for the pipe of the server: nothing listens
+// anywhere.
+type nowhereListener struct{}
+
+func (nowhereListener) Accept() (net.Conn, error) { return nil, io.EOF }
+func (nowhereListener) Close() error              { return nil }
+func (nowhereListener) Addr() net.Addr            { return nowhereAddr{} }
+
+type nowhereAddr struct{}
+
+func (nowhereAddr) Network() string { return "nowhere" }
+func (nowhereAddr) String() string  { return "nowhere" }
+
+// TestListenSaysWhatIsThere gives listen the answers of Windows one by
+// one, through stand-ins, and looks at what it concludes from them. This
+// needs no rights.
+func TestListenSaysWhatIsThere(t *testing.T) {
+	denied := windows.ERROR_ACCESS_DENIED
+	closeErr := errors.New("made up: the handle of the look did not close")
+	lookErr := errors.New("made up: the look at the pipe failed")
+	outOfMemory := windows.ERROR_NOT_ENOUGH_MEMORY
+	tests := []struct {
+		name string
+		// What making the pipe gave, call by call. The last answer
+		// comes again when there are more calls.
+		made []error
+		// What the look at the pipe said.
+		exists  bool
+		lookErr error
+		// The error the result must be. nil: the pipe was made.
+		want error
+		// What the result must have in it.
+		causes []error
+		// How often the pipe was made, and looked for.
+		makes, looks int
+	}{
+		{name: "made", made: []error{nil}, makes: 1},
+		{name: "already exists", made: []error{windows.ERROR_ALREADY_EXISTS},
+			want: ErrRunning, causes: []error{windows.ERROR_ALREADY_EXISTS}, makes: 1},
+		{name: "file exists", made: []error{windows.ERROR_FILE_EXISTS},
+			want: ErrRunning, causes: []error{windows.ERROR_FILE_EXISTS}, makes: 1},
+		{name: "every instance is busy", made: []error{windows.ERROR_PIPE_BUSY},
+			want: ErrRunning, causes: []error{windows.ERROR_PIPE_BUSY}, makes: 1},
+		{name: "denied, and the pipe is there", made: []error{denied}, exists: true,
+			want: ErrRunning, causes: []error{denied}, makes: 1, looks: 1},
+		{name: "denied, the pipe is there, and the handle of the look did not close",
+			made: []error{denied}, exists: true, lookErr: closeErr,
+			want: ErrRunning, causes: []error{denied, closeErr}, makes: 1, looks: 1},
+		{name: "denied, no pipe, and made the second time",
+			made: []error{denied, nil}, makes: 2, looks: 1},
+		{name: "denied, and no pipe, twice", made: []error{denied, denied},
+			want: ErrDenied, causes: []error{denied}, makes: 2, looks: 2},
+		{name: "denied, and the look at the pipe failed",
+			made: []error{denied}, lookErr: lookErr,
+			want: ErrDenied, causes: []error{denied, lookErr}, makes: 1, looks: 1},
+		{name: "another error", made: []error{outOfMemory},
+			want: outOfMemory, causes: []error{outOfMemory}, makes: 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var makes, looks int
+			oldMake, oldProbe := makePipe, probePipe
+			makePipe = func(*windows.SECURITY_DESCRIPTOR) (net.Listener, error) {
+				answer := test.made[min(makes, len(test.made)-1)]
+				makes++
+				if answer != nil {
+					return nil, answer
+				}
+				return nowhereListener{}, nil
+			}
+			probePipe = func() (bool, error) {
+				looks++
+				return test.exists, test.lookErr
+			}
+			t.Cleanup(func() { makePipe, probePipe = oldMake, oldProbe })
+
+			ln, err := Listen()
+			if test.want == nil {
+				if err != nil {
+					t.Fatalf("making the pipe gives %v; want the listener", err)
+				}
+				ln.Close()
+			} else {
+				if ln != nil {
+					ln.Close()
+				}
+				if !errors.Is(err, test.want) {
+					t.Fatalf("Listen gives %v, want %v", err, test.want)
+				}
+				for _, cause := range test.causes {
+					if !errors.Is(err, cause) {
+						t.Errorf("Listen gives %v; it must have in it: %v", err, cause)
+					}
+				}
+				// The other answer must not be in it.
+				notWanted := ErrDenied
+				if errors.Is(test.want, ErrDenied) {
+					notWanted = ErrRunning
+				}
+				if errors.Is(err, notWanted) {
+					t.Errorf("Listen gives %v, which says it is %v", err, notWanted)
+				}
+			}
+			if makes != test.makes || looks != test.looks {
+				t.Errorf("the pipe was made %d time(s) and looked for %d time(s); want %d and %d",
+					makes, looks, test.makes, test.looks)
+			}
+		})
 	}
 }

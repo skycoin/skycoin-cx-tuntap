@@ -29,6 +29,20 @@ const protectedPrefix = `\\.\pipe\ProtectedPrefix\Administrators\`
 // list takes nothing from the default list of named pipes (P).
 const pipeSDDL = "D:P(A;;GA;;;SY)(A;;GA;;;BA)"
 
+// What listen asks, as variables: a test stands in for them, to give the
+// answers of Windows one by one.
+var (
+	// makePipe makes the first instance of the pipe of the server.
+	makePipe = func(sd *windows.SECURITY_DESCRIPTOR) (net.Listener, error) {
+		return (&namedpipe.ListenConfig{
+			SecurityDescriptor: sd}).Listen(pipeName)
+	}
+	// probePipe says whether a pipe with the name of the server exists.
+	probePipe = pipeExists
+	// closeHandle closes a handle of Windows.
+	closeHandle = windows.CloseHandle
+)
+
 func listen() (net.Listener, error) {
 	sd, err := windows.SecurityDescriptorFromString(pipeSDDL)
 	if err != nil {
@@ -38,8 +52,7 @@ func listen() (net.Listener, error) {
 		// The first pipe instance is made with FILE_CREATE: when the
 		// pipe exists already, this fails and no second server can
 		// come up.
-		ln, err := (&namedpipe.ListenConfig{
-			SecurityDescriptor: sd}).Listen(pipeName)
+		ln, err := makePipe(sd)
 		if err == nil {
 			return ln, nil
 		}
@@ -54,12 +67,28 @@ func listen() (net.Listener, error) {
 			// Windows does not always say "already exists" for a pipe
 			// that exists: on Windows Server it says "access denied"
 			// to an administrator too (seen in CI). So look whether
-			// there is a pipe.
-			exists, lookupErr := pipeExists()
-			switch {
-			case exists:
+			// there is a pipe. The errors of that look are kept: when
+			// it fails, whether a pipe is there is not known.
+			exists, lookupErr := probePipe()
+			if exists {
+				// A pipe is there. When the handle of the look could
+				// not be closed, that is said with it.
+				if lookupErr != nil {
+					return nil, fmt.Errorf("%w: %w; %w", ErrRunning, err, lookupErr)
+				}
 				return nil, fmt.Errorf("%w: %w", ErrRunning, err)
-			case lookupErr == nil && tries == 0:
+			}
+			if lookupErr != nil {
+				// It was not found out whether a pipe is there. So
+				// this is not tried again, and neither answer is
+				// known to be right.
+				return nil, fmt.Errorf(
+					"%w: this process has no administrator rights, "+
+						"or another program has the name: %w. "+
+						"Whether a pipe of the name is there was not "+
+						"found out: %w", ErrDenied, err, lookupErr)
+			}
+			if tries == 0 {
 				// There is no pipe. Maybe the other server ended
 				// just now: try once more.
 				continue
@@ -76,16 +105,20 @@ func listen() (net.Listener, error) {
 // pipeExists says whether a pipe with the name of the server exists. It
 // asks for no access to it, and closes the handle at once, so it opens
 // nothing of the pipe. When looking fails for another reason than that
-// there is no pipe, it returns that error.
+// there is no pipe, it returns that error with what was done. The same
+// goes for a close of the handle that fails: the pipe is there, and the
+// error of the close comes with that.
 func pipeExists() (bool, error) {
 	path16, err := windows.UTF16PtrFromString(pipeName)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("the name of the pipe: %w", err)
 	}
 	h, err := windows.CreateFile(path16, 0, 0, nil, windows.OPEN_EXISTING,
 		windows.SECURITY_SQOS_PRESENT|windows.SECURITY_ANONYMOUS, 0)
 	if err == nil {
-		windows.CloseHandle(h)
+		if cerr := closeHandle(h); cerr != nil {
+			return true, fmt.Errorf("closing the handle of the look at the pipe: %w", cerr)
+		}
 		return true, nil
 	}
 	switch {
@@ -96,7 +129,7 @@ func pipeExists() (bool, error) {
 		// Every instance is busy, so there is one.
 		return true, nil
 	}
-	return false, err
+	return false, fmt.Errorf("looking whether the pipe is there: %w", err)
 }
 
 func dialContext(ctx context.Context) (net.Conn, error) {
