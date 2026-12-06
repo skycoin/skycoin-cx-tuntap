@@ -88,7 +88,10 @@ func TestSaveWritesWhatAnAdministratorCanReadAndEdit(t *testing.T) {
     "10.10.0.0/24"
   ],
   "mtu": 1420,
-  "up": true
+  "up": true,
+  "role": "client",
+  "port": 51820,
+  "peers": []
 }
 `
 	if text != want {
@@ -291,11 +294,19 @@ func sameConfig(a, b Config) bool {
 	if a.Version != b.Version || a.Address != b.Address || a.MTU != b.MTU || a.Up != b.Up {
 		return false
 	}
-	if len(a.Routes) != len(b.Routes) {
+	if a.Role != b.Role || a.Port != b.Port {
+		return false
+	}
+	if len(a.Routes) != len(b.Routes) || len(a.Peers) != len(b.Peers) {
 		return false
 	}
 	for i := range a.Routes {
 		if a.Routes[i] != b.Routes[i] {
+			return false
+		}
+	}
+	for i := range a.Peers {
+		if a.Peers[i] != b.Peers[i] {
 			return false
 		}
 	}

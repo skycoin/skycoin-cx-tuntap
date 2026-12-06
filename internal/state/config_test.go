@@ -59,6 +59,9 @@ func TestParseConfigKeepsWhatIsWritten(t *testing.T) {
 			netip.MustParsePrefix("fd00::/64"),
 		},
 		MTU: 1300,
+		// What the document does not name: the values of a new installation.
+		Role: RoleClient,
+		Port: DefaultPort,
 	}
 	if !sameConfig(got, want) {
 		t.Fatalf(" got %+v\nwant %+v", got, want)
@@ -159,7 +162,7 @@ func TestParseConfigRefusesTheFile(t *testing.T) {
 }
 
 func TestValidateAcceptsTheEdgeOfMTU(t *testing.T) {
-	for _, mtu := range []int{minMTU, 1280, DefaultMTU, maxMTU} {
+	for _, mtu := range []int{minMTU, 1280, DefaultMTU, MaxMTU} {
 		c := DefaultConfig()
 		c.MTU = mtu
 		if err := c.Validate(); err != nil {

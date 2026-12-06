@@ -30,6 +30,13 @@ const (
 	fileSDDL = "O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)"
 )
 
+// MaxMTU is the largest MTU of the adapter that config.json may name on
+// Windows. The transport here (wireguard-go) carries IP packets of at most
+// 1984 bytes: a longer one does not fit its buffers for Windows, and is
+// lost without a word. A test in internal/transport/wg compares this with
+// what wireguard-go says.
+const MaxMTU = 1984
+
 var (
 	privateFileSD = descriptor(fileSDDL)
 
