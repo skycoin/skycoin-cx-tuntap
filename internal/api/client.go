@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,8 +18,8 @@ import (
 // the URL says.
 const clientHost = "http://tuntap"
 
-// maxResponseBytes is the largest answer that the client reads. A status is
-// a few hundred bytes.
+// maxResponseBytes is the largest answer that the client reads. A status
+// is a few hundred bytes.
 const maxResponseBytes = 4 << 20
 
 // Client calls the API of the server over the local socket.
@@ -50,19 +51,53 @@ func NewClient(dial func(context.Context) (net.Conn, error)) *Client {
 
 // Status asks for the status of the server.
 func (c *Client) Status(ctx context.Context) (Status, error) {
-	return c.call(ctx, http.MethodGet, StatusPath)
+	return c.status(ctx, http.MethodGet, StatusPath, nil)
 }
 
 // Up asks the server to bring the adapter up, and returns the status that
 // follows. It can take minutes after a boot: ctx says how long to wait.
 func (c *Client) Up(ctx context.Context) (Status, error) {
-	return c.call(ctx, http.MethodPost, UpPath)
+	return c.status(ctx, http.MethodPost, UpPath, nil)
 }
 
 // Down asks the server to take the adapter down, and returns the status
 // that follows.
 func (c *Client) Down(ctx context.Context) (Status, error) {
-	return c.call(ctx, http.MethodPost, DownPath)
+	return c.status(ctx, http.MethodPost, DownPath, nil)
+}
+
+// Peers asks for the peers of the server.
+func (c *Client) Peers(ctx context.Context) ([]PeerStatus, error) {
+	data, err := c.do(ctx, http.MethodGet, PeersPath, nil)
+	if err != nil {
+		return nil, err
+	}
+	var peers []PeerStatus
+	if err := json.Unmarshal(data, &peers); err != nil {
+		return nil, fmt.Errorf("GET %s: the answer of the server is not a "+
+			"list of peers: %w", PeersPath, err)
+	}
+	return peers, nil
+}
+
+// AddPeer asks the server to add the peer, and returns the status that
+// follows.
+func (c *Client) AddPeer(ctx context.Context, peer PeerConfig) (
+	Status, error) {
+	body, err := json.Marshal(peer)
+	if err != nil {
+		return Status{}, fmt.Errorf("POST %s: making the body: %w",
+			PeersPath, err)
+	}
+	return c.status(ctx, http.MethodPost, PeersPath, body)
+}
+
+// RemovePeer asks the server to remove the peer with the public key, and
+// returns the status that follows.
+func (c *Client) RemovePeer(ctx context.Context, publicKey string) (
+	Status, error) {
+	return c.status(ctx, http.MethodDelete,
+		PeerPath+url.PathEscape(publicKey), nil)
 }
 
 // Close ends the connections that the client keeps open.
@@ -70,13 +105,34 @@ func (c *Client) Close() {
 	c.http.CloseIdleConnections()
 }
 
-// call sends a request and reads the answer.
-func (c *Client) call(ctx context.Context, method, path string) (Status,
-	error) {
-	req, err := http.NewRequestWithContext(ctx, method,
-		clientHost+path, http.NoBody)
+// status sends a request, and reads the status that the server answers.
+func (c *Client) status(ctx context.Context, method, path string,
+	body []byte) (Status, error) {
+	data, err := c.do(ctx, method, path, body)
 	if err != nil {
-		return Status{}, fmt.Errorf("%s %s: %w", method, path, err)
+		return Status{}, err
+	}
+	var st Status
+	if err := json.Unmarshal(data, &st); err != nil {
+		return Status{}, fmt.Errorf(
+			"%s %s: the answer of the server is not a status: %w",
+			method, path, err)
+	}
+	return st, nil
+}
+
+// do sends a request, with a body or without, and returns what the server
+// answered. The answer is an error when the server sent one: in the one
+// form of the API when it did, and as a plain Error otherwise.
+func (c *Client) do(ctx context.Context, method, path string,
+	body []byte) ([]byte, error) {
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, clientHost+path, rd)
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -87,38 +143,32 @@ func (c *Client) call(ctx context.Context, method, path string) (Status,
 		if errors.As(err, &uerr) {
 			err = uerr.Err
 		}
-		return Status{}, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		// The error of the close is not dropped (rule C4).
 		if cerr := resp.Body.Close(); cerr != nil {
 			err = errors.Join(err, cerr)
 		}
-		return Status{}, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"reading the answer of %s %s: %w", method, path, err)
 	}
 	if err := resp.Body.Close(); err != nil {
-		return Status{}, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"closing the answer of %s %s: %w", method, path, err)
 	}
-	if len(body) > maxResponseBytes {
-		return Status{}, fmt.Errorf(
+	if len(data) > maxResponseBytes {
+		return nil, fmt.Errorf(
 			"%s %s: the answer of the server is larger than %d bytes",
 			method, path, maxResponseBytes)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return Status{}, answerError(resp.Status, resp.StatusCode, body)
+		return nil, answerError(resp.Status, resp.StatusCode, data)
 	}
-	var st Status
-	if err := json.Unmarshal(body, &st); err != nil {
-		return Status{}, fmt.Errorf(
-			"%s %s: the answer of the server is not a status: %w",
-			method, path, err)
-	}
-	return st, nil
+	return data, nil
 }
 
 // answerError returns the error of an answer that is not 200: the one form

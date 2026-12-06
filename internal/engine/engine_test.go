@@ -3,12 +3,15 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,19 +19,33 @@ import (
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
+	"golang.zx2c4.com/wireguard/tun/tuntest"
 
 	"github.com/skycoin/tuntap/internal/api"
+	"github.com/skycoin/tuntap/internal/key"
 	"github.com/skycoin/tuntap/internal/netcfg"
 	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/tuntap/internal/transport"
+	"github.com/skycoin/tuntap/internal/transport/wg"
 )
 
-// memStore is a config store in memory: what state.Store does, for a test.
+// memStore is a state folder in memory: what state.Store does, for a test.
 type memStore struct {
 	mu      sync.Mutex
 	cfg     state.Config
 	setUps  []bool // what SetUp was asked for, in order
 	loadErr error
 	setErr  error
+	keyErr  error
+	private key.Private
+}
+
+func newMemStore(cfg state.Config) *memStore {
+	private, err := key.Generate()
+	if err != nil {
+		panic(err)
+	}
+	return &memStore{cfg: cfg, private: private}
 }
 
 func (s *memStore) Load() (state.Config, error) {
@@ -46,6 +63,39 @@ func (s *memStore) SetUp(up bool) error {
 	}
 	s.cfg.Up = up
 	return nil
+}
+
+func (s *memStore) SetPeers(peers []state.Peer) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.setErr != nil {
+		return s.setErr
+	}
+	s.cfg.Peers = peers
+	return nil
+}
+
+func (s *memStore) Private() (key.Private, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.keyErr != nil {
+		return key.Private{}, s.keyErr
+	}
+	return s.private, nil
+}
+
+// privateKey is a copy of the private key of the machine of the test.
+func (s *memStore) privateKey() key.Private {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.private
+}
+
+// publicKey is the public key of the machine of the test.
+func (s *memStore) publicKey() key.Key {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.private.Public()
 }
 
 func (s *memStore) asked() []bool {
@@ -78,9 +128,12 @@ func (d *fakeDev) Read([][]byte, []int, int) (int, error) {
 	return 0, os.ErrClosed
 }
 
+// Close is as the adapters of package device are: a second close says
+// nothing, for nothing is left to close. WireGuard closes the adapter
+// when it closes, and the engine closes it again.
 func (d *fakeDev) Close() error {
 	if d.closed.Swap(true) {
-		return errors.New("the adapter was closed already")
+		return nil
 	}
 	close(d.done)
 	close(d.events)
@@ -88,6 +141,157 @@ func (d *fakeDev) Close() error {
 }
 
 func (d *fakeDev) isClosed() bool { return d.closed.Load() }
+
+// fakeTransport is a transport of the test: what the WireGuard transport
+// does, without WireGuard. It notes what it was given, fails where the
+// test says, and can stop by itself, as WireGuard does when it cannot
+// read the adapter any more.
+type fakeTransport struct {
+	key  key.Private
+	port uint16 // what it was made with
+	done chan struct{}
+
+	mu        sync.Mutex
+	dev       tun.Device
+	peers     []transport.Peer
+	sets      [][]transport.Peer // what SetPeers was given, in order
+	startErr  error
+	peersErr  error
+	failSets  map[int]error                   // which SetPeers fails, counted from 1
+	handshake map[string]transport.PeerStatus // what Status says beyond the configured
+	closes    int
+	closed    bool
+	stopped   error // why it stopped by itself
+}
+
+// Start hands the adapter over (see the Transport interface): when it
+// fails, the adapter is closed before the error returns.
+func (tr *fakeTransport) Start(dev tun.Device) error {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.startErr != nil {
+		tr.closes++
+		tr.closed = true
+		dev.Close()
+		return tr.startErr
+	}
+	tr.dev = dev
+	return nil
+}
+
+func (tr *fakeTransport) SetPeers(_ context.Context,
+	peers []transport.Peer) error {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.peersErr != nil {
+		return tr.peersErr
+	}
+	if err, ok := tr.failSets[len(tr.sets)+1]; ok {
+		return err
+	}
+	tr.sets = append(tr.sets, slices.Clone(peers))
+	tr.peers = slices.Clone(peers)
+	return nil
+}
+
+func (tr *fakeTransport) Status() transport.Status {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	st := transport.Status{Port: tr.port, Peers: []transport.PeerStatus{}}
+	if tr.dev == nil {
+		st.Port = 0 // not running
+	}
+	for _, p := range tr.peers {
+		ps := transport.PeerStatus{PublicKey: p.PublicKey, Endpoint: p.Endpoint}
+		if more, ok := tr.handshake[p.PublicKey]; ok {
+			ps = more
+			ps.PublicKey = p.PublicKey
+		}
+		st.Peers = append(st.Peers, ps)
+	}
+	st.Err = tr.stopped
+	return st
+}
+
+func (tr *fakeTransport) Done() <-chan struct{} { return tr.done }
+
+// Close does what the WireGuard transport does: it stops, and it closes
+// the adapter with it. A second close is nothing.
+func (tr *fakeTransport) Close() error {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.closed {
+		return nil
+	}
+	tr.closed = true
+	tr.closeLocked()
+	return nil
+}
+
+func (tr *fakeTransport) closeLocked() {
+	close(tr.done)
+	if tr.dev != nil {
+		tr.dev.Close() // nil: a second close of the adapter says nothing
+		tr.dev = nil
+	}
+	tr.peers = nil
+}
+
+// stopByItself is what WireGuard does when it cannot read the adapter: it
+// closes, with the adapter, and says why. After that it is closed for
+// good, as a WireGuard device is.
+func (tr *fakeTransport) stopByItself(reason error) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.closed {
+		return
+	}
+	tr.closes++
+	tr.closed = true
+	tr.stopped = reason
+	tr.closeLocked()
+}
+
+func (tr *fakeTransport) isClosed() bool {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	return tr.closed
+}
+
+func (tr *fakeTransport) setCount() int {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	return len(tr.sets)
+}
+
+func (tr *fakeTransport) lastSet() []transport.Peer {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if len(tr.sets) == 0 {
+		return nil
+	}
+	return tr.sets[len(tr.sets)-1]
+}
+
+// fakeFirewall is what lets the UDP port of a hub through, in a test.
+type fakeFirewall struct {
+	mu    sync.Mutex
+	ports []uint16
+	err   error
+}
+
+func (f *fakeFirewall) AllowHub(port uint16) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ports = append(f.ports, port)
+	return f.err
+}
+
+func (f *fakeFirewall) asked() []uint16 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.ports)
+}
 
 // fakeNet is the network configuration of the test. It records what it
 // was asked.
@@ -145,20 +349,49 @@ func (n *fakeNet) calls() (applied, resets int) {
 	return len(n.applied), len(n.resets)
 }
 
+// syncBuffer is a buffer that more than one goroutine can write and read:
+// the engine logs from the watcher of a transport while the test reads.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *syncBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *syncBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
 // testEngine is an engine with fakes, and short waits for retries.
 type testEngine struct {
 	t     *testing.T
 	e     *Engine
 	store *memStore
 	net   *fakeNet
-	log   *bytes.Buffer
+	log   *syncBuffer
 
-	mu      sync.Mutex
-	devs    []*fakeDev    // every adapter that was made, in order
-	opens   int           // how often Open was called
-	fail    int           // let the next so many calls fail
-	openErr error         // what a failing Open gives; nil is a transient error
-	block   chan struct{} // when not nil, Open waits until it is closed
+	mu       sync.Mutex
+	devs     []*fakeDev       // every adapter that was made, in order
+	opens    int              // how often Open was called
+	fail     int              // let the next so many calls fail
+	openErr  error            // what a failing Open gives; nil is a transient error
+	block    chan struct{}    // when not nil, Open waits until it is closed
+	trs      []*fakeTransport // every transport that was made, in order
+	startErr error            // what the next transport gives at Start
+	peersErr error            // what the next transport gives at SetPeers
+
+	// wire says that the engine gets the real transport, of package wg.
+	// openAdapter makes the adapter: te.open, or for the real transport
+	// the channel adapter of WireGuard (tuns keeps them).
+	wire        bool
+	openAdapter func(name string, mtu int) (tun.Device, error)
+	tuns        []*tuntest.ChannelTUN
 }
 
 // errPermanent is what Open gives when the test says so. e.permanent
@@ -169,21 +402,26 @@ func newTestEngine(t *testing.T, cfg state.Config) *testEngine {
 	t.Helper()
 	te := &testEngine{
 		t:     t,
-		store: &memStore{cfg: cfg},
+		store: newMemStore(cfg),
 		net:   &fakeNet{},
-		log:   &bytes.Buffer{},
+		log:   &syncBuffer{},
 	}
 	t.Cleanup(func() {
+		// What is up goes, and no watcher of a transport is left.
+		te.e.stopAdapter()
+		te.e.watchers.Wait()
 		if t.Failed() {
 			t.Logf("the log of the engine:\n%s", te.log.String())
 		}
 	})
+	te.openAdapter = te.open
 	var err error
 	te.e, err = New(Options{
-		Store:   te.store,
-		Open:    te.open,
-		Network: te.net,
-		Logger:  log.New(te.log, "", 0),
+		Store:     te.store,
+		Open:      te.openByName,
+		Network:   te.net,
+		Transport: te.makeTransport,
+		Logger:    log.New(te.log, "", 0),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -192,6 +430,71 @@ func newTestEngine(t *testing.T, cfg state.Config) *testEngine {
 	te.e.apiRetry = retryPolicy{budget: 60 * time.Millisecond, min: time.Millisecond, max: 4 * time.Millisecond}
 	te.e.permanent = func(err error) bool { return errors.Is(err, errPermanent) }
 	return te
+}
+
+func (te *testEngine) openByName(name string, mtu int) (tun.Device, error) {
+	return te.openAdapter(name, mtu)
+}
+
+// makeTransport is what the engine calls for a transport: the fake, or
+// the real one when the test says so.
+func (te *testEngine) makeTransport(private key.Private, port uint16) (
+	transport.Transport, error) {
+	if te.wire {
+		return wg.New(wg.Options{PrivateKey: private, Port: port,
+			Logf: func(format string, args ...any) {
+				fmt.Fprintf(te.log, format+"\n", args...)
+			}})
+	}
+	return te.transport(private, port)
+}
+
+// newWireEngine is an engine with the real transport of package wg. Its
+// adapters are the channel adapters of WireGuard: a packet that the
+// transport delivers comes out of Inbound, as the system of a machine gets
+// it, and a packet for Outbound goes into the tunnel, as the system gives
+// one.
+func newWireEngine(t *testing.T, cfg state.Config) *testEngine {
+	t.Helper()
+	te := newTestEngine(t, cfg)
+	te.mu.Lock()
+	te.wire = true
+	te.openAdapter = func(string, int) (tun.Device, error) {
+		c := tuntest.NewChannelTUN()
+		te.tuns = append(te.tuns, c)
+		return c.TUN(), nil
+	}
+	te.mu.Unlock()
+	return te
+}
+
+// tunnel is the adapter of the real transport that was made last.
+func (te *testEngine) tunnel() *tuntest.ChannelTUN {
+	te.mu.Lock()
+	defer te.mu.Unlock()
+	if len(te.tuns) == 0 {
+		te.t.Fatal("no adapter was made")
+	}
+	return te.tuns[len(te.tuns)-1]
+}
+
+func (te *testEngine) transport(private key.Private, port uint16) (transport.Transport, error) {
+	te.mu.Lock()
+	defer te.mu.Unlock()
+	tr := &fakeTransport{key: private, port: port, done: make(chan struct{})}
+	tr.startErr, tr.peersErr = te.startErr, te.peersErr
+	te.trs = append(te.trs, tr)
+	return tr, nil
+}
+
+// lastTransport returns the transport that was made last.
+func (te *testEngine) lastTransport() *fakeTransport {
+	te.mu.Lock()
+	defer te.mu.Unlock()
+	if len(te.trs) == 0 {
+		return nil
+	}
+	return te.trs[len(te.trs)-1]
 }
 
 func (te *testEngine) open(name string, mtu int) (tun.Device, error) {
@@ -256,7 +559,9 @@ func TestStatusBeforeAnything(t *testing.T) {
 	te := newTestEngine(t, downConfig())
 	// Nothing was read yet: the status is empty, and says so.
 	st := te.e.Status()
-	if st.State != api.StateDown || st.Busy || st.Adapter != "" || st.Error != "" {
+	if st.State != api.StateDown || st.Busy || st.Adapter != "" || st.Error != "" ||
+		st.Role != "" || st.PublicKey != "" || st.UDPPort != 0 || st.Warning != "" ||
+		st.Peers == nil || len(st.Peers) != 0 {
 		t.Fatalf("got %+v", st)
 	}
 }
@@ -1086,5 +1391,697 @@ func TestUpEndsWhileTheAddressIsBeingSet(t *testing.T) {
 	}
 	if asked := te.store.asked(); fmt.Sprint(asked) != "[true false]" {
 		t.Errorf("SetUp was asked for %v, want [true false]", asked)
+	}
+}
+
+// The tests below are of M2: the transport with the adapter, the private
+// key of this machine, and a transport that stops by itself. The peers
+// are in peers_test.go.
+
+// aKey is a public key of another machine, made up: 32 bytes of n.
+func aKey(n byte) string { return strings.Repeat(fmt.Sprintf("%02x", n), 32) }
+
+// hubKey is the public key of the hub in the tests.
+var hubKey = aKey(0x22)
+
+// hubAddress is the address of the hub in the tunnel.
+const (
+	hubAddress = "10.10.0.1"
+	hubPort    = 51820
+)
+
+// hexOf is a key as the config has it.
+func hexOf(k key.Key) string { return hex.EncodeToString(k[:]) }
+
+// clientConfig is a client at 10.10.0.2 whose one peer is the hub, which
+// it reaches at 192.0.2.1:51820.
+func clientConfig(up bool) state.Config {
+	c := state.DefaultConfig()
+	c.Up = up
+	c.Peers = []state.Peer{{PublicKey: hubKey,
+		Address:  netip.MustParseAddr(hubAddress),
+		Endpoint: "192.0.2.1:51820"}}
+	return c
+}
+
+// hubConfig is a hub at 10.10.0.1 that listens on 51820, with peers.
+func hubConfig(up bool, peers ...state.Peer) state.Config {
+	c := state.DefaultConfig()
+	c.Up, c.Role, c.Port = up, state.RoleHub, hubPort
+	c.Address = netip.MustParseAddr(hubAddress)
+	c.Peers = peers
+	return c
+}
+
+// sameTransportPeers says whether the transport got exactly these peers.
+func sameTransportPeers(got, want []transport.Peer) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range want {
+		a, b := got[i], want[i]
+		if a.PublicKey != b.PublicKey || a.Address != b.Address ||
+			a.Endpoint != b.Endpoint || a.Keepalive != b.Keepalive ||
+			!slices.Equal(a.AllowedIPs, b.AllowedIPs) {
+			return false
+		}
+	}
+	return true
+}
+
+// peersOf is what config.json keeps as peers now.
+func peersOf(t *testing.T, s *memStore) []state.Peer {
+	t.Helper()
+	cfg, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.Peers
+}
+
+// apiCode is the code of the error of a request: 0 when it is no *api.Error.
+func apiCode(err error) int {
+	var e *api.Error
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return 0
+}
+
+// watchersEnded fails the test when a watcher of a transport is left in
+// the engine (rule C3).
+func watchersEnded(t *testing.T, e *Engine) {
+	t.Helper()
+	ended := make(chan struct{})
+	go func() {
+		e.watchers.Wait()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+	case <-time.After(3 * time.Second):
+		t.Error("a watcher of a transport is left in the engine")
+	}
+}
+
+// assertNoPrivateKey fails when the private key k is in any of texts, in
+// any form a program may print it (rule C5).
+func assertNoPrivateKey(t *testing.T, k key.Private, texts ...string) {
+	t.Helper()
+	b := k.Bytes()
+	for _, form := range []string{hexOf(b), strings.ToUpper(hexOf(b)), b.Base64()} {
+		for _, text := range texts {
+			if strings.Contains(text, form) {
+				t.Errorf("a private key is in what the engine says: %q", text)
+			}
+		}
+	}
+}
+
+// TestUpStartsTheTransportWithTheKeyOfThisMachine: the transport is made
+// with the private key of this machine, and with no port, as a client. It
+// gets the peers as the transport takes them. The status says the public
+// key, and the private key is in nothing the engine says (rule C5).
+func TestUpStartsTheTransportWithTheKeyOfThisMachine(t *testing.T) {
+	te := newTestEngine(t, clientConfig(false))
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	private := te.store.privateKey()
+	tr := te.lastTransport()
+	if tr.key.Bytes() != private.Bytes() || tr.port != 0 {
+		t.Errorf("the transport was made with another key than that of this "+
+			"machine, or with the port %d", tr.port)
+	}
+	// A client reaches everything it routes through the hub, and the hub
+	// at its address. It keeps the connection alive: it reaches the hub
+	// at an endpoint, as it does behind a translation.
+	want := []transport.Peer{{
+		PublicKey: hubKey, Address: netip.MustParseAddr(hubAddress),
+		Endpoint: "192.0.2.1:51820",
+		AllowedIPs: []netip.Prefix{
+			netip.MustParsePrefix("10.10.0.0/24"),
+			netip.MustParsePrefix(hubAddress + "/32")},
+		Keepalive: 25 * time.Second,
+	}}
+	if !sameTransportPeers(tr.lastSet(), want) {
+		t.Errorf("the transport got %+v, want %+v", tr.lastSet(), want)
+	}
+
+	st := te.e.Status()
+	wantPeers := []api.PeerStatus{{PublicKey: hubKey,
+		Address: hubAddress, Endpoint: "192.0.2.1:51820"}}
+	if st.State != api.StateUp || st.Role != "client" || st.UDPPort != 0 ||
+		st.PublicKey != private.Public().String() ||
+		!slices.Equal(st.Peers, wantPeers) {
+		t.Errorf("the status is %+v, want the role client, the public key of "+
+			"this machine and the peer %+v", st, wantPeers[0])
+	}
+	data, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoPrivateKey(t, private, string(data), te.log.String())
+}
+
+// TestAHubListensOnItsPortAndItsFirewallRuleIsMade: a hub gets its port
+// from config.json. Its peers need no endpoint: it learns where a client
+// is when the first packet of the client comes. A peer that has an
+// endpoint keeps the connection alive, and may only be its address.
+func TestAHubListensOnItsPortAndItsFirewallRuleIsMade(t *testing.T) {
+	te := newTestEngine(t, hubConfig(true,
+		state.Peer{PublicKey: aKey(1), Address: netip.MustParseAddr("10.10.0.2")},
+		state.Peer{PublicKey: aKey(2),
+			Address:  netip.MustParseAddr("10.10.0.3"),
+			Endpoint: "192.0.2.9:51820"}))
+	firewall := &fakeFirewall{}
+	te.e.opts.Firewall = firewall
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	tr := te.lastTransport()
+	if tr.port != hubPort {
+		t.Errorf("the transport was made with the port %d, want %d", tr.port, hubPort)
+	}
+	one := func(addr string) []netip.Prefix {
+		return []netip.Prefix{netip.MustParsePrefix(addr + "/32")}
+	}
+	want := []transport.Peer{
+		{PublicKey: aKey(1), Address: netip.MustParseAddr("10.10.0.2"),
+			AllowedIPs: one("10.10.0.2")},
+		{PublicKey: aKey(2), Address: netip.MustParseAddr("10.10.0.3"),
+			Endpoint: "192.0.2.9:51820", AllowedIPs: one("10.10.0.3"),
+			Keepalive: 25 * time.Second},
+	}
+	if !sameTransportPeers(tr.lastSet(), want) {
+		t.Errorf("the transport got %+v, want %+v", tr.lastSet(), want)
+	}
+	if st := te.e.Status(); st.Role != "hub" || st.UDPPort != hubPort ||
+		st.PublicKey != te.store.publicKey().String() || len(st.Peers) != 2 {
+		t.Errorf("the status is %+v", st)
+	}
+	// The firewall rule is made for the port, once.
+	if asked := firewall.asked(); !slices.Equal(asked, []uint16{hubPort}) {
+		t.Errorf("the firewall was asked for %v, want [%d]", asked, hubPort)
+	}
+}
+
+// TestAFirewallRuleThatCannotBeMadeIsAWarning: the adapter comes up all
+// the same. The status says what went wrong, and so does the log: an
+// administrator must see that nobody reaches the hub.
+func TestAFirewallRuleThatCannotBeMadeIsAWarning(t *testing.T) {
+	te := newTestEngine(t, hubConfig(true))
+	firewall := &fakeFirewall{err: errors.New("access is denied")}
+	te.e.opts.Firewall = firewall
+	ctx := context.Background()
+	if err := te.e.Up(ctx); err != nil {
+		t.Fatalf("the adapter did not come up because of the firewall rule: %v", err)
+	}
+	st := te.e.Status()
+	for _, want := range []string{"firewall rule", "UDP port 51820", "access is denied"} {
+		if !strings.Contains(st.Warning, want) {
+			t.Errorf("the warning %q does not say %q", st.Warning, want)
+		}
+		if !strings.Contains(te.log.String(), want) {
+			t.Errorf("the log does not say %q:\n%s", want, te.log.String())
+		}
+	}
+	// The warning goes with the adapter.
+	if err := te.e.Down(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := te.e.Status(); st.Warning != "" {
+		t.Errorf("after down the warning is %q", st.Warning)
+	}
+}
+
+func TestDownStopsTheTransportAndClosesTheAdapter(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	ctx := context.Background()
+	if err := te.e.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	dev, tr := te.lastDev(), te.lastTransport()
+	if err := te.e.Down(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !tr.isClosed() || !dev.isClosed() {
+		t.Errorf("after down the transport is closed: %v, the adapter: %v",
+			tr.isClosed(), dev.isClosed())
+	}
+	if _, resets := te.net.calls(); resets != 1 {
+		t.Errorf("the network was reset %d times, want once", resets)
+	}
+	watchersEnded(t, te.e)
+}
+
+// TestUpRemovesTheAdapterWhenTheTransportCannotStart: what was made is
+// gone again, and the setting is as it was. WireGuard closes the adapter
+// when it closes, so there is no address to take off.
+func TestUpRemovesTheAdapterWhenTheTransportCannotStart(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	te.startErr = errors.New("the driver of the adapter is gone")
+	err := te.e.Up(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "starting the transport") ||
+		!strings.Contains(err.Error(), "driver") {
+		t.Fatalf("up gave %v", err)
+	}
+	if dev := te.lastDev(); dev == nil || !dev.isClosed() {
+		t.Error("the adapter is still there although its transport could not start")
+	}
+	if !te.lastTransport().isClosed() {
+		t.Error("the transport is not closed after it could not start")
+	}
+	if _, resets := te.net.calls(); resets != 0 {
+		t.Errorf("the network was reset %d times; the adapter is gone with the transport", resets)
+	}
+	if asked := te.store.asked(); fmt.Sprint(asked) != "[true false]" {
+		t.Errorf("SetUp was asked for %v, want [true false]", asked)
+	}
+	if st := te.e.Status(); st.State != api.StateDown || !strings.Contains(st.Error, "driver") {
+		t.Errorf("the status is %+v", st)
+	}
+}
+
+// TestUpRemovesTheAdapterWhenThePeersAreRefused: the transport runs
+// already, and the adapter has its address. So that is taken off first.
+func TestUpRemovesTheAdapterWhenThePeersAreRefused(t *testing.T) {
+	te := newTestEngine(t, clientConfig(false))
+	te.peersErr = errors.New(`looking up the name of the endpoint: no such host`)
+	err := te.e.Up(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "giving the peers to the transport") ||
+		!strings.Contains(err.Error(), "no such host") {
+		t.Fatalf("up gave %v", err)
+	}
+	// The engine tried again, as for any "up" that fails, and every try
+	// made an adapter and took it away with its address and its routes.
+	applied, resets := te.net.calls()
+	_, devs := te.count()
+	if devs == 0 || applied != devs || resets != devs {
+		t.Errorf("%d adapters were made, the network was set %d times and reset %d times",
+			devs, applied, resets)
+	}
+	for _, dev := range te.devs {
+		if !dev.isClosed() {
+			t.Error("an adapter is still there although its peers were refused")
+		}
+	}
+	if asked := te.store.asked(); fmt.Sprint(asked) != "[true false]" {
+		t.Errorf("SetUp was asked for %v, want [true false]", asked)
+	}
+}
+
+// TestUpFailsWhenThePrivateKeyCannotBeRead: no key, no tunnel. No adapter
+// is made without a key, and the status says the public key of nothing.
+func TestUpFailsWhenThePrivateKeyCannotBeRead(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	te.store.keyErr = errors.New("private.key is not a key in 64 hex characters")
+	err := te.e.Up(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "reading the private key") ||
+		!strings.Contains(err.Error(), "64 hex") {
+		t.Fatalf("up gave %v", err)
+	}
+	if opens, _ := te.count(); opens != 0 {
+		t.Errorf("the adapter was made %d times although there is no key", opens)
+	}
+	if st := te.e.Status(); st.State != api.StateDown || st.PublicKey != "" ||
+		!strings.Contains(st.Error, "private key") {
+		t.Errorf("the status is %+v", st)
+	}
+	// With the key back, up works.
+	te.store.keyErr = nil
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatalf("up gave %v with the key back", err)
+	}
+	if st := te.e.Status(); st.State != api.StateUp ||
+		st.PublicKey != te.store.publicKey().String() {
+		t.Errorf("the status is %+v", st)
+	}
+}
+
+// TestUpRefusesAPeerWithThePublicKeyOfThisMachine: such a peer is no
+// other machine. It is refused before anything is made, and for good:
+// another second does not make another key of this machine.
+func TestUpRefusesAPeerWithThePublicKeyOfThisMachine(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	cfg := clientConfig(false)
+	cfg.Peers[0].PublicKey = te.store.publicKey().String()
+	te.store.mu.Lock()
+	te.store.cfg = cfg
+	te.store.mu.Unlock()
+	err := te.e.Up(context.Background())
+	if err == nil || !errors.Is(err, state.ErrInvalid) ||
+		!strings.Contains(err.Error(), "public key of this machine") {
+		t.Fatalf("up gave %v", err)
+	}
+	if opens, _ := te.count(); opens != 0 {
+		t.Errorf("the adapter was made %d times for a config that cannot be used", opens)
+	}
+	if asked := te.store.asked(); fmt.Sprint(asked) != "[true false]" {
+		t.Errorf("SetUp was asked for %v, want [true false]", asked)
+	}
+}
+
+// errReadFailure is why a transport of the test stops by itself: it
+// could not read the adapter any more.
+var errReadFailure = errors.New(
+	"the adapter is no longer there to read from")
+
+// TestATransportThatStoppedByItselfTakesTheAdapterDown: WireGuard closes
+// when it cannot read the adapter, and it closes the adapter with it. The
+// engine must not go on saying that the adapter is up. The setting says
+// "up" still, and "up" makes the adapter again.
+func TestATransportThatStoppedByItselfTakesTheAdapterDown(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	te.e.restartAfter = time.Hour // up for too short a time to come back by itself
+	ctx := context.Background()
+	if err := te.e.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	dev, tr := te.lastDev(), te.lastTransport()
+
+	tr.stopByItself(errReadFailure)
+	// The status says down at once; the engine takes the rest down and
+	// logs why a moment later.
+	waitFor(t, "the engine to take note", func() bool {
+		return strings.Contains(te.log.String(), "tuntap-cli up")
+	})
+	st := te.e.Status()
+	if !strings.Contains(st.Error, "the transport stopped by itself") ||
+		!strings.Contains(st.Error, "no longer there") || st.Adapter != "" {
+		t.Errorf("the status is %+v", st)
+	}
+	if !dev.isClosed() {
+		t.Error("the adapter is still open after the transport stopped")
+	}
+	// The address and the routes went with the adapter: nothing is reset.
+	if _, resets := te.net.calls(); resets != 0 {
+		t.Errorf("the network was reset %d times; the adapter is gone with the transport", resets)
+	}
+	// Nothing is brought up again.
+	if _, devs := te.count(); devs != 1 {
+		t.Errorf("%d adapters were made; the engine must not bring the adapter up again", devs)
+	}
+	// The setting says "up" still: the adapter is back at the next start.
+	if cfg, _ := te.store.Load(); !cfg.Up {
+		t.Error("the setting was turned off by the transport stopping")
+	}
+	for _, want := range []string{"the transport stopped by itself", "no longer there"} {
+		if !strings.Contains(te.log.String(), want) {
+			t.Errorf("the log does not say %q:\n%s", want, te.log.String())
+		}
+	}
+	// The watcher of the transport that stopped ended (rule C3).
+	watchersEnded(t, te.e)
+
+	// "up" makes the adapter again, and the error goes.
+	if err := te.e.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := te.e.Status(); st.State != api.StateUp || st.Error != "" ||
+		len(te.devs) != 2 || te.lastDev().isClosed() || te.lastTransport() == tr {
+		t.Errorf("after up the status is %+v with %d adapters", st, len(te.devs))
+	}
+}
+
+// TestTheAdapterComesBackWhenTheTransportStoppedAfterAWhile: a transport
+// that ran for a while and stopped is most likely to work again, as after
+// a boot. The engine brings the adapter up again on its own, with a new
+// transport.
+func TestTheAdapterComesBackWhenTheTransportStoppedAfterAWhile(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	te.e.restartAfter = 0
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	first, old := te.lastDev(), te.lastTransport()
+	old.stopByItself(errReadFailure)
+	waitFor(t, "the adapter to come back", func() bool {
+		_, devs := te.count()
+		return devs == 2 && te.e.Status().State == api.StateUp
+	})
+	if st := te.e.Status(); st.Error != "" {
+		t.Errorf("after the adapter came back the status still says %q", st.Error)
+	}
+	if !first.isClosed() || te.lastDev().isClosed() {
+		t.Error("the first adapter is not closed, or the new one is")
+	}
+	if tr := te.lastTransport(); tr == old || tr.isClosed() {
+		t.Error("the transport that stopped was used again")
+	}
+	// The watcher of the transport that stopped ended; one runs for the
+	// new adapter.
+	if !strings.Contains(te.log.String(), "bringing the adapter up again") {
+		t.Errorf("the log does not say that the adapter is brought up again:\n%s", te.log.String())
+	}
+}
+
+// TestTheStatusSaysDownAtOnceWhenTheTransportStopped: WireGuard closed
+// the adapter, and the engine takes note when it has opMu. Until then the
+// status must not say that the adapter is up.
+func TestTheStatusSaysDownAtOnceWhenTheTransportStopped(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// Another change of the adapter holds the engine, as "down" can.
+	te.e.opMu.Lock()
+	defer te.e.opMu.Unlock()
+	te.lastTransport().stopByItself(errReadFailure)
+	st := te.e.Status()
+	if st.State != api.StateDown ||
+		!strings.Contains(st.Error, "the transport stopped by itself") {
+		t.Errorf("the status is %+v although the transport stopped", st)
+	}
+}
+
+// TestRunReturnsAfterATransportStoppedByItself: the watcher of the
+// transport is a goroutine of the engine. Run returns only once it ended
+// (rule C3), also when the engine was bringing the adapter up again at
+// that moment.
+func TestRunReturnsAfterATransportStoppedByItself(t *testing.T) {
+	for i := 0; i < 10; i++ {
+		te := newTestEngine(t, state.DefaultConfig())
+		te.e.restartAfter = 0
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- te.e.Run(ctx, ln) }()
+		waitFor(t, "the adapter", func() bool {
+			return te.e.Status().State == api.StateUp
+		})
+
+		te.lastTransport().stopByItself(errReadFailure)
+		// The server stops at once: while the engine brings the adapter
+		// up again, or just before, or just after.
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("Run gave %v when the context ended", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Run did not return when the context ended")
+		}
+		te.mu.Lock()
+		devs := slices.Clone(te.devs)
+		te.mu.Unlock()
+		for _, dev := range devs {
+			if !dev.isClosed() {
+				t.Error("an adapter is still open after Run returned")
+			}
+		}
+		watchersEnded(t, te.e)
+	}
+}
+
+// TestRunLeavesTheAdapterThatCameUpBeforeTheServer: an "up" can come
+// before the server starts (the API cannot do it, since its socket is
+// made in Run: a test or the engine's owner can). The start of the server
+// must leave that adapter alone. A second one over it left the first
+// behind, with nobody to close it, and Run never returned (rule C3).
+func TestRunLeavesTheAdapterThatCameUpBeforeTheServer(t *testing.T) {
+	te := newTestEngine(t, state.DefaultConfig())
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	dev, tr := te.lastDev(), te.lastTransport()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- te.e.Run(ctx, ln) }()
+	d := &net.Dialer{}
+	client := api.NewClient(func(ctx context.Context) (net.Conn, error) {
+		return d.DialContext(ctx, "tcp", ln.Addr().String())
+	})
+	defer client.Close()
+	if st := statusOf(t, client); st.State != api.StateUp {
+		t.Errorf("the API says %+v with the adapter that came up before", st)
+	}
+	// The start of the server saw the adapter and left it. It made no
+	// second one.
+	waitFor(t, "the start to have looked", func() bool {
+		return strings.Contains(te.log.String(), "up already")
+	})
+	if _, devs := te.count(); devs != 1 {
+		t.Errorf("%d adapters were made; the one that is up must be left alone", devs)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run gave %v when the context ended", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return when the context ended")
+	}
+	if !dev.isClosed() || !tr.isClosed() {
+		t.Error("the adapter that came up before the server is still there after Run returned")
+	}
+}
+
+// TestRunSaysThePublicKeyBeforeAnyUp: the key is made at the first start.
+// An administrator reads it before there is any adapter, to give it to
+// the hub.
+func TestRunSaysThePublicKeyBeforeAnyUp(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	client := runEngine(t, te)
+	waitFor(t, "the key", func() bool {
+		return statusOf(t, client).PublicKey != ""
+	})
+	st := statusOf(t, client)
+	if st.State != api.StateDown || st.PublicKey != te.store.publicKey().String() {
+		t.Errorf("the API says %+v", st)
+	}
+	if opens, _ := te.count(); opens != 0 {
+		t.Errorf("%d adapters were made although config.json says down", opens)
+	}
+}
+
+// TestRunSaysWhenThePrivateKeyCannotBeRead: the server starts all the
+// same, and the API says why no tunnel can come up.
+func TestRunSaysWhenThePrivateKeyCannotBeRead(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	te.store.keyErr = errors.New("private.key: this is not a key")
+	client := runEngine(t, te)
+	waitFor(t, "the error", func() bool { return te.e.Status().Error != "" })
+	st := statusOf(t, client)
+	if st.State != api.StateDown || st.PublicKey != "" ||
+		!strings.Contains(st.Error, "this is not a key") {
+		t.Errorf("the API says %+v", st)
+	}
+	if !strings.Contains(te.log.String(), "private key cannot be read") {
+		t.Errorf("the log does not say that the key cannot be read:\n%s", te.log.String())
+	}
+}
+
+// freeUDPPort is a port that nothing listens on at this moment.
+func freeUDPPort(t *testing.T) int {
+	t.Helper()
+	c, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Skipf("this system gives no UDP socket to test with: %v", err)
+	}
+	port := c.LocalAddr().(*net.UDPAddr).Port
+	c.Close()
+	return port
+}
+
+// TestTwoEnginesTalkOverWireGuard: two engines with the real transport,
+// as two machines are: a hub that listens on a port, and a client that
+// reaches it there. A packet that the system of one gives to its tunnel
+// comes out of the tunnel of the other, in both directions. Each status
+// says that they shook hands, and counts what went over the tunnel.
+func TestTwoEnginesTalkOverWireGuard(t *testing.T) {
+	// The hub listens on a port nothing else has.
+	port := freeUDPPort(t)
+	hubCfg := hubConfig(false)
+	hubCfg.Port = port
+	hub := newWireEngine(t, hubCfg)
+	ctx := context.Background()
+	if err := hub.e.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The client reaches the hub on this machine, at that port, and
+	// knows it by the public key that the hub got at its first start.
+	clientCfg := clientConfig(false)
+	clientCfg.Peers[0].PublicKey = hub.e.Status().PublicKey
+	clientCfg.Peers[0].Endpoint = fmt.Sprintf("127.0.0.1:%d", port)
+	client := newWireEngine(t, clientCfg)
+	if err := client.e.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The client is a peer of the hub, added as the CLI adds it.
+	err := hub.e.AddPeer(ctx, api.PeerConfig{
+		PublicKey: client.e.Status().PublicKey, Address: "10.10.0.2"})
+	if err != nil {
+		t.Fatalf("adding the client as a peer of the hub: %v", err)
+	}
+
+	// From the client to the hub, and back.
+	out := tuntest.Ping(netip.MustParseAddr(hubAddress), netip.MustParseAddr("10.10.0.2"))
+	client.tunnel().Outbound <- out
+	select {
+	case got := <-hub.tunnel().Inbound:
+		if !bytes.Equal(got, out) {
+			t.Fatalf("the hub got another packet than the client sent:\n%x\n%x", got, out)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no packet came out of the tunnel at the hub")
+	}
+	back := tuntest.Ping(netip.MustParseAddr("10.10.0.2"), netip.MustParseAddr(hubAddress))
+	hub.tunnel().Outbound <- back
+	select {
+	case got := <-client.tunnel().Inbound:
+		if !bytes.Equal(got, back) {
+			t.Fatalf("the client got another packet than the hub sent:\n%x\n%x", got, back)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no packet came out of the tunnel at the client")
+	}
+
+	// Each status says what its transport knows of the other.
+	shook := func(p api.PeerStatus) bool {
+		return p.LastHandshake != "" && p.TxBytes > 0 && p.RxBytes > 0
+	}
+	waitFor(t, "the handshakes and the counters", func() bool {
+		cs, hs := client.e.Status(), hub.e.Status()
+		return len(cs.Peers) == 1 && shook(cs.Peers[0]) &&
+			len(hs.Peers) == 1 && shook(hs.Peers[0])
+	})
+	cs, hs := client.e.Status(), hub.e.Status()
+	if got := cs.Peers[0]; got.PublicKey != hs.PublicKey ||
+		got.Address != hubAddress || got.Endpoint != fmt.Sprintf("127.0.0.1:%d", port) {
+		t.Errorf("the client says of its hub %+v", got)
+	}
+	if got := hs.Peers[0]; got.PublicKey != cs.PublicKey ||
+		got.Address != "10.10.0.2" || got.Endpoint == "" {
+		t.Errorf("the hub says of its client %+v; it must have learned where the client is", got)
+	}
+	if hs.UDPPort != port {
+		t.Errorf("the hub says it listens on %d, want %d", hs.UDPPort, port)
+	}
+	for _, p := range []api.PeerStatus{cs.Peers[0], hs.Peers[0]} {
+		if _, err := time.Parse(time.RFC3339, p.LastHandshake); err != nil {
+			t.Errorf("the time of the last handshake %q is not RFC 3339: %v", p.LastHandshake, err)
+		}
+	}
+	// The private key of either machine is in no status and no log
+	// (rule C5).
+	for _, te := range []*testEngine{hub, client} {
+		data, err := json.Marshal(te.e.Status())
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertNoPrivateKey(t, te.store.privateKey(), string(data), te.log.String())
 	}
 }
