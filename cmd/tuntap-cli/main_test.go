@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,14 +22,26 @@ import (
 
 // fakeServer is the API of a server that does what the test says.
 type fakeServer struct {
-	status   api.Status
-	upErr    error
-	requests []string
-	sleep    time.Duration
+	status     api.Status
+	peers      []api.PeerStatus
+	upErr      error
+	addErr     error // what "peer add" answers, and with what code
+	addCode    int
+	removeErr  error // what "peer remove" answers, and with what code
+	removeCode int
+	requests   []string // what came in: the method, the path, and the body
+	sleep      time.Duration
 }
 
 func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.requests = append(s.requests, r.Method+" "+r.URL.Path)
+	got := r.Method + " " + r.URL.Path
+	if r.Method == http.MethodPost || r.Method == http.MethodDelete {
+		body, _ := io.ReadAll(r.Body)
+		if len(body) > 0 {
+			got += " " + string(body)
+		}
+	}
+	s.requests = append(s.requests, got)
 	if s.sleep != 0 {
 		time.Sleep(s.sleep)
 	}
@@ -41,6 +56,20 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.status)
 	case r.URL.Path == api.DownPath && r.Method == http.MethodPost:
 		writeJSON(w, api.Status{Version: s.status.Version, State: api.StateDown})
+	case r.URL.Path == api.PeersPath && r.Method == http.MethodGet:
+		writeJSON(w, s.peers)
+	case r.URL.Path == api.PeersPath && r.Method == http.MethodPost:
+		if s.addErr != nil {
+			writeJSONError(w, s.addCode, s.addErr.Error())
+			return
+		}
+		writeJSON(w, s.status)
+	case strings.HasPrefix(r.URL.Path, api.PeerPath) && r.Method == http.MethodDelete:
+		if s.removeErr != nil {
+			writeJSONError(w, s.removeCode, s.removeErr.Error())
+			return
+		}
+		writeJSON(w, api.Status{Version: s.status.Version, State: s.status.State})
 	default:
 		writeJSONError(w, http.StatusNotFound, "there is no API path "+r.URL.Path)
 	}
@@ -57,14 +86,33 @@ func writeJSONError(w http.ResponseWriter, code int, message string) {
 	json.NewEncoder(w).Encode(api.Error{Code: code, Message: message})
 }
 
+// Two public keys, made up: 32 bytes of 0x11 (of this machine) and of
+// 0x22 (of the hub).
+var (
+	ownKey = strings.Repeat("11", 32)
+	hubKey = strings.Repeat("22", 32)
+)
+
 var upStatus = api.Status{
-	Version: "1.2.3",
-	State:   api.StateUp,
-	Adapter: "tuntap",
-	Address: "10.10.0.2",
-	Routes:  []string{"10.10.0.0/24", "fd00::/64"},
-	MTU:     1420,
+	Version:   "1.2.3",
+	State:     api.StateUp,
+	Adapter:   "tuntap",
+	Address:   "10.10.0.2",
+	Routes:    []string{"10.10.0.0/24", "fd00::/64"},
+	MTU:       1420,
+	Role:      "client",
+	PublicKey: ownKey,
+	Peers: []api.PeerStatus{{
+		PublicKey: hubKey, Address: "10.10.0.1",
+		Endpoint:      "192.0.2.1:51820",
+		LastHandshake: "2026-01-02T03:04:05Z", // days ago: printed as it is
+		TxBytes:       1500,
+		RxBytes:       2500000,
+	}},
 }
+
+// hubPeer is the peer of upStatus, as "peer list" sends it.
+var hubPeer = upStatus.Peers[0]
 
 // startCLI makes the CLI talk to server, and undoes that when the test
 // ends.
@@ -100,9 +148,19 @@ func TestStatusAsText(t *testing.T) {
 	}
 	want := `State:    up
 Adapter:  tuntap
+Role:     client
 Address:  10.10.0.2
 Routes:   10.10.0.0/24, fd00::/64
 MTU:      1420
+Key:      ` + ownKey + `
+UDP port: (none)
+Peers:    1
+Peer 10.10.0.1:
+  Key:        ` + hubKey + `
+  Endpoint:   192.0.2.1:51820
+  Handshake:  2026-01-02T03:04:05Z
+  Sent:       1.5 kB
+  Received:   2.4 MB
 Version:  1.2.3
 `
 	if stdout != want {
@@ -123,9 +181,13 @@ func TestStatusSaysEverythingThatIsWrong(t *testing.T) {
 	}
 	want := `State:    down (the server is bringing the adapter up or down)
 Adapter:  (none)
+Role:     (none)
 Address:  10.10.0.9
 Routes:   (none)
 MTU:      (none)
+Key:      (none)
+UDP port: (none)
+Peers:    (none)
 Error:    making the adapter: the driver is missing
 Version:  
 `
@@ -145,7 +207,9 @@ func TestStatusAsJSON(t *testing.T) {
 	if err := dec.Decode(&st); err != nil {
 		t.Fatalf("the JSON cannot be read: %v\n%s", err, stdout)
 	}
-	if st.State != api.StateUp || st.Adapter != "tuntap" || len(st.Routes) != 2 || st.MTU != 1420 {
+	if st.State != api.StateUp || st.Adapter != "tuntap" || len(st.Routes) != 2 ||
+		st.MTU != 1420 || st.PublicKey != ownKey ||
+		!slices.Equal(st.Peers, []api.PeerStatus{hubPeer}) {
 		t.Errorf("got %+v", st)
 	}
 	// The two spellings of the flag are the same.
@@ -205,9 +269,9 @@ func TestWhatTheCLISaysWhenItCannotReachTheServer(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dial = func(context.Context) (net.Conn, error) { return nil, tt.err }
-			for _, command := range []string{"status", "up", "down"} {
+			for _, command := range []string{"status", "up", "down", "key", "peer list"} {
 				var out, errOut strings.Builder
-				code := run([]string{command}, &out, &errOut)
+				code := run(strings.Fields(command), &out, &errOut)
 				if code != 1 || out.Len() != 0 {
 					t.Errorf("%s: exit code %d and output %q", command, code, out.String())
 				}
@@ -218,6 +282,7 @@ func TestWhatTheCLISaysWhenItCannotReachTheServer(t *testing.T) {
 					// real host.
 					want = fmt.Sprintf("tuntap-cli: %s: open: the pipe is broken\n", map[string]string{
 						"status": api.StatusPath, "up": api.UpPath, "down": api.DownPath,
+						"key": api.StatusPath, "peer list": api.PeersPath,
 					}[command])
 				}
 				if errOut.String() != want {
@@ -255,6 +320,16 @@ func TestCommandsThatDoNotWork(t *testing.T) {
 		{[]string{"down", "fast"}, `down takes no argument "fast"`},
 		{[]string{"status", "-yaml"}, "flag provided but not defined"},
 		{[]string{"version", "more"}, `version takes no argument "more"`},
+		{[]string{"key", "more"}, `key takes no argument "more"`},
+		{[]string{"peer"}, "peer takes a command"},
+		{[]string{"peer", "bogus"}, `"bogus" is not a command of "peer"`},
+		{[]string{"peer", "list", "more"}, `takes no argument "more"`},
+		{[]string{"peer", "list", "-yaml"}, "flag provided but not defined"},
+		{[]string{"peer", "add"}, "peer add takes the public key"},
+		{[]string{"peer", "add", hubKey}, "peer add takes the public key"},
+		{[]string{"peer", "add", hubKey, "10.10.0.1", "x:1", "y"}, "peer add takes the public key"},
+		{[]string{"peer", "remove"}, "peer remove takes the public key"},
+		{[]string{"peer", "remove", hubKey, hubKey}, "peer remove takes the public key"},
 	}
 	for _, tt := range tests {
 		var out, errOut strings.Builder
@@ -284,9 +359,225 @@ func TestVersionAndHelp(t *testing.T) {
 	if code := run([]string{"help"}, &out, io.Discard); code != 0 {
 		t.Errorf("help: exit code %d", code)
 	}
-	for _, command := range []string{"status", "up", "down", "version"} {
+	for _, command := range []string{"status", "up", "down", "version", "key",
+		"peer list", "peer add", "peer remove"} {
 		if !strings.Contains(out.String(), command) {
 			t.Errorf("the help does not name %q:\n%s", command, out.String())
 		}
+	}
+}
+
+// aKeyCLI is a public key, made up: 32 bytes of n.
+func aKeyCLI(n byte) string { return strings.Repeat(fmt.Sprintf("%02x", n), 32) }
+
+// TestAHubIsShownAsAHub: the role, the port it listens on, each of its
+// peers, and a warning where there is one.
+func TestAHubIsShownAsAHub(t *testing.T) {
+	startCLI(t, &fakeServer{status: api.Status{
+		Version: "1.2.3", State: api.StateUp, Adapter: "tuntap",
+		Role: "hub", Address: "10.10.0.1", Routes: []string{"10.10.0.0/24"},
+		MTU: 1420, PublicKey: ownKey, UDPPort: 51820,
+		Peers: []api.PeerStatus{
+			{PublicKey: aKeyCLI(3), Address: "10.10.0.3"},
+			{PublicKey: aKeyCLI(4), Endpoint: "192.0.2.9:51820"},
+		},
+		Warning: "the firewall rule for the UDP port 51820 of the hub could not be made: access is denied",
+	}})
+	stdout, stderr, code := cli(t, "status")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code %d, stderr %q", code, stderr)
+	}
+	want := `State:    up
+Adapter:  tuntap
+Role:     hub
+Address:  10.10.0.1
+Routes:   10.10.0.0/24
+MTU:      1420
+Key:      ` + ownKey + `
+UDP port: 51820
+Peers:    2
+Peer 10.10.0.3:
+  Key:        ` + aKeyCLI(3) + `
+  Endpoint:   (none)
+  Handshake:  (none)
+  Sent:       0 B
+  Received:   0 B
+Peer (unknown):
+  Key:        ` + aKeyCLI(4) + `
+  Endpoint:   192.0.2.9:51820
+  Handshake:  (none)
+  Sent:       0 B
+  Received:   0 B
+Warning:  the firewall rule for the UDP port 51820 of the hub could not be made: access is denied
+Version:  1.2.3
+`
+	if stdout != want {
+		t.Fatalf("the CLI printed:\n%s\nwant:\n%s", stdout, want)
+	}
+}
+
+func TestAgo(t *testing.T) {
+	now := time.Now().UTC()
+	at := func(ago time.Duration) string {
+		return now.Add(-ago).Format(time.RFC3339)
+	}
+	for _, tt := range []struct {
+		name string
+		at   string
+		want string
+	}{
+		{"no handshake", "", "(none)"},
+		{"just now", at(3 * time.Second), "3s ago"},
+		{"under an hour", at(5 * time.Minute), "5m ago"},
+		{"under a day", at(3 * time.Hour), "3h ago"},
+		{"a day ago: printed as it is", "2026-01-02T03:04:05Z", "2026-01-02T03:04:05Z"},
+		{"in the future", now.Add(time.Hour).Format(time.RFC3339), "0s ago"},
+		{"not a time", "yesterday", "yesterday"},
+	} {
+		if got := ago(tt.at); got != tt.want {
+			t.Errorf("%s: ago(%q) gives %q, want %q", tt.name, tt.at, got, tt.want)
+		}
+	}
+}
+
+func TestSize(t *testing.T) {
+	for _, tt := range []struct {
+		n    uint64
+		want string
+	}{
+		{0, "0 B"},
+		{1023, "1023 B"},
+		{1024, "1.0 kB"},
+		{1500, "1.5 kB"},
+		{2500000, "2.4 MB"},
+		{5 * 1024 * 1024 * 1024, "5.0 GB"},
+	} {
+		if got := size(tt.n); got != tt.want {
+			t.Errorf("size(%d) gives %q, want %q", tt.n, got, tt.want)
+		}
+	}
+}
+
+// TestKeyPrintsThePublicKeyOfThisMachine: as hex, and as base64 with the
+// tools of WireGuard. It asks the server, which read the key at its start.
+func TestKeyPrintsThePublicKeyOfThisMachine(t *testing.T) {
+	server := &fakeServer{status: upStatus}
+	startCLI(t, server)
+	stdout, stderr, code := cli(t, "key")
+	if code != 0 || stderr != "" || stdout != ownKey+"\n" {
+		t.Fatalf("key: exit code %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if want := "GET " + api.StatusPath; strings.Join(server.requests, " ") != want {
+		t.Errorf("the server got %v, want %s", server.requests, want)
+	}
+
+	stdout, _, code = cli(t, "key", "-base64")
+	b64 := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x11}, 32))
+	if code != 0 || stdout != b64+"\n" {
+		t.Fatalf("key -base64: exit code %d, stdout %q, want %q", code, stdout, b64)
+	}
+}
+
+// TestKeyWhenTheServerHasNone: the CLI says so, and why.
+func TestKeyWhenTheServerHasNone(t *testing.T) {
+	startCLI(t, &fakeServer{status: api.Status{
+		State: api.StateDown, Error: "reading the private key: private.key is not a key"}})
+	_, stderr, code := cli(t, "key")
+	if code != 1 {
+		t.Fatalf("exit code %d, want 1", code)
+	}
+	want := "tuntap-cli: the server has no public key. The server says: " +
+		"reading the private key: private.key is not a key\n"
+	if stderr != want {
+		t.Errorf("stderr is %q, want %q", stderr, want)
+	}
+}
+
+// TestPeerList: as a list, and as JSON. It asks the API at /v1/peers.
+func TestPeerList(t *testing.T) {
+	server := &fakeServer{status: upStatus, peers: []api.PeerStatus{hubPeer}}
+	startCLI(t, server)
+	stdout, stderr, code := cli(t, "peer", "list")
+	if code != 0 || stderr != "" {
+		t.Fatalf("peer list: exit code %d, stderr %q", code, stderr)
+	}
+	want := `Peer 10.10.0.1:
+  Key:        ` + hubKey + `
+  Endpoint:   192.0.2.1:51820
+  Handshake:  2026-01-02T03:04:05Z
+  Sent:       1.5 kB
+  Received:   2.4 MB
+`
+	if stdout != want {
+		t.Fatalf("the CLI printed:\n%s\nwant:\n%s", stdout, want)
+	}
+	if want := "GET " + api.PeersPath; strings.Join(server.requests, " ") != want {
+		t.Errorf("the server got %v, want %s", server.requests, want)
+	}
+
+	stdout, _, code = cli(t, "peer", "list", "-json")
+	var peers []api.PeerStatus
+	if code != 0 || json.Unmarshal([]byte(stdout), &peers) != nil ||
+		!slices.Equal(peers, []api.PeerStatus{hubPeer}) {
+		t.Errorf("peer list -json: exit code %d, stdout %q", code, stdout)
+	}
+}
+
+// TestPeerAddSendsThePeer: with an endpoint, and without, as a hub gives
+// a client. What is printed is the status that follows.
+func TestPeerAddSendsThePeer(t *testing.T) {
+	server := &fakeServer{status: upStatus}
+	startCLI(t, server)
+
+	stdout, stderr, code := cli(t, "peer", "add", hubKey, "10.10.0.1", "192.0.2.1:51820")
+	if code != 0 || stderr != "" || !strings.Contains(stdout, "State:    up\n") {
+		t.Fatalf("peer add: exit code %d, stderr %q", code, stderr)
+	}
+	want := "POST " + api.PeersPath +
+		` {"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"192.0.2.1:51820"}`
+	if got := server.requests[0]; got != want {
+		t.Errorf("the server got %q, want %q", got, want)
+	}
+
+	if _, _, code := cli(t, "peer", "add", hubKey, "10.10.0.1"); code != 0 {
+		t.Errorf("peer add without an endpoint: exit code %d", code)
+	}
+	// The endpoint is left out, and not sent as an empty one.
+	want = "POST " + api.PeersPath + ` {"public_key":"` + hubKey + `","address":"10.10.0.1"}`
+	if got := server.requests[1]; got != want {
+		t.Errorf("the server got %q, want %q", got, want)
+	}
+}
+
+// TestPeerRemoveSendsTheKeyInThePath
+func TestPeerRemoveSendsTheKeyInThePath(t *testing.T) {
+	server := &fakeServer{status: upStatus}
+	startCLI(t, server)
+	stdout, stderr, code := cli(t, "peer", "remove", hubKey)
+	if code != 0 || stderr != "" || !strings.Contains(stdout, "State:    up\n") {
+		t.Fatalf("peer remove: exit code %d, stderr %q", code, stderr)
+	}
+	if got := strings.Join(server.requests, " "); got != "DELETE "+api.PeerPath+hubKey {
+		t.Errorf("the server got %q", got)
+	}
+}
+
+// TestAPeerRequestThatTheServerRefuses: the message of the server is said
+// as it is, and the exit code is 1.
+func TestAPeerRequestThatTheServerRefuses(t *testing.T) {
+	server := &fakeServer{status: upStatus}
+	startCLI(t, server)
+	server.addErr = errors.New("there is a peer with the public key " + hubKey + " already, at 10.10.0.1")
+	server.addCode = http.StatusConflict
+	server.removeErr = errors.New("there is no peer with the public key abcd")
+	server.removeCode = http.StatusNotFound
+
+	_, stderr, code := cli(t, "peer", "add", hubKey, "10.10.0.1")
+	if code != 1 || stderr != "tuntap-cli: "+server.addErr.Error()+"\n" {
+		t.Errorf("peer add: exit code %d, stderr %q", code, stderr)
+	}
+	_, stderr, code = cli(t, "peer", "remove", "abcd")
+	if code != 1 || stderr != "tuntap-cli: "+server.removeErr.Error()+"\n" {
+		t.Errorf("peer remove: exit code %d, stderr %q", code, stderr)
 	}
 }
