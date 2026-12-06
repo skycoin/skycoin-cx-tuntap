@@ -220,13 +220,15 @@ func TestInstallAndUninstall(t *testing.T) {
 	// stopped. A service that was installed by an older version can have
 	// them.
 	stale := mgr.Config{
-		ServiceType:      windows.SERVICE_WIN32_OWN_PROCESS,
-		StartType:        mgr.StartManual,
-		ErrorControl:     mgr.ErrorNormal,
-		DisplayName:      "stale",
-		Description:      "stale",
-		BinaryPathName:   `"C:\stale\other.exe" stale`,
-		ServiceStartName: "LocalService",
+		ServiceType:    windows.SERVICE_WIN32_OWN_PROCESS,
+		StartType:      mgr.StartManual,
+		ErrorControl:   mgr.ErrorNormal,
+		DisplayName:    "stale",
+		Description:    "stale",
+		BinaryPathName: `"C:\stale\other.exe" stale`,
+		// With its authority in front: Windows did not take the name
+		// without it (seen on the runner of GitHub).
+		ServiceStartName: `NT AUTHORITY\LocalService`,
 	}
 	stopService(t, s)
 	if err := s.UpdateConfig(stale); err != nil {
