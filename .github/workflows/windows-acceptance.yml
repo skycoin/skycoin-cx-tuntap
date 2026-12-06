@@ -50,6 +50,13 @@ jobs:
           }
           Write-Host 'The acceptance script parses.'
 
+      # The script checks itself against made-up answers from Windows: it
+      # fails where a check of it must fail, and its cleanup leaves the
+      # other adapters as they were (R1-11, R1-12).
+      - name: The acceptance script checks itself
+        id: selfcheck
+        run: ./.github/windows-acceptance.ps1 -Step self-check
+
       # When the script or the build fails, nothing else can run.
       - name: Build for windows/amd64
         id: build
@@ -161,6 +168,7 @@ jobs:
         env:
           SAID: >-
             ${{ steps.parse.outcome != 'success' && format('{0}: {1}; ', 'the parse check of the script', steps.parse.outcome) || '' }}
+            ${{ steps.selfcheck.outcome != 'success' && format('{0}: {1}; ', 'the self-check of the script', steps.selfcheck.outcome) || '' }}
             ${{ steps.build.outcome != 'success' && format('{0}: {1}; ', 'the build', steps.build.outcome) || '' }}
             ${{ steps.unit.outcome != 'success' && format('{0}: {1}; ', 'the Windows-only unit tests', steps.unit.outcome) || '' }}
             ${{ steps.machine.outcome != 'success' && format('{0}: {1}; ', 'the machine', steps.machine.outcome) || '' }}

@@ -17,14 +17,18 @@
 #
 # A step runs in the root of the repository, from wherever it is started.
 #
+# The step "self-check" runs the script against made-up answers from
+# Windows: it must fail where it must, also when a look at Windows fails,
+# and its cleanup must leave the other adapters as they were.
+#
 # Remove this file and the workflow when M1 is closed.
 
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('machine', 'files', 'install', 'startup-failure', 'down-up',
-        'kill-restart', 'reinstall', 'address-conflict', 'standard-user',
-        'reboot-not-possible', 'uninstall', 'service-test', 'unit-tests',
-        'cleanup')]
+    [ValidateSet('self-check', 'machine', 'files', 'install',
+        'startup-failure', 'down-up', 'kill-restart', 'reinstall',
+        'address-conflict', 'standard-user', 'reboot-not-possible',
+        'uninstall', 'service-test', 'unit-tests', 'cleanup')]
     [string]$Step,
     # For the script itself. A step runs in a process of its own, and
     # this says that this is that process.
@@ -85,8 +89,19 @@ function Test-TuntapIsUp {
 }
 
 # Says whether the service exists and has the state.
+# The service of tuntap as Windows has it, or nothing when there is none.
+#
+# Get-Service with a name says "not found" and any other error alike, and
+# both silently. So every service is asked for, and an error is an error:
+# nothing is concluded from a look that did not happen.
+function Get-TuntapService {
+    $services = @(Get-Service -ErrorAction Stop) | Where-Object { $_.Name -eq 'tuntap' }
+    if ($services) { return $services[0] }
+    return $null
+}
+
 function Test-Service([string]$State) {
-    $service = Get-Service -Name tuntap -ErrorAction SilentlyContinue
+    $service = Get-TuntapService
     return ($null -ne $service -and $service.Status -eq $State)
 }
 
@@ -488,6 +503,9 @@ function Step-AddressConflict {
     if ($code -ne 0) {
         throw "TestAddressOfAnotherAdapter gave exit code $code."
     }
+    if (-not (Test-GoTestPassed $lines 'TestAddressOfAnotherAdapter')) {
+        throw "TestAddressOfAnotherAdapter did not pass: go test ended well, but it did not write '--- PASS: TestAddressOfAnotherAdapter'. As a rule the test skipped then: it needs TUNTAP_SERVICE_TEST=1 and administrator rights."
+    }
 
     Say 'up is asked again.'
     $code = Invoke-Program $Cli 'up'
@@ -559,11 +577,13 @@ function Step-RebootNotPossible {
     Add-Summary '| 5. Reboot with up saved | NOT RUN: a hosted runner cannot reboot |'
 }
 
-# Says whether an adapter is there, as Windows counts it: a device that is
-# present, or one that the cmdlet of Windows for adapters lists. When
-# Windows cannot be asked, it says yes, so that nothing passes on a look
-# that did not happen.
-function Test-AdapterIsThere {
+# Says that Windows has no adapter of tuntap: no device that is present,
+# and none that the cmdlet of Windows for adapters lists.
+#
+# Windows is asked every time this runs, also when the list of network
+# interfaces is empty. When Windows does not answer, the step fails:
+# nothing passes on a look that did not happen.
+function Assert-NoAdapterIsThere {
     try {
         $devices = @(Get-PnpDevice -ErrorAction Stop |
             Where-Object {
@@ -573,38 +593,50 @@ function Test-AdapterIsThere {
             Where-Object { $_.Name -like '*tuntap*' -or $_.InterfaceDescription -like '*Tuntap*' })
     }
     catch {
-        Write-Host "Windows could not be asked what it has of the adapter: $($_.Exception.Message)"
-        return $true
+        throw "Windows could not be asked what it has of the adapter: $($_.Exception.Message)"
     }
     if ($devices.Count -gt 0) {
-        Write-Host "A device of the adapter is present: $($devices[0].InstanceId)"
-        return $true
+        throw "A device of the adapter is present: $($devices[0].InstanceId)."
     }
     if ($listed.Count -gt 0) {
-        Write-Host "Get-NetAdapter lists: $($listed[0].Name)"
-        return $true
+        throw "Get-NetAdapter lists an adapter: $($listed[0].Name)."
     }
-    return $false
 }
 
-# Says that uninstall left nothing: no service, and no adapter. When
-# something is still listed, it looks three minutes longer and says when
-# the list is empty.
+# How long the script looks on when something stays listed after uninstall:
+# three minutes. The self-check of the script sets it to nothing.
+$script:LongLookSeconds = 180
+
+# Says that uninstall left nothing: no service, no adapter as Windows counts
+# it, and no entry in the list of network interfaces. When an entry is still
+# listed a minute after uninstall, it looks on for LongLookSeconds and says
+# whether the list empties.
+#
+# It fails in every branch when the service is there, when Windows has a
+# device that is present, when Get-NetAdapter lists an adapter, and when
+# Windows cannot be asked. That is so also when nothing is listed a second
+# after uninstall.
 #
 # After a crash (AfterCrash), one thing may stay, and it is only reported:
 # an entry of the list of network interfaces without an adapter behind it.
-# The runner showed it in two runs, and a Windows 11 machine by hand: after
-# a killed server, Windows has no device of the adapter that is present,
-# and Get-NetAdapter lists nothing, but the list keeps "tuntap" for minutes.
-# Whether that counts against row 6 is for the reviewer to say. A device
-# that is present, or an adapter that Get-NetAdapter lists, fails as before,
-# and so does every entry after an uninstall while the service runs.
-#
-# It returns what stayed, when an entry stayed and was allowed to.
+# The runner showed it in several runs, and a Windows 11 machine by hand:
+# after a killed server, Windows has no device of the adapter that is
+# present, and Get-NetAdapter lists nothing, but the list keeps "tuntap"
+# for minutes. The reviewer accepted this as a disclosed change in how such
+# an entry is classified, and asked for the checks above. It returns what
+# stayed, when an entry stayed and was allowed to.
 function Assert-NothingLeft([switch]$AfterCrash) {
-    $service = Get-Service -Name tuntap -ErrorAction SilentlyContinue
-    if ($null -ne $service) {
+    $service = Get-TuntapService
+    if ($service) {
         throw "The service is still there, in state $($service.Status)."
+    }
+    if (@(Get-TuntapAdapters).Count -eq 0) {
+        # Nothing is listed a second after uninstall. Windows is asked too:
+        # the list of interfaces is not the only one that can be wrong.
+        Write-Host 'OK: every adapter to be gone'
+        Assert-NoAdapterIsThere
+        Show-Pnp
+        return
     }
     try {
         Wait-Until { @(Get-TuntapAdapters).Count -eq 0 } 'every adapter to be gone' 60
@@ -614,7 +646,7 @@ function Assert-NothingLeft([switch]$AfterCrash) {
         # Windows only keeps it in the list.
         Show-Adapter
         $looked = [Diagnostics.Stopwatch]::StartNew()
-        $stayed = 'still listed'
+        $stayed = ''
         while ($true) {
             $count = @(Get-TuntapAdapters).Count
             $seconds = 60 + [int][Math]::Floor($looked.Elapsed.TotalSeconds)
@@ -623,7 +655,7 @@ function Assert-NothingLeft([switch]$AfterCrash) {
                 $stayed = "nothing listed any more $seconds seconds after uninstall ended"
                 break
             }
-            if ($looked.Elapsed.TotalSeconds -ge 180) {
+            if ($looked.Elapsed.TotalSeconds -ge $script:LongLookSeconds) {
                 Write-Host "Still listed $seconds seconds after uninstall ended: $count."
                 $stayed = "still listed $seconds seconds after uninstall ended"
                 break
@@ -631,14 +663,28 @@ function Assert-NothingLeft([switch]$AfterCrash) {
             Write-Host "  $seconds seconds after uninstall ended: $count still listed."
             Start-Sleep -Seconds 30
         }
-        Show-Pnp
-        if (-not $AfterCrash -or (Test-AdapterIsThere)) {
+        # Windows is asked before anything is decided: a device that is
+        # present, an adapter that Get-NetAdapter lists, or a look that
+        # failed ends the step with a failure.
+        Assert-NoAdapterIsThere
+        if (-not $AfterCrash) {
             throw
         }
-        Write-Host "Only an entry of the list of interfaces stays, and it is reported, not failed: see the comment at Assert-NothingLeft."
+        Write-Host 'Only an entry of the list of interfaces stays. It is reported, and not failed: see the comment at Assert-NothingLeft.'
         return "After a crash. The service is gone, and no adapter is there as Windows counts it: it has no device of the adapter that is present, and Get-NetAdapter lists nothing. But the list of network interfaces had tuntap after uninstall: $stayed"
     }
+    # The list emptied by itself, within the minute.
+    Assert-NoAdapterIsThere
     Show-Pnp
+}
+
+# Says whether go test wrote that the named test passed. A test that was
+# skipped ends well too, and is no pass: the two opt-in tests skip when they
+# lack the variable or the rights.
+function Test-GoTestPassed([string[]]$Lines, [string]$Name) {
+    $passed = @($Lines | Where-Object { $_ -match ('^--- PASS: ' + [regex]::Escape($Name) + '(\s|\()') })
+    $skipped = @($Lines | Where-Object { $_ -match ('^--- SKIP: ' + [regex]::Escape($Name) + '(\s|\()') })
+    return ($passed.Count -gt 0 -and $skipped.Count -eq 0)
 }
 
 function Step-Uninstall {
@@ -732,13 +778,18 @@ function Step-ServiceTest {
     # The opt-in test of the real service: it installs the service,
     # checks it, and removes it (internal/svc/svc_windows_test.go).
     $env:TUNTAP_SERVICE_TEST = '1'
-    & go test -count=1 -run TestInstallAndUninstall -v ./internal/svc | ForEach-Object { Write-Host "  $_" }
+    $lines = @(& go test -count=1 -run TestInstallAndUninstall -v ./internal/svc 2>&1 |
+        ForEach-Object { "$_" })
     $code = $LASTEXITCODE
+    $lines | ForEach-Object { Write-Host "  $_" }
     if ($code -ne 0) {
         throw "TestInstallAndUninstall gave exit code $code."
     }
-    $service = Get-Service -Name tuntap -ErrorAction SilentlyContinue
-    if ($null -ne $service) {
+    if (-not (Test-GoTestPassed $lines 'TestInstallAndUninstall')) {
+        throw "TestInstallAndUninstall did not pass: go test ended well, but it did not write '--- PASS: TestInstallAndUninstall'. As a rule the test skipped then: it needs TUNTAP_SERVICE_TEST=1 and administrator rights."
+    }
+    $service = Get-TuntapService
+    if ($service) {
         throw "The service is still there after the test, in state $($service.Status)."
     }
     # A start and a stop by the book came after the crash of row 6. This
@@ -792,22 +843,222 @@ function Step-Cleanup {
         Write-Host "  The events could not be read: $($_.Exception.Message)"
     }
 
-    $service = Get-Service -Name tuntap -ErrorAction SilentlyContinue
+    Remove-Leftovers
+    Say 'looking at the list of interfaces at the end.'
+    Show-Adapter
+}
+
+# Takes away what the job may have left: a service of tuntap, whose
+# uninstall takes the adapter of tuntap with it, and the standard user of
+# the check of row 4.
+#
+# It touches no address and no route of any other adapter. An address can
+# be on an adapter that is not ours (R1-03), and the script runs by hand on
+# machines that are not thrown away. An earlier version took the address of
+# the check off every adapter that had it.
+#
+# That is looked at every time (R1-12): what the other adapters have is
+# written down before and after, and a difference fails the step.
+function Remove-Leftovers {
+    $before = @(Get-OtherState)
+    $service = Get-TuntapService
     if ($null -ne $service) {
         Invoke-Program $Server 'uninstall' | Out-Null
     }
-    Get-NetIPAddress -IPAddress $Address -ErrorAction SilentlyContinue |
-        Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-StandardUser
+    $after = @(Get-OtherState)
+    $difference = @(Compare-Object -ReferenceObject $before -DifferenceObject $after |
+        ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
+    if ($difference.Count -gt 0) {
+        throw "The cleanup changed an address or a route of another adapter: $($difference -join '; ')."
+    }
+    Add-Summary '| The cleanup left every address and every route of the other adapters as it was | PASS |'
+}
+
+# What the adapters that are not ours have, as lines of text: every IPv4
+# address and every IPv4 route. When Windows cannot be asked, that is an
+# error: nothing is compared with a list that was not made.
+function Get-OtherState {
+    try {
+        $addresses = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop |
+            Where-Object { $_.InterfaceAlias -notlike 'tuntap*' } |
+            ForEach-Object { "address $($_.InterfaceAlias) $($_.IPAddress)" })
+        $routes = @(Get-NetRoute -AddressFamily IPv4 -ErrorAction Stop |
+            Where-Object { $_.InterfaceAlias -notlike 'tuntap*' } |
+            ForEach-Object { "route $($_.InterfaceAlias) $($_.DestinationPrefix) $($_.NextHop) $($_.RouteMetric)" })
+    }
+    catch {
+        throw "Windows could not be asked what the other adapters have: $($_.Exception.Message)"
+    }
+    return @($addresses + $routes | Sort-Object)
+}
+
+function Remove-StandardUser {
     $net = Join-Path $env:SystemRoot 'System32\net.exe'
     & $net user $StandardUser /delete 2>&1 | Out-Null
-    Say 'looking at the list of interfaces at the end.'
-    Show-Adapter
+}
+
+# The script checks itself, with made-up answers from Windows. The cmdlets
+# stand in as functions, in this step only.
+#
+# It must fail when an adapter is there as Windows counts it, also when the
+# list of interfaces is empty a second after uninstall. It must fail when
+# Windows cannot be asked. A test that was skipped must not count as a
+# pass. And the cleanup must leave the other adapters as they were, also
+# when one of them has the address of the check.
+#
+# A case that must fail passes only when the error says what it should:
+# an error for another reason is no proof.
+function Step-SelfCheck {
+    $script:Cases = 0
+    $script:CheckFailed = @()
+    $script:LongLookSeconds = 0
+    $script:Fake = @{}
+    # The row of this step goes to the real summary. What the cases write
+    # is thrown away: a made-up case must not put a line in the summary.
+    $addSummary = ${function:Add-Summary}
+    function Add-Summary { param($Line) }
+
+    function Get-Service {
+        param($Name, $ErrorAction)
+        if ($script:Fake.ServiceFails) { throw 'made up: the look at the services failed' }
+        if ($script:Fake.Service) { [pscustomobject]@{ Name = 'tuntap'; Status = 'Stopped' } }
+    }
+    function Get-TuntapAdapters {
+        if ($script:Fake.Listed) {
+            [pscustomobject]@{ Name = 'tuntap'; Description = 'Tuntap Tunnel'; OperationalStatus = 'Down'; Id = '{G}' }
+        }
+    }
+    function Get-Addresses { param($Adapter) return @() }
+    function Get-NetRoute {
+        param($InterfaceAlias, $AddressFamily, $ErrorAction)
+        if ($script:Fake.StateFails) { throw 'made up: the look at the routes failed' }
+    }
+    function Get-PnpDevice {
+        param($ErrorAction)
+        if ($script:Fake.PnpFails) { throw 'made up: the look at the devices failed' }
+        if ($script:Fake.Present) {
+            [pscustomobject]@{ Status = 'OK'; Present = $true; Class = 'Net'; FriendlyName = 'Tuntap Tunnel'; InstanceId = 'SWD\WINTUN\{G}' }
+        }
+    }
+    function Get-NetAdapter {
+        param([switch]$IncludeHidden, $ErrorAction)
+        if ($script:Fake.AdapterFails) { throw 'made up: the look at the adapters failed' }
+        if ($script:Fake.NetLists) {
+            [pscustomobject]@{ Name = 'tuntap'; InterfaceDescription = 'Tuntap Tunnel'; Status = 'Up'; ifIndex = 19 }
+        }
+    }
+    function Get-NetIPAddress {
+        param($IPAddress, $AddressFamily, $ErrorAction)
+        if ($script:Fake.StateFails) { throw 'made up: the look at the addresses failed' }
+        # Another adapter that has the address of the check.
+        if (-not $script:Fake.Changed) {
+            [pscustomobject]@{ InterfaceAlias = 'Ethernet'; IPAddress = '10.10.0.2' }
+        }
+    }
+    function Remove-NetIPAddress {
+        param($IPAddress, [switch]$Confirm, $ErrorAction)
+        $script:Fake.Removed = $true
+        $script:Fake.Changed = $true
+    }
+    function Wait-Until([scriptblock]$Test, [string]$What, [int]$Seconds = 60) {
+        if (@(Get-TuntapAdapters).Count -eq 0) { return }
+        throw "Gave up after $Seconds seconds waiting for $What."
+    }
+    function Start-Sleep { param($Seconds) }
+    function Invoke-Program { param($Path, $Arguments) return 0 }
+    function Remove-StandardUser {
+        if ($script:Fake.Changes) { $script:Fake.Changed = $true }
+    }
+
+    # Runs one made-up case, with the made-up answers of Set. Without
+    # FailsWith the case must go by without an error. With it, the case
+    # must fail, and the error must say FailsWith.
+    function Expect([string]$Name, [hashtable]$Set, [scriptblock]$Do, [string]$FailsWith = '') {
+        $script:Cases++
+        $script:Fake = @{ Service = $false; ServiceFails = $false; Listed = $false; Present = $false
+            NetLists = $false; PnpFails = $false; AdapterFails = $false; Removed = $false
+            Changed = $false; Changes = $false; StateFails = $false }
+        foreach ($key in $Set.Keys) { $script:Fake[$key] = $Set[$key] }
+        $why = ''
+        $failed = $false
+        try { $null = & $Do }
+        catch { $failed = $true; $why = "$($_.Exception.Message)" }
+        $wrong = ''
+        if ($FailsWith) {
+            if (-not $failed) { $wrong = 'it went by without an error' }
+            elseif ($why -notmatch $FailsWith) { $wrong = "it failed with another error: '$why'" }
+        }
+        elseif ($failed) { $wrong = "it failed: '$why'" }
+        if ($wrong) { $script:CheckFailed += "$Name ($wrong)" }
+        $verdict = 'ok   '
+        if ($wrong) { $verdict = 'WRONG' }
+        $want = 'must go by'
+        if ($FailsWith) { $want = 'must fail' }
+        Write-Host "  $verdict ${want}: $Name"
+        if ($failed) { Write-Host "          it said: $why" }
+    }
+
+    $none = @{}
+    $device = 'A device of the adapter is present'
+    $listed = 'Get-NetAdapter lists an adapter'
+    $notAsked = 'could not be asked what it has of the adapter'
+    $note = {
+        $got = Assert-NothingLeft -AfterCrash
+        if ("$got" -notlike 'After a crash.*') { throw "it returned '$got'." }
+    }
+    $keepsAddress = {
+        Remove-Leftovers
+        if ($script:Fake.Removed) { throw 'the cleanup took an address off another adapter.' }
+    }
+    $passed = {
+        param($Lines)
+        if (-not (Test-GoTestPassed $Lines 'TestX')) { throw 'Test-GoTestPassed says no.' }
+    }
+    $notPassed = {
+        param($Lines)
+        if (Test-GoTestPassed $Lines 'TestX') { throw 'Test-GoTestPassed says yes.' }
+    }
+
+    Say 'the check for what uninstall left, when nothing is listed a second after it'
+    Expect 'nothing is there' $none { Assert-NothingLeft }
+    Expect 'a device of the adapter is present' @{ Present = $true } { Assert-NothingLeft } $device
+    Expect 'Get-NetAdapter lists the adapter' @{ NetLists = $true } { Assert-NothingLeft } $listed
+    Expect 'the look at the devices failed' @{ PnpFails = $true } { Assert-NothingLeft } $notAsked
+    Expect 'the look at the adapters failed' @{ AdapterFails = $true } { Assert-NothingLeft } $notAsked
+    Expect 'the service is still there' @{ Service = $true } { Assert-NothingLeft } 'The service is still there'
+    Expect 'the look at the services failed' @{ ServiceFails = $true } { Assert-NothingLeft } 'the look at the services failed'
+    Expect 'Test-Service says no when the service is stopped' @{ Service = $true } { if (Test-Service 'Running') { throw 'it says running.' } }
+    Expect 'Test-Service fails when the services cannot be asked' @{ ServiceFails = $true } { Test-Service 'Running' | Out-Null } 'the look at the services failed'
+    Expect 'after a crash, a device is present' @{ Present = $true } { Assert-NothingLeft -AfterCrash } $device
+    Expect 'after a crash, the look at the devices failed' @{ PnpFails = $true } { Assert-NothingLeft -AfterCrash } $notAsked
+    Expect 'after a crash, the look at the adapters failed' @{ AdapterFails = $true } { Assert-NothingLeft -AfterCrash } $notAsked
+    Say 'the check for what uninstall left, when an entry stays in the list'
+    Expect 'an entry stays' @{ Listed = $true } { Assert-NothingLeft } 'Gave up after'
+    Expect 'after a crash, an entry stays and no adapter is behind it' @{ Listed = $true } $note
+    Expect 'after a crash, an entry stays and a device is present' @{ Listed = $true; Present = $true } { Assert-NothingLeft -AfterCrash } $device
+    Expect 'after a crash, an entry stays and the look at the adapters failed' @{ Listed = $true; AdapterFails = $true } { Assert-NothingLeft -AfterCrash } $notAsked
+    Say 'what counts as a passed test'
+    Expect "go test wrote '--- PASS: TestX'" $none { & $passed @('=== RUN   TestX', '--- PASS: TestX (0.10s)', 'PASS') }
+    Expect "go test wrote '--- SKIP: TestX' only" $none { & $notPassed @('=== RUN   TestX', '    x_test.go:1: it runs only when set', '--- SKIP: TestX (0.00s)', 'PASS') }
+    Expect "go test wrote '--- PASS: TestX' and '--- SKIP: TestX'" $none { & $notPassed @('--- PASS: TestX (0.10s)', '--- SKIP: TestX (0.00s)') }
+    Expect 'go test wrote no line of TestX' $none { & $notPassed @('=== RUN   TestOther', '--- PASS: TestOther (0.01s)', 'PASS') }
+    Say 'the cleanup'
+    Expect 'another adapter has the address of the check' @{ Service = $true } $keepsAddress
+    Expect 'the cleanup changed an address of another adapter' @{ Changes = $true } { Remove-Leftovers } 'The cleanup changed'
+    Expect 'Windows could not be asked what the other adapters have' @{ StateFails = $true } { Remove-Leftovers } 'could not be asked what the other adapters have'
+
+    if ($script:CheckFailed.Count -gt 0) {
+        throw "The script is wrong in $($script:CheckFailed.Count) of $($script:Cases) made-up cases: $($script:CheckFailed -join '; ')."
+    }
+    & $addSummary "| Self-check of the script: $($script:Cases) made-up cases, all as they must be. The check for what uninstall left fails on a present device, on an adapter that Get-NetAdapter lists, and on a look that failed, also when nothing is listed; a skipped test is no pass; the cleanup leaves the other adapters as they were | PASS |"
 }
 
 # How long a step may take at most, in seconds. A step that takes longer is
 # ended and fails. So a call that never returns cannot take the whole job,
 # with its log: GitHub ends a job that runs too long, and its log is lost.
 $StepSeconds = @{
+    'self-check' = 90
     'machine' = 45
     'files' = 45
     'unit-tests' = 180
@@ -830,6 +1081,7 @@ try {
         # the repository, also when it is started by hand.
         Set-Location -LiteralPath $RepoRoot
         switch ($Step) {
+            'self-check' { Step-SelfCheck }
             'machine' { Step-Machine }
             'files' { Step-Files }
             'install' { Step-Install }
