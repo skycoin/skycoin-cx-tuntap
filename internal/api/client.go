@@ -100,6 +100,78 @@ func (c *Client) RemovePeer(ctx context.Context, publicKey string) (
 		PeerPath+url.PathEscape(publicKey), nil)
 }
 
+// Rules asks for one list of the filter: the allow list or the deny list.
+func (c *Client) Rules(ctx context.Context, list List) ([]string, error) {
+	path, err := pathOf(list)
+	if err != nil {
+		return nil, err
+	}
+	data, err := c.do(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	var rules []string
+	if err := json.Unmarshal(data, &rules); err != nil {
+		return nil, fmt.Errorf("GET %s: the answer of the server is not a "+
+			"list of rules: %w", path, err)
+	}
+	return rules, nil
+}
+
+// AddRule asks the server to add the rule to the list, and returns the
+// status that follows.
+func (c *Client) AddRule(ctx context.Context, list List, rule string) (
+	Status, error) {
+	path, err := pathOf(list)
+	if err != nil {
+		return Status{}, err
+	}
+	body, err := json.Marshal(RuleConfig{Rule: rule})
+	if err != nil {
+		return Status{}, fmt.Errorf("POST %s: making the body: %w", path, err)
+	}
+	return c.status(ctx, http.MethodPost, path, body)
+}
+
+// RemoveRule asks the server to take the rule from the list, and returns
+// the status that follows.
+func (c *Client) RemoveRule(ctx context.Context, list List, rule string) (
+	Status, error) {
+	path, err := pathOf(list)
+	if err != nil {
+		return Status{}, err
+	}
+	// A rule has a "/" in it when it is a network, so it is escaped as
+	// one piece of the path.
+	return c.status(ctx, http.MethodDelete,
+		path+"/"+url.PathEscape(rule), nil)
+}
+
+// Conns asks for the connection table of the filter.
+func (c *Client) Conns(ctx context.Context) ([]Conn, error) {
+	data, err := c.do(ctx, http.MethodGet, ConnsPath, nil)
+	if err != nil {
+		return nil, err
+	}
+	var conns []Conn
+	if err := json.Unmarshal(data, &conns); err != nil {
+		return nil, fmt.Errorf("GET %s: the answer of the server is not a "+
+			"list of connections: %w", ConnsPath, err)
+	}
+	return conns, nil
+}
+
+// pathOf is the path of the list in the API. The name comes from whoever
+// calls the client, so one that is no list is refused, and not taken for
+// the allow list.
+func pathOf(list List) (string, error) {
+	if list != ListAllow && list != ListDeny {
+		return "", fmt.Errorf("there is no list %q: it is %q or %q", list,
+			ListAllow, ListDeny)
+	}
+	return list.path(), nil
+}
+
 // Close ends the connections that the client keeps open.
 func (c *Client) Close() {
 	c.http.CloseIdleConnections()

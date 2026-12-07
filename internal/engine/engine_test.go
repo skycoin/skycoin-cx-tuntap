@@ -75,6 +75,16 @@ func (s *memStore) SetPeers(peers []state.Peer) error {
 	return nil
 }
 
+func (s *memStore) SetFilter(f state.Filter) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.setErr != nil {
+		return s.setErr
+	}
+	s.cfg.Filter = f
+	return nil
+}
+
 func (s *memStore) Private() (key.Private, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -105,27 +115,66 @@ func (s *memStore) asked() []bool {
 }
 
 // fakeDev is an adapter of the test. It records that it was closed.
+//
+// packets, when it is not nil, is what Read gives: one packet at a time,
+// as the system gives them to a tunnel. What Write is given is kept in
+// written, as it arrives: without the room in front.
 type fakeDev struct {
 	name   string
 	mtu    int
 	events chan tun.Event
 	done   chan struct{}
 	closed atomic.Bool
+
+	packets chan []byte
+	mu      sync.Mutex
+	written [][]byte
 }
 
 func newFakeDev(name string, mtu int) *fakeDev {
 	return &fakeDev{name: name, mtu: mtu, events: make(chan tun.Event, 8), done: make(chan struct{})}
 }
 
-func (d *fakeDev) File() *os.File                   { return nil }
-func (d *fakeDev) Events() <-chan tun.Event         { return d.events }
-func (d *fakeDev) BatchSize() int                   { return 1 }
-func (d *fakeDev) MTU() (int, error)                { return d.mtu, nil }
-func (d *fakeDev) Name() (string, error)            { return d.name, nil }
-func (d *fakeDev) Write([][]byte, int) (int, error) { return 0, nil }
-func (d *fakeDev) Read([][]byte, []int, int) (int, error) {
-	<-d.done
-	return 0, os.ErrClosed
+func (d *fakeDev) File() *os.File           { return nil }
+func (d *fakeDev) Events() <-chan tun.Event { return d.events }
+func (d *fakeDev) BatchSize() int           { return 1 }
+func (d *fakeDev) MTU() (int, error)        { return d.mtu, nil }
+func (d *fakeDev) Name() (string, error)    { return d.name, nil }
+func (d *fakeDev) Write(bufs [][]byte, offset int) (int, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, buf := range bufs {
+		d.written = append(d.written, bytes.Clone(buf[offset:]))
+	}
+	return len(bufs), nil
+}
+
+func (d *fakeDev) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	if d.packets == nil {
+		<-d.done
+		return 0, os.ErrClosed
+	}
+	select {
+	case <-d.done:
+		return 0, os.ErrClosed
+	default:
+	}
+	select {
+	case <-d.done:
+		return 0, os.ErrClosed
+	case packet := <-d.packets:
+		sizes[0] = copy(bufs[0][offset:], packet)
+		return 1, nil
+	}
+}
+
+// wrote is what Write was given since it was asked last.
+func (d *fakeDev) wrote() [][]byte {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	written := d.written
+	d.written = nil
+	return written
 }
 
 // Close is as the adapters of package device are: a second close says
@@ -370,7 +419,7 @@ func (l *syncBuffer) String() string {
 
 // testEngine is an engine with fakes, and short waits for retries.
 type testEngine struct {
-	t     *testing.T
+	t     testing.TB
 	e     *Engine
 	store *memStore
 	net   *fakeNet
@@ -398,7 +447,7 @@ type testEngine struct {
 // knows it.
 var errPermanent = errors.New("permanent")
 
-func newTestEngine(t *testing.T, cfg state.Config) *testEngine {
+func newTestEngine(t testing.TB, cfg state.Config) *testEngine {
 	t.Helper()
 	te := &testEngine{
 		t:     t,
@@ -454,7 +503,7 @@ func (te *testEngine) makeTransport(private key.Private, port uint16) (
 // transport delivers comes out of Inbound, as the system of a machine gets
 // it, and a packet for Outbound goes into the tunnel, as the system gives
 // one.
-func newWireEngine(t *testing.T, cfg state.Config) *testEngine {
+func newWireEngine(t testing.TB, cfg state.Config) *testEngine {
 	t.Helper()
 	te := newTestEngine(t, cfg)
 	te.mu.Lock()
@@ -561,7 +610,9 @@ func TestStatusBeforeAnything(t *testing.T) {
 	st := te.e.Status()
 	if st.State != api.StateDown || st.Busy || st.Adapter != "" || st.Error != "" ||
 		st.Role != "" || st.PublicKey != "" || st.UDPPort != 0 || st.Warning != "" ||
-		st.Peers == nil || len(st.Peers) != 0 {
+		st.Peers == nil || len(st.Peers) != 0 || st.Filter.Default != "" ||
+		st.Filter.Allow == nil || st.Filter.Deny == nil ||
+		len(st.Filter.Allow) != 0 || len(st.Filter.Deny) != 0 {
 		t.Fatalf("got %+v", st)
 	}
 }
@@ -782,7 +833,7 @@ func TestUpRemovesTheAdapterWhenTheAddressCannotBeSet(t *testing.T) {
 
 func TestUpWithAConfigThatCannotBeUsed(t *testing.T) {
 	te := newTestEngine(t, downConfig())
-	te.store.loadErr = fmt.Errorf("%s: %w", state.ConfigFile, errors.Join(state.ErrInvalid, errors.New("it has version 2")))
+	te.store.loadErr = fmt.Errorf("%s: %w", state.ConfigFile, errors.Join(state.ErrInvalid, errors.New("it has version 3")))
 	err := te.e.Up(context.Background())
 	if !errors.Is(err, state.ErrInvalid) {
 		t.Fatalf("up gave %v", err)
@@ -793,7 +844,7 @@ func TestUpWithAConfigThatCannotBeUsed(t *testing.T) {
 	if asked := te.store.asked(); len(asked) != 0 {
 		t.Errorf("SetUp was asked for %v; nothing must be saved", asked)
 	}
-	if st := te.e.Status(); st.State != api.StateDown || st.Address != "" || !strings.Contains(st.Error, "version 2") {
+	if st := te.e.Status(); st.State != api.StateDown || st.Address != "" || !strings.Contains(st.Error, "version 3") {
 		t.Errorf("the status is %+v", st)
 	}
 }
@@ -972,12 +1023,12 @@ func TestRunKeepsTheAdapterDownAsConfigSays(t *testing.T) {
 
 func TestRunKeepsTheAdapterWhenTheConfigCannotBeUsed(t *testing.T) {
 	te := newTestEngine(t, state.DefaultConfig())
-	te.store.loadErr = errors.New("config.json: invalid config: it has version 2")
+	te.store.loadErr = errors.New("config.json: invalid config: it has version 3")
 	runEngine(t, te)
 
 	waitFor(t, "the error", func() bool { return te.e.Status().Error != "" })
 	st := te.e.Status()
-	if st.State != api.StateDown || !strings.Contains(st.Error, "version 2") || st.Address != "" {
+	if st.State != api.StateDown || !strings.Contains(st.Error, "version 3") || st.Address != "" {
 		t.Errorf("the status is %+v", st)
 	}
 	if opens, _ := te.count(); opens != 0 {
@@ -2031,6 +2082,9 @@ func TestTwoEnginesTalkOverWireGuard(t *testing.T) {
 	port := freeUDPPort(t)
 	hubCfg := hubConfig(false)
 	hubCfg.Port = port
+	// This test is of the transport: the lists let everything through.
+	// The lists are in lists_test.go.
+	hubCfg.Filter.Default = state.DefaultAllow
 	hub := newWireEngine(t, hubCfg)
 	ctx := context.Background()
 	if err := hub.e.Up(ctx); err != nil {
@@ -2039,6 +2093,7 @@ func TestTwoEnginesTalkOverWireGuard(t *testing.T) {
 	// The client reaches the hub on this machine, at that port, and
 	// knows it by the public key that the hub got at its first start.
 	clientCfg := clientConfig(false)
+	clientCfg.Filter.Default = state.DefaultAllow
 	clientCfg.Peers[0].PublicKey = hub.e.Status().PublicKey
 	clientCfg.Peers[0].Endpoint = fmt.Sprintf("127.0.0.1:%d", port)
 	client := newWireEngine(t, clientCfg)

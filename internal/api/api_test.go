@@ -22,16 +22,27 @@ import (
 
 // fakeBackend is the backend of the tests. It returns what the test says.
 type fakeBackend struct {
-	mu        sync.Mutex
-	status    Status
-	upErr     error
-	downErr   error
-	addErr    error
-	removeErr error
-	calls     []string
-	added     []PeerConfig  // what AddPeer was asked for
-	removed   []string      // what RemovePeer was asked for
-	block     chan struct{} // when not nil, Up waits until it is closed
+	mu            sync.Mutex
+	status        Status
+	upErr         error
+	downErr       error
+	addErr        error
+	removeErr     error
+	addRuleErr    error
+	removeRuleErr error
+	conns         []Conn
+	calls         []string
+	added         []PeerConfig  // what AddPeer was asked for
+	removed       []string      // what RemovePeer was asked for
+	rulesAdded    []askedRule   // what AddRule was asked for
+	rulesRemoved  []askedRule   // what RemoveRule was asked for
+	block         chan struct{} // when not nil, Up waits until it is closed
+}
+
+// askedRule is a rule that the backend was asked for, and its list.
+type askedRule struct {
+	list List
+	rule string
 }
 
 func (b *fakeBackend) Status() Status {
@@ -76,6 +87,39 @@ func (b *fakeBackend) RemovePeer(_ context.Context, publicKey string) error {
 	return b.removeErr
 }
 
+func (b *fakeBackend) Rules(list List) []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, string(list)+" rules")
+	if list == ListDeny {
+		return b.status.Filter.Deny
+	}
+	return b.status.Filter.Allow
+}
+
+func (b *fakeBackend) AddRule(_ context.Context, list List, rule string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, string(list)+" add")
+	b.rulesAdded = append(b.rulesAdded, askedRule{list, rule})
+	return b.addRuleErr
+}
+
+func (b *fakeBackend) RemoveRule(_ context.Context, list List, rule string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, string(list)+" remove")
+	b.rulesRemoved = append(b.rulesRemoved, askedRule{list, rule})
+	return b.removeRuleErr
+}
+
+func (b *fakeBackend) Conns() []Conn {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, "conns")
+	return b.conns
+}
+
 func (b *fakeBackend) called() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -101,6 +145,12 @@ var (
 		TxBytes:       1000,
 		RxBytes:       2500,
 	}
+	// upFilter is what a status says of the filter with every field set.
+	upFilter = FilterStatus{
+		Default: VerdictDeny,
+		Allow:   []string{"10.10.0.0/24"},
+		Deny:    []string{"10.20.0.1/32", "fd00::/8"},
+	}
 )
 
 // upStatus is a status with every field set.
@@ -114,6 +164,7 @@ var upStatus = Status{
 	Role:      "client",
 	PublicKey: ownKey,
 	Peers:     []PeerStatus{hubPeer},
+	Filter:    upFilter,
 }
 
 // sameStatus reports whether a and b say the same.
@@ -121,9 +172,11 @@ func sameStatus(a, b Status) bool {
 	same := a.Version == b.Version && a.State == b.State && a.Busy == b.Busy && a.Adapter == b.Adapter &&
 		a.Address == b.Address && a.MTU == b.MTU && a.Error == b.Error &&
 		a.Role == b.Role && a.PublicKey == b.PublicKey && a.UDPPort == b.UDPPort &&
-		a.Warning == b.Warning
+		a.Warning == b.Warning && a.Filter.Default == b.Filter.Default
 	return same && strings.Join(a.Routes, " ") == strings.Join(b.Routes, " ") &&
-		slices.Equal(a.Peers, b.Peers)
+		slices.Equal(a.Peers, b.Peers) &&
+		strings.Join(a.Filter.Allow, " ") == strings.Join(b.Filter.Allow, " ") &&
+		strings.Join(a.Filter.Deny, " ") == strings.Join(b.Filter.Deny, " ")
 }
 
 // serve answers one request of the server and returns what was sent.
@@ -186,6 +239,7 @@ func TestStatusJSONIsWhatTheDocumentSays(t *testing.T) {
 	want := `{"version":"1.2.3","state":"up","busy":false,"adapter":"tuntap","address":"10.10.0.2","routes":["10.10.0.0/24"],"mtu":1420,"error":"",` +
 		`"role":"client","public_key":"` + ownKey + `","udp_port":0,` +
 		`"peers":[{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"192.0.2.1:51820","last_handshake":"2026-12-07T10:00:00Z","tx_bytes":1000,"rx_bytes":2500}],` +
+		`"filter":{"default":"deny","allow":["10.10.0.0/24"],"deny":["10.20.0.1/32","fd00::/8"]},` +
 		`"warning":""}`
 	if string(data) != want {
 		t.Fatalf("the status is sent as:\n%s\nwant:\n%s", data, want)
@@ -402,20 +456,20 @@ func TestWhatTheRequestGotWrongKeepsItsCode(t *testing.T) {
 		{"what is not there", NotFound("there is no such peer"), http.StatusNotFound},
 		{"wrapped on the way", fmt.Errorf("peer add: %w", Conflict("there it is already")), http.StatusConflict},
 	}
+	requests := []struct{ method, path, body string }{
+		{http.MethodPost, PeersPath, `{"public_key": "` + hubKey + `", "address": "10.10.0.1"}`},
+		{http.MethodDelete, PeerPath + hubKey, ""},
+		{http.MethodPost, DenyPath, `{"rule": "10.10.0.3"}`},
+		{http.MethodDelete, AllowPath + "/10.10.0.3", ""},
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			b := &fakeBackend{status: upStatus}
 			b.addErr, b.removeErr = tt.err, tt.err
+			b.addRuleErr, b.removeRuleErr = tt.err, tt.err
 			s := NewServer(b, t.Logf)
-			for _, req := range []struct{ method, path string }{
-				{http.MethodPost, PeersPath},
-				{http.MethodDelete, PeerPath + hubKey},
-			} {
-				body := ""
-				if req.method == http.MethodPost {
-					body = `{"public_key": "` + hubKey + `", "address": "10.10.0.1"}`
-				}
-				rec := serve(t, s, req.method, req.path, body, false)
+			for _, req := range requests {
+				rec := serve(t, s, req.method, req.path, req.body, false)
 				if rec.Code != tt.code {
 					t.Errorf("%s %s answered %d, want %d", req.method, req.path, rec.Code, tt.code)
 				}
@@ -485,6 +539,12 @@ func TestEveryErrorHasTheOneForm(t *testing.T) {
 		{http.MethodPut, PeersPath},
 		{http.MethodGet, PeerPath},   // no peer in the path
 		{http.MethodPost, PeersPath}, // with no peer in the body
+		{http.MethodPut, AllowPath},
+		{http.MethodDelete, DenyPath},
+		{http.MethodGet, AllowPath + "/10.10.0.3"}, // a rule is taken, not asked for
+		{http.MethodDelete, DenyPath},              // no rule in the path
+		{http.MethodPost, AllowPath},               // with no rule in the body
+		{http.MethodPost, ConnsPath},
 	}
 	for _, p := range paths {
 		rec := serve(t, s, p.method, p.path, "", false)

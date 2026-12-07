@@ -15,6 +15,7 @@ import (
 
 	"github.com/skycoin/tuntap/internal/api"
 	"github.com/skycoin/tuntap/internal/device"
+	"github.com/skycoin/tuntap/internal/filter"
 	"github.com/skycoin/tuntap/internal/key"
 	"github.com/skycoin/tuntap/internal/netcfg"
 	"github.com/skycoin/tuntap/internal/state"
@@ -31,6 +32,8 @@ type StateStore interface {
 	SetUp(up bool) error
 	// SetPeers saves the peers of config.json.
 	SetPeers(peers []state.Peer) error
+	// SetFilter saves the lists of config.json.
+	SetFilter(f state.Filter) error
 	// Private returns the private key of this machine, and makes it at
 	// the first start.
 	Private() (key.Private, error)
@@ -134,9 +137,11 @@ type Engine struct {
 	// cfg is the last config that was read. While the adapter is up it
 	// is the one the adapter was made with. Zero when none could be.
 	cfg state.Config
-	// dev is the adapter and tr its transport; both nil when the adapter
-	// is down.
+	// dev is the adapter, flt the filter around it, and tr its transport;
+	// all nil when the adapter is down. The transport has flt and never
+	// dev (playbook, section 5.1).
 	dev tun.Device
+	flt *filter.Device
 	tr  transport.Transport
 	// public is the public key of this machine. Zero when the private
 	// key could not be read.
@@ -273,24 +278,24 @@ func (e *Engine) start(ctx context.Context, cfg state.Config) {
 	e.log.Printf("bringing the adapter %q up, as config.json says "+
 		"(address %s, routes %v, mtu %d)",
 		e.adapter, cfg.Address, cfg.Routes, cfg.MTU)
-	dev, tr, err := e.retry(ctx, e.startRetry, cfg)
+	dev, flt, tr, err := e.retry(ctx, e.startRetry, cfg)
 	if err != nil {
-		e.setResult(cfg, nil, nil, err)
+		e.setResult(cfg, nil, nil, nil, err)
 		if !errors.Is(err, context.Canceled) {
 			e.log.Printf("the adapter did not come up: %v", err)
 		}
 		return
 	}
-	e.cameUp(dev, tr, cfg)
+	e.cameUp(dev, flt, tr, cfg)
 }
 
 // cameUp keeps what "status" says after the adapter came up, and begins
 // what runs while it is up: the watcher of the transport, and the firewall
 // rule of a hub. The caller has opMu.
-func (e *Engine) cameUp(dev tun.Device, tr transport.Transport,
-	cfg state.Config) {
+func (e *Engine) cameUp(dev tun.Device, flt *filter.Device,
+	tr transport.Transport, cfg state.Config) {
 	e.mu.Lock()
-	e.cfg, e.dev, e.tr, e.lastErr, e.upAt = cfg, dev, tr, nil, time.Now()
+	e.cfg, e.dev, e.flt, e.tr, e.lastErr, e.upAt = cfg, dev, flt, tr, nil, time.Now()
 	e.watchers.Add(1)
 	e.mu.Unlock()
 	go e.watch(dev, tr)
@@ -332,7 +337,7 @@ func (e *Engine) stoppedByItself(dev tun.Device, tr transport.Transport) {
 	if err := e.takeDown(); err != nil {
 		e.log.Printf("taking the rest of the adapter down after that: %v", err)
 	}
-	e.setResult(cfg, nil, nil,
+	e.setResult(cfg, nil, nil, nil,
 		fmt.Errorf("the transport stopped by itself: %w", reason))
 
 	upFor := time.Since(upAt)
@@ -368,6 +373,7 @@ func (e *Engine) Status() api.Status {
 		Busy:    e.busy,
 		Routes:  []string{},
 		Peers:   []api.PeerStatus{},
+		Filter:  filterStatus(cfg.Filter),
 		MTU:     cfg.MTU,
 		Role:    string(cfg.Role),
 		Warning: e.warning,
@@ -437,7 +443,7 @@ func (e *Engine) Down(ctx context.Context) error {
 		err = errors.Join(err,
 			fmt.Errorf("saving that the adapter should be down: %w", serr))
 	}
-	e.setResult(e.config(), nil, nil, err)
+	e.setResult(e.config(), nil, nil, nil, err)
 	if err != nil {
 		e.log.Printf("down: %v", err)
 	}
@@ -478,7 +484,7 @@ func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 		if running != nil {
 			applied = e.config()
 		}
-		e.setResult(applied, running, e.transport(), err)
+		e.setResult(applied, running, e.filter(), e.transport(), err)
 		return nil, err
 	}
 	// The setting is saved first: when the adapter comes up and the save
@@ -490,16 +496,17 @@ func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 		if running != nil {
 			cfg = e.config()
 		}
-		e.setResult(cfg, running, e.transport(), err)
+		e.setResult(cfg, running, e.filter(), e.transport(), err)
 		return nil, err
 	}
 
 	if running == nil {
 		var (
 			dev tun.Device
+			flt *filter.Device
 			tr  transport.Transport
 		)
-		dev, tr, err = e.retry(ctx, policy, cfg)
+		dev, flt, tr, err = e.retry(ctx, policy, cfg)
 		if err != nil {
 			// What was made is gone again, and the setting is as
 			// it was, unless it said "up" already.
@@ -509,13 +516,13 @@ func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 						"restoring that the adapter should be down: %w", rerr))
 				}
 			}
-			e.setResult(cfg, nil, nil, err)
+			e.setResult(cfg, nil, nil, nil, err)
 			e.log.Printf("up: %v", err)
 			return nil, err
 		}
 		e.log.Printf("up: the adapter %q is up (address %s, routes %v, mtu %d)",
 			e.adapter, cfg.Address, cfg.Routes, cfg.MTU)
-		e.cameUp(dev, tr, cfg)
+		e.cameUp(dev, flt, tr, cfg)
 		return dev, nil
 	}
 
@@ -536,6 +543,13 @@ func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 			"role and the port it was given. config.json has others now; "+
 			"\"down\" and \"up\" apply them", e.adapter)
 	}
+	if applied.Filter.Default != cfg.Filter.Default ||
+		!slices.Equal(applied.Filter.Allow, cfg.Filter.Allow) ||
+		!slices.Equal(applied.Filter.Deny, cfg.Filter.Deny) {
+		e.log.Printf("up: the adapter %q is up already with the lists it was "+
+			"given. config.json has others now; \"down\" and \"up\" apply "+
+			"them", e.adapter)
+	}
 	return running, nil
 }
 
@@ -554,19 +568,20 @@ func (e *Engine) beginUp(ctx context.Context) (context.Context, func()) {
 // it through yet. When ctx ends, the error says that too: an "up" that
 // was ended on purpose is not a failure of the adapter.
 func (e *Engine) retry(ctx context.Context, policy retryPolicy,
-	cfg state.Config) (tun.Device, transport.Transport, error) {
+	cfg state.Config) (tun.Device, *filter.Device, transport.Transport,
+	error) {
 	begin := time.Now()
 	wait := policy.min
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-		dev, tr, err := e.makeAdapter(ctx, cfg)
+		dev, flt, tr, err := e.makeAdapter(ctx, cfg)
 		if err == nil {
-			return dev, tr, nil
+			return dev, flt, tr, nil
 		}
 		if cerr := ctx.Err(); cerr != nil {
-			return nil, nil, errors.Join(err, cerr)
+			return nil, nil, nil, errors.Join(err, cerr)
 		}
 		// A peer with the public key of this machine is as wrong the next
 		// second as it is now, and so is a UDP port that another program
@@ -576,31 +591,32 @@ func (e *Engine) retry(ctx context.Context, policy retryPolicy,
 		if e.permanent(err) || errors.As(err, &port) ||
 			errors.Is(err, state.ErrInvalid) ||
 			time.Since(begin) >= policy.budget {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		e.log.Printf("up: %v; trying again in %v", err, wait)
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, nil, errors.Join(err, ctx.Err())
+			return nil, nil, nil, errors.Join(err, ctx.Err())
 		case <-timer.C:
 		}
 		wait = min(2*wait, policy.max)
 	}
 }
 
-// makeAdapter makes the adapter, sets its address and routes, and starts
-// its transport with the peers of cfg. When any part fails, or ctx ends
-// while it runs, the adapter is gone again before the error is returned.
+// makeAdapter makes the adapter, puts the filter around it, sets its
+// address and routes, and starts its transport with the peers of cfg. When
+// any part fails, or ctx ends while it runs, the adapter is gone again
+// before the error is returned.
 func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
-	tun.Device, transport.Transport, error) {
+	tun.Device, *filter.Device, transport.Transport, error) {
 	private, err := e.opts.Store.Private()
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading the private key: %w", err)
+		return nil, nil, nil, fmt.Errorf("reading the private key: %w", err)
 	}
 	if err := ownKeyError(cfg, private.Public()); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	e.mu.Lock()
 	e.public = private.Public()
@@ -610,7 +626,7 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 	// clears that when it closes.
 	private.Clear()
 	if err != nil {
-		return nil, nil, fmt.Errorf("making the transport: %w", err)
+		return nil, nil, nil, fmt.Errorf("making the transport: %w", err)
 	}
 	dev, err := e.opts.Open(e.adapter, cfg.MTU)
 	if err != nil {
@@ -619,7 +635,25 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 			err = errors.Join(err,
 				fmt.Errorf("closing the transport after that: %w", cerr))
 		}
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	// The filter goes around the adapter, with the lists of cfg. From
+	// here on it is what the transport gets, and never the adapter itself:
+	// no packet from the adapter to the transport skips the lists
+	// (playbook, section 5.1). The address and the routes go on the
+	// adapter itself: the network configuration asks it for what it is.
+	flt, err := filter.New(dev, cfg.Filter.Rules())
+	if err != nil {
+		err = fmt.Errorf("making the filter: %w", err)
+		if cerr := dev.Close(); cerr != nil { // removes the adapter
+			err = errors.Join(err,
+				fmt.Errorf("closing the adapter after that: %w", cerr))
+		}
+		if terr := tr.Close(); terr != nil {
+			err = errors.Join(err,
+				fmt.Errorf("closing the transport after that: %w", terr))
+		}
+		return nil, nil, nil, err
 	}
 	if err := e.opts.Network.Apply(ctx, dev, networkOf(cfg)); err != nil {
 		// The transport did not start, so the adapter is still the one
@@ -633,19 +667,19 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 			err = errors.Join(err,
 				fmt.Errorf("closing the transport after that: %w", terr))
 		}
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	if err := tr.Start(dev); err != nil {
-		// However Start ended, the transport closes the adapter (see
-		// the Transport interface).
-		return nil, nil, fmt.Errorf("starting the transport: %w", err)
+	if err := tr.Start(flt); err != nil {
+		// However Start ended, the transport closes the adapter, with the
+		// filter (see the Transport interface).
+		return nil, nil, nil, fmt.Errorf("starting the transport: %w", err)
 	}
 	if err := tr.SetPeers(ctx, transportPeers(cfg, cfg.Peers)); err != nil {
 		err = fmt.Errorf("giving the peers to the transport: %w", err)
-		return nil, nil, errors.Join(err,
+		return nil, nil, nil, errors.Join(err,
 			takeAway(dev, cfg, tr, e.opts.Network, true))
 	}
-	return dev, tr, nil
+	return dev, flt, tr, nil
 }
 
 // takeAway takes the adapter away: the address and the routes off, then
@@ -687,7 +721,7 @@ func takeAway(dev tun.Device, cfg state.Config, tr transport.Transport,
 func (e *Engine) takeDown() error {
 	e.mu.Lock()
 	dev, cfg, tr := e.dev, e.cfg, e.tr
-	e.dev, e.tr, e.warning = nil, nil, ""
+	e.dev, e.flt, e.tr, e.warning = nil, nil, nil, ""
 	e.mu.Unlock()
 	if dev == nil {
 		return nil
@@ -704,7 +738,7 @@ func (e *Engine) stopAdapter() {
 		e.log.Printf("taking the adapter down when the server stopped: %v", err)
 	}
 	e.mu.Lock()
-	e.cfg, e.dev, e.lastErr, e.tr = state.Config{}, nil, nil, nil
+	e.cfg, e.dev, e.flt, e.lastErr, e.tr = state.Config{}, nil, nil, nil, nil
 	e.public, e.warning = key.Key{}, ""
 	e.mu.Unlock()
 }
@@ -732,11 +766,13 @@ func (e *Engine) allowHub(cfg state.Config) {
 	e.log.Print(err)
 }
 
-// parts is the adapter, the config it was made with, and its transport.
-func (e *Engine) parts() (tun.Device, state.Config, transport.Transport) {
+// parts is the adapter, the filter around it, the config it was made with,
+// and its transport.
+func (e *Engine) parts() (tun.Device, *filter.Device, state.Config,
+	transport.Transport) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.dev, e.cfg, e.tr
+	return e.dev, e.flt, e.cfg, e.tr
 }
 
 // config is the last config that was read.
@@ -751,6 +787,13 @@ func (e *Engine) device() tun.Device {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.dev
+}
+
+// filter is the filter around the adapter, or nil when it is down.
+func (e *Engine) filter() *filter.Device {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.flt
 }
 
 // transport is the transport of the adapter, or nil when it is down.
@@ -791,10 +834,10 @@ func (e *Engine) setBusy(busy bool) {
 // setResult keeps what "status" says after the adapter came up or went
 // away.
 func (e *Engine) setResult(cfg state.Config, dev tun.Device,
-	tr transport.Transport, err error) {
+	flt *filter.Device, tr transport.Transport, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.cfg, e.dev, e.tr, e.lastErr = cfg, dev, tr, err
+	e.cfg, e.dev, e.flt, e.tr, e.lastErr = cfg, dev, flt, tr, err
 }
 
 // keepResult keeps the config and the adapter that "status" shows, and

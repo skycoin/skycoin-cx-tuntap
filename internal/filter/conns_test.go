@@ -130,6 +130,29 @@ func TestTheTableIsNewestFirst(t *testing.T) {
 	}
 }
 
+// TestAnEntrySaysTheTypeOfICMPAsWhatItIs: an echo request and an echo
+// reply by name, any other type by its numbers, and nothing for a protocol
+// that is not ICMP.
+func TestAnEntrySaysTheTypeOfICMPAsWhatItIs(t *testing.T) {
+	tests := []struct {
+		conn Conn
+		want string
+	}{
+		{Conn{Proto: protoICMP, ICMPType: icmpEchoRequest}, "echo request"},
+		{Conn{Proto: protoICMPv6, ICMPType: icmpv6EchoReply}, "echo reply"},
+		{Conn{Proto: protoICMPv6, ICMPType: icmpv6EchoRequest}, "echo request"},
+		{Conn{Proto: protoICMP, ICMPType: 3, ICMPCode: 1}, "type 3, code 1"},
+		{Conn{Proto: protoTCP, ICMPType: icmpEchoRequest}, ""},
+		{Conn{Proto: protoUDP, ICMPType: icmpv6EchoReply}, ""},
+		{Conn{}, ""},
+	}
+	for _, tt := range tests {
+		if got := tt.conn.ICMPText(); got != tt.want {
+			t.Errorf("%+v says %q, want %q", tt.conn, got, tt.want)
+		}
+	}
+}
+
 func TestAFullTableLetsTheEntryNotSeenForTheLongestGo(t *testing.T) {
 	tbl := smallTable(3, time.Hour)
 	a, b, c, d := aPacket(1), aPacket(2), aPacket(3), aPacket(4)

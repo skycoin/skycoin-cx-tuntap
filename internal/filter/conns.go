@@ -3,6 +3,7 @@ package filter
 import (
 	"net/netip"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -65,6 +66,23 @@ type Conn struct {
 	Fragment            bool
 	FirstSeen, LastSeen time.Time
 	Packets, Bytes      uint64
+}
+
+// ICMPText is how the type of an entry is said when the protocol is ICMP
+// or ICMPv6: "echo request", "echo reply", or "type 3, code 1". "" for
+// every other protocol.
+func (c Conn) ICMPText() string {
+	if c.Proto != protoICMP && c.Proto != protoICMPv6 {
+		return ""
+	}
+	switch c.ICMPType {
+	case icmpEchoRequest, icmpv6EchoRequest:
+		return "echo request"
+	case icmpEchoReply, icmpv6EchoReply:
+		return "echo reply"
+	}
+	return "type " + strconv.Itoa(int(c.ICMPType)) + ", code " +
+		strconv.Itoa(int(c.ICMPCode))
 }
 
 // connKey is what makes an entry: a connection in one direction, and the

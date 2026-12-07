@@ -166,7 +166,7 @@ func (e *Engine) checkNewPeer(cfg state.Config, old, peers []state.Peer) error {
 // still the ones it should have. The caller has opMu.
 func (e *Engine) changePeers(ctx context.Context, cfg state.Config,
 	peers []state.Peer) error {
-	_, applied, tr := e.parts()
+	_, _, applied, tr := e.parts()
 	live := tr != nil && !stopped(tr)
 	if live {
 		if err := tr.SetPeers(ctx, transportPeers(applied, peers)); err != nil {
