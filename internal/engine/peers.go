@@ -1,0 +1,272 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"net/netip"
+	"slices"
+	"time"
+
+	"github.com/skycoin/tuntap/internal/api"
+	"github.com/skycoin/tuntap/internal/key"
+	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/tuntap/internal/transport"
+)
+
+// keepalive is how often a client sends a packet when it has nothing else
+// to send, so that a translation (NAT) between it and the hub does not
+// forget the way back. It is WireGuard's persistent keepalive; 25 seconds
+// is what the WireGuard documentation recommends.
+const keepalive = 25 * time.Second
+
+// AddPeer gives a peer to the transport while the adapter is up, and saves
+// it in config.json. When the save fails, the transport gets the peers
+// back that it had.
+//
+// The error is api.Invalid for what cannot be used, and api.Conflict for
+// what is there already: a peer with the public key or the address of one
+// that this machine has, or a second peer of a client.
+func (e *Engine) AddPeer(ctx context.Context, peer api.PeerConfig) error {
+	e.log.Printf("peer add: asked through the API")
+	p, err := makePeer(peer)
+	if err != nil {
+		e.log.Printf("peer add: %v", err)
+		return err
+	}
+
+	e.opMu.Lock()
+	defer e.opMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	e.setBusy(true)
+	defer e.setBusy(false)
+
+	cfg, err := e.opts.Store.Load()
+	if err != nil {
+		return err
+	}
+	peers := append(slices.Clone(cfg.Peers), p)
+	if err := e.checkNewPeer(cfg, cfg.Peers, peers); err != nil {
+		e.log.Printf("peer add: %v", err)
+		return err
+	}
+	if err := e.changePeers(ctx, cfg, peers); err != nil {
+		e.log.Printf("peer add: %v", err)
+		return err
+	}
+	e.log.Printf("peer add: the peer %s at %s is given to the transport and saved", p.PublicKey, p.Address)
+	return nil
+}
+
+// RemovePeer takes the peer with the public key away from the transport
+// and from config.json. When the adapter is down, only config.json
+// changes. The error is api.Invalid for a key that is none, and
+// api.NotFound when this machine has no such peer.
+func (e *Engine) RemovePeer(ctx context.Context, publicKey string) error {
+	e.log.Printf("peer remove: asked through the API")
+	k, err := key.ParseAny(publicKey)
+	if err != nil {
+		err = api.Invalid("the public key is no public key: %w", err)
+		e.log.Printf("peer remove: %v", err)
+		return err
+	}
+
+	e.opMu.Lock()
+	defer e.opMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	e.setBusy(true)
+	defer e.setBusy(false)
+
+	cfg, err := e.opts.Store.Load()
+	if err != nil {
+		return err
+	}
+	var peers []state.Peer
+	found := false
+	for _, p := range cfg.Peers {
+		if p.PublicKey == k.String() {
+			found = true
+			continue
+		}
+		peers = append(peers, p)
+	}
+	if !found {
+		err = api.NotFound("there is no peer with the public key %s", k)
+		e.log.Printf("peer remove: %v", err)
+		return err
+	}
+	if err := e.changePeers(ctx, cfg, peers); err != nil {
+		e.log.Printf("peer remove: %v", err)
+		return err
+	}
+	e.log.Printf("peer remove: the peer %s is taken from the transport and from config.json", k)
+	return nil
+}
+
+// makePeer is the peer of a request as config.json keeps it. The key comes
+// in hex or in base64, and is kept in hex.
+func makePeer(peer api.PeerConfig) (state.Peer, error) {
+	address, err := netip.ParseAddr(peer.Address)
+	if err != nil {
+		return state.Peer{}, api.Invalid(
+			`"address" %q is not an IP address`, peer.Address)
+	}
+	p := state.Peer{PublicKey: peer.PublicKey, Address: address,
+		Endpoint: peer.Endpoint}
+	if k, err := key.ParseAny(peer.PublicKey); err == nil {
+		p.PublicKey = k.String()
+	}
+	return p, nil
+}
+
+// checkNewPeer says what is wrong with the last of peers as a new peer of
+// this machine. old are the peers it has in config.json. The peer goes to
+// the file and, while the adapter is up, to the transport: both are
+// checked.
+func (e *Engine) checkNewPeer(cfg state.Config, old, peers []state.Peer) error {
+	p := peers[len(peers)-1]
+	if e.public.String() == p.PublicKey && !e.public.IsZero() {
+		return api.Invalid("that is the public key of this machine. A peer " +
+			"is another machine, with a key of its own")
+	}
+	for _, other := range old {
+		switch {
+		case other.PublicKey == p.PublicKey:
+			return api.Conflict("there is a peer with the public key %s "+
+				"already, at %s", p.PublicKey, other.Address)
+		case other.Address == p.Address:
+			return api.Conflict("there is a peer at the address %s already, "+
+				"with the public key %s", p.Address, other.PublicKey)
+		}
+	}
+	if cfg.Role == state.RoleClient && len(old) > 0 {
+		return api.Conflict("a client has one peer, the hub, and this one "+
+			"has one at %s. Remove it first", old[0].Address)
+	}
+	checks := []state.Config{cfg}
+	if e.device() != nil {
+		checks = append(checks, e.config())
+	}
+	for _, c := range checks {
+		if err := c.ValidatePeers(peers); err != nil {
+			return api.Invalid("%v", err)
+		}
+	}
+	return nil
+}
+
+// changePeers gives peers to the transport while the adapter is up, and
+// saves them in config.json. cfg is the config as it was read: when the
+// save fails, the transport gets the peers of the file back, which are
+// still the ones it should have. The caller has opMu.
+func (e *Engine) changePeers(ctx context.Context, cfg state.Config,
+	peers []state.Peer) error {
+	_, applied, tr := e.parts()
+	live := tr != nil && !stopped(tr)
+	if live {
+		if err := tr.SetPeers(ctx, transportPeers(applied, peers)); err != nil {
+			return fmt.Errorf("giving the peers to the transport: %w", err)
+		}
+	}
+	if err := e.opts.Store.SetPeers(peers); err != nil {
+		err = fmt.Errorf("saving the peers: %w", err)
+		if live {
+			if rerr := tr.SetPeers(ctx,
+				transportPeers(applied, cfg.Peers)); rerr != nil {
+				err = errors.Join(err, fmt.Errorf("and the transport could "+
+					"not get its old peers back: %w", rerr))
+			}
+		}
+		return err
+	}
+	e.mu.Lock()
+	e.cfg.Peers = peers
+	e.mu.Unlock()
+	return nil
+}
+
+// peerStatuses says of each peer of the config what the transport knows
+// of it. A peer that the transport said nothing of is sent with nothing:
+// for example one that is just being given to it. What the transport has
+// and the config does not is said too, and not passed over.
+func peerStatuses(cfg []state.Peer, live []transport.PeerStatus) []api.PeerStatus {
+	known := make(map[string]transport.PeerStatus, len(live))
+	for _, p := range live {
+		known[p.PublicKey] = p
+	}
+	out := make([]api.PeerStatus, 0, len(live))
+	for _, p := range cfg {
+		out = append(out, peerStatus(p, known[p.PublicKey]))
+		delete(known, p.PublicKey)
+	}
+	for _, k := range slices.Sorted(maps.Keys(known)) {
+		out = append(out, peerStatus(state.Peer{PublicKey: k}, known[k]))
+	}
+	return out
+}
+
+// peerStatus is one peer for "status".
+func peerStatus(p state.Peer, live transport.PeerStatus) api.PeerStatus {
+	st := api.PeerStatus{
+		PublicKey: p.PublicKey,
+		Endpoint:  live.Endpoint,
+		TxBytes:   live.TxBytes,
+		RxBytes:   live.RxBytes,
+	}
+	if p.Address.IsValid() {
+		st.Address = p.Address.String()
+	}
+	if !live.LastHandshake.IsZero() {
+		st.LastHandshake = live.LastHandshake.UTC().Format(time.RFC3339)
+	}
+	return st
+}
+
+// portOf is the UDP port the transport of this machine listens on: the
+// one of a hub in config.json, and none for a client.
+func portOf(cfg state.Config) uint16 {
+	if cfg.Role == state.RoleHub {
+		return uint16(cfg.Port)
+	}
+	return 0
+}
+
+// transportPeers is how the transport gets the peers of a config. Every
+// peer is reached by its key, and may only be the address it has. A client
+// reaches everything it routes through the hub, its one peer. A peer with
+// an endpoint keeps the connection alive: it may be behind a translation.
+func transportPeers(cfg state.Config, peers []state.Peer) []transport.Peer {
+	out := make([]transport.Peer, 0, len(peers))
+	for _, p := range peers {
+		one := netip.PrefixFrom(p.Address, p.Address.BitLen())
+		allowed := []netip.Prefix{one}
+		if cfg.Role == state.RoleClient {
+			allowed = append(slices.Clone(cfg.Routes), one)
+		}
+		tp := transport.Peer{PublicKey: p.PublicKey, Address: p.Address,
+			Endpoint: p.Endpoint, AllowedIPs: allowed}
+		if p.Endpoint != "" {
+			tp.Keepalive = keepalive
+		}
+		out = append(out, tp)
+	}
+	return out
+}
+
+// ownKeyError reports a peer that has the public key of this machine. Such
+// a peer is no other machine: a packet to it would go to ourselves.
+func ownKeyError(cfg state.Config, public key.Key) error {
+	for _, p := range cfg.Peers {
+		if p.PublicKey == public.String() {
+			return fmt.Errorf("%w: peer %s has the public key of this machine. "+
+				"A peer is another machine, with a key of its own",
+				state.ErrInvalid, p.Address)
+		}
+	}
+	return nil
+}

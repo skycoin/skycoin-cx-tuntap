@@ -1,0 +1,25 @@
+=== the client pings the hub through the tunnel (<the client>, 22:15:07)
+rules of a moment on this machine: 1
+ping 10.10.0.1, 6 times, started at 22:15:16.239
+
+Pinging 10.10.0.1 with 32 bytes of data:
+Reply from 10.10.0.1: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.1: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.1: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.1: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.1: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.1: bytes=32 time=3ms TTL=128
+
+Ping statistics for 10.10.0.1:
+    Packets: Sent = 6, Received = 6, Lost = 0 (0% loss),
+Approximate round trip times in milli-seconds:
+    Minimum = 3ms, Maximum = 4ms, Average = 3ms
+RESULT: ping gave exit code 0 after 5.3 seconds
+State:    up
+Role:     client
+Peer 10.10.0.1:
+  Key:        f15e39d950f10ed5f430df4b786c31ba1859c3bae31935fa86999dcb58632c3e
+  Endpoint:   192.168.1.138:51820
+  Handshake:  47s ago
+  Sent:       1.3 kB
+  Received:   1.2 kB

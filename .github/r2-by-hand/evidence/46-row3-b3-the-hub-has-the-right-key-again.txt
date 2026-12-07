@@ -1,0 +1,90 @@
+
+=== row 3: the hub names the client with its RIGHT key again (18:32:40, machine WINDOWS-11-R2; UTC 15:02:40)
+State:    up
+Adapter:  tuntap
+Role:     hub
+Address:  10.10.0.1
+Routes:   10.10.0.0/24
+MTU:      1420
+Key:      02a465eeab70588986778fe100dbc8677de22d3d983cb1c9e4db4904a8c87c4b
+UDP port: 51820
+Peers:    (none)
+Version:  0.0.0
+RESULT: peer remove (the wrong key) gave exit code 0
+State:    up
+Adapter:  tuntap
+Role:     hub
+Address:  10.10.0.1
+Routes:   10.10.0.0/24
+MTU:      1420
+Key:      02a465eeab70588986778fe100dbc8677de22d3d983cb1c9e4db4904a8c87c4b
+UDP port: 51820
+Peers:    1
+Peer 10.10.0.2:
+  Key:        daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172
+  Endpoint:   (none)
+  Handshake:  (none)
+  Sent:       0 B
+  Received:   0 B
+Version:  0.0.0
+RESULT: peer add (the right key of the client) gave exit code 0
+
+=== status right after the change
+State:    up
+Role:     hub
+Key:      02a465eeab70588986778fe100dbc8677de22d3d983cb1c9e4db4904a8c87c4b
+UDP port: 51820
+Peer 10.10.0.2:
+  Key:        daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172
+  Endpoint:   (none)
+  Handshake:  (none)
+  Sent:       0 B
+  Received:   0 B
+
+=== ping 10.10.0.2, 10 times, started at 18:32:40.529 (UTC 15:02:40)
+
+Pinging 10.10.0.2 with 32 bytes of data:
+Reply from 10.10.0.2: bytes=32 time=2880ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=2ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=5ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=6ms TTL=128
+
+Ping statistics for 10.10.0.2:
+    Packets: Sent = 10, Received = 10, Lost = 0 (0% loss),
+Approximate round trip times in milli-seconds:
+    Minimum = 2ms, Maximum = 2880ms, Average = 291ms
+RESULT: ping gave exit code 0
+
+=== status after the pings
+State:    up
+Role:     hub
+Key:      02a465eeab70588986778fe100dbc8677de22d3d983cb1c9e4db4904a8c87c4b
+UDP port: 51820
+Peer 10.10.0.2:
+  Key:        daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172
+  Endpoint:   <client-public>:45178
+  Handshake:  8s ago
+  Sent:       1.0 kB
+  Received:   1.1 kB
+
+=== the peers as the server has them
+Peer 10.10.0.2:
+  Key:        daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172
+  Endpoint:   <client-public>:45178
+  Handshake:  8s ago
+  Sent:       1.0 kB
+  Received:   1.1 kB
+
+=== the log of the server, the last 6 lines
+2026/12/07 15:02:37 tuntap-server: wireguard: peer(Og9Râ€¦nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:02:40 tuntap-server: peer remove: asked through the API
+2026/12/07 15:02:40 tuntap-server: peer remove: the peer 3a0f51d4099776abb6850c77cc26bcd5562df8e184d86d4fb907fdf5d8275a63 is taken from the transport and from config.json
+2026/12/07 15:02:40 tuntap-server: peer add: asked through the API
+2026/12/07 15:02:40 tuntap-server: peer add: the peer daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172 at 10.10.0.2 is given to the transport and saved
+2026/12/07 15:02:40 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer

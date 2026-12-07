@@ -1,0 +1,36 @@
+=== the network compartments on WINDOWS-10-R2 (16:22:04)
+--- netsh
+
+    Id  Interfaces  Routes  HopLimit
+------  ----------  ------  --------
+     1           3      17       128
+
+--- Get-NetCompartment
+  compartment 1, description 'Default Compartment', guid {b1062982-2b18-4b4f-b3d5-a78ddb9cdd49}
+--- the addresses with their compartment, as the cmdlet sees them
+  <client-private> on tapfbf723ec-67, compartment , state Preferred, prefix origin Dhcp
+  10.10.0.2 on tuntap, compartment , state Preferred, prefix origin Manual
+  127.0.0.1 on Loopback Pseudo-Interface 1, compartment , state Preferred, prefix origin WellKnown
+--- what a program of this session sees of the network (the view of the compartment of this process)
+  tuntap | Tuntap Tunnel | 53 | Up
+      fe80::a059:dacb:143a:1607%13
+      10.10.0.2
+  tapfbf723ec-67 | Red Hat VirtIO Ethernet Adapter #2 | Ethernet | Up
+      fe80::53bf:91cb:c1f6:e1c0%3
+      <client-private>
+  Loopback Pseudo-Interface 1 | Software Loopback Interface 1 | Loopback | Up
+      ::1
+      127.0.0.1
+--- this process
+  pid 6160, session 0, user WINDOWS-10-R2\Administrator, integrity Mandatory Label\High Mandatory Level Label S-1-16-12288 
+  parent chain
+      
+      powershell.exe (6160) started by 3440: powershell  -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\ProgramData\r2\run.ps1
+      
+      cmd.exe (3440) started by 560: "c:\windows\system32\cmd.exe" /c "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\ProgramData\r2\run.ps1"
+      
+      sshd-session.exe (560) started by 9176: "c:\program files\openssh/sshd-session.exe" -z
+      
+      sshd-session.exe (9176) started by 8392: "c:\program files\openssh/sshd-session.exe" -R
+      
+      sshd.exe (8392) started by 756: "C:\Program Files\OpenSSH\sshd.exe"

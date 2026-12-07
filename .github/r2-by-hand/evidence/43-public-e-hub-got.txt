@@ -1,0 +1,6 @@
+=== what the receiver on 10.10.0.1:5201 got (WINDOWS-11-R2, 18:06:58)
+the receiver went by itself: True, after 13.8 seconds of waiting
+listening on 0.0.0.0:5900 since 18:06:40.643, as windows-11-r2\administrator, pid 15504, started by WmiPrvSE.exe (7432)
+connected: <client-public>:32139 at 18:06:52.237
+RESULT: received 209715200 bytes in 16.56 seconds after the connection (101.3 Mbit/s), sha256 c832a7a434104b4bd09772c9304fc0709ca3c653fd8a40945a82f45ccdc04f23
+RESULT: the file that came has 209715200 bytes, sha256 c832a7a434104b4bd09772c9304fc0709ca3c653fd8a40945a82f45ccdc04f23, found again by this session

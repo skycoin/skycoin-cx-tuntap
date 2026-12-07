@@ -1,0 +1,13 @@
+=== this machine sends a file to 10.10.0.1:5201 (WINDOWS-10-R2, 17:23:28)
+rules of a moment on this machine: 0
+the file: 20971520 bytes, sha256 5748893fcbc0e810b3c671363a5d72f9c9c31624ffcec97093e2aa553e2c0b63
+Exception calling "Connect" with "2" argument(s): "A connection attempt failed because the connected party did not 
+properly respond after a period of time, or established connection failed because connected host has failed to respond 
+10.10.0.1:5201"
+At C:\ProgramData\r2\scripts\xfer.ps1:31 char:5
++     $client.Connect($Address, $Port)
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:) [], ParentContainsErrorRecordException
+    + FullyQualifiedErrorId : SocketException
+ 
+RESULT: the sender gave exit code 1 after 22.2 seconds

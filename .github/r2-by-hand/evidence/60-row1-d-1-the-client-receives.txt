@@ -1,0 +1,4 @@
+=== the client receives: WMI starts a receiver on 10.10.0.2:5201 (<the client>, 22:27:31)
+rules of a moment on this machine: 3
+RESULT: WMI made the receiver: return value 0, pid 5900
+RESULT: it listens: 

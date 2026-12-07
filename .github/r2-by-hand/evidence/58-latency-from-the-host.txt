@@ -1,0 +1,98 @@
+=== from the hub (<the laptop>), to the client on its network address, outside the tunnel (22:18:06)
+
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time=10ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+    Packets: Sent = 20, Received = 20, Lost = 0 (0% loss),
+    Minimum = 0ms, Maximum = 10ms, Average = 0ms
+
+=== from the hub, to the client in the tunnel (22:18:25)
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=5ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=12ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=55ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=8ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=6ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+    Packets: Sent = 20, Received = 20, Lost = 0 (0% loss),
+    Minimum = 3ms, Maximum = 55ms, Average = 6ms
+
+=== once more outside the tunnel (22:18:44)
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.139: bytes=32 time<1ms TTL=128
+    Packets: Sent = 20, Received = 20, Lost = 0 (0% loss),
+    Minimum = 0ms, Maximum = 0ms, Average = 0ms
+
+=== once more through the tunnel (22:19:03)
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+    Packets: Sent = 20, Received = 20, Lost = 0 (0% loss),
+    Minimum = 3ms, Maximum = 4ms, Average = 3ms
+
+

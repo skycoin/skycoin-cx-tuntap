@@ -150,10 +150,16 @@ every push to the main branch. The workflow is
   The Windows job is the only one that runs the Windows-only tests: the
   named pipe, the protection of the state folder and the security
   descriptors. Tests that need a real installation are skipped there.
-  Two of them run by hand on Windows, with administrator rights and
-  `TUNTAP_SERVICE_TEST=1`: `TestInstallAndUninstall` in `internal/svc`
-  and `TestAddressOfAnotherAdapter` in `internal/netcfg`. The comment
-  of each test says what it needs.
+  Three of them run by hand on Windows, with administrator rights and
+  `TUNTAP_SERVICE_TEST=1`: `TestInstallAndUninstall` and
+  `TestFirewallRule` in `internal/svc`, and
+  `TestAddressOfAnotherAdapter` in `internal/netcfg`. The comment of
+  each test says what it needs.
+
+  The transport is tested with the real WireGuard device on both
+  systems: two transports in one process talk to each other over UDP on
+  `127.0.0.1`, as two machines do (`internal/transport/wg`), and so do
+  two whole engines through the code of the peers (`internal/engine`).
 - `Build`: `go run ./tools/build`, one job for each of the seven
   targets.
 
@@ -172,8 +178,10 @@ working tree was clean).
 
 ## Running on Windows
 
-M1 brings the Windows service, the adapter and the CLI. macOS (M7) and
-Linux (M9) do not run yet; the programs say so.
+M1 brings the Windows service, the adapter and the CLI. M2 brings the
+transport: a tunnel between two machines, with the peers of a machine in
+`config.json` and the private key of the machine in the state folder.
+macOS (M7) and Linux (M9) do not run yet; the programs say so.
 
 ### Install
 
@@ -192,9 +200,15 @@ Linux (M9) do not run yet; the programs say so.
 
    This makes the state folder `%ProgramData%\tuntap` with a
    `config.json` of default values, registers the service `tuntap`,
-   and starts it. The service starts by itself after a reboot, and
-   Windows starts it again when it ends with an error. It makes the
-   adapter `tuntap`.
+   and starts it. The service makes the private key of this machine,
+   `private.key`, at its first start, and the adapter `tuntap`. It
+   starts by itself after a reboot, and Windows starts it again when it
+   ends with an error.
+
+   A new installation is a client (see "Two machines"): it listens on
+   no port and needs no firewall rule. When `config.json` says `"role":
+   "hub"`, `install` makes an inbound rule `tuntap` in Windows Firewall
+   for the UDP port of the hub, and `uninstall` removes it.
 
    Windows counts the service as running only once the server has its
    state folder, its log and its local socket: `install` returns then.
@@ -219,20 +233,32 @@ Check it:
     tuntap-cli status [-json]
     tuntap-cli up             makes the adapter and saves that it should be up
     tuntap-cli down           removes the adapter and saves that it should be down
+    tuntap-cli key [-base64]  the public key of this machine
+    tuntap-cli peer list [-json]
+    tuntap-cli peer add <public-key> <address> [<endpoint>]
+    tuntap-cli peer remove <public-key>
     tuntap-cli version
+
+A public key is 64 hex characters, or 44 of base64; `key -base64`
+prints the base64 form, as the tools of WireGuard do. `status` shows,
+for each peer, where it is reached, when the last handshake was, and
+how much went over the tunnel to it and came from it.
 
 Both programs need administrator rights. A normal user gets "Access is
 denied" from the CLI: the local socket is a named pipe that only SYSTEM
 and Administrators can open.
 
 `uninstall` keeps the program files and the state folder. Delete them
-by hand to remove everything.
+by hand to remove those. The driver of Wintun stays in the store of
+drivers of Windows (docs/reviews/R2.md, R2-04).
 
 ### What is where
 
     C:\Program Files\tuntap\                    the programs and wintun.dll
-    %ProgramData%\tuntap\config.json            the configuration
+    %ProgramData%\tuntap\config.json            the configuration, with the peers
+    %ProgramData%\tuntap\private.key            the private key of this machine
     %ProgramData%\tuntap\tuntap.log             the log: two files of 1 MiB at most
+    Windows Firewall, inbound rule "tuntap"    only on a hub: its UDP port
     \\.\pipe\ProtectedPrefix\Administrators\tuntap    the local socket
     Event Viewer, Windows Logs, Application     when the service did not start or ended with an error
 
@@ -242,7 +268,11 @@ SYSTEM or Administrators, with the access list that `install` gives it.
 A folder that another account made, or that does not have this
 protection, makes it refuse to start: another account could have put a
 `config.json` in it, and the server would apply those routes as SYSTEM.
-An administrator must remove such a folder (or give it the protection of
+Since M2 the same holds for `private.key`: another account that could
+write there could give the machine another key, and read every packet
+of the tunnel. `private.key` has the strictest protection there is, the
+same as `config.json`: only SYSTEM and Administrators reach it. An
+administrator must remove such a folder (or give it the protection of
 the server) and run `install` again. Do not make the folder by hand:
 `install` makes it.
 
@@ -255,7 +285,16 @@ the server) and run `install` again. Do not make the folder by hand:
         "10.10.0.0/24"
       ],
       "mtu": 1420,
-      "up": true
+      "up": true,
+      "role": "client",
+      "port": 51820,
+      "peers": [
+        {
+          "public_key": "the public key of the hub, 64 hex characters",
+          "address": "10.10.0.1",
+          "endpoint": "203.0.113.7:51820"
+        }
+      ]
     }
 
 address
@@ -266,14 +305,176 @@ routes
   (`0.0.0.0/0` or `::/0`) is refused until full-tunnel mode exists
   (M6).
 mtu
-  From 576 to 65535.
+  From 576 to 1984 on Windows. The transport (wireguard-go) carries
+  IP packets of at most 1984 bytes there, and a longer one is lost
+  without a word. 1420, the default, is safe.
 up
   Whether the adapter should be up. `tuntap-cli up` and `tuntap-cli
   down` set it. The server brings the adapter up at every start when
   it is true.
+role
+  `client` or `hub`. A new installation is a client. See "Two
+  machines".
+port
+  The UDP port a hub listens on. A client does not use it.
+peers
+  The other machines of the tunnel, each by its public key. `tuntap-cli
+  peer add` and `peer remove` change the list; an edit by hand is read
+  at the next `up`, or at the next `peer add` or `peer remove`. Of each
+  peer:
+  public_key
+    Its public key, 64 hex characters.
+  address
+    Its address in the tunnel. Only packets to that address go to the
+    peer, and only packets that say they come from it are taken from
+    it.
+  endpoint (can be left out)
+    Where the peer is reached, as `address:port` or `name:port`. A
+    client names its hub here. A hub leaves it out for its clients: a
+    client reaches the hub first, and the hub learns where the client
+    is from that packet.
+
+The file is UTF-8. A byte order mark in front of it is passed over, since
+Windows PowerShell puts one there when it saves as UTF-8. A file in UTF-16
+or in UTF-32 is refused, and `status` says to save it as UTF-8.
 
 The address plan is a starting point: the proposal and the playbook do
 not give one.
+
+A client has exactly one peer, the hub, and it needs an endpoint. A
+hub has as many peers as it likes. A peer cannot have the address of
+this machine, of another peer, or the public key of this machine.
+
+### private.key
+
+`%ProgramData%\tuntap\private.key` holds the private key of this
+machine, as 64 hex characters. A byte order mark in front of the file is
+passed over, and nothing else may be in front of the key. The server
+makes it at the first start
+with `crypto/ecdh` (X25519). The public key that belongs to it is what
+the hub needs of a client and a client of its hub: `tuntap-cli key`
+prints it. The server never gives the private key out: it is in no log,
+in no answer of the API, and in no output of the CLI.
+
+The server reads the key at every start and never replaces it: a new
+key would end every tunnel without a word. When the file cannot be read
+as a key, the adapter stays down and `status` says why. To make a new
+key, delete the file and run `tuntap-cli up`; then give every peer the
+new public key.
+
+### Two machines
+
+A tunnel needs a hub and at least one client. Both are this program;
+`role` in `config.json` says which one a machine is. The hub listens on
+a UDP port and has every other machine as its peer. A client has one
+peer, the hub, and reaches it at its endpoint.
+
+1. Install on both machines (see "Install").
+2. On the machine that is the hub, edit `config.json` in an editor
+   that runs as administrator: `"role": "hub"`, an address in the
+   tunnel (for example `10.10.0.1`) and the port (`51820` by default).
+   Then apply it:
+
+       tuntap-cli down
+       tuntap-cli up
+
+   The server makes the firewall rule for the port when the hub comes
+   up. When it could not, the hub is up all the same and `status`
+   shows a warning: no client can reach it until that is fixed.
+3. Read the public key of each machine on that machine:
+
+       tuntap-cli key
+
+4. On the hub, make each client a peer, with the client's public key
+   and its address in the tunnel, and no endpoint:
+
+       tuntap-cli peer add <public key of the client> 10.10.0.2
+
+   It goes to the tunnel at once and into `config.json`.
+5. On the client, name the hub: its public key, its address in the
+   tunnel, and where it is reached on the network. Either edit
+   `config.json` (`peers`) and run `tuntap-cli down` and `tuntap-cli
+   up`, or, while the adapter is up already:
+
+       tuntap-cli peer add <public key of the hub> 10.10.0.1 203.0.113.7:51820
+
+6. Check it on both machines: `tuntap-cli status` shows the other
+   machine under `Peers`. `Handshake` says `(none)` until the first
+   packet: a client sends one when the tunnel comes up, and on a hub it
+   says `(none)` until a client sends.
+
+   A ping from one machine to the other does not go through by default,
+   and neither does a TCP connection. Windows Firewall counts the
+   adapter `tuntap` as a network of the Public profile, and lets nothing
+   come in on it that has no rule. Allow on each machine what the tunnel
+   should let in, in PowerShell as administrator. For ping:
+
+       New-NetFirewallRule -DisplayName "ping on the tunnel" -Direction Inbound -Action Allow -Protocol ICMPv4 -IcmpType 8 -InterfaceAlias tuntap
+
+   A TCP connection needs a rule for its port on the machine that
+   answers, made in the same way with `-Protocol TCP -LocalPort
+   <port>`. The rules stay until they are taken away. What the program
+   should make of them itself is open in the review R2
+   (docs/reviews/R2.md, R2-02).
+
+   When the hub is behind another firewall, as on a machine in a cloud,
+   its UDP port must be open there too. A ping to the public address of
+   the hub says nothing about that: the cloud may let TCP in and stop
+   UDP.
+
+**After a restart.** The service starts by itself and brings the
+adapter up as `config.json` says. The tunnel comes back without a step
+by hand, but not at once: a hub that restarted has no session with its
+clients, and does not know where they are until each of them sends. A
+client sends a packet every 25 seconds when it has nothing else to
+send. When a client sends a packet and nothing comes back for 15
+seconds, it begins a new handshake, and tries again every 5 seconds.
+In four runs on macOS, with a packet every two seconds, the tunnel was
+back after 16 seconds. A client that comes back shakes hands at once.
+`TestAChangedListKeepsTheSessionOfThePeersThatStayed` in
+`internal/transport/wg` sends a packet every two seconds, and wants the
+tunnel back within 30 seconds, and not at once.
+
+On the two machines of the review R2 (docs/reviews/R2.md), after a
+restart of the client, the hub had a handshake about 5 seconds after
+the service of the client started. After a restart of the hub, the
+handshake was back 23 seconds after the service of the hub started. On
+those machines the service started 53 and 60 seconds after the boot.
+
+**A peer that went and came back.** On a hub, a peer that is removed
+and added again (with `peer remove` and `peer add`) is the same case:
+the hub has no session and no endpoint for it, and the client shakes
+hands again as after a restart. Take a peer away only when it should
+go.
+
+**A wrong key.** When a peer has another key than the other machine
+has for it, nothing comes through, and nothing says so on the network:
+the packets are dropped in silence. `status` shows `Handshake: (none)`
+and `Received: 0 B` for that peer on the machine that has the wrong
+key, while `Sent` grows. The other machine still has the right key of
+the peer, and shows the time of its last handshake. On a hub, `Endpoint:
+(none)` and `Handshake: (none)` say only that the hub has not heard
+from that client: it shows the same when the client is off and when the
+client cannot reach it. And on a client, a wrong key for the hub looks
+the same as a hub that is not reached: `Handshake: (none)` and
+`Received: 0 B` while `Sent` grows. Give the right key (`peer remove`
+and `peer add`), or `tuntap-cli down` and `up` after a change of the
+file: the handshake follows at once.
+
+**Throughput.** Measure it over the tunnel with iperf3: on the hub
+`iperf3 -s`, on the client `iperf3 -c 10.10.0.1 -t 30` and once more
+with `-R` for the other direction. The MTU of the tunnel is `mtu` from
+`config.json`. Measure on a path that loses no packets. On one that
+loses, the tunnel gives a fraction of what it can. The processor holds
+it back too: `tuntap-server` takes most of one processor on each side
+for 115 to 140 Mbit/s, and a client with one processor gave half of
+that. On an old laptop with two cores, shared by the hub and a client
+in VirtualBox on it, the tunnel gave 114 to 140 Mbit/s over TCP and
+100 Mbit/s of UDP without loss (docs/reviews/R2.md, row 4).
+
+M2 is not accepted until these are run on two Windows machines and the
+throughput is written down (playbook, section 6). That run is the
+review R2. The runs so far are in docs/reviews/R2.md.
 
 To change the address or the routes, edit the file in an editor that
 runs as administrator. The server reads the file at every `up`, so
@@ -296,7 +497,9 @@ If Windows reports an address conflict, choose a different address in
 
 The log then goes to the console and to the log file. The console says
 when the server is ready and the CLI can connect. Only one server can
-run: a second one does not get the local socket.
+run: a second one does not get the local socket. A hub makes its
+firewall rule in the same way from a console; that needs the
+administrator rights too.
 
 ## Proof of the offline build
 
@@ -469,3 +672,66 @@ fixed.
 status`: it shows the error of the last `up`. After a boot the server
 tries for five minutes to make the adapter; while it does, `status`
 says so. The log and the Event Viewer have the details.
+
+**"cannot listen on the UDP port 51820: ..."** (from `tuntap-cli up` on a
+hub, or in `status` or the log after a boot). Another program has the
+port. The server says so at once, and does not try again. Give the hub
+another `port` in `config.json`, or end the other program and run
+`tuntap-cli up`. On Windows the bind of WireGuard does not fail on a
+port that another socket has, so `tuntap` asks for the port of a hub
+before WireGuard binds it, and exclusively. That is asked once, before
+WireGuard binds: a socket that comes later is not stopped by it.
+
+**"the MTU ... is above 1984"** (from `tuntap-cli up`). On Windows the
+transport carries IP packets of at most 1984 bytes. Give the adapter a
+smaller `mtu`.
+
+**"asking the adapter for its MTU: ..."** (from `tuntap-cli up`). The
+adapter is there but does not say its MTU, so nothing says whether its
+packets fit what the transport carries. `tuntap-cli down` and `up` make
+the adapter again.
+
+**"the transport stopped by itself"** (in `status`, and in the log).
+The transport could not read the adapter any more and closed it: the
+adapter was removed by hand, or its driver went away. The server brings
+the adapter up again on its own when it was up for a minute or more;
+before that, `tuntap-cli up` does it. The setting in `config.json`
+stays "up".
+
+**"Handshake: (none)"** for a peer that should be connected, or
+`Received: 0 B`. No packet of that machine comes through. See "Two
+machines": a wrong key, the firewall rule of the hub, or a wrong
+endpoint. When the hub is on a machine in a cloud, the port of the hub
+must be open in the firewall of the cloud too, and a ping to the
+machine's public address says nothing about UDP.
+
+**"Request timed out." from a ping through the tunnel, or a connection
+through the tunnel that gets no answer**, while `status` shows a
+handshake on both machines. Windows Firewall lets nothing come in on
+the adapter `tuntap` that has no rule. Step 6 of "Two machines" has the
+rules. To see what the firewall drops, switch its log on
+(`Set-NetFirewallProfile -LogBlocked True`): it is
+`C:\Windows\System32\LogFiles\Firewall\pfirewall.log`, and a dropped
+packet of the tunnel has an address of the tunnel in it.
+
+**"config.json: invalid config: it is written in UTF-16 or in UTF-32
+..."** (from `tuntap-cli up` or `down`, or in `status`). An editor or a
+redirection of Windows PowerShell saved the file in UTF-16. Save it as
+UTF-8. A byte order mark in front of the file is passed over.
+
+**"Warning: the firewall rule for the UDP port ... could not be made"**
+(from `tuntap-cli status`). The hub is up, but its port is not open in
+Windows Firewall, so no client reaches it. The Windows Firewall service
+(`MpsSvc`) must run, and the server needs administrator rights for the
+rule. `tuntap-cli down` and `up` try again.
+
+**"reading the private key: ..."** (from `tuntap-cli up`, or in
+`status`). `private.key` cannot be read as a key. The server does not
+replace it. See "private.key".
+
+**"the public key of this machine"** (from `tuntap-cli up`, or from
+`peer add`). A peer must be another machine, with a key of its own.
+
+**"there is a peer with the public key ... already"**, **"there is a
+peer at the address ... already"** or **"a client has one peer"** (from
+`peer add`). Take that peer away first with `peer remove`.

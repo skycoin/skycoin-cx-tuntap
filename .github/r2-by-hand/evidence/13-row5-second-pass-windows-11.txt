@@ -1,0 +1,26 @@
+
+=== the forms of the private key, which are not printed (WINDOWS-11-R2, 15:27:29)
+RESULT: 4 forms are looked for; the key has 64 characters of hex
+
+=== what the CLI prints: every command that says something
+RESULT: the CLI printed 67 lines over 6 commands
+
+=== the logs of the server in the state folder
+  tuntap.log: 65 lines, 6900 bytes
+
+=== every file of the state folder but the key itself
+  config.json: 293 bytes
+  tuntap.log: 6900 bytes
+
+=== the events of tuntap in the event log of Windows
+RESULT: 1 events of the last 8 hours name tuntap, by source: Service Control Manager (1)
+providers whose name has tuntap: tuntap
+
+=== who may reach the key
+C:\ProgramData\tuntap\private.key NT AUTHORITY\SYSTEM:(F)
+                                  BUILTIN\Administrators:(F)
+
+Successfully processed 1 files; Failed processing 0 files
+
+=== the verdict
+RESULT: the private key, in 4 forms, is in none of: the output of 6 commands of the CLI (the answers of the API), 3 files of the state folder among them 1 logs of the server, and 1 events

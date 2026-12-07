@@ -1,0 +1,74 @@
+=== iperf3 from <the client> to 192.168.1.138, outside the tunnel, with the server on the laptop on its network address (23:22:26)
+rules of a moment on this machine: 4
+
+=== TCP, one stream, from this machine: iperf3 -c 192.168.1.138 -p 5201 -t 20, started at 23:22:34.032
+RESULT: exit code 0 after 20.2 seconds, ended at 23:22:54.464; tuntap-server here used 0 seconds of processor time
+[  4]   0.00-20.04  sec   952 MBytes   398 Mbits/sec                  receiver
+
+iperf Done.
+
+=== TCP, four streams, from this machine: iperf3 -c 192.168.1.138 -p 5201 -t 20 -P 4, started at 23:22:54.507
+RESULT: exit code 0 after 20.3 seconds, ended at 23:23:14.783; tuntap-server here used 0 seconds of processor time
+[SUM]   0.00-20.08  sec   988 MBytes   413 Mbits/sec                  receiver
+
+iperf Done.
+
+=== TCP, one stream, to this machine: iperf3 -c 192.168.1.138 -p 5201 -t 20 -R, started at 23:23:14.783
+RESULT: exit code 0 after 20.1 seconds, ended at 23:23:34.934; tuntap-server here used 0 seconds of processor time
+[  4]   0.00-20.00  sec  2.42 GBytes  1.04 Gbits/sec                  receiver
+
+iperf Done.
+
+=== TCP, four streams, to this machine: iperf3 -c 192.168.1.138 -p 5201 -t 20 -R -P 4, started at 23:23:34.934
+RESULT: exit code 0 after 20.2 seconds, ended at 23:23:55.372; tuntap-server here used 0 seconds of processor time
+[SUM]   0.00-20.01  sec  2.12 GBytes   910 Mbits/sec                  receiver
+
+iperf Done.
+
+=== UDP at 100 Mbit/s, datagrams of 1200 bytes, from this machine: iperf3 -c 192.168.1.138 -p 5201 -t 10 -u -b 100M -l 1200, started at 23:23:55.372
+RESULT: exit code 0 after 10.1 seconds, ended at 23:24:05.513; tuntap-server here used 0 seconds of processor time
+[  4]   0.00-10.03  sec   119 MBytes  99.6 Mbits/sec  0.021 ms  122/104169 (0.12%)  receiver
+
+iperf Done.
+
+=== UDP at 100 Mbit/s, datagrams of 1200 bytes, to this machine: iperf3 -c 192.168.1.138 -p 5201 -t 10 -u -b 100M -R -l 1200, started at 23:24:05.513
+RESULT: exit code 0 after 10.1 seconds, ended at 23:24:15.638; tuntap-server here used 0 seconds of processor time
+[  4]   0.00-10.00  sec   119 MBytes   100 Mbits/sec  0.045 ms  0/104183 (0%)  receiver
+
+iperf Done.
+
+=== UDP at 300 Mbit/s, datagrams of 1200 bytes, from this machine: iperf3 -c 192.168.1.138 -p 5201 -t 10 -u -b 300M -l 1200, started at 23:24:15.638
+RESULT: exit code 0 after 10.1 seconds, ended at 23:24:25.748; tuntap-server here used 0 seconds of processor time
+[  4]   0.00-10.01  sec   246 MBytes   206 Mbits/sec  0.014 ms  256/214963 (0.12%)  receiver
+
+iperf Done.
+
+=== UDP at 300 Mbit/s, datagrams of 1200 bytes, to this machine: iperf3 -c 192.168.1.138 -p 5201 -t 10 -u -b 300M -R -l 1200, started at 23:24:25.748
+RESULT: exit code 0 after 10.1 seconds, ended at 23:24:35.888; tuntap-server here used 0 seconds of processor time
+[  4]   0.00-10.01  sec   335 MBytes   281 Mbits/sec  0.045 ms  20290/313356 (6.5%)  receiver
+
+iperf Done.
+
+=== UDP at 600 Mbit/s, datagrams of 1200 bytes, from this machine: iperf3 -c 192.168.1.138 -p 5201 -t 10 -u -b 600M -l 1200, started at 23:24:35.888
+RESULT: exit code 0 after 10.1 seconds, ended at 23:24:46.015; tuntap-server here used 0 seconds of processor time
+[  4]   0.00-10.01  sec   231 MBytes   194 Mbits/sec  0.008 ms  147/202359 (0.073%)  receiver
+
+iperf Done.
+
+=== UDP at 600 Mbit/s, datagrams of 1200 bytes, to this machine: iperf3 -c 192.168.1.138 -p 5201 -t 10 -u -b 600M -R -l 1200, started at 23:24:46.015
+RESULT: exit code 0 after 10.1 seconds, ended at 23:24:56.171; tuntap-server here used 0 seconds of processor time
+[  4]   0.00-10.00  sec   276 MBytes   231 Mbits/sec  0.051 ms  385271/626073 (62%)  receiver
+
+iperf Done.
+
+=== UDP at 1000 Mbit/s, datagrams of 1200 bytes, from this machine: iperf3 -c 192.168.1.138 -p 5201 -t 10 -u -b 1000M -l 1200, started at 23:24:56.171
+RESULT: exit code 0 after 10.1 seconds, ended at 23:25:06.296; tuntap-server here used 0 seconds of processor time
+[  4]   0.00-10.02  sec   233 MBytes   195 Mbits/sec  0.019 ms  197/204128 (0.097%)  receiver
+
+iperf Done.
+
+=== UDP at 1000 Mbit/s, datagrams of 1200 bytes, to this machine: iperf3 -c 192.168.1.138 -p 5201 -t 10 -u -b 1000M -R -l 1200, started at 23:25:06.296
+RESULT: exit code 0 after 10.1 seconds, ended at 23:25:16.452; tuntap-server here used 0.02 seconds of processor time
+[  4]   0.00-10.01  sec   291 MBytes   244 Mbits/sec  0.033 ms  615714/869832 (71%)  receiver
+
+iperf Done.

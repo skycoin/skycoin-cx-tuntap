@@ -1,0 +1,25 @@
+=== the client (<the client>) at 22:19:36
+processor time, three samples of 2 seconds: 100, 98, 100 percent
+memory: free 0.44 GB of 2 GB; commit 1.7 GB of 3.1 GB
+page file: C:\pagefile.sys: 70 MB in use, 142 MB at the most
+--- the eight processes with the most processor time since they started
+  MsMpEng: 117 seconds, 105 MB
+  setup: 99 seconds, 3 MB
+  SearchApp: 64 seconds, 41 MB
+  System: 63 seconds, 0 MB
+  svchost: 59 seconds, 31 MB
+  svchost: 52 seconds, 49 MB
+  MicrosoftEdgeUpdate: 47 seconds, 24 MB
+  svchost: 41 seconds, 70 MB
+--- the six processes that used the most processor time in 3 seconds
+  setup: 95 percent of one processor
+  svchost: 2 percent of one processor
+  svchost: 2 percent of one processor
+  svchost: 1 percent of one processor
+  skypeapp: 1 percent of one processor
+  system: 1 percent of one processor
+--- the services that run and use memory
+  MsMpEng 2296: 105 MB
+  svchost 956: 70 MB
+  svchost 1056: 49 MB
+  svchost 2220: 47 MB

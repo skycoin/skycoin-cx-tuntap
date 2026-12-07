@@ -1,0 +1,16 @@
+=== <the laptop> at 23:00:41
+processor time: 42, 20 percent
+--- what uses more than 3 percent of the processor
+  virtualboxvm (8592,10512,10920): 19 percent now, 0 seconds since it started; services: 
+  svchost (68,188,880,1048,1096,1204,1208,1220,1244,1320,1328,1496,1512,1528,1564,1744,1768,1868,1900,1928,1972,2020,2028,2096,2116,2208,2348,2408,2432,2448,2464,2608,2716,2792,2800,2820,2908,3008,3036,3100,3136,3156,3368,3492,3624,3656,3680,3916,3924,3988,4192,4240,4260,4272,4312,4360,4544,4608,4996,5320,5332,5408,5440,6028,6048,6740,6808,6836,7084,7144,7584,7588,7680,7748,8508,9188,9792,10080,10348,10596,11316,11504,11956,12280): 4 percent now, 8 seconds since it started; services: Appinfo, AppXSvc, AudioEndpointBuilder, Audiosrv, BFE, BITS, BrokerInfrastructure, BTAGService, BthAvctpSvc, bthserv, camsvc, CDPSvc, CoreMessagingRegistrar, CryptSvc, DcomLaunch, defragsvc, DeviceAssociationService, Dhcp, DispBrokerDesktopSvc, DisplayEnhancementService, Dnscache, DoSvc, DPS, DsSvc, DusmSvc, EventLog, EventSystem, fdPHost, FDResPub, FontCache, hidserv, IKEEXT, InstallService, iphlpsvc, LanmanServer, LanmanWorkstation, lfsvc, LicenseManager, lmhosts, LSM, mpssvc, NcbService, NcdAutoSetup, netprofm, NetSetupSvc, NlaSvc, nsi, PcaSvc, PhoneSvc, PlugPlay, PolicyAgent, Power, ProfSvc, RasMan, RmSvc, RpcEptMapper, RpcSs, Schedule, seclogon, SENS, ShellHWDetection, SSDPSRV, SstpSvc, StateRepository, stisvc, StorSvc, SysMain, SystemEventsBroker, TabletInputService, TapiSrv, Themes, TimeBrokerSvc, TokenBroker, TrkWks, UserManager, UsoSvc, WaaSMedicSvc, Wcmsvc, WdiServiceHost, WdiSystemHost, WinHttpAutoProxySvc, Winmgmt, WlanSvc, WpnService, wscsvc, wuauserv, cbdhsvc_5de5b, CDPUserSvc_5de5b, OneSyncSvc_5de5b, WpnUserService_5de5b
+--- Windows Update
+service BITS: Running
+service dot3svc: Stopped
+service TrustedInstaller: Stopped
+service UsoSvc: Running
+service WSearch: Running
+service wuauserv: Running
+processes named TiWorker, MoUsoCoreWorker, mscorsvw, MusToastHandler, SetupHost: MoUsoCoreWorker 8600
+reboot of an update asked: False
+--- Defender
+scan by Defender in course:  or 

@@ -9,6 +9,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -231,13 +233,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
 	var err error
-	switch r.URL.Path {
-	case StatusPath:
-		err = s.route(w, r, http.MethodGet, s.status)
-	case UpPath:
-		err = s.route(w, r, http.MethodPost, s.up)
-	case DownPath:
-		err = s.route(w, r, http.MethodPost, s.down)
+	switch {
+	case r.URL.Path == StatusPath:
+		err = s.route(w, r, s.status, http.MethodGet)
+	case r.URL.Path == UpPath:
+		err = s.route(w, r, s.up, http.MethodPost)
+	case r.URL.Path == DownPath:
+		err = s.route(w, r, s.down, http.MethodPost)
+	case r.URL.Path == PeersPath:
+		err = s.route(w, r, s.peers, http.MethodGet, http.MethodPost)
+	case strings.HasPrefix(r.URL.Path, PeerPath):
+		err = s.route(w, r, s.removePeer, http.MethodDelete)
 	default:
 		err = fail(http.StatusNotFound, "there is no API path %s", r.URL.Path)
 	}
@@ -245,14 +251,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		return
 	}
-	var se *serverError
-	if !errors.As(err, &se) {
-		se = &serverError{code: http.StatusInternalServerError, err: err}
+	var e *Error
+	if !errors.As(err, &e) {
+		e = &Error{Code: http.StatusInternalServerError, Message: err.Error()}
 	}
-	if se.code >= http.StatusInternalServerError {
-		s.logf("api: %s %s: %v", r.Method, r.URL.Path, se.err)
+	if e.Code >= http.StatusInternalServerError {
+		s.logf("api: %s %s: %v", r.Method, r.URL.Path, err)
 	}
-	if werr := s.writeError(w, se.code, se.err.Error()); werr != nil {
+	// The message is the whole error, also when a backend error was
+	// wrapped on its way.
+	if werr := s.writeError(w, e.Code, err.Error()); werr != nil {
 		// The client is gone, as a rule. Said, and not dropped (rule C4).
 		s.logf("api: %s %s: sending the error answer: %v", r.Method,
 			r.URL.Path, werr)
@@ -274,17 +282,17 @@ func (s *Server) writeError(w http.ResponseWriter, code int,
 	return err
 }
 
-// route runs handle when the request has the method. Any other method is
-// "method not allowed", with the one that is allowed in the answer.
 // httpHandler answers one request, or returns the error that is sent.
 type httpHandler func(http.ResponseWriter, *http.Request) error
 
-func (s *Server) route(w http.ResponseWriter, r *http.Request, method string,
-	handle httpHandler) error {
-	if r.Method != method {
-		w.Header().Set("Allow", method)
-		return fail(http.StatusMethodNotAllowed,
-			"%s takes %s, not %s", r.URL.Path, method, r.Method)
+// route runs handle when the request has one of methods. Any other method
+// is "method not allowed", with the ones that are allowed in the answer.
+func (s *Server) route(w http.ResponseWriter, r *http.Request,
+	handle httpHandler, methods ...string) error {
+	if !slices.Contains(methods, r.Method) {
+		w.Header().Set("Allow", strings.Join(methods, ", "))
+		return fail(http.StatusMethodNotAllowed, "%s takes %s, not %s",
+			r.URL.Path, strings.Join(methods, " or "), r.Method)
 	}
 	return handle(w, r)
 }
@@ -302,9 +310,49 @@ func (s *Server) down(w http.ResponseWriter, r *http.Request) error {
 	return s.change(w, r, s.backend.Down)
 }
 
+// peers answers with the list of the peers, or adds the one in the body:
+// the method says which.
+func (s *Server) peers(w http.ResponseWriter, r *http.Request) error {
+	if r.Method == http.MethodPost {
+		return s.addPeer(w, r)
+	}
+	peers := s.backend.Status().Peers
+	if peers == nil {
+		peers = []PeerStatus{} // a list, and not null, when there is none
+	}
+	return s.writeJSON(w, peers)
+}
+
+// addPeer reads the peer of the body and gives it to the backend. It
+// answers with the status that follows.
+func (s *Server) addPeer(w http.ResponseWriter, r *http.Request) error {
+	var peer PeerConfig
+	if err := decodeBody(r, &peer); err != nil {
+		return err
+	}
+	// The body was read: it was one peer, and nothing after it.
+	return s.apply(w, r, func(ctx context.Context) error {
+		return s.backend.AddPeer(ctx, peer)
+	})
+}
+
+// removePeer takes the public key from the path, as /v1/peers/<key>, and
+// gives it to the backend. It answers with the status that follows.
+func (s *Server) removePeer(w http.ResponseWriter, r *http.Request) error {
+	publicKey := strings.TrimPrefix(r.URL.Path, PeerPath)
+	if publicKey == "" || strings.Contains(publicKey, "/") {
+		return fail(http.StatusNotFound, "there is no API path %s", r.URL.Path)
+	}
+	return s.change(w, r, func(ctx context.Context) error {
+		return s.backend.RemovePeer(ctx, publicKey)
+	})
+}
+
 // change refuses a body, runs op, and answers with the status that
-// follows.
-// apiOp is one of the two operations of the API: Up or Down.
+// follows. It is for the requests that take none: "up", "down" and "peer
+// remove".
+// apiOp is what a request makes the backend do: Up, Down, AddPeer or
+// RemovePeer.
 type apiOp func(context.Context) error
 
 func (s *Server) change(w http.ResponseWriter, r *http.Request,
@@ -312,10 +360,23 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request,
 	if err := noBody(r); err != nil {
 		return err
 	}
+	return s.apply(w, r, op)
+}
+
+// apply runs op, and answers with the status that follows.
+func (s *Server) apply(w http.ResponseWriter, r *http.Request,
+	op apiOp) error {
 	if err := op(r.Context()); err != nil {
-		// The message is what the administrator needs, for example why
-		// the adapter could not be made.
-		return fail(http.StatusInternalServerError, "%v", err)
+		// What the request got wrong is sent as such: Invalid, Conflict
+		// or NotFound. The rest is a fault of the server, and its message
+		// is what the administrator needs, for example why the adapter
+		// could not be made.
+		code := http.StatusInternalServerError
+		var e *Error
+		if errors.As(err, &e) {
+			code = e.Code
+		}
+		return fail(code, "%v", err)
 	}
 	return s.writeJSON(w, s.backend.Status())
 }
@@ -343,6 +404,31 @@ func noBody(r *http.Request) error {
 	return nil
 }
 
+// decodeBody reads the body of r into v. It must be one JSON value with
+// the fields of v and no other: a field that is not known is an error, so
+// that a misspelled one is seen and not passed over.
+func decodeBody(r *http.Request, v any) error {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	err := dec.Decode(v)
+	switch {
+	case errors.Is(err, io.EOF):
+		return fail(http.StatusBadRequest,
+			"the body of %s is empty; it must be a peer", r.URL.Path)
+	case err != nil:
+		// The error of encoding/json names a field or a character. It
+		// quotes no value of the body.
+		return fail(http.StatusBadRequest, "the body of %s is not what it "+
+			"takes: %v", r.URL.Path, err)
+	}
+	// One value, and nothing after it.
+	if err := dec.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
+		return fail(http.StatusBadRequest,
+			"the body of %s has more than one value", r.URL.Path)
+	}
+	return nil
+}
+
 // writeJSON sends value with status 200. What goes wrong after the status
 // is sent can only be logged.
 func (s *Server) writeJSON(w http.ResponseWriter, value any) error {
@@ -352,7 +438,7 @@ func (s *Server) writeJSON(w http.ResponseWriter, value any) error {
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write(append(data, '\n')); err != nil {
+	if _, err = w.Write(append(data, '\n')); err != nil {
 		s.logf("api: sending the answer: %v", err)
 	}
 	return nil

@@ -1,0 +1,80 @@
+﻿whoami: windows-11-r2\administrator
+pid 10032, parent 3664 WmiPrvSE, session 0
+console: Administrator: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe | SESSIONNAME= | PROGRAMFILES=C:\Program Files
+powershell: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
+--- whoami /all
+
+USER INFORMATION
+----------------
+
+User Name                   SID                                           
+=========================== ==============================================
+windows-11-r2\administrator S-1-5-21-1933209352-2131823708-2991866902-1001
+
+
+GROUP INFORMATION
+-----------------
+
+Group Name                                                    Type             SID          Attributes                                                     
+============================================================= ================ ============ ===============================================================
+Everyone                                                      Well-known group S-1-1-0      Mandatory group, Enabled by default, Enabled group             
+NT AUTHORITY\Local account and member of Administrators group Well-known group S-1-5-114    Mandatory group, Enabled by default, Enabled group             
+BUILTIN\Administrators                                        Alias            S-1-5-32-544 Mandatory group, Enabled by default, Enabled group, Group owner
+BUILTIN\Users                                                 Alias            S-1-5-32-545 Mandatory group, Enabled by default, Enabled group             
+NT AUTHORITY\NETWORK                                          Well-known group S-1-5-2      Mandatory group, Enabled by default, Enabled group             
+NT AUTHORITY\Authenticated Users                              Well-known group S-1-5-11     Mandatory group, Enabled by default, Enabled group             
+NT AUTHORITY\This Organization                                Well-known group S-1-5-15     Mandatory group, Enabled by default, Enabled group             
+NT AUTHORITY\Local account                                    Well-known group S-1-5-113    Mandatory group, Enabled by default, Enabled group             
+NT AUTHORITY\NTLM Authentication                              Well-known group S-1-5-64-10  Mandatory group, Enabled by default, Enabled group             
+Mandatory Label\High Mandatory Level                          Label            S-1-16-12288                                                                
+
+
+PRIVILEGES INFORMATION
+----------------------
+
+Privilege Name                            Description                                                        State  
+========================================= ================================================================== =======
+SeAssignPrimaryTokenPrivilege             Replace a process level token                                      Enabled
+SeIncreaseQuotaPrivilege                  Adjust memory quotas for a process                                 Enabled
+SeSecurityPrivilege                       Manage auditing and security log                                   Enabled
+SeTakeOwnershipPrivilege                  Take ownership of files or other objects                           Enabled
+SeLoadDriverPrivilege                     Load and unload device drivers                                     Enabled
+SeSystemProfilePrivilege                  Profile system performance                                         Enabled
+SeSystemtimePrivilege                     Change the system time                                             Enabled
+SeProfileSingleProcessPrivilege           Profile single process                                             Enabled
+SeIncreaseBasePriorityPrivilege           Increase scheduling priority                                       Enabled
+SeCreatePagefilePrivilege                 Create a pagefile                                                  Enabled
+SeBackupPrivilege                         Back up files and directories                                      Enabled
+SeRestorePrivilege                        Restore files and directories                                      Enabled
+SeShutdownPrivilege                       Shut down the system                                               Enabled
+SeDebugPrivilege                          Debug programs                                                     Enabled
+SeSystemEnvironmentPrivilege              Modify firmware environment values                                 Enabled
+SeChangeNotifyPrivilege                   Bypass traverse checking                                           Enabled
+SeRemoteShutdownPrivilege                 Force shutdown from a remote system                                Enabled
+SeUndockPrivilege                         Remove computer from docking station                               Enabled
+SeManageVolumePrivilege                   Perform volume maintenance tasks                                   Enabled
+SeImpersonatePrivilege                    Impersonate a client after authentication                          Enabled
+SeCreateGlobalPrivilege                   Create global objects                                              Enabled
+SeIncreaseWorkingSetPrivilege             Increase a process working set                                     Enabled
+SeTimeZonePrivilege                       Change the time zone                                               Enabled
+SeCreateSymbolicLinkPrivilege             Create symbolic links                                              Enabled
+SeDelegateSessionUserImpersonatePrivilege Obtain an impersonation token for another user in the same session Enabled
+
+--- the logon session of this token
+logon id (whoami says): 
+--- the job of the process: is it in one?
+HandleCount 646
+--- the network compartments this process sees
+
+    Id  Interfaces  Routes  HopLimit
+------  ----------  ------  --------
+     1           3      17       128
+
+--- the addresses this process sees
+tuntap: fe80::a059:dacb:143a:1607%26, 10.10.0.1
+tapabdae76e-91: fe80::ec63:cf08:b41c:4077%9, <hub-private>
+Loopback Pseudo-Interface 1: ::1, 127.0.0.1
+--- a listener on 0.0.0.0:5299 and one bound to 10.10.0.1:5298, as a test of what reaches them
+RESULT: listeners made: 0.0.0.0:5299, 10.10.0.1:5298
+the time of the listeners is over at 16:55:00.856
+the time of the listeners is over at 16:55:43.103

@@ -1,0 +1,17 @@
+=== what the four receivers on the hub got (16:52:10)
+--- recv-networkservice.out
+listening on 0.0.0.0:5205 since 16:51:34.426 as nt authority\network service, pid 2272, session 0, integrity Mandatory Label\System Mandatory Level Label S-1-16-16384 
+connected: 10.10.0.2:60425 at 16:52:07.350
+RESULT: received 1000 bytes
+--- recv-ssh.out
+listening on 0.0.0.0:5203 since 16:51:34.600 as windows-11-r2\administrator, pid 2024, session 0, integrity Mandatory Label\High Mandatory Level Label S-1-16-12288 
+--- recv-system.out
+listening on 0.0.0.0:5201 since 16:51:34.234 as nt authority\system, pid 9112, session 0, integrity Mandatory Label\System Mandatory Level Label S-1-16-16384 
+connected: 10.10.0.2:60420 at 16:51:46.071
+RESULT: received 1000 bytes
+--- recv-wmi.out
+listening on 0.0.0.0:5204 since 16:51:34.442 as windows-11-r2\administrator, pid 11116, session 0, integrity Mandatory Label\High Mandatory Level Label S-1-16-12288 
+connected: 10.10.0.2:60424 at 16:52:07.350
+RESULT: received 1000 bytes
+(the task r2recv-system: Ready)
+RESULT: tasks named r2recv left: 0

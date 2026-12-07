@@ -1,0 +1,51 @@
+=== iperf3 from WINDOWS-10-R2 to 10.10.0.1 through the tunnel (17:30:41)
+version: iperf 3.22.1 (cJSON 1.7.15)
+rules of a moment on this machine: 3
+
+=== from the client to the hub, TCP, one stream: iperf3 -c 10.10.0.1 -p 5201 -t 20
+RESULT: exit code 0 after 20.2 seconds
+[  4]   0.00-20.01  sec  72.5 MBytes  30.4 Mbits/sec                  receiver
+
+iperf Done.
+
+=== from the client to the hub, TCP, four streams: iperf3 -c 10.10.0.1 -p 5201 -t 20 -P 4
+RESULT: exit code 0 after 20.4 seconds
+[SUM]   0.00-20.02  sec  87.5 MBytes  36.7 Mbits/sec                  receiver
+
+iperf Done.
+
+=== the other way, TCP, one stream: iperf3 -c 10.10.0.1 -p 5201 -t 20 -R
+RESULT: exit code 0 after 20.5 seconds
+[  4]   0.00-20.01  sec   101 MBytes  42.5 Mbits/sec                  receiver
+
+iperf Done.
+
+=== the other way, TCP, four streams: iperf3 -c 10.10.0.1 -p 5201 -t 20 -R -P 4
+RESULT: exit code 0 after 21.6 seconds
+[SUM]   0.00-20.00  sec   165 MBytes  69.4 Mbits/sec                  receiver
+
+iperf Done.
+
+=== from the client to the hub, UDP at 100 Mbit/s, datagrams as iperf3 makes them by default: iperf3 -c 10.10.0.1 -p 5201 -t 10 -u -b 100M
+RESULT: exit code 0 after 13.5 seconds
+[  4]   0.00-10.02  sec   109 MBytes  91.3 Mbits/sec  0.112 ms  7582/90463 (8.4%)  receiver
+
+iperf Done.
+
+=== the other way, UDP at 100 Mbit/s, datagrams as iperf3 makes them by default: iperf3 -c 10.10.0.1 -p 5201 -t 10 -u -b 100M -R
+RESULT: exit code 0 after 10.2 seconds
+[  4]   0.00-10.01  sec   107 MBytes  89.7 Mbits/sec  0.288 ms  9109/90413 (10%)  receiver
+
+iperf Done.
+
+=== from the client to the hub, UDP at 100 Mbit/s, datagrams of 1200 bytes: iperf3 -c 10.10.0.1 -p 5201 -t 10 -u -b 100M -l 1200
+RESULT: exit code 0 after 10.5 seconds
+[  4]   0.00-10.32  sec   108 MBytes  87.9 Mbits/sec  0.080 ms  9348/103845 (9%)  receiver
+
+iperf Done.
+
+=== the other way, UDP at 100 Mbit/s, datagrams of 1200 bytes: iperf3 -c 10.10.0.1 -p 5201 -t 10 -u -b 100M -R -l 1200
+RESULT: exit code 0 after 10.2 seconds
+[  4]   0.00-10.00  sec   109 MBytes  91.6 Mbits/sec  0.094 ms  8648/104068 (8.3%)  receiver
+
+iperf Done.

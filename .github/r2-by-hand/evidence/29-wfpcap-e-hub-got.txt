@@ -1,0 +1,10 @@
+=== what the hub got (WINDOWS-11-R2, 16:40:05)
+--- the TCP receiver
+listening on 0.0.0.0:5201 at 16:39:18.778
+--- the UDP echo
+udp echo on 10.10.0.1:5201 at 16:39:18.873
+--- the rules of a moment
+  r2: ping on the tunnel: Allow, ICMPv4 RPC8
+  r2: TCP 5201 on the tunnel: Allow, TCP 5201Any
+  r2: UDP 5201 on the tunnel: Allow, UDP 5201Any
+  r2: all from the tunnel network: Allow, Any AnyAny

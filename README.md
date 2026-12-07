@@ -21,7 +21,7 @@ security review (S), and is closed only when both pass.
 |-----------|------|-------|
 | M0 | Repository and offline build | closed (R0, S0 passed) |
 | M1 | Windows: adapter, server, CLI | closed (R1, S1 passed) |
-| M2 | Transport (WireGuard), two machines | open |
+| M2 | Transport (WireGuard), two machines | open; the code is in its pull request, R2 and S2 are not run |
 | M3 | Allow / deny lists | open |
 | M4 | CX manager | open |
 | M5 | Web GUI | open |
@@ -41,6 +41,16 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   adapter `tuntap` with Wintun, sets its address and routes, and the
   CLI has `status`, `up` and `down`. The CLI talks to the service over
   a named pipe that only administrators can open.
+- **The transport (M2, not yet accepted):** the adapter carries packets
+  over WireGuard (`wireguard-go`, unchanged). A machine is a client or
+  a hub, by `config.json`. The server makes the key pair of the machine
+  at its first start and keeps the private key in the state folder. The
+  CLI has `key`, `peer list`, `peer add` and `peer remove`, and
+  `status` shows each peer with its last handshake and its counters.
+  `install` makes the firewall rule of a hub. The code is tested with
+  the real WireGuard device, over UDP on one machine; the run on two
+  Windows machines and the throughput measurement are still to do
+  (review R2).
 - On macOS and Linux the programs start and say that they do not run
   there yet (M7 and M9).
 
@@ -75,12 +85,14 @@ On Windows, in a command prompt that runs as administrator:
     tuntap-cli status
     tuntap-cli up
     tuntap-cli down
+    tuntap-cli key
+    tuntap-cli peer list
 
 ## Repository layout
 
     cmd/            the three programs
-    internal/       engine, device, filter, transport, netcfg, lock, api, ipc,
-                    cxmgr, state, svc, webui
+    internal/       engine, device, filter, transport, key, netcfg, lock, api,
+                    ipc, cxmgr, state, svc, webui
     tools/          build and check, written in Go
     third_party/    files from others (wintun.dll), with SHA-256 and licence
     vendor/         the Go dependencies
@@ -94,6 +106,6 @@ operating-system code only in the platform packages.
 
 The licence of the project is not decided yet (playbook, section 10).
 Until it is, no code is taken from other projects. The programs use
-the `wireguard-go` library of WireGuard (MIT) and the `x/sys` library of
-the Go authors (BSD-3), and they ship the official `wintun.dll`
-(WireGuard LLC) with its licence text.
+the `wireguard-go` library of WireGuard (MIT) and the `x/sys` and
+`x/crypto` libraries of the Go authors (BSD-3), and they ship the
+official `wintun.dll` (WireGuard LLC) with its licence text.

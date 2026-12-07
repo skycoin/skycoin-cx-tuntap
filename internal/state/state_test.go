@@ -88,7 +88,10 @@ func TestSaveWritesWhatAnAdministratorCanReadAndEdit(t *testing.T) {
     "10.10.0.0/24"
   ],
   "mtu": 1420,
-  "up": true
+  "up": true,
+  "role": "client",
+  "port": 51820,
+  "peers": []
 }
 `
 	if text != want {
@@ -170,6 +173,33 @@ func TestSetUpKeepsAnEditOfTheFile(t *testing.T) {
 	}
 	if got.Address.String() != "10.10.0.99" || !got.Up {
 		t.Fatalf("after SetUp(true): %+v", got)
+	}
+}
+
+// TestSetUpReadsAFileWithAByteOrderMark proves that "down" and "up" work on
+// a config.json that Windows PowerShell 5.1 saved, as on one without the
+// mark. On a machine with Windows the hub stayed down for it (R2-01).
+func TestSetUpReadsAFileWithAByteOrderMark(t *testing.T) {
+	s := testStore(t)
+	edited := "\xef\xbb\xbf" +
+		`{"version": 1, "address": "10.10.0.1", "routes": ["10.10.0.0/24"], "mtu": 1420, "role": "hub", "up": true}`
+	path := filepath.Join(s.Dir(), ConfigFile)
+	if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetUp(false); err != nil {
+		t.Fatalf("SetUp on a file with the byte order mark gave %v", err)
+	}
+	got, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Address.String() != "10.10.0.1" || got.Role != RoleHub || got.Up {
+		t.Fatalf("after SetUp(false): %+v", got)
+	}
+	// The server wrote the file again, without the mark.
+	if strings.HasPrefix(readFile(t, path), "\xef\xbb\xbf") {
+		t.Errorf("the file still has the byte order mark:\n%s", readFile(t, path))
 	}
 }
 
@@ -291,11 +321,19 @@ func sameConfig(a, b Config) bool {
 	if a.Version != b.Version || a.Address != b.Address || a.MTU != b.MTU || a.Up != b.Up {
 		return false
 	}
-	if len(a.Routes) != len(b.Routes) {
+	if a.Role != b.Role || a.Port != b.Port {
+		return false
+	}
+	if len(a.Routes) != len(b.Routes) || len(a.Peers) != len(b.Peers) {
 		return false
 	}
 	for i := range a.Routes {
 		if a.Routes[i] != b.Routes[i] {
+			return false
+		}
+	}
+	for i := range a.Peers {
+		if a.Peers[i] != b.Peers[i] {
 			return false
 		}
 	}

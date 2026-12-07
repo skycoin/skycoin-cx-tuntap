@@ -14,10 +14,11 @@ import (
 // The files of the state folder. A temporary file ends with tempSuffix; a
 // crash can leave one behind, and Open removes it.
 const (
-	ConfigFile = "config.json"
-	LogFile    = "tuntap.log"
-	OldLogFile = "tuntap.log.1"
-	tempSuffix = ".tmp"
+	ConfigFile     = "config.json"
+	PrivateKeyFile = "private.key"
+	LogFile        = "tuntap.log"
+	OldLogFile     = "tuntap.log.1"
+	tempSuffix     = ".tmp"
 )
 
 // ErrUnsupported says that this system has no state folder yet: it comes
@@ -129,7 +130,20 @@ func (s *Store) SetUp(up bool) error {
 	return s.save(c)
 }
 
-// OpenLog opens the log file of the folder, with a size limit.
+// SetPeers saves the peers. Like SetUp, it is the one change that the
+// server makes to a config that exists: every other field keeps the value
+// that config.json has.
+func (s *Store) SetPeers(peers []Peer) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.load()
+	if err != nil {
+		return err
+	}
+	c.Peers = peers
+	return s.save(c) // which checks them as it checks every field
+}
+
 func (s *Store) OpenLog() (*Log, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

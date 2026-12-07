@@ -1,0 +1,29 @@
+--- now on <the laptop> at 23:13:20.596, UTC 19:43:20.597
+wireguard to 10.10.0.2: tx_bytes 4320511108, rx_bytes 1935211640, last handshake 2026-12-07T19:41:51Z
+cpu tuntap-server pid 7436: 205.55 seconds of processor time over 3694 seconds of life; threads 14; memory 50 MB
+tcp Segments Received                   = 1673492
+tcp Segments Sent                       = 1601825
+tcp Segments Retransmitted              = 9993
+udp UDP Statistics for IPv4
+udp Datagrams Received    = 2549305
+udp No Ports              = 52
+udp Receive Errors        = 0
+udp Datagrams Sent        = 7054978
+udp Active Connections
+udp Proto  Local Address          Foreign Address        State
+ip Packets Received                   = 4166018
+ip Received Header Errors             = 0
+ip Received Address Errors            = 200
+ip Received Packets Discarded         = 270
+ip Received Packets Delivered         = 4166261
+ip Reassembly Required                = 0
+ip Reassembly Successful              = 0
+ip Reassembly Failures                = 0
+ip Datagrams Successfully Fragmented  = 0
+ip Datagrams Failing Fragmentation    = 0
+nic Local Area Connection: received 0 packets (0 bytes), sent 0 (0 bytes); errors in 0, out 0; discarded in 0, out 0
+nic Wi-Fi: received 1108133 packets (1566653226 bytes), sent 692897 (51573483 bytes); errors in 0, out 0; discarded in 0, out 0
+nic tuntap: received 1785485 packets (1872147187 bytes), sent 3633547 (4191295483 bytes); errors in 6, out 0; discarded in 0, out 828349
+nic Ethernet: received 0 packets (0 bytes), sent 0 (0 bytes); errors in 0, out 0; discarded in 0, out 0
+nic Ethernet 2: received 0 packets (0 bytes), sent 0 (0 bytes); errors in 0, out 0; discarded in 0, out 0
+RESULT: the snapshot now is taken on <the laptop>

@@ -1,0 +1,12 @@
+=== <the laptop> at 22:59:09
+processor time: 9, 16 percent
+--- what uses more than 3 percent of the processor
+  virtualboxvm: 108 percent; path C:\Program Files\Oracle\VirtualBox\VirtualBoxVM.exe; started 12/07/2026 22:41:44
+  svchost: 11 percent; path C:\Windows\system32\svchost.exe; started 12/07/2026 20:54:25
+  backgroundtaskhost: 8 percent; path C:\Windows\system32\backgroundTaskHost.exe; started 12/07/2026 21:05:39
+  system: 3 percent; path ; started 
+--- Windows Update and the setup of Windows
+service BITS: Running
+service TrustedInstaller: Running
+service wuauserv: Running
+processes named setup, oobe, sysprep, TiWorker, MusToastHandler, MoUsoCoreWorker: MoUsoCoreWorker, TiWorker

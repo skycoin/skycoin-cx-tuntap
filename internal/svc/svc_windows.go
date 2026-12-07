@@ -118,9 +118,17 @@ func install(opts InstallOptions) (err error) {
 		}
 	} else if err != nil {
 		return err
-	} else if _, err := store.Load(); err != nil {
-		// What is there must be usable, or the service starts with
-		// the adapter down. Say it now.
+	}
+	// What is there must be usable, or the service starts with the
+	// adapter down. Say it now.
+	cfg, err := store.Load()
+	if err != nil {
+		return err
+	}
+	// The firewall rule goes with the config: a hub needs one for its
+	// UDP port, and a client needs none. Made here, before the service
+	// is: when it cannot be made, nothing is installed.
+	if err := firewallFor(cfg); err != nil {
 		return err
 	}
 
@@ -274,6 +282,11 @@ func uninstall() (err error) {
 	// With the service gone the adapter is gone too: it exists only
 	// while the server runs. One that a crash left is removed now.
 	if err := device.Remove(device.Name); err != nil {
+		return err
+	}
+	// And the firewall rule of a hub goes with the service: no port
+	// stays open for a program that is not there.
+	if err := (Firewall{}).RemoveRule(); err != nil {
 		return err
 	}
 	if err := eventlog.Remove(Name); err != nil &&

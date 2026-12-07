@@ -1,0 +1,2 @@
+=== the watcher of the processor time ended (<the laptop>, 23:38:29)
+RESULT: the watcher is gone after 1.9 seconds; lines: 116; first: 23:33:58.518 311.359 - 0; last: 23:38:27.660 377.547 - 64

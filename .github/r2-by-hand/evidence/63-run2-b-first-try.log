@@ -1,0 +1,116 @@
+=== the two ping runs without a rule end at 03:56:32
+--- 63-ping100-outside-without-a-rule-host-to-vm.txt
+=== 100 pings from <the laptop> to 192.168.1.140 outside the tunnel (22:51:58)
+    Packets: Sent = 100, Received = 0, Lost = 100 (100% loss),
+RESULT: exit code 1
+--- 63-ping100-outside-without-a-rule-vm-to-host.txt
+=== 100 pings from <the client> to 192.168.1.138 outside the tunnel (22:52:15)
+    Packets: Sent = 100, Received = 0, Lost = 100 (100% loss),
+RESULT: exit code 1
+=== pass p5: the server on the host, the client on the vm at 03:56:32
+=== iperf3 listens on 10.10.0.1:5201, the address of this machine in the tunnel; WMI starts it (<the laptop>, 23:27:37)
+RESULT: WMI made the server: return value 0, pid 11860
+RESULT: iperf3 is process 12104, started by 11860
+RESULT: it listens (TCP) on 10.10.0.1:5201
+=== pass p5 is done at 03:58:41
+=== pass p6: the server on the host, the client on the vm at 03:58:41
+=== iperf3 listens on 192.168.1.138:5201, the address of the laptop on its network, outside the tunnel; WMI starts it (<the laptop>, 23:29:51)
+RESULT: WMI made the server: return value 0, pid 4512
+RESULT: iperf3 is process 9320, started by 4512
+RESULT: it listens (TCP) on 192.168.1.138:5201
+=== pass p6 is done at 04:00:57
+=== the latency from the laptop at 04:00:57
+--- 63-latency-from-the-host.txt
+=== from the hub (<the laptop>), to the client on its network address, outside the tunnel (23:30:58)
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+    Packets: Sent = 20, Received = 20, Lost = 0 (0% loss),
+    Minimum = 0ms, Maximum = 1ms, Average = 0ms
+=== from the hub, to the client in the tunnel (23:31:17)
+Reply from 10.10.0.2: bytes=32 time=2ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=5ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=2ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=2ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=13ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=2ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=1ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=2ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=6ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+    Packets: Sent = 20, Received = 20, Lost = 0 (0% loss),
+    Minimum = 1ms, Maximum = 13ms, Average = 3ms
+=== once more outside the tunnel (23:31:36)
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time<1ms TTL=128
+Reply from 192.168.1.140: bytes=32 time=1ms TTL=128
+    Packets: Sent = 20, Received = 20, Lost = 0 (0% loss),
+    Minimum = 0ms, Maximum = 1ms, Average = 0ms
+=== once more through the tunnel (23:31:55)
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=5ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=2ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=2ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=1ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=1ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=2ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=2ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=1ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=3ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=1ms TTL=128
+Reply from 10.10.0.2: bytes=32 time=1ms TTL=128
+    Packets: Sent = 20, Received = 20, Lost = 0 (0% loss),
+    Minimum = 1ms, Maximum = 5ms, Average = 2ms
+=== the run is over at 04:02:15

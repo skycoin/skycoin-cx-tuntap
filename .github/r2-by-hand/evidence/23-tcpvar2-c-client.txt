@@ -1,0 +1,5 @@
+=== the client tries TCP and UDP through the tunnel (WINDOWS-10-R2, 16:19:57)
+RESULT: TCP connect to 10.10.0.1:5201 (a listener is on every address): no connection: A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond 10.10.0.1:5201 after 21.1 seconds
+--- UDP: a datagram to 10.10.0.1:5201, and the answer
+sent at 16:20:18.511
+RESULT: UDP: no answer: Exception calling "Receive" with "1" argument(s): "A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond"

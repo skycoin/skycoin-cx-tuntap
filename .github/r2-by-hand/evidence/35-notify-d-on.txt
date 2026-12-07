@@ -1,0 +1,2 @@
+=== the notification of the firewall goes back on (WINDOWS-11-R2, 17:14:26)
+now: Domain=True, Private=True, Public=True

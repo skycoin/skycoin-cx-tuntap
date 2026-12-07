@@ -1,0 +1,23 @@
+=== the client pings the hub through the tunnel (<the client>, 22:22:10)
+rules of a moment on this machine: 0
+ping 10.10.0.1, 6 times, started at 22:22:19.477
+
+Pinging 10.10.0.1 with 32 bytes of data:
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+
+Ping statistics for 10.10.0.1:
+    Packets: Sent = 6, Received = 0, Lost = 6 (100% loss),
+RESULT: ping gave exit code 1 after 29.8 seconds
+State:    up
+Role:     client
+Peer 10.10.0.1:
+  Key:        f15e39d950f10ed5f430df4b786c31ba1859c3bae31935fa86999dcb58632c3e
+  Endpoint:   192.168.1.138:51820
+  Handshake:  1m ago
+  Sent:       7.7 kB
+  Received:   7.1 kB

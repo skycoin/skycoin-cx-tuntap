@@ -1,0 +1,27 @@
+
+=== uninstall on WINDOWS-10-R2 (18:36:24)
+The service "tuntap" is removed. The adapter is gone with it.
+The program files stay, and so does the state folder C:\ProgramData\tuntap (config.json, the private key and the log). Delete them by hand to remove everything.
+RESULT: uninstall gave exit code 0 after 5.1 seconds
+RESULT: service tuntap left: 0
+RESULT: rules named tuntap left: 0
+RESULT: adapters tuntap left: 0, Wintun adapters: 0
+RESULT: routes of the tunnel left: 0
+RESULT: the state folder is there: True; it keeps: config.json, private.key, tuntap.log
+RESULT: the program folder is there: True
+--- the driver of Wintun in the store of drivers
+  
+  Published Name:     oem14.inf
+> Original Name:      wintun.inf
+  Provider Name:      WireGuard LLC
+  Class Name:         Network adapters
+  Class GUID:         {4d36e972-e325-11ce-bfc1-08002be10318}
+  Driver Version:     10/13/2021 0.14.0.0
+
+=== the log of the server, the last 6 lines
+2026/12/07 14:58:34 tuntap-server: peer add: the peer 46a9c7a5d5a3701b3cf192a7bf5e9bf39e029ce027f996c21f0fce66835ab18c at 10.10.0.1 is given to the transport and saved
+2026/12/07 15:00:21 tuntap-server: peer remove: asked through the API
+2026/12/07 15:00:21 tuntap-server: peer remove: the peer 46a9c7a5d5a3701b3cf192a7bf5e9bf39e029ce027f996c21f0fce66835ab18c is taken from the transport and from config.json
+2026/12/07 15:00:21 tuntap-server: peer add: asked through the API
+2026/12/07 15:00:21 tuntap-server: peer add: the peer 02a465eeab70588986778fe100dbc8677de22d3d983cb1c9e4db4904a8c87c4b at 10.10.0.1 is given to the transport and saved
+2026/12/07 15:06:29 tuntap-server: tuntap-server stopped

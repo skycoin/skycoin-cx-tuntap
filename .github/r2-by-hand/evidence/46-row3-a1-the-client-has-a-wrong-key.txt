@@ -1,0 +1,98 @@
+
+=== row 3: the client names the hub with a WRONG key (18:28:34, machine WINDOWS-10-R2; UTC 14:58:34)
+State:    up
+Adapter:  tuntap
+Role:     client
+Address:  10.10.0.2
+Routes:   10.10.0.0/24
+MTU:      1420
+Key:      daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172
+UDP port: 51136
+Peers:    (none)
+Version:  0.0.0
+RESULT: peer remove (the right key of the hub) gave exit code 0
+State:    up
+Adapter:  tuntap
+Role:     client
+Address:  10.10.0.2
+Routes:   10.10.0.0/24
+MTU:      1420
+Key:      daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172
+UDP port: 51136
+Peers:    1
+Peer 10.10.0.1:
+  Key:        46a9c7a5d5a3701b3cf192a7bf5e9bf39e029ce027f996c21f0fce66835ab18c
+  Endpoint:   <hub-public>:51820
+  Handshake:  (none)
+  Sent:       148 B
+  Received:   0 B
+Version:  0.0.0
+RESULT: peer add (a WRONG key for the hub) gave exit code 0
+
+=== status right after the change
+State:    up
+Role:     client
+Key:      daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172
+UDP port: 51136
+Peer 10.10.0.1:
+  Key:        46a9c7a5d5a3701b3cf192a7bf5e9bf39e029ce027f996c21f0fce66835ab18c
+  Endpoint:   <hub-public>:51820
+  Handshake:  (none)
+  Sent:       148 B
+  Received:   0 B
+
+=== ping 10.10.0.1, 20 times, started at 18:28:34.664 (UTC 14:58:34)
+
+Pinging 10.10.0.1 with 32 bytes of data:
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+Request timed out.
+
+Ping statistics for 10.10.0.1:
+    Packets: Sent = 20, Received = 0, Lost = 20 (100% loss),
+RESULT: ping gave exit code 1
+
+=== status after the pings
+State:    up
+Role:     client
+Key:      daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172
+UDP port: 51136
+Peer 10.10.0.1:
+  Key:        46a9c7a5d5a3701b3cf192a7bf5e9bf39e029ce027f996c21f0fce66835ab18c
+  Endpoint:   <hub-public>:51820
+  Handshake:  (none)
+  Sent:       2.9 kB
+  Received:   0 B
+
+=== the peers as the server has them
+Peer 10.10.0.1:
+  Key:        46a9c7a5d5a3701b3cf192a7bf5e9bf39e029ce027f996c21f0fce66835ab18c
+  Endpoint:   <hub-public>:51820
+  Handshake:  (none)
+  Sent:       2.9 kB
+  Received:   0 B
+
+=== the log of the server, the last 6 lines
+2026/12/07 14:44:17 tuntap-server: Using existing driver 0.14
+2026/12/07 14:44:17 tuntap-server: Creating adapter
+2026/12/07 14:58:34 tuntap-server: peer remove: asked through the API
+2026/12/07 14:58:34 tuntap-server: peer remove: the peer 02a465eeab70588986778fe100dbc8677de22d3d983cb1c9e4db4904a8c87c4b is taken from the transport and from config.json
+2026/12/07 14:58:34 tuntap-server: peer add: asked through the API
+2026/12/07 14:58:34 tuntap-server: peer add: the peer 46a9c7a5d5a3701b3cf192a7bf5e9bf39e029ce027f996c21f0fce66835ab18c at 10.10.0.1 is given to the transport and saved

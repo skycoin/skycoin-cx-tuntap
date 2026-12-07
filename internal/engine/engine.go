@@ -15,17 +15,25 @@ import (
 
 	"github.com/skycoin/tuntap/internal/api"
 	"github.com/skycoin/tuntap/internal/device"
+	"github.com/skycoin/tuntap/internal/key"
 	"github.com/skycoin/tuntap/internal/netcfg"
 	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/tuntap/internal/transport"
+	"github.com/skycoin/tuntap/internal/transport/wg"
 	"github.com/skycoin/tuntap/internal/version"
 )
 
-// ConfigStore is what the engine needs from the state folder.
-type ConfigStore interface {
+// StateStore is what the engine needs from the state folder.
+type StateStore interface {
 	// Load reads config.json.
 	Load() (state.Config, error)
 	// SetUp saves whether the adapter should be up.
 	SetUp(up bool) error
+	// SetPeers saves the peers of config.json.
+	SetPeers(peers []state.Peer) error
+	// Private returns the private key of this machine, and makes it at
+	// the first start.
+	Private() (key.Private, error)
 }
 
 // NetworkConfigurer sets the address and the routes of the adapter.
@@ -35,15 +43,34 @@ type NetworkConfigurer interface {
 	Reset(dev tun.Device, cfg netcfg.Config) error
 }
 
+// TransportMaker makes the transport of the adapter. It gets the private
+// key of this machine and the UDP port the transport listens on: 0 unless
+// this machine is a hub. It is called for every "up": a transport is used
+// once (package transport).
+type TransportMaker func(private key.Private, port uint16) (transport.Transport, error)
+
+// HubFirewall lets the UDP packets of a hub through the firewall of the
+// system. The engine asks after a hub came up. On Windows it is
+// svc.HubFirewall; on other systems a hub needs no rule.
+type HubFirewall interface {
+	AllowHub(port uint16) error
+}
+
 // Options says what the engine uses.
 type Options struct {
-	// Store keeps config.json. It must not be nil.
-	Store ConfigStore
+	// Store keeps config.json and the private key. It must not be nil.
+	Store StateStore
 	// Open makes the adapter. nil is device.Open.
 	Open func(name string, mtu int) (tun.Device, error)
 	// Network sets the address and the routes. nil is
 	// netcfg.Configurer{}.
 	Network NetworkConfigurer
+	// Transport makes the transport of the adapter. nil is the WireGuard
+	// transport (package wg), which logs to Logger.
+	Transport TransportMaker
+	// Firewall is what lets the UDP port of a hub through the firewall of
+	// the system. nil is none.
+	Firewall HubFirewall
 	// Logger is where the engine logs. nil is log.Default().
 	Logger *log.Logger
 	// AdapterName is the name of the adapter. "" is device.Name.
@@ -71,12 +98,20 @@ var (
 		min: 500 * time.Millisecond, max: 2 * time.Second}
 )
 
-// Engine owns the adapter and answers the API. It is the backend of
-// api.Server.
+// minUpBeforeRestart says how long the adapter must have been up before
+// the engine brings it up again on its own when the transport stopped by
+// itself. A transport that stops right after it started would otherwise be
+// started again until the server stops. "up" through the API brings the
+// adapter up at any time.
+const minUpBeforeRestart = time.Minute
+
+// Engine owns the adapter and its transport, and answers the API. It is
+// the backend of api.Server.
 //
-// Two mutexes: opMu has one "up" or "down" at a time, and mu keeps the
-// status consistent. Status only takes mu, so it answers also while an
-// "up" waits for Windows.
+// Two mutexes: opMu has one change of the adapter at a time (an "up", a
+// "down", or a peer that goes to the transport), and mu keeps the status
+// consistent. Status only takes mu, so it answers also while an "up" waits
+// for Windows.
 type Engine struct {
 	opts    Options
 	log     *log.Logger
@@ -86,20 +121,38 @@ type Engine struct {
 	// policies above). The tests make them short. permanent says which
 	// errors cannot go away; the tests change it, because they cannot
 	// make a Windows error on another system.
-	startRetry retryPolicy
-	apiRetry   retryPolicy
-	permanent  func(error) bool
-
-	opMu sync.Mutex
+	startRetry   retryPolicy
+	apiRetry     retryPolicy
+	permanent    func(error) bool
+	restartAfter time.Duration // see minUpBeforeRestart
+	opMu         sync.Mutex
+	// watchers counts the goroutines that wait for a transport to stop.
+	// Run returns only when they ended (rule C3).
+	watchers sync.WaitGroup
 
 	mu sync.Mutex
 	// cfg is the last config that was read. While the adapter is up it
 	// is the one the adapter was made with. Zero when none could be.
-	cfg      state.Config
-	dev      tun.Device // nil when the adapter is down
-	busy     bool
-	lastErr  error
-	cancelUp context.CancelFunc // ends the "up" that runs; nil when none runs
+	cfg state.Config
+	// dev is the adapter and tr its transport; both nil when the adapter
+	// is down.
+	dev tun.Device
+	tr  transport.Transport
+	// public is the public key of this machine. Zero when the private
+	// key could not be read.
+	public  key.Key
+	busy    bool
+	lastErr error
+	// warning is what went wrong without keeping the adapter from coming
+	// up: "" when there is nothing.
+	warning string
+	// upAt is when the adapter came up last.
+	upAt time.Time
+	// cancelUp ends the "up" that runs; nil when none runs.
+	cancelUp context.CancelFunc
+	// runCtx is the context of Run. It ends when the server stops, and
+	// with it the "up" that the engine begins on its own.
+	runCtx context.Context
 }
 
 // New returns the engine of opts.
@@ -116,18 +169,26 @@ func New(opts Options) (*Engine, error) {
 	if opts.Logger == nil {
 		opts.Logger = log.Default()
 	}
+	if opts.Transport == nil {
+		logger := opts.Logger
+		opts.Transport = func(private key.Private, port uint16) (transport.Transport, error) {
+			return wg.New(wg.Options{PrivateKey: private, Port: port,
+				Logf: logger.Printf})
+		}
+	}
 	name := opts.AdapterName
 	if name == "" {
 		name = device.Name
 		opts.AdapterName = name
 	}
 	return &Engine{
-		opts:       opts,
-		log:        opts.Logger,
-		adapter:    name,
-		startRetry: startPolicy,
-		apiRetry:   apiPolicy,
-		permanent:  device.Permanent,
+		opts:         opts,
+		log:          opts.Logger,
+		adapter:      name,
+		startRetry:   startPolicy,
+		apiRetry:     apiPolicy,
+		permanent:    device.Permanent,
+		restartAfter: minUpBeforeRestart,
 	}, nil
 }
 
@@ -142,14 +203,24 @@ func New(opts Options) (*Engine, error) {
 func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	e.mu.Lock()
+	e.runCtx = ctx
+	e.mu.Unlock()
 
 	e.opMu.Lock()
 	loaded, loadErr := e.opts.Store.Load()
 	if loadErr != nil {
 		loaded = state.Config{} // what Load gave with the error is not used
 	}
+	// The private key is made at the first start, and read at every start,
+	// so that "status" says the public key before any "up".
+	private, keyErr := e.opts.Store.Private()
 	e.mu.Lock()
-	e.cfg, e.lastErr = loaded, loadErr
+	e.cfg, e.lastErr = loaded, errors.Join(loadErr, keyErr)
+	if keyErr == nil {
+		e.public = private.Public()
+		private.Clear() // the engine keeps only the public key
+	}
 	e.mu.Unlock()
 
 	started := make(chan struct{})
@@ -170,6 +241,9 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 			e.log.Printf("the adapter is down, as config.json says")
 		}
 	}
+	if keyErr != nil {
+		e.log.Printf("the private key cannot be read, so no tunnel can come up: %v", keyErr)
+	}
 
 	err := api.NewServer(e, e.log.Printf).Serve(ctx, ln)
 
@@ -178,45 +252,162 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 	cancel() // also when the listener failed: it ends an "up" of the start
 	<-started
 	e.stopAdapter()
+	// The watchers of the transport end once the adapter is gone.
+	e.watchers.Wait()
 	return err
 }
 
-// start restores the saved state before any API change. The caller holds opMu.
+// start brings the adapter up as the caller's config says: at the start
+// of the server, or again after the transport stopped by itself. The
+// caller has opMu.
+//
+// An adapter that is up already is left alone. One can be: an "up" that
+// came before the start of the server did it. A second one, made over
+// it, would leave the first behind with nobody to close it, and with it
+// the watcher of its transport: Run would never return (rule C3).
 func (e *Engine) start(ctx context.Context, cfg state.Config) {
+	if e.device() != nil {
+		e.log.Printf("the adapter %q is up already: the start leaves it as it is", e.adapter)
+		return
+	}
 	e.log.Printf("bringing the adapter %q up, as config.json says "+
 		"(address %s, routes %v, mtu %d)",
 		e.adapter, cfg.Address, cfg.Routes, cfg.MTU)
-	dev, err := e.retry(ctx, e.startRetry, cfg)
-	e.setResult(cfg, dev, err)
-	if err != nil && !errors.Is(err, context.Canceled) {
-		e.log.Printf("the adapter did not come up: %v", err)
+	dev, tr, err := e.retry(ctx, e.startRetry, cfg)
+	if err != nil {
+		e.setResult(cfg, nil, nil, err)
+		if !errors.Is(err, context.Canceled) {
+			e.log.Printf("the adapter did not come up: %v", err)
+		}
+		return
 	}
+	e.cameUp(dev, tr, cfg)
+}
+
+// cameUp keeps what "status" says after the adapter came up, and begins
+// what runs while it is up: the watcher of the transport, and the firewall
+// rule of a hub. The caller has opMu.
+func (e *Engine) cameUp(dev tun.Device, tr transport.Transport,
+	cfg state.Config) {
+	e.mu.Lock()
+	e.cfg, e.dev, e.tr, e.lastErr, e.upAt = cfg, dev, tr, nil, time.Now()
+	e.watchers.Add(1)
+	e.mu.Unlock()
+	go e.watch(dev, tr)
+	e.allowHub(cfg)
+}
+
+// watch waits until the transport of the adapter stops. When it stopped by
+// itself, the adapter is gone with it: WireGuard closes it when it cannot
+// read from it any more. Nothing else would know, so the engine takes
+// note, and brings the adapter up again when it was up long enough.
+//
+// The goroutine ends when the adapter goes on purpose ("down", or the stop
+// of the server), and Run waits for it (rule C3).
+func (e *Engine) watch(dev tun.Device, tr transport.Transport) {
+	defer e.watchers.Done()
+	select {
+	case <-e.runContext().Done():
+		return
+	case <-tr.Done():
+	}
+	e.stoppedByItself(dev, tr)
+}
+
+// stoppedByItself acts on a transport that stopped by itself. Like any
+// change of the adapter, it has opMu.
+func (e *Engine) stoppedByItself(dev tun.Device, tr transport.Transport) {
+	e.opMu.Lock()
+	defer e.opMu.Unlock()
+	if e.device() != dev {
+		return // it stopped because the adapter went on purpose
+	}
+	cfg, upAt := e.config(), e.upSince()
+	st := tr.Status()
+	reason := st.Err
+	if reason == nil {
+		reason = errors.New("without saying why")
+	}
+	e.log.Printf("the transport stopped by itself, and the adapter with it: %v", reason)
+	if err := e.takeDown(); err != nil {
+		e.log.Printf("taking the rest of the adapter down after that: %v", err)
+	}
+	e.setResult(cfg, nil, nil,
+		fmt.Errorf("the transport stopped by itself: %w", reason))
+
+	upFor := time.Since(upAt)
+	if upFor < e.restartAfter {
+		e.log.Printf("the adapter was up for only %v, so it is not brought "+
+			"up again. \"tuntap-cli up\" does that", upFor.Round(time.Second))
+		return
+	}
+	e.log.Printf("bringing the adapter up again, as after a boot")
+	ctx, stop := e.beginUp(e.runContext())
+	defer stop()
+	e.start(ctx, cfg)
+}
+
+// runContext is the context of Run, which ends when the server stops.
+// Before Run, and after it returned, it is context.Background().
+func (e *Engine) runContext() context.Context {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.runCtx == nil {
+		return context.Background()
+	}
+	return e.runCtx
 }
 
 // Status returns what "status" says.
 func (e *Engine) Status() api.Status {
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	cfg, dev, tr := e.cfg, e.dev, e.tr
 	st := api.Status{
 		Version: version.Version,
 		State:   api.StateDown,
 		Busy:    e.busy,
 		Routes:  []string{},
-		MTU:     e.cfg.MTU,
+		Peers:   []api.PeerStatus{},
+		MTU:     cfg.MTU,
+		Role:    string(cfg.Role),
+		Warning: e.warning,
 	}
-	if e.cfg.Address.IsValid() {
-		st.Address = e.cfg.Address.String()
+	if e.public.IsZero() {
+		st.PublicKey = ""
+	} else {
+		st.PublicKey = e.public.String()
 	}
-	for _, route := range e.cfg.Routes {
+	if cfg.Address.IsValid() {
+		st.Address = cfg.Address.String()
+	}
+	for _, route := range cfg.Routes {
 		st.Routes = append(st.Routes, route.String())
-	}
-	if e.dev != nil {
-		st.State = api.StateUp
-		st.Adapter = e.adapter
 	}
 	if e.lastErr != nil {
 		st.Error = e.lastErr.Error()
 	}
+	e.mu.Unlock() // asking the transport can take a moment
+
+	// The adapter is down: the peers are those of config.json, and the
+	// transport says nothing of them.
+	if dev == nil || tr == nil {
+		st.Peers = peerStatuses(cfg.Peers, nil)
+		return st
+	}
+	// When the transport stopped by itself, the adapter is gone with it,
+	// whether or not the engine took the rest down yet. The status says so
+	// from the first moment.
+	live := tr.Status()
+	st.UDPPort = int(live.Port)
+	st.Peers = peerStatuses(cfg.Peers, live.Peers)
+	if stopped(tr) {
+		if live.Err != nil {
+			st.Error = "the transport stopped by itself: " + live.Err.Error()
+		}
+		return st
+	}
+	st.State = api.StateUp
+	st.Adapter = e.adapter
 	return st
 }
 
@@ -246,7 +437,7 @@ func (e *Engine) Down(ctx context.Context) error {
 		err = errors.Join(err,
 			fmt.Errorf("saving that the adapter should be down: %w", serr))
 	}
-	e.setResult(e.config(), nil, err)
+	e.setResult(e.config(), nil, nil, err)
 	if err != nil {
 		e.log.Printf("down: %v", err)
 	}
@@ -256,7 +447,12 @@ func (e *Engine) Down(ctx context.Context) error {
 // up applies and saves the change requested through the API.
 func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 	tun.Device, error) {
-	e.stopUp() // an older "up" of the start ends before this one
+	// An "up" that runs ends before this one. That is wanted for the one
+	// of the start, which can wait for minutes after a boot. An "up" of
+	// an older request ends too, and answers "context canceled" while
+	// this one brings the adapter up. M1 made it so; whether an older
+	// request should be left alone is for R2 to say (docs/steps.txt).
+	e.stopUp()
 	e.opMu.Lock()
 	defer e.opMu.Unlock()
 
@@ -266,6 +462,15 @@ func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 		return nil, err
 	}
 
+	// A transport that stopped by itself took the adapter with it. What
+	// the engine keeps of it goes, and the adapter is made again below.
+	if tr := e.transport(); tr != nil && stopped(tr) {
+		if err := e.takeDown(); err != nil {
+			e.log.Printf("up: taking the rest of an adapter whose "+
+				"transport stopped by itself: %v", err)
+		}
+	}
+
 	running := e.device()
 	cfg, err := e.opts.Store.Load()
 	if err != nil {
@@ -273,7 +478,7 @@ func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 		if running != nil {
 			applied = e.config()
 		}
-		e.setResult(applied, running, err)
+		e.setResult(applied, running, e.transport(), err)
 		return nil, err
 	}
 	// The setting is saved first: when the adapter comes up and the save
@@ -285,13 +490,16 @@ func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 		if running != nil {
 			cfg = e.config()
 		}
-		e.setResult(cfg, running, err)
+		e.setResult(cfg, running, e.transport(), err)
 		return nil, err
 	}
 
 	if running == nil {
-		var dev tun.Device
-		dev, err = e.retry(ctx, policy, cfg)
+		var (
+			dev tun.Device
+			tr  transport.Transport
+		)
+		dev, tr, err = e.retry(ctx, policy, cfg)
 		if err != nil {
 			// What was made is gone again, and the setting is as
 			// it was, unless it said "up" already.
@@ -301,16 +509,14 @@ func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 						"restoring that the adapter should be down: %w", rerr))
 				}
 			}
-			e.setResult(cfg, nil, err)
+			e.setResult(cfg, nil, nil, err)
 			e.log.Printf("up: %v", err)
 			return nil, err
 		}
-		running = dev
-		e.log.Printf("up: the adapter %q is up "+
-			"(address %s, routes %v, mtu %d)",
+		e.log.Printf("up: the adapter %q is up (address %s, routes %v, mtu %d)",
 			e.adapter, cfg.Address, cfg.Routes, cfg.MTU)
-		e.setResult(cfg, running, nil)
-		return running, nil
+		e.cameUp(dev, tr, cfg)
+		return dev, nil
 	}
 
 	// The adapter is up already. It keeps the address, the routes and
@@ -323,6 +529,12 @@ func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 			"%s, the routes %v and mtu %d. config.json says something "+
 			"else now; \"down\" and \"up\" apply it",
 			e.adapter, applied.Address, applied.Routes, applied.MTU)
+	}
+	if applied.Role != cfg.Role || applied.Port != cfg.Port ||
+		!slices.Equal(applied.Peers, cfg.Peers) {
+		e.log.Printf("up: the adapter %q is up already with the peers, the "+
+			"role and the port it was given. config.json has others now; "+
+			"\"down\" and \"up\" apply them", e.adapter)
 	}
 	return running, nil
 }
@@ -342,77 +554,145 @@ func (e *Engine) beginUp(ctx context.Context) (context.Context, func()) {
 // it through yet. When ctx ends, the error says that too: an "up" that
 // was ended on purpose is not a failure of the adapter.
 func (e *Engine) retry(ctx context.Context, policy retryPolicy,
-	cfg state.Config) (tun.Device, error) {
+	cfg state.Config) (tun.Device, transport.Transport, error) {
 	begin := time.Now()
 	wait := policy.min
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		dev, err := e.makeAdapter(ctx, cfg)
+		dev, tr, err := e.makeAdapter(ctx, cfg)
 		if err == nil {
-			return dev, nil
+			return dev, tr, nil
 		}
 		if cerr := ctx.Err(); cerr != nil {
-			return nil, errors.Join(err, cerr)
+			return nil, nil, errors.Join(err, cerr)
 		}
-		if e.permanent(err) || time.Since(begin) >= policy.budget {
-			return nil, err
+		// A peer with the public key of this machine is as wrong the next
+		// second as it is now, and so is a UDP port that another program
+		// has: after a boot, the engine would otherwise try for minutes
+		// before it says so.
+		var port *transport.PortError
+		if e.permanent(err) || errors.As(err, &port) ||
+			errors.Is(err, state.ErrInvalid) ||
+			time.Since(begin) >= policy.budget {
+			return nil, nil, err
 		}
 		e.log.Printf("up: %v; trying again in %v", err, wait)
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, errors.Join(err, ctx.Err())
+			return nil, nil, errors.Join(err, ctx.Err())
 		case <-timer.C:
 		}
 		wait = min(2*wait, policy.max)
 	}
 }
 
-// makeAdapter makes the adapter and sets its address and routes. When the
-// second part fails, or ctx ends while it runs, the adapter is gone again
-// before the error is returned.
-func (e *Engine) makeAdapter(ctx context.Context,
-	cfg state.Config) (tun.Device, error) {
+// makeAdapter makes the adapter, sets its address and routes, and starts
+// its transport with the peers of cfg. When any part fails, or ctx ends
+// while it runs, the adapter is gone again before the error is returned.
+func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
+	tun.Device, transport.Transport, error) {
+	private, err := e.opts.Store.Private()
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading the private key: %w", err)
+	}
+	if err := ownKeyError(cfg, private.Public()); err != nil {
+		return nil, nil, err
+	}
+	e.mu.Lock()
+	e.public = private.Public()
+	e.mu.Unlock()
+	tr, err := e.opts.Transport(private, portOf(cfg))
+	// From here on the transport has the only copy of the key, and it
+	// clears that when it closes.
+	private.Clear()
+	if err != nil {
+		return nil, nil, fmt.Errorf("making the transport: %w", err)
+	}
 	dev, err := e.opts.Open(e.adapter, cfg.MTU)
 	if err != nil {
-		return nil, fmt.Errorf("making the adapter: %w", err)
+		err = fmt.Errorf("making the adapter: %w", err)
+		if cerr := tr.Close(); cerr != nil {
+			err = errors.Join(err,
+				fmt.Errorf("closing the transport after that: %w", cerr))
+		}
+		return nil, nil, err
 	}
 	if err := e.opts.Network.Apply(ctx, dev, networkOf(cfg)); err != nil {
+		// The transport did not start, so the adapter is still the one
+		// of the engine to close.
 		err = fmt.Errorf("setting the address and the routes: %w", err)
 		if cerr := dev.Close(); cerr != nil { // removes the adapter
 			err = errors.Join(err,
 				fmt.Errorf("closing the adapter after that: %w", cerr))
 		}
-		return nil, err
+		if terr := tr.Close(); terr != nil {
+			err = errors.Join(err,
+				fmt.Errorf("closing the transport after that: %w", terr))
+		}
+		return nil, nil, err
 	}
-	return dev, nil
+	if err := tr.Start(dev); err != nil {
+		// However Start ended, the transport closes the adapter (see
+		// the Transport interface).
+		return nil, nil, fmt.Errorf("starting the transport: %w", err)
+	}
+	if err := tr.SetPeers(ctx, transportPeers(cfg, cfg.Peers)); err != nil {
+		err = fmt.Errorf("giving the peers to the transport: %w", err)
+		return nil, nil, errors.Join(err,
+			takeAway(dev, cfg, tr, e.opts.Network, true))
+	}
+	return dev, tr, nil
+}
+
+// takeAway takes the adapter away: the address and the routes off, then
+// the transport stopped. The adapter is gone when it returns, whatever
+// went wrong; the errors say what did not go as it should.
+//
+// The transport closes the adapter when it closes, however it stopped (see
+// the Transport interface), so the adapter is not closed here again: the
+// channel adapter of WireGuard's own tests does not survive that. It is
+// closed only when the transport failed to.
+//
+// reset says whether the address and the routes are taken off first. They
+// are not when the adapter is gone already: the transport stopped by
+// itself, and WireGuard closed it with it.
+func takeAway(dev tun.Device, cfg state.Config, tr transport.Transport,
+	network NetworkConfigurer, reset bool) error {
+	var errs []error
+	if reset {
+		if err := network.Reset(dev, networkOf(cfg)); err != nil {
+			errs = append(errs,
+				fmt.Errorf("taking the address and the routes off: %w", err))
+		}
+	}
+	if err := tr.Close(); err != nil {
+		err = fmt.Errorf("stopping the transport: %w", err)
+		// An adapter must not stay because the transport could not close
+		// it.
+		if cerr := dev.Close(); cerr != nil {
+			err = errors.Join(err,
+				fmt.Errorf("closing the adapter after that: %w", cerr))
+		}
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // takeDown takes the adapter away without changing the setting in
 // config.json. The caller has opMu.
 func (e *Engine) takeDown() error {
 	e.mu.Lock()
-	dev, cfg := e.dev, e.cfg
+	dev, cfg, tr := e.dev, e.cfg, e.tr
+	e.dev, e.tr, e.warning = nil, nil, ""
 	e.mu.Unlock()
 	if dev == nil {
 		return nil
 	}
-	var errs []error
-	if err := e.opts.Network.Reset(dev, networkOf(cfg)); err != nil {
-		errs = append(errs,
-			fmt.Errorf("taking the address and the routes off: %w", err))
-	}
-	if err := dev.Close(); err != nil {
-		errs = append(errs, fmt.Errorf("closing the adapter: %w", err))
-	}
-	e.mu.Lock()
-	// It is gone, or broken: either way it is not the adapter any more.
-	e.dev = nil
-	e.mu.Unlock()
-	return errors.Join(errs...)
+	return takeAway(dev, cfg, tr, e.opts.Network, !stopped(tr))
 }
 
 // stopAdapter takes the adapter away when the server stops.
@@ -424,8 +704,39 @@ func (e *Engine) stopAdapter() {
 		e.log.Printf("taking the adapter down when the server stopped: %v", err)
 	}
 	e.mu.Lock()
-	e.cfg, e.dev, e.lastErr = state.Config{}, nil, nil
+	e.cfg, e.dev, e.lastErr, e.tr = state.Config{}, nil, nil, nil
+	e.public, e.warning = key.Key{}, ""
 	e.mu.Unlock()
+}
+
+// allowHub makes the firewall rule of a hub. When it cannot be made, the
+// adapter is up all the same: the rule is made again at the next "up", and
+// the status carries a warning. The caller has opMu.
+func (e *Engine) allowHub(cfg state.Config) {
+	if cfg.Role != state.RoleHub || e.opts.Firewall == nil {
+		return
+	}
+	port := uint16(cfg.Port)
+	err := e.opts.Firewall.AllowHub(port)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err == nil {
+		e.warning = ""
+		return
+	}
+	err = fmt.Errorf("the firewall rule for the UDP port %d of the hub "+
+		"could not be made: %w", port, err)
+	e.warning = err.Error()
+	// Said here: nobody else sees that it went wrong, the adapter being
+	// up all the same.
+	e.log.Print(err)
+}
+
+// parts is the adapter, the config it was made with, and its transport.
+func (e *Engine) parts() (tun.Device, state.Config, transport.Transport) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.dev, e.cfg, e.tr
 }
 
 // config is the last config that was read.
@@ -440,6 +751,20 @@ func (e *Engine) device() tun.Device {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.dev
+}
+
+// transport is the transport of the adapter, or nil when it is down.
+func (e *Engine) transport() transport.Transport {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.tr
+}
+
+// upSince is when the adapter came up last.
+func (e *Engine) upSince() time.Time {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.upAt
 }
 
 // stopUp ends an "up" that runs. "down" and the stop of the server call
@@ -463,11 +788,13 @@ func (e *Engine) setBusy(busy bool) {
 	}
 }
 
-// setResult keeps what "status" says after an "up" or a "down".
-func (e *Engine) setResult(cfg state.Config, dev tun.Device, err error) {
+// setResult keeps what "status" says after the adapter came up or went
+// away.
+func (e *Engine) setResult(cfg state.Config, dev tun.Device,
+	tr transport.Transport, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.cfg, e.dev, e.lastErr = cfg, dev, err
+	e.cfg, e.dev, e.tr, e.lastErr = cfg, dev, tr, err
 }
 
 // keepResult keeps the config and the adapter that "status" shows, and
@@ -477,6 +804,16 @@ func (e *Engine) keepResult() state.Config {
 	defer e.mu.Unlock()
 	e.lastErr = nil
 	return e.cfg
+}
+
+// stopped says whether the transport stopped by itself.
+func stopped(tr transport.Transport) bool {
+	select {
+	case <-tr.Done():
+		return true
+	default:
+		return false
+	}
 }
 
 // sameNetwork says whether two configs give the adapter the same

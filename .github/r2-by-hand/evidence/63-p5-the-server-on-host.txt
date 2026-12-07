@@ -1,0 +1,14 @@
+=== the iperf3 server ends (<the laptop>, 23:37:28)
+stopped iperf3 process 11888
+--- what the server wrote
+Accepted connection from 10.10.0.2, port 50045
+Accepted connection from 10.10.0.2, port 50046
+Accepted connection from 10.10.0.2, port 50049
+Accepted connection from 10.10.0.2, port 50052
+Accepted connection from 10.10.0.2, port 50053
+Accepted connection from 10.10.0.2, port 50055
+Accepted connection from 10.10.0.2, port 50056
+Accepted connection from 10.10.0.2, port 50058
+Accepted connection from 10.10.0.2, port 50059
+Accepted connection from 10.10.0.2, port 50061
+RESULT: iperf3 processes left: 0

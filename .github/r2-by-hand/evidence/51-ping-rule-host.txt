@@ -1,0 +1,2 @@
+=== the rule for ping, of a moment (<the laptop>, 22:03:54)
+RESULT: the rule is there: True, Inbound, Allow, profile Any

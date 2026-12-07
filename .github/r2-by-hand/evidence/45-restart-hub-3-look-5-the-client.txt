@@ -1,0 +1,2 @@
+UTC 14:55:25 on WINDOWS-10-R2 : State: up ; UDP port: 51136 ; Peer 10.10.0.1: ; Endpoint: <hub-public>:51820 ; Handshake: 11s ago ; Sent: 3.2 kB ; Received: 1.7 kB
+service: Running, start Auto ; adapter: Up ; booted at 18:13:15 (UTC 14:43:15)

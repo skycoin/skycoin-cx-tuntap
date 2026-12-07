@@ -1,0 +1,7 @@
+=== 100 pings from WINDOWS-10-R2 to 10.10.0.1 through the tunnel (17:48:42)
+
+    Packets: Sent = 100, Received = 96, Lost = 4 (4% loss),
+    Minimum = 2ms, Maximum = 16ms, Average = 4ms
+RESULT: exit code 0
+
+

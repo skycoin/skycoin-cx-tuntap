@@ -1,0 +1,29 @@
+=== what the two probes say (WINDOWS-11-R2, 17:16:33)
+--- comp-ssh.txt
+as windows-11-r2\administrator, pid 13100, parent 14076.ProcessName
+the function of netio.dll cannot be called: Unable to load DLL 'netio.dll': The specified module could not be found. (Exception from HRESULT: 0x8007007E)
+RESULT: the compartment of this thread, by iphlpapi.dll: 1
+--- the interfaces this process sees by netsh
+Idx     Met         MTU          State                Name
+---  ----------  ----------  ------------  ---------------------------
+  1          75  4294967295  connected     Loopback Pseudo-Interface 1
+ 26           5        1420  connected     tuntap
+  9          15        1500  connected     tapabdae76e-91
+RESULT: the listener on 10.10.0.1:5296 is made
+RESULT: from here, a connection to 10.10.0.1:5298 (the listener of the other probe): CONNECTED
+connected on 5296: 10.10.0.1:50186 at 17:15:15.030
+--- comp-wmi.txt
+as windows-11-r2\administrator, pid 15440, parent 12864.ProcessName
+the function of netio.dll cannot be called: Unable to load DLL 'netio.dll': The specified module could not be found. (Exception from HRESULT: 0x8007007E)
+RESULT: the compartment of this thread, by iphlpapi.dll: 1
+--- the interfaces this process sees by netsh
+Idx     Met         MTU          State                Name
+---  ----------  ----------  ------------  ---------------------------
+  1          75  4294967295  connected     Loopback Pseudo-Interface 1
+ 26           5        1420  connected     tuntap
+  9          15        1500  connected     tapabdae76e-91
+RESULT: the listener on 10.10.0.1:5298 is made
+RESULT: from here, a connection to 10.10.0.1:5296 (the listener of the other probe): CONNECTED
+connected on 5298: 10.10.0.1:50185 at 17:15:14.852
+connected on 5298: 10.10.0.2:60460 at 17:15:31.469
+RESULT: listeners left: 0

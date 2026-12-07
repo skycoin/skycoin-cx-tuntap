@@ -1,0 +1,5 @@
+=== on the hub: a listener of the SSH session on 0.0.0.0:5900, on the way of the normal network card (WINDOWS-11-R2, 17:18:12)
+RESULT: a listener on 5900 before: 0
+RESULT: the rule is there: 1
+RESULT: the listener of the SSH session (pid 5096) is there: 0.0.0.0:5900 pid 5096
+listening on 0.0.0.0:5900 since 17:18:22.171 as windows-11-r2\administrator, pid 5096, session 0, integrity Mandatory Label\High Mandatory Level Label S-1-16-12288 

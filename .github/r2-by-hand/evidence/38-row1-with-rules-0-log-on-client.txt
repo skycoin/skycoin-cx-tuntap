@@ -1,0 +1,10 @@
+=== the log of Windows Firewall is turned on, for the packets it blocks (WINDOWS-10-R2, 17:26:01)
+before: Domain: LogBlocked=False LogDropped= LogAllowed=False max=8192 KB
+before: Private: LogBlocked=False LogDropped= LogAllowed=False max=8192 KB
+before: Public: LogBlocked=False LogDropped= LogAllowed=False max=8192 KB
+now: Domain: LogBlocked=True LogDropped= file=%systemroot%\system32\LogFiles\Firewall\pfirewall.log
+now: Private: LogBlocked=True LogDropped= file=%systemroot%\system32\LogFiles\Firewall\pfirewall.log
+now: Public: LogBlocked=True LogDropped= file=%systemroot%\system32\LogFiles\Firewall\pfirewall.log
+RESULT: the file is C:\Windows\system32\LogFiles\Firewall\pfirewall.log; it is there before: True; UTC now is 2026-12-07 13:56:05
+profile of the tunnel adapter: Public
+the rules that are on for inbound echo requests (ICMP): 

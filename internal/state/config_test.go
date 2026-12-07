@@ -59,6 +59,9 @@ func TestParseConfigKeepsWhatIsWritten(t *testing.T) {
 			netip.MustParsePrefix("fd00::/64"),
 		},
 		MTU: 1300,
+		// What the document does not name: the values of a new installation.
+		Role: RoleClient,
+		Port: DefaultPort,
 	}
 	if !sameConfig(got, want) {
 		t.Fatalf(" got %+v\nwant %+v", got, want)
@@ -98,6 +101,26 @@ func TestMarshalWritesEmptyRoutesAsList(t *testing.T) {
 	}
 	if len(back.Routes) != 0 {
 		t.Fatalf("after reading back there are routes: %v", back.Routes)
+	}
+}
+
+// TestParseConfigPassesOverAByteOrderMark proves that a config.json with the
+// byte order mark of UTF-8 in front is read like one without. Windows
+// PowerShell 5.1 saves a file with it ("Set-Content -Encoding UTF8"), and an
+// administrator makes a hub that way (R2-01).
+func TestParseConfigPassesOverAByteOrderMark(t *testing.T) {
+	doc := `{"version": 1, "address": "10.10.0.1", "role": "hub"}`
+	plain, err := ParseConfig([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := append([]byte("\xef\xbb\xbf"), doc...)
+	got, err := ParseConfig(marked)
+	if err != nil {
+		t.Fatalf("a file with the byte order mark was refused: %v", err)
+	}
+	if !sameConfig(got, plain) {
+		t.Fatalf(" got %+v\nwant %+v", got, plain)
 	}
 }
 
@@ -141,6 +164,10 @@ func TestParseConfigRefusesTheFile(t *testing.T) {
 		{"mtu too small", `{"version": 1, "address": "10.10.0.2", "mtu": 575}`, "mtu 575"},
 		{"mtu too large", `{"version": 1, "address": "10.10.0.2", "mtu": 65536}`, "mtu 65536"},
 		{"mtu is zero", `{"version": 1, "address": "10.10.0.2", "mtu": 0}`, "mtu 0"},
+		// A redirection of Windows PowerShell 5.1 saves in UTF-16.
+		{"written in UTF-16", "\xff\xfe{\x00\"\x00", "save it as UTF-8"},
+		{"written in UTF-16 the other way", "\xfe\xff\x00{", "save it as UTF-8"},
+		{"written in UTF-32", "\x00\x00\xfe\xff\x00", "save it as UTF-8"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -159,7 +186,7 @@ func TestParseConfigRefusesTheFile(t *testing.T) {
 }
 
 func TestValidateAcceptsTheEdgeOfMTU(t *testing.T) {
-	for _, mtu := range []int{minMTU, 1280, DefaultMTU, maxMTU} {
+	for _, mtu := range []int{minMTU, 1280, DefaultMTU, MaxMTU} {
 		c := DefaultConfig()
 		c.MTU = mtu
 		if err := c.Validate(); err != nil {

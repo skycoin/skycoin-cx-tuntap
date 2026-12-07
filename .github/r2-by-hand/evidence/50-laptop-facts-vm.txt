@@ -1,0 +1,36 @@
+=== Windows
+Caption:       Microsoft Windows 10 Education
+Version:       10.0.19045, build 19045, UBR 6093
+DisplayVersion: 22H2
+Installed:     12/07/2026 21:38:25
+Last boot:     12/07/2026 21:36:41
+Now:           2026-12-07 22:01:24
+PowerShell:    5.1.19041.6093
+=== The machine
+Manufacturer:  innotek GmbH
+Model:         VirtualBox
+Hypervisor:    present = True
+Memory:        2 GB, 0.2 GB free
+Processor:     Intel(R) Core(TM) i5-4200U CPU @ 1.60GHz, 1 cores,  threads, 2295 MHz
+Disk C:        50 GB, 30.2 GB free
+Battery:       status 2, 98 percent
+=== The network
+Adapter: Ethernet | Intel(R) PRO/1000 MT Desktop Adapter | Up | 1 Gbps | index 6
+IPv4:          192.168.1.139/24 on Ethernet
+Gateway:       192.168.1.1 on Ethernet, metric 0
+DNS:           192.168.1.1 on Ethernet
+Profile:       Ethernet: Public, Network 2
+=== Windows Firewall
+Profile Domain: enabled=True, inbound NotConfigured, outbound NotConfigured
+Profile Private: enabled=True, inbound NotConfigured, outbound NotConfigured
+Profile Public: enabled=True, inbound NotConfigured, outbound NotConfigured
+Rules named tuntap: 0
+=== Defender
+Service WinDefend: Running
+=== VirtualBox on this machine
+=== What is installed of tuntap
+Service tuntap: 0, folder: False, state folder: False
+Wintun drivers in the store: 0
+=== Who is here
+<the client>\windows10
+Is administrator: True

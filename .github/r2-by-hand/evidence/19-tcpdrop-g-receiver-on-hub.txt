@@ -1,0 +1,3 @@
+=== a receiver of files listens on 10.10.0.1:5201 for the next connection (WINDOWS-11-R2, 16:06:25)
+rules of a moment on this machine: 0
+RESULT: the receiver is process 2640; it listens: 1
