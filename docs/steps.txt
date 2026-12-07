@@ -157,9 +157,10 @@ Transport, two machines
            role change) and S2-03 (the private key stayed in a
            transport whose Start failed) are low and fixed. govulncheck
            ran against the official local database, because vuln.go.dev
-           answered 403; the online scan is still to be run where it
-           answers. R2 passed the same day. See docs/reviews/S2.md,
-           whose end says what changed in the code after it.
+           answered 403 at first, and later the same day against
+           vuln.go.dev itself: no vulnerabilities. R2 passed the same
+           day. See docs/reviews/S2.md, whose end says what changed in
+           the code after it.
 
 Allow / deny lists
 
