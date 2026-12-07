@@ -103,8 +103,9 @@ Transport, two machines
            Windows shows. They are fixed: a rule that was made off, a
            hub that came up on a port that another program had, and a
            sentence with two full stops.
-           Still to do before R2: the "done when" list on two Windows
-           machines (ping, TCP, restart, wrong key) and the throughput.
+           The "done when" list on two Windows machines (ping, TCP,
+           restart, wrong key) and the throughput ran in R2, on
+           2026-12-07: see there.
            TestAddressOfAnotherAdapter did not run again in M2.
            For R2 to say: an "up" through the API ends an "up" that
            runs. That is wanted for the one of the start, which can
@@ -113,6 +114,23 @@ Transport, two machines
            newer one brings the adapter up. M1 made it so, and M2
            leaves it.
   [ ] R2   Tech and code review of M2.
+           2026-12-07: the run by hand is done, on one machine with
+           Windows 11 and one with Windows 10, both in a cloud
+           (docs/reviews/R2.md). All five rows of the "done when" list
+           ran on 6f68ad0. Four hold. The fourth, the throughput, was
+           measured on a path that loses packets: it is written down,
+           and it is to be measured again on a path without loss, on
+           two machines of the one who has them. R2 stays open until
+           then, as they decided. The review itself has not started.
+           Found: R2-01, a byte order mark in config.json or in
+           private.key made the file invalid (fixed, 6f68ad0).
+           R2-02, on a default Windows the firewall of Windows lets no
+           ping and no TCP in through the tunnel adapter: the guide
+           says what to do, and what the program does is for the
+           reviewer. R2-03 to R2-05, low: an error line that fills the
+           log of a hub, the driver that uninstall leaves, and no line
+           in the log when the adapter is up after a boot. Open.
+           Not done: no snapshot of the clean state before install.
   [ ] S2   Security review of M2 (light).
            Areas: transport and keys, local API, build and supply
            chain, logs.
