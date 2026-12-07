@@ -37,6 +37,7 @@ type memStore struct {
 	loadErr error
 	setErr  error
 	keyErr  error
+	keyAsks int // how often Private was asked
 	private key.Private
 }
 
@@ -78,6 +79,7 @@ func (s *memStore) SetPeers(peers []state.Peer) error {
 func (s *memStore) Private() (key.Private, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.keyAsks++
 	if s.keyErr != nil {
 		return key.Private{}, s.keyErr
 	}
@@ -96,6 +98,13 @@ func (s *memStore) publicKey() key.Key {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.private.Public()
+}
+
+// askedKey is how often Private was asked.
+func (s *memStore) askedKey() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.keyAsks
 }
 
 func (s *memStore) asked() []bool {
@@ -742,6 +751,36 @@ func TestUpSaysAtOnceWhenThePortIsTaken(t *testing.T) {
 	}
 }
 
+// TestUpSaysAtOnceWhenThePrivateKeyCannotBeRead: a key that is there and
+// cannot be read is never replaced by the server, so trying again cannot
+// help. After a boot the engine would otherwise try for five minutes before
+// the status says why no tunnel can come up.
+func TestUpSaysAtOnceWhenThePrivateKeyCannotBeRead(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	te.store.keyErr = errors.New("private.key: it does not hold a private key " +
+		"as 64 hex characters")
+	// Waits that would show: a second try would take at least 100 ms, and
+	// the engine gives up only after two seconds.
+	te.e.apiRetry = retryPolicy{budget: 2 * time.Second,
+		min: 100 * time.Millisecond, max: time.Second}
+	begin := time.Now()
+	err := te.e.Up(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "reading the private key") ||
+		!strings.Contains(err.Error(), "64 hex") {
+		t.Fatalf("up gave %v", err)
+	}
+	if asked := te.store.askedKey(); asked != 1 {
+		t.Errorf("the private key was read %d times; trying again cannot help, "+
+			"want 1", asked)
+	}
+	if opens, _ := te.count(); opens != 0 {
+		t.Errorf("the adapter was made %d times although there is no key", opens)
+	}
+	if time.Since(begin) > 500*time.Millisecond {
+		t.Errorf("up took %v", time.Since(begin))
+	}
+}
+
 func TestUpGivesUpAfterItsBudget(t *testing.T) {
 	te := newTestEngine(t, downConfig())
 	te.fail = 1 << 30
@@ -982,6 +1021,28 @@ func TestRunBringsTheAdapterUpAsConfigSays(t *testing.T) {
 	st := statusOf(t, client)
 	if st.State != api.StateUp || st.Adapter != "tuntap" || st.Version == "" {
 		t.Errorf("the API says %+v", st)
+	}
+}
+
+// TestTheLogSaysWhenTheAdapterIsUpAfterTheStart: after a boot the log said
+// that the adapter was being brought up, and then nothing, although the
+// adapter came up (R2-05). It says now when the tunnel began to work, also
+// when the start had to try again, as after a boot.
+func TestTheLogSaysWhenTheAdapterIsUpAfterTheStart(t *testing.T) {
+	te := newTestEngine(t, state.DefaultConfig())
+	te.fail = 2
+	runEngine(t, te)
+
+	waitFor(t, "the adapter", func() bool { return te.e.Status().State == api.StateUp })
+	want := `the adapter "tuntap" is up (address 10.10.0.2, routes ` +
+		`[10.10.0.0/24], mtu 1420)`
+	got := te.log.String()
+	if strings.Count(got, want) != 1 {
+		t.Errorf("the log says %d times that the adapter is up, want once:\n%s",
+			strings.Count(got, want), got)
+	}
+	if !strings.Contains(got, "trying again in") {
+		t.Errorf("the test did not make the start try again:\n%s", got)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -338,10 +339,22 @@ func (s *Server) addPeer(w http.ResponseWriter, r *http.Request) error {
 
 // removePeer takes the public key from the path, as /v1/peers/<key>, and
 // gives it to the backend. It answers with the status that follows.
+//
+// The key is taken from the path as it was sent. A public key of 44
+// characters of base64, as "wg" writes one, has a slash in it about once
+// in two, and the client sends that as %2F. In the path as the server
+// decodes it, it would be a slash that makes two parts of the path, and
+// the request was refused as no path of the API (R2-09). A slash that is
+// not escaped is one.
 func (s *Server) removePeer(w http.ResponseWriter, r *http.Request) error {
-	publicKey := strings.TrimPrefix(r.URL.Path, PeerPath)
-	if publicKey == "" || strings.Contains(publicKey, "/") {
+	escaped := strings.TrimPrefix(r.URL.EscapedPath(), PeerPath)
+	if escaped == "" || strings.Contains(escaped, "/") {
 		return fail(http.StatusNotFound, "there is no API path %s", r.URL.Path)
+	}
+	publicKey, err := url.PathUnescape(escaped)
+	if err != nil {
+		return fail(http.StatusBadRequest, "the public key in the path of %s "+
+			"cannot be read: %v", PeerPath, err)
 	}
 	return s.change(w, r, func(ctx context.Context) error {
 		return s.backend.RemovePeer(ctx, publicKey)

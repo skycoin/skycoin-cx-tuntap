@@ -167,10 +167,18 @@ func uninstallWith(stdout, stderr io.Writer, remove func() error) int {
 	}
 	fmt.Fprintf(stdout, "%s\n",
 		`The service "tuntap" is removed. The adapter is gone with it.`)
+	// The driver of Wintun stays: another program on the machine may use
+	// it, as one did on a machine of R2 (R2-04). So it is named here, and
+	// not taken away.
 	fmt.Fprintf(stdout, "The program files stay, and so does the state "+
-		"folder %s (config.json, the private key and the log). "+
-		"Delete them by hand to remove everything.\n",
-		state.DefaultDir())
+		"folder %s (config.json, the private key and the log), and the "+
+		"driver of Wintun stays in the driver store of Windows, since "+
+		"another program may use it.\n", state.DefaultDir())
+	fmt.Fprintf(stdout, "To remove everything, delete the two folders. "+
+		"Take the driver away only when no other program uses Wintun: "+
+		"\"pnputil /enum-drivers\" lists it, with wintun.inf as its "+
+		"original name, and \"pnputil /delete-driver oem<N>.inf\" takes it "+
+		"away.\n")
 	return 0
 }
 

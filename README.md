@@ -21,7 +21,7 @@ security review (S), and is closed only when both pass.
 |-----------|------|-------|
 | M0 | Repository and offline build | closed (R0, S0 passed) |
 | M1 | Windows: adapter, server, CLI | closed (R1, S1 passed) |
-| M2 | Transport (WireGuard), two machines | open; S2 passed, R2 is not passed yet |
+| M2 | Transport (WireGuard), two machines | closed (R2, S2 passed) |
 | M3 | Allow / deny lists | open |
 | M4 | CX manager | open |
 | M5 | Web GUI | open |
@@ -41,18 +41,21 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   adapter `tuntap` with Wintun, sets its address and routes, and the
   CLI has `status`, `up` and `down`. The CLI talks to the service over
   a named pipe that only administrators can open.
-- **The transport (M2, not yet accepted):** the adapter carries packets
-  over WireGuard (`wireguard-go`, unchanged). A machine is a client or
-  a hub, by `config.json`. The server makes the key pair of the machine
-  at its first start and keeps the private key in the state folder. The
-  CLI has `key`, `peer list`, `peer add` and `peer remove`, and
-  `status` shows each peer with its last handshake and its counters.
-  `install` makes the firewall rule of a hub, and the server keeps it
-  right, also when a hub is made a client. The code is tested with the
-  real WireGuard device, over UDP on one machine; the runs on two
-  Windows machines and the throughput measurement are in the record of
-  R2 (`docs/reviews/R2.md`). The security review S2 passed on
-  2026-12-08 (`docs/reviews/S2.md`); M2 closes when R2 passes.
+- **On Windows (M2):** the adapter carries packets over WireGuard
+  (`wireguard-go`, unchanged), and two machines reach each other through
+  the tunnel. A machine is a client or a hub, by `config.json`. The
+  server makes the key pair of the machine at its first start and keeps
+  the private key in the state folder. The CLI has `key`, `peer list`,
+  `peer add` and `peer remove`, and `status` shows each peer with its
+  last handshake and its counters. `install` makes the firewall rule of
+  a hub, and the server keeps it right, also when a hub is made a
+  client. Windows Firewall lets nothing come in on the tunnel that it
+  has no rule for, as on any other network of the machine: the
+  administrator says what the tunnel lets in (`docs/BUILD.md`, "Two
+  machines"). The code is tested with the real WireGuard device, over
+  UDP on one machine, and the "done when" list ran on two pairs of
+  Windows machines. The record of R2 has the runs and the number of the
+  throughput (`docs/reviews/R2.md`).
 - On macOS and Linux the programs start and say that they do not run
   there yet (M7 and M9).
 

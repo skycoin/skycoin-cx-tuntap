@@ -294,6 +294,11 @@ func (e *Engine) start(ctx context.Context, cfg state.Config) {
 		}
 		return
 	}
+	// Said here, and not in cameUp: an "up" through the API says it with a
+	// line of its own. So a log has a line for when the tunnel began to
+	// work after a boot (R2-05).
+	e.log.Printf("the adapter %q is up (address %s, routes %v, mtu %d)",
+		e.adapter, cfg.Address, cfg.Routes, cfg.MTU)
 	e.cameUp(dev, tr, cfg)
 }
 
@@ -463,8 +468,10 @@ func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 	// An "up" that runs ends before this one. That is wanted for the one
 	// of the start, which can wait for minutes after a boot. An "up" of
 	// an older request ends too, and answers "context canceled" while
-	// this one brings the adapter up. M1 made it so; whether an older
-	// request should be left alone is for R2 to say (docs/steps.txt).
+	// this one brings the adapter up, which is what both asked for. R2
+	// left it so: the newer request has the whole time of the CLI, which
+	// matters most when Windows fails and the tries are many
+	// (docs/reviews/R2.md).
 	e.stopUp()
 	e.opMu.Lock()
 	defer e.opMu.Unlock()
@@ -582,12 +589,13 @@ func (e *Engine) retry(ctx context.Context, policy retryPolicy,
 			return nil, nil, errors.Join(err, cerr)
 		}
 		// A peer with the public key of this machine is as wrong the next
-		// second as it is now, and so is a UDP port that another program
-		// has: after a boot, the engine would otherwise try for minutes
-		// before it says so.
+		// second as it is now, and so are a UDP port that another program
+		// has and a private key that cannot be read: the server never
+		// replaces a key that is there. After a boot, the engine would
+		// otherwise try for minutes before it says so.
 		var port *transport.PortError
 		if e.permanent(err) || errors.As(err, &port) ||
-			errors.Is(err, state.ErrInvalid) ||
+			errors.Is(err, state.ErrInvalid) || errors.Is(err, errPrivateKey) ||
 			time.Since(begin) >= policy.budget {
 			return nil, nil, err
 		}
@@ -603,6 +611,11 @@ func (e *Engine) retry(ctx context.Context, policy retryPolicy,
 	}
 }
 
+// errPrivateKey marks the error of a private key that cannot be read. Trying
+// again cannot change it: the server never replaces a key that is there, and
+// an administrator decides (state.Store.Private).
+var errPrivateKey = errors.New("reading the private key")
+
 // makeAdapter makes the adapter, sets its address and routes, and starts
 // its transport with the peers of cfg. When any part fails, or ctx ends
 // while it runs, the adapter is gone again before the error is returned.
@@ -610,7 +623,7 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 	tun.Device, transport.Transport, error) {
 	private, err := e.opts.Store.Private()
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading the private key: %w", err)
+		return nil, nil, fmt.Errorf("%w: %w", errPrivateKey, err)
 	}
 	if err := ownKeyError(cfg, private.Public()); err != nil {
 		return nil, nil, err
