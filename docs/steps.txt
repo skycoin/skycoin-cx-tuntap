@@ -141,6 +141,10 @@ Transport, two machines
   [ ] S2   Security review of M2 (light).
            Areas: transport and keys, local API, build and supply
            chain, logs.
+           2026-12-08: the notes for S2 are at the end of
+           docs/reviews/S1.md. govulncheck has not run for M2: on
+           2026-12-08 vuln.go.dev did not answer the Mac (403). It is
+           to be run from a network where it answers.
 
 Allow / deny lists
 
