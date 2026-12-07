@@ -1,0 +1,6 @@
+=== this machine sends a file to 10.10.0.1:5201 (WINDOWS-10-R2, 17:27:09)
+rules of a moment on this machine: 3
+the file: 20971520 bytes, sha256 5748893fcbc0e810b3c671363a5d72f9c9c31624ffcec97093e2aa553e2c0b63
+connected to 10.10.0.1:5201 at 17:27:15.607
+RESULT: sent 20971520 bytes in 0.15 seconds, sha256 5748893fcbc0e810b3c671363a5d72f9c9c31624ffcec97093e2aa553e2c0b63
+RESULT: the sender gave exit code 0 after 1.7 seconds

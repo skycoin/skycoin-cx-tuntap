@@ -1,0 +1,3 @@
+=== what the receiver on 10.10.0.1:5201 got (WINDOWS-11-R2, 16:14:32)
+listening on 10.10.0.1:5201 at 16:13:57.071
+RESULT: no file came

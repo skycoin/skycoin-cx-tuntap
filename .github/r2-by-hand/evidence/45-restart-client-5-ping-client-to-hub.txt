@@ -1,0 +1,25 @@
+=== the client pings the hub through the tunnel (WINDOWS-10-R2, 18:20:23)
+rules of a moment on this machine: 3
+ping 10.10.0.1, 6 times, started at 18:20:26.736
+
+Pinging 10.10.0.1 with 32 bytes of data:
+Reply from 10.10.0.1: bytes=32 time=8ms TTL=128
+Reply from 10.10.0.1: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.1: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.1: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.1: bytes=32 time=4ms TTL=128
+Reply from 10.10.0.1: bytes=32 time=3ms TTL=128
+
+Ping statistics for 10.10.0.1:
+    Packets: Sent = 6, Received = 6, Lost = 0 (0% loss),
+Approximate round trip times in milli-seconds:
+    Minimum = 3ms, Maximum = 8ms, Average = 4ms
+RESULT: ping gave exit code 0 after 5.3 seconds
+State:    up
+Role:     client
+Peer 10.10.0.1:
+  Key:        02a465eeab70588986778fe100dbc8677de22d3d983cb1c9e4db4904a8c87c4b
+  Endpoint:   <hub-public>:51820
+  Handshake:  1m ago
+  Sent:       1.7 kB
+  Received:   852 B

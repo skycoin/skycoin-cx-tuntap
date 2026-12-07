@@ -1,0 +1,428 @@
+/private/tmp/r2/tools/wfplook.py:45: DeprecationWarning: Testing an element's truth value will always return True in future versions.  Use specific 'len(elem)' or 'elem is not None' test instead.
+  for f in item.find('filters') or []:
+/private/tmp/r2/tools/wfplook.py:48: DeprecationWarning: Testing an element's truth value will always return True in future versions.  Use specific 'len(elem)' or 'elem is not None' test instead.
+  for c in f.find('filterCondition') or []]
+/private/tmp/r2/tools/wfplook.py:52: DeprecationWarning: Testing an element's truth value will always return True in future versions.  Use specific 'len(elem)' or 'elem is not None' test instead.
+  weight=value(f.find('weight')), flags=' '.join(' '.join(x.text.split()) for x in f.find('flags') or []),
+15 providers: @bfe.dll,-1217, Internet Download Manager Provider, Microsoft Corporation, WFP Built-in MPSSVC Tenant Restrictions Sublayer
+23 sublayers: 0=WFP Built-in Inspection Sublayer, 1=WFP Built-in Edge Traversal Sublayer, 2=WFP Built-in MPSSVC Windows Firewall Sublayer, 3=WFP Built-in MPSSVC Windows Service Hardening Sublayer, 4=WFP Built-in MPSSVC Quarantine Sublayer, 5=WFP Built-in MPSSVC Enterprise Data Protection Sublayer, 6=WFP Built-in MPSSVC Tenant Restrictions Sublayer, 7=WFP Built-in MPSSVC App Isolation Sublayer, 8=Edge traversal Teredo Authorization Sublayer, 9=IDM Sublayer, 10=NsrSubLayer, 4096=windefend, 8192=WFP Built-in TCP Chimney Offload Sublayer, 8704=WFP Built-in TCP Templates Sublayer, 12288=WFP Built-in IPsec Security Realm Sublayer, 16384=WFP Built-in Secure Socket Sublayer, 32767=WFP Built-in Legacy IPsec Sublayer, 32768=WFP Built-in Universal Sublayer, 34816=WFP Built-in IPsec DoS Protection Sublayer, 36864=WFP Built-in IPsec Forward Outbound Tunnel Sublayer, 40960=WFP Built-in IPsec Tunnel Sublayer, 40961=Microsoft Corporation, 49152=RPC Built-in Audit Sublayer
+99 layers, 662 filters
+
+--- the filters by provider, in the layers on the way in
+  ALE_AUTH_RECV_ACCEPT_V4 : 134 filters
+        1 x sublayer=IDM Sublayer | FWP_ACTION_CALLOUT_UNKNOWN | provider=Internet Download Manager Provider | callout=
+        2 x sublayer=WFP Built-in Edge Traversal Sublayer | FWP_ACTION_BLOCK | provider=Microsoft Corporation | callout=
+       17 x sublayer=WFP Built-in Edge Traversal Sublayer | FWP_ACTION_PERMIT | provider=Microsoft Corporation | callout=
+        1 x sublayer=WFP Built-in MPSSVC App Isolation Sublayer | FWP_ACTION_BLOCK | provider=@bfe.dll,-1217 | callout=
+        1 x sublayer=WFP Built-in MPSSVC App Isolation Sublayer | FWP_ACTION_BLOCK | provider=Microsoft Corporation | callout=
+        1 x sublayer=WFP Built-in MPSSVC App Isolation Sublayer | FWP_ACTION_PERMIT | provider=@bfe.dll,-1217 | callout=
+        3 x sublayer=WFP Built-in MPSSVC App Isolation Sublayer | FWP_ACTION_PERMIT | provider=Microsoft Corporation | callout=
+        1 x sublayer=WFP Built-in MPSSVC Quarantine Sublayer | FWP_ACTION_BLOCK | provider=Microsoft Corporation | callout=
+       10 x sublayer=WFP Built-in MPSSVC Quarantine Sublayer | FWP_ACTION_PERMIT | provider=Microsoft Corporation | callout=
+        4 x sublayer=WFP Built-in MPSSVC Windows Firewall Sublayer | FWP_ACTION_BLOCK | provider=Microsoft Corporation | callout=
+        1 x sublayer=WFP Built-in MPSSVC Windows Firewall Sublayer | FWP_ACTION_CALLOUT_UNKNOWN | provider=Microsoft Corporation | callout=
+       50 x sublayer=WFP Built-in MPSSVC Windows Firewall Sublayer | FWP_ACTION_PERMIT | provider=Microsoft Corporation | callout=
+        6 x sublayer=WFP Built-in MPSSVC Windows Service Hardening Sublayer | FWP_ACTION_BLOCK | provider=Microsoft Corporation | callout=
+        1 x sublayer=WFP Built-in MPSSVC Windows Service Hardening Sublayer | FWP_ACTION_CALLOUT_INSPECTION | provider=Microsoft Corporation | callout=
+       34 x sublayer=WFP Built-in MPSSVC Windows Service Hardening Sublayer | FWP_ACTION_PERMIT | provider=Microsoft Corporation | callout=
+        1 x sublayer=windefend | FWP_ACTION_CALLOUT_INSPECTION | provider=None | callout=
+  DATAGRAM_DATA_V4 : 1 filters
+        1 x sublayer=windefend | FWP_ACTION_CALLOUT_TERMINATING | provider=None | callout=
+  STREAM_V4 : 4 filters
+        1 x sublayer=IDM Sublayer | FWP_ACTION_CALLOUT_UNKNOWN | provider=Internet Download Manager Provider | callout=
+        1 x sublayer=NsrSubLayer | FWP_ACTION_CALLOUT_INSPECTION | provider=None | callout=
+        1 x sublayer=WFP Built-in MPSSVC Windows Firewall Sublayer | FWP_ACTION_CALLOUT_UNKNOWN | provider=Microsoft Corporation | callout=
+        1 x sublayer=windefend | FWP_ACTION_CALLOUT_TERMINATING | provider=None | callout=
+  ALE_FLOW_ESTABLISHED_V4 : 6 filters
+        1 x sublayer=IDM Sublayer | FWP_ACTION_CALLOUT_UNKNOWN | provider=Internet Download Manager Provider | callout=
+        1 x sublayer=NsrSubLayer | FWP_ACTION_CALLOUT_INSPECTION | provider=None | callout=
+        1 x sublayer=WFP Built-in Inspection Sublayer | FWP_ACTION_CALLOUT_INSPECTION | provider=Microsoft Corporation | callout=
+        2 x sublayer=WFP Built-in MPSSVC Windows Firewall Sublayer | FWP_ACTION_CALLOUT_INSPECTION | provider=Microsoft Corporation | callout=
+        1 x sublayer=windefend | FWP_ACTION_CALLOUT_INSPECTION | provider=None | callout=
+  ALE_CONNECT_REDIRECT_V4 : 2 filters
+        2 x sublayer=IDM Sublayer | FWP_ACTION_CALLOUT_UNKNOWN | provider=Internet Download Manager Provider | callout=
+
+--- the filters that are not of the firewall, in the layers on the way in, with their conditions
+  FWPM_LAYER_STREAM_V4 | sublayer windefend | windefend_stream_v4 | FWP_ACTION_CALLOUT_TERMINATING  | provider None | weight  | flags FWPM_FILTER_FLAG_PERMIT_IF_CALLOUT_UNREGISTERED
+  FWPM_LAYER_STREAM_V4 | sublayer NsrSubLayer | STREAM_FILTER | FWP_ACTION_CALLOUT_INSPECTION  | provider None | weight  | flags 
+  FWPM_LAYER_STREAM_V4 | sublayer IDM Sublayer | IDM Filter | FWP_ACTION_CALLOUT_UNKNOWN  | provider Internet Download Manager Provider | weight 18446744073709551615 | flags FWPM_FILTER_FLAG_PERMIT_IF_CALLOUT_UNREGISTERED
+  FWPM_LAYER_DATAGRAM_DATA_V4 | sublayer windefend | windefend_datagram_v4 | FWP_ACTION_CALLOUT_TERMINATING  | provider None | weight  | flags FWPM_FILTER_FLAG_PERMIT_IF_CALLOUT_UNREGISTERED
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC App Isolation Sublayer | AppContainerLoopback | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 18446744073709551615 | flags FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_ALL_SET 8388608
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC App Isolation Sublayer | AppContainerLoopback | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 18446744073709551615 | flags FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_ALL_SET 16777216
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC App Isolation Sublayer | AppContainerLoopback | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 18446744073709551615 | flags FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_ALL_SET 4194304
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC App Isolation Sublayer | AppContainerLoopback | FWP_ACTION_BLOCK  | provider Microsoft Corporation | weight 18446744073709551614 | flags FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_ALL_SET 1
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:LSD:(A;;CC;;;AC)(A;;CC;;;S-1-15-3-1)(A;;CC;;;S-1-15-3-2)(A;;CC;;;S-1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer windefend | windefend_auth_recv_accept_v4 | FWP_ACTION_CALLOUT_INSPECTION  | provider None | weight  | flags 
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 17
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer IDM Sublayer | IDM Filter | FWP_ACTION_CALLOUT_UNKNOWN  | provider Internet Download Manager Provider | weight 18446744073709551615 | flags FWPM_FILTER_FLAG_PERMIT_IF_CALLOUT_UNREGISTERED
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_ALL_SET 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC App Isolation Sublayer | InternetClientServer Inbound Default Rule | FWP_ACTION_PERMIT  | provider @bfe.dll,-1217 | weight  | flags 
+         FWPM_CONDITION_ALE_PACKAGE_ID FWP_MATCH_NOT_EQUAL S-1-0-0
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+         FWPM_CONDITION_ORIGINAL_PROFILE_ID FWP_MATCH_EQUAL 1
+         FWPM_CONDITION_CURRENT_PROFILE_ID FWP_MATCH_EQUAL 1
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:LSD:(A;;CC;;;S-1-15-3-2)(A;;CC;;;WD)(A;;CC;;;AN)
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC App Isolation Sublayer | UWP Default Inbound Block Rule | FWP_ACTION_BLOCK  | provider @bfe.dll,-1217 | weight  | flags FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_ALE_PACKAGE_ID FWP_MATCH_NOT_EQUAL S-1-0-0
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | Delivery Optimization (UDP-In) | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 9 | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-3055155277-3816794035-3994065555-2874236
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 7680
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 17
+         FWPM_CONDITION_ARRIVAL_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_ARRIVAL_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | Delivery Optimization (UDP-In) | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 9 | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-3055155277-3816794035-3994065555-2874236
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 7680
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 17
+         FWPM_CONDITION_NEXTHOP_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_NEXTHOP_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | Delivery Optimization (TCP-In) | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 9 | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-3055155277-3816794035-3994065555-2874236
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 7680
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+         FWPM_CONDITION_ARRIVAL_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_ARRIVAL_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | Delivery Optimization (TCP-In) | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 9 | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-3055155277-3816794035-3994065555-2874236
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 7680
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+         FWPM_CONDITION_NEXTHOP_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_NEXTHOP_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | Remote Desktop - Shadow (TCP-In) | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 9 | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+         FWPM_CONDITION_ALE_SIO_FIREWALL_SYSTEM_PORT FWP_MATCH_FLAGS_ALL_SET 2
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | Cortana | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 9 | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_PACKAGE_ID FWP_MATCH_EQUAL S-1-15-2-1880626798-2296700190-2192216202-2581987570-949377748-7771418
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-21-1933209352-2131823708-2991866902-1001)(A
+         FWPM_CONDITION_ARRIVAL_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_ARRIVAL_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | Cortana | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 9 | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_PACKAGE_ID FWP_MATCH_EQUAL S-1-15-2-1880626798-2296700190-2192216202-2581987570-949377748-7771418
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-21-1933209352-2131823708-2991866902-1001)(A
+         FWPM_CONDITION_NEXTHOP_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_NEXTHOP_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_ALL_SET 4
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | Microsoft Store | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 9 | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_PACKAGE_ID FWP_MATCH_EQUAL S-1-15-2-1609473798-1231923017-684268153-4268514328-882773646-27605857
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-21-1933209352-2131823708-2991866902-1001)(A
+         FWPM_CONDITION_ARRIVAL_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_ARRIVAL_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | Microsoft Store | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 9 | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_PACKAGE_ID FWP_MATCH_EQUAL S-1-15-2-1609473798-1231923017-684268153-4268514328-882773646-27605857
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-21-1933209352-2131823708-2991866902-1001)(A
+         FWPM_CONDITION_NEXTHOP_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_NEXTHOP_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_ALL_SET 4
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | @{Microsoft.Win32WebViewHost_10.0.22621.1_neutral_neutral_cw5n1h2txyewy?ms-resource://Windows.Win32WebViewHost/resources/DisplayName} | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 9 | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_PACKAGE_ID FWP_MATCH_EQUAL S-1-15-2-1310292540-1029022339-4008023048-2190398717-53961996-42578293
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-21-1933209352-2131823708-2991866902-1001)(A
+         FWPM_CONDITION_ARRIVAL_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_ARRIVAL_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | @{Microsoft.Win32WebViewHost_10.0.22621.1_neutral_neutral_cw5n1h2txyewy?ms-resource://Windows.Win32WebViewHost/resources/DisplayName} | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 9 | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_PACKAGE_ID FWP_MATCH_EQUAL S-1-15-2-1310292540-1029022339-4008023048-2190398717-53961996-42578293
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-21-1933209352-2131823708-2991866902-1001)(A
+         FWPM_CONDITION_NEXTHOP_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_NEXTHOP_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_ALL_SET 4
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | @{microsoft.windowscommunicationsapps_16005.14326.20544.0_x64__8wekyb3d8bbwe?ms-resource://microsoft.windowscommunicationsapps/hxoutlookintl/AppManifest_OutlookDesktop_DisplayName} | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 9 | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_PACKAGE_ID FWP_MATCH_EQUAL S-1-15-2-2551677095-2355568638-4209445997-2436930744-3692183382-387691
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-21-1933209352-2131823708-2991866902-1001)(A
+         FWPM_CONDITION_ARRIVAL_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_ARRIVAL_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | @{microsoft.windowscommunicationsapps_16005.14326.20544.0_x64__8wekyb3d8bbwe?ms-resource://microsoft.windowscommunicationsapps/hxoutlookintl/AppManifest_OutlookDesktop_DisplayName} | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 9 | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_PACKAGE_ID FWP_MATCH_EQUAL S-1-15-2-2551677095-2355568638-4209445997-2436930744-3692183382-387691
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-21-1933209352-2131823708-2991866902-1001)(A
+         FWPM_CONDITION_NEXTHOP_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_NEXTHOP_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_ALL_SET 4
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | @{Microsoft.XboxGamingOverlay_2.622.3232.0_x64__8wekyb3d8bbwe?ms-resource://Microsoft.XboxGamingOverlay/resources/GameBar} | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 9 | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_PACKAGE_ID FWP_MATCH_EQUAL S-1-15-2-1714399563-1326177402-2048222277-143663168-2151391019-7654089
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-21-1933209352-2131823708-2991866902-1001)(A
+         FWPM_CONDITION_ARRIVAL_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_ARRIVAL_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | @{Microsoft.XboxGamingOverlay_2.622.3232.0_x64__8wekyb3d8bbwe?ms-resource://Microsoft.XboxGamingOverlay/resources/GameBar} | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 9 | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_PACKAGE_ID FWP_MATCH_EQUAL S-1-15-2-1714399563-1326177402-2048222277-143663168-2151391019-7654089
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-21-1933209352-2131823708-2991866902-1001)(A
+         FWPM_CONDITION_NEXTHOP_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_NEXTHOP_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_ALL_SET 4
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | @{Microsoft.Windows.Photos_21.21030.25003.0_x64__8wekyb3d8bbwe?ms-resource://Microsoft.Windows.Photos/Resources/AppStoreName} | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 9 | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_PACKAGE_ID FWP_MATCH_EQUAL S-1-15-2-2226957697-3030467180-2301525-4248967783-2024719031-232552908
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-21-1933209352-2131823708-2991866902-1001)(A
+         FWPM_CONDITION_ARRIVAL_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_ARRIVAL_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | @{Microsoft.Windows.Photos_21.21030.25003.0_x64__8wekyb3d8bbwe?ms-resource://Microsoft.Windows.Photos/Resources/AppStoreName} | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 9 | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_PACKAGE_ID FWP_MATCH_EQUAL S-1-15-2-2226957697-3030467180-2301525-4248967783-2024719031-232552908
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-21-1933209352-2131823708-2991866902-1001)(A
+         FWPM_CONDITION_NEXTHOP_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_NEXTHOP_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_ALL_SET 4
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow inbound UDP traffic to CDPSvc port 5050 | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-3433512109-503559027-1389316256-17665800
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 5050
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 17
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow inbound TCP traffic to CDPSvc from any port to port 5160 (Wi-Fi Direct Transport) | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-3433512109-503559027-1389316256-17665800
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 5160
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow inbound TCP traffic to CDPSvc from any port to port 5040 | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-3433512109-503559027-1389316256-17665800
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 5040
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Block inbound traffic to omadmclient.exe | FWP_ACTION_BLOCK  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_INDEXED FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Block inbound traffic to deviceenroller.exe | FWP_ACTION_BLOCK  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_INDEXED FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Block inbound traffic to dmcertinst.exe | FWP_ACTION_BLOCK  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_INDEXED FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | DhcpFirewallPolicy | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-2940520708-3855866260-481812779-32764827
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 68
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 17
+         FWPM_CONDITION_IP_REMOTE_PORT FWP_MATCH_EQUAL 67
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | DhcpFirewallPolicy | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-2940520708-3855866260-481812779-32764827
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 546
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 17
+         FWPM_CONDITION_IP_REMOTE_PORT FWP_MATCH_EQUAL 547
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow RPC/TCP traffic to EventLog | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-880578595-1860270145-482643319-278837570
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+         FWPM_CONDITION_ALE_SIO_FIREWALL_SYSTEM_PORT FWP_MATCH_EQUAL 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow inbound UDP traffic to fdphost port 3702 | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-364023826-931424190-487969545-1024119571
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 3702
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 17
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow inbound UDP traffic to fdphost port 1900 | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-364023826-931424190-487969545-1024119571
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 1900
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 17
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow inbound TCP traffic to AJRouter | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-3532809085-2652327567-2620918877-1058261
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 9955
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow inbound UDP traffic to AJRouter | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-3532809085-2652327567-2620918877-1058261
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 17
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow Grouping to receive from port 3587 | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-1971585524-2528565899-3324366483-1300752
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 3587
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow PNRP to send to port 3540 | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-372467825-374176116-1198570892-319249088
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 3540
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 17
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | IPsec Policy Agent service hardening - Remote Management | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-3044542841-3639452079-4096941652-1606687
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+         FWPM_CONDITION_ALE_SIO_FIREWALL_SYSTEM_PORT FWP_MATCH_EQUAL 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Block all inbound traffic to SearchFilterHost | FWP_ACTION_BLOCK  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_INDEXED FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Block all inbound traffic to SearchProtocolHost | FWP_ACTION_BLOCK  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_INDEXED FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow inbound UDP traffic to SNMPTRAP service | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-3964583643-2633443559-2834438935-3739664
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 17
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow all inbound TCP and RPC to SPPEXTCOMOBJ | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-3895724531-1583119856-3186271294-3795977
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | TermServiceLOM | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-446051430-1559341753-4161941529-19509285
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 17
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | TermServiceLOM | FWP_ACTION_CALLOUT_INSPECTION  | provider Microsoft Corporation | weight 18446744073709551615 | flags FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-446051430-1559341753-4161941529-19509285
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 17
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow incoming RPC traffic to VDS | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-2196396108-1448510645-203779624-38885809
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+         FWPM_CONDITION_ALE_SIO_FIREWALL_SYSTEM_PORT FWP_MATCH_EQUAL 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow inbound TCP ports 389 and 636 traffic for vmicheartbeat | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-534935901-3437432317-481271085-171063338
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 389
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow inbound TCP ports 389 and 636 traffic for vmicheartbeat | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-534935901-3437432317-481271085-171063338
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 636
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow inbound UDP traffic to NTP port 123 | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-4267341169-2882910712-659946508-27043648
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 123
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 17
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow inbound RPC traffic to the Block Level Backup service (wbengine) over TCP | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-1549550529-11381693-4027442525-408153504
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+         FWPM_CONDITION_ALE_SIO_FIREWALL_SYSTEM_PORT FWP_MATCH_EQUAL 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow WebThreatDefSvc to receive from port 443 | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-2776957860-1097445026-538298369-13433389
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 443
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Wi-Fi Direct ASP Coordination Protocol (UDP-In) | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-1428027539-3309602793-2678353003-1498846
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 7235
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Wi-Fi Direct ASP Coordination Protocol (UDP-In) | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-1428027539-3309602793-2678353003-1498846
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 7235
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Cast to Device streaming server hardening rules for RTSP | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 23554
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Cast to Device streaming server hardening rules for RTSP | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 23555
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Cast to Device streaming server hardening rules for RTSP | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 23556
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow incoming TCP to PeerDistSvc | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-3124040864-3101396827-3094488734-3028845
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow incoming WSD to PeerDistSvc | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-3124040864-3101396827-3094488734-3028845
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 3702
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow incoming WSD to PeerDistSvc | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-3124040864-3101396827-3094488734-3028845
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 3702
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow incoming WSD to PeerDistSvc | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-3124040864-3101396827-3094488734-3028845
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+         FWPM_CONDITION_ARRIVAL_TUNNEL_TYPE FWP_MATCH_EQUAL 0
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Allow incoming WSD to PeerDistSvc | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-3124040864-3101396827-3094488734-3028845
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_RANGE 
+         FWPM_CONDITION_NEXTHOP_TUNNEL_TYPE FWP_MATCH_EQUAL 0
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Windows Media Player Network Sharing Service service hardening - RTSP | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-2375682873-768044350-3534595160-10055450
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 554
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | Windows Media Player Network Sharing Service service hardening - RTSP | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_INDEXED
+         FWPM_CONDITION_ALE_APP_ID FWP_MATCH_EQUAL 
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL O:SYG:SYD:(A;;CCRC;;;S-1-5-80-2375682873-768044350-3534595160-10055450
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 8554
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Windows Service Hardening Sublayer | WSH Default Inbound Block | FWP_ACTION_BLOCK  | provider Microsoft Corporation | weight  | flags FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_ALE_USER_ID FWP_MATCH_EQUAL D:(A;NP;CC;;;S-1-5-80-2676549577-1911656217-2625096541-4178041876-1366
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Quarantine Sublayer | Interface Un-quarantine filter | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 0 | flags 
+         FWPM_CONDITION_INTERFACE_QUARANTINE_EPOCH FWP_MATCH_EQUAL 0
+         FWPM_CONDITION_IP_ARRIVAL_INTERFACE FWP_MATCH_EQUAL 6755399441055744
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_NONE_SET 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Quarantine Sublayer | Interface Un-quarantine filter | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 0 | flags 
+         FWPM_CONDITION_INTERFACE_QUARANTINE_EPOCH FWP_MATCH_EQUAL 0
+         FWPM_CONDITION_IP_NEXTHOP_INTERFACE FWP_MATCH_EQUAL 6755399441055744
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_ALL_SET 4
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Quarantine Sublayer | Interface Un-quarantine filter | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 0 | flags 
+         FWPM_CONDITION_INTERFACE_QUARANTINE_EPOCH FWP_MATCH_EQUAL 10000016
+         FWPM_CONDITION_IP_ARRIVAL_INTERFACE FWP_MATCH_EQUAL 14918723521478656
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_NONE_SET 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Quarantine Sublayer | Interface Un-quarantine filter | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 0 | flags 
+         FWPM_CONDITION_INTERFACE_QUARANTINE_EPOCH FWP_MATCH_EQUAL 10000016
+         FWPM_CONDITION_IP_NEXTHOP_INTERFACE FWP_MATCH_EQUAL 14918723521478656
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_ALL_SET 4
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Quarantine Sublayer | Interface Un-quarantine filter | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 0 | flags 
+         FWPM_CONDITION_INTERFACE_QUARANTINE_EPOCH FWP_MATCH_EQUAL 10000008
+         FWPM_CONDITION_IP_ARRIVAL_INTERFACE FWP_MATCH_EQUAL 1689399716741120
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_NONE_SET 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Quarantine Sublayer | Interface Un-quarantine filter | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 0 | flags 
+         FWPM_CONDITION_INTERFACE_QUARANTINE_EPOCH FWP_MATCH_EQUAL 10000008
+         FWPM_CONDITION_IP_NEXTHOP_INTERFACE FWP_MATCH_EQUAL 1689399716741120
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_ALL_SET 4
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | Boot Time Filter | FWP_ACTION_BLOCK  | provider Microsoft Corporation | weight 0 | flags FWPM_FILTER_FLAG_BOOTTIME FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_ARRIVAL_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_ARRIVAL_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_NONE_SET 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in Edge Traversal Sublayer | Boot Time Filter | FWP_ACTION_BLOCK  | provider Microsoft Corporation | weight 0 | flags FWPM_FILTER_FLAG_PERSISTENT FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_ARRIVAL_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_ARRIVAL_TUNNEL_TYPE FWP_MATCH_EQUAL 1
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_NONE_SET 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Quarantine Sublayer | Quarantine Default Inbound Block | FWP_ACTION_BLOCK  | provider Microsoft Corporation | weight 0 | flags FWPM_FILTER_FLAG_PERSISTENT FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_NONE_SET 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Quarantine Sublayer | Quarantine Default Inbound Loopback Exception | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 18446744073709551615 | flags FWPM_FILTER_FLAG_PERSISTENT FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_ALL_SET 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Quarantine Sublayer | Quarantine Default Inbound Tunnel Exception | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 1 | flags FWPM_FILTER_FLAG_PERSISTENT FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_ARRIVAL_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_NONE_SET 1
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Quarantine Sublayer | Quarantine Default Inbound Next Hop Tunnel Exception | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 1 | flags FWPM_FILTER_FLAG_PERSISTENT FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_NEXTHOP_INTERFACE_TYPE FWP_MATCH_EQUAL 131
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_ALL_SET 4
+  FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 | sublayer WFP Built-in MPSSVC Quarantine Sublayer | Quarantine Default Inbound DHCP Exception | FWP_ACTION_PERMIT  | provider Microsoft Corporation | weight 1 | flags FWPM_FILTER_FLAG_PERSISTENT FWPM_FILTER_FLAG_HAS_PROVIDER_CONTEXT FWPM_FILTER_FLAG_INDEXED FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 17
+         FWPM_CONDITION_IP_LOCAL_PORT FWP_MATCH_EQUAL 68
+         FWPM_CONDITION_IP_REMOTE_PORT FWP_MATCH_EQUAL 67
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_NONE_SET 1
+  FWPM_LAYER_ALE_FLOW_ESTABLISHED_V4 | sublayer WFP Built-in Inspection Sublayer | NDU Flow Established V4 SubLayer Filter | FWP_ACTION_CALLOUT_INSPECTION  | provider Microsoft Corporation | weight  | flags 
+         FWPM_CONDITION_FLAGS FWP_MATCH_FLAGS_NONE_SET 1
+  FWPM_LAYER_ALE_FLOW_ESTABLISHED_V4 | sublayer windefend | windefend_flow_established_v4 | FWP_ACTION_CALLOUT_INSPECTION  | provider None | weight  | flags 
+         FWPM_CONDITION_DIRECTION FWP_MATCH_EQUAL 0
+         FWPM_CONDITION_DIRECTION FWP_MATCH_EQUAL 1
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 17
+  FWPM_LAYER_ALE_FLOW_ESTABLISHED_V4 | sublayer NsrSubLayer | TCP_FILTER | FWP_ACTION_CALLOUT_INSPECTION  | provider None | weight  | flags 
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+  FWPM_LAYER_ALE_FLOW_ESTABLISHED_V4 | sublayer IDM Sublayer | IDM Filter | FWP_ACTION_CALLOUT_UNKNOWN  | provider Internet Download Manager Provider | weight 18446744073709551615 | flags FWPM_FILTER_FLAG_PERMIT_IF_CALLOUT_UNREGISTERED
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+         FWPM_CONDITION_DIRECTION FWP_MATCH_EQUAL 0
+  FWPM_LAYER_ALE_CONNECT_REDIRECT_V4 | sublayer IDM Sublayer | IDM Filter | FWP_ACTION_CALLOUT_UNKNOWN  | provider Internet Download Manager Provider | weight 18446744073709551615 | flags FWPM_FILTER_FLAG_PERMIT_IF_CALLOUT_UNREGISTERED
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_EQUAL 127.0.0.1
+         FWPM_CONDITION_IP_REMOTE_PORT FWP_MATCH_EQUAL 1001
+  FWPM_LAYER_ALE_CONNECT_REDIRECT_V4 | sublayer IDM Sublayer | IDM Filter | FWP_ACTION_CALLOUT_UNKNOWN  | provider Internet Download Manager Provider | weight 18446744073709551615 | flags FWPM_FILTER_FLAG_PERMIT_IF_CALLOUT_UNREGISTERED
+         FWPM_CONDITION_IP_PROTOCOL FWP_MATCH_EQUAL 6
+         FWPM_CONDITION_IP_REMOTE_ADDRESS FWP_MATCH_EQUAL 0.1.0.1
+         FWPM_CONDITION_IP_REMOTE_PORT FWP_MATCH_EQUAL 1001

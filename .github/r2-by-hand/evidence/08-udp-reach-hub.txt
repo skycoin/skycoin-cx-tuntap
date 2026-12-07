@@ -1,0 +1,27 @@
+
+=== two UDP listeners on the hub: one shares port 51820 with WireGuard, one is on 51821 with a rule of a moment (15:00:26)
+New-Object : Exception calling ".ctor" with "1" argument(s): "Only one usage of each socket address (protocol/network 
+address/port) is normally permitted"
+At C:\ProgramData\r2\run.ps1:6 char:6
++ $a = New-Object System.Net.Sockets.UdpClient(51820)
++      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [New-Object], MethodInvocationException
+    + FullyQualifiedErrorId : ConstructorInvokedThrowException,Microsoft.PowerShell.Commands.NewObjectCommand
+ 
+The property 'ReceiveTimeout' cannot be found on this object. Verify that the property exists and can be set.
+At C:\ProgramData\r2\run.ps1:8 char:1
++ $a.Client.ReceiveTimeout = 1000
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : PropertyNotFound
+ 
+You cannot call a method on a null-valued expression.
+At C:\ProgramData\r2\run.ps1:21 char:1
++ $a.Close(); $b.Close()
++ ~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : InvokeMethodOnNull
+ 
+RESULT: on UDP 51820 came 0 datagrams
+RESULT: on UDP 51821 came 0 datagrams
+the rule of a moment is gone: 0 left

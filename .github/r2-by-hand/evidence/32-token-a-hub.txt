@@ -1,0 +1,4 @@
+=== the token of a process of the SSH session, and of one that WMI makes (WINDOWS-11-R2, 16:54:46)
+WMI made the probe: return value 0, pid 10032
+the SSH session made the probe: pid 8440
+RESULT: listeners: 0.0.0.0:5299 pid 968 | 10.10.0.1:5298 pid 968 | 0.0.0.0:5297 pid 8440 | 10.10.0.1:5296 pid 8440

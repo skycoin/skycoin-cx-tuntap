@@ -1,0 +1,5 @@
+=== the client receives: WMI starts a receiver on 0.0.0.0:5900, on the public address (WINDOWS-10-R2, 18:07:19)
+rules of a moment on this machine: 5
+RESULT: WMI made the receiver: return value 0, pid 1296
+RESULT: it listens: 0.0.0.0:5900 pid 1296
+listening on 0.0.0.0:5900 since 18:07:25.140, as windows-10-r2\administrator, pid 1296, started by WmiPrvSE.exe (8848)

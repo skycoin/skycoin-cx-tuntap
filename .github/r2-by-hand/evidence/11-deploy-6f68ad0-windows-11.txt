@@ -1,0 +1,46 @@
+
+=== the fixed build goes on  the service stops, the files change, the service starts (15:12:09)
+The tuntap service is not started.
+
+More help is available by typing NET HELPMSG 3521.
+
+RESULT: net stop gave exit code 2
+adapter while the service is stopped: 0
+  tuntap-cli.exe: 2ae90a26ab51ec48833e9e229c5f06170764731a4b2342f29a7df853222b2f4e
+  tuntap-gui.exe: a1a8c8beb538034b00050ceea2b48a3d3d3438fc564c6c66e5fb1fc138ca5f41
+  tuntap-server.exe: e8fc48958f60518282ee2568e946f99d42a930c79d2990dd19233693f400489f
+The tuntap service is starting.
+The tuntap service was started successfully.
+
+RESULT: net start gave exit code 0
+RESULT: the adapter is up 13 seconds after net start: True
+State:    up
+Adapter:  tuntap
+Role:     hub
+Address:  10.10.0.1
+Routes:   10.10.0.0/24
+MTU:      1420
+Key:      02a465eeab70588986778fe100dbc8677de22d3d983cb1c9e4db4904a8c87c4b
+UDP port: 51820
+Peers:    1
+Peer 10.10.0.2:
+  Key:        daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172
+  Endpoint:   (none)
+  Handshake:  (none)
+  Sent:       0 B
+  Received:   0 B
+Version:  0.0.0
+
+=== the log of the server, the last 12 lines
+2026/12/07 11:26:20 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:25 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:30 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:35 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:40 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:46 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:40:51 tuntap-server: tuntap-server stopped
+2026/12/07 11:42:21 tuntap-server: tuntap-server 0.0.0 starts (windows/amd64)
+2026/12/07 11:42:21 tuntap-server: tuntap-server is ready: the local socket listens
+2026/12/07 11:42:21 tuntap-server: bringing the adapter "tuntap" up, as config.json says (address 10.10.0.1, routes [10.10.0.0/24], mtu 1420)
+2026/12/07 11:42:21 tuntap-server: Using existing driver 0.14
+2026/12/07 11:42:21 tuntap-server: Creating adapter

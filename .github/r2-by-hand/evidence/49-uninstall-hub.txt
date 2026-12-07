@@ -1,0 +1,27 @@
+
+=== uninstall on WINDOWS-11-R2 (18:36:51)
+The service "tuntap" is removed. The adapter is gone with it.
+The program files stay, and so does the state folder C:\ProgramData\tuntap (config.json, the private key and the log). Delete them by hand to remove everything.
+RESULT: uninstall gave exit code 0 after 0.7 seconds
+RESULT: service tuntap left: 0
+RESULT: rules named tuntap left: 0
+RESULT: adapters tuntap left: 0, Wintun adapters: 0
+RESULT: routes of the tunnel left: 0
+RESULT: the state folder is there: True; it keeps: config.json, private.key, tuntap.log
+RESULT: the program folder is there: True
+--- the driver of Wintun in the store of drivers
+  
+  Published Name:     oem13.inf
+> Original Name:      wintun.inf
+  Provider Name:      WireGuard LLC
+  Class Name:         Net
+  Class GUID:         {4d36e972-e325-11ce-bfc1-08002be10318}
+  Driver Version:     10/13/2021 0.14.0.0
+
+=== the log of the server, the last 6 lines
+2026/12/07 15:02:40 tuntap-server: peer remove: asked through the API
+2026/12/07 15:02:40 tuntap-server: peer remove: the peer 3a0f51d4099776abb6850c77cc26bcd5562df8e184d86d4fb907fdf5d8275a63 is taken from the transport and from config.json
+2026/12/07 15:02:40 tuntap-server: peer add: asked through the API
+2026/12/07 15:02:40 tuntap-server: peer add: the peer daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172 at 10.10.0.2 is given to the transport and saved
+2026/12/07 15:02:40 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:06:51 tuntap-server: tuntap-server stopped

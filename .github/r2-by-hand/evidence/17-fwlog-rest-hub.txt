@@ -1,0 +1,22 @@
+=== the rest of what Windows Firewall wrote, between 15:58:30 and 16:00:00 (WINDOWS-11-R2)
+LogBlocked now: False
+RESULT: the log has 202 lines
+--- the counts by action and protocol
+  197 x DROP UDP
+  4 x DROP ICMP
+  1 x  
+--- the TCP lines, the first 8
+--- the lines with port 5201
+RESULT: lines with port 5201: 0
+--- the lines with an address of the tunnel, all
+  2026-12-07 15:58:36 DROP ICMP 10.10.0.2 10.10.0.1 - - 60 - - - - 8 0 - RECEIVE 4
+  2026-12-07 15:58:41 DROP ICMP 10.10.0.2 10.10.0.1 - - 60 - - - - 8 0 - RECEIVE 4
+  2026-12-07 15:58:46 DROP ICMP 10.10.0.2 10.10.0.1 - - 60 - - - - 8 0 - RECEIVE 4
+  2026-12-07 15:58:51 DROP ICMP 10.10.0.2 10.10.0.1 - - 60 - - - - 8 0 - RECEIVE 4
+--- the first 6 lines of all, to see what else is dropped
+  
+  2026-12-07 15:58:04 DROP UDP <address of the cloud> <broadcast> 137 137 78 - - - - - - - RECEIVE 4
+  2026-12-07 15:58:05 DROP UDP <address of the cloud> <broadcast> 137 137 78 - - - - - - - RECEIVE 4
+  2026-12-07 15:58:06 DROP UDP <address of the cloud> <broadcast> 137 137 78 - - - - - - - RECEIVE 4
+  2026-12-07 15:58:06 DROP UDP <address of the cloud> <broadcast> 137 137 78 - - - - - - - RECEIVE 4
+  2026-12-07 15:58:07 DROP UDP <address of the cloud> <broadcast> 137 137 78 - - - - - - - RECEIVE 4

@@ -1,0 +1,4 @@
+=== the client connects to the hub on its public address, port 5900 (WINDOWS-10-R2, 17:18:29)
+RESULT: TCP <hub-public>:5900 : no connection: A connection attempt failed because the connected party did  after 21.2 seconds
+=== the client connects to the hub on its public address, port 5900 (WINDOWS-10-R2, 17:19:07)
+RESULT: TCP <hub-public>:5900 : CONNECTED after 0.1 seconds

@@ -1,0 +1,15 @@
+rrorActionPreference : The term 'rrorActionPreference' is not recognized as the name of a cmdlet, function, script 
+file, or operable program. Check the spelling of the name, or if a path was included, verify that the path is correct 
+and try again.
+At C:\ProgramData\r2\run.ps1:3 char:1
++ rrorActionPreference = "Continue"
++ ~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (rrorActionPreference:String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+ 
+=== this machine sends a file to 10.10.0.1:5201 (WINDOWS-10-R2, 17:36:45)
+rules of a moment on this machine: 3
+the file: 209715200 bytes, sha256 c832a7a434104b4bd09772c9304fc0709ca3c653fd8a40945a82f45ccdc04f23
+connected to 10.10.0.1:5201 at 17:36:56.991
+RESULT: sent 209715200 bytes in 1.43 seconds, sha256 c832a7a434104b4bd09772c9304fc0709ca3c653fd8a40945a82f45ccdc04f23
+RESULT: the sender gave exit code 0 after 5.5 seconds

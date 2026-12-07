@@ -1,0 +1,75 @@
+=== the facts of Windows Firewall on WINDOWS-11-R2 (16:11:59)
+--- the profiles that are in force (ActiveStore)
+  Domain: Enabled=True DefaultInbound=Block DefaultOutbound=Allow AllowInboundRules=True AllowLocalFirewallRules=True NotifyOnListen=True DisableStealthMode... 
+  Private: Enabled=True DefaultInbound=Block DefaultOutbound=Allow AllowInboundRules=True AllowLocalFirewallRules=True NotifyOnListen=True DisableStealthMode... 
+  Public: Enabled=True DefaultInbound=Block DefaultOutbound=Allow AllowInboundRules=True AllowLocalFirewallRules=True NotifyOnListen=True DisableStealthMode... 
+--- the profiles in the local store
+  Domain: Enabled=True DefaultInbound=NotConfigured AllowInboundRules=NotConfigured
+  Private: Enabled=True DefaultInbound=NotConfigured AllowInboundRules=NotConfigured
+  Public: Enabled=True DefaultInbound=NotConfigured AllowInboundRules=NotConfigured
+--- the networks and their category
+  tuntap | Public | tuntap | index 26
+  tapabdae76e-91 | Public | Network 2 | index 9
+--- the rules that are on and block inbound
+RESULT: 0 rules block inbound and are on
+--- the rules that are on and allow inbound, by their group
+  19 x '@FirewallAPI.dll,-25000'
+  13 x '@FirewallAPI.dll,-36001'
+  12 x '@FirewallAPI.dll,-32752'
+  10 x ''
+  6 x '@FirewallAPI.dll,-33002'
+  3 x '@%SystemRoot%\system32\firewallapi.dll,-37302'
+  3 x '@FirewallAPI.dll,-37402'
+  3 x '@FirewallAPI.dll,-36851'
+  3 x '@FirewallAPI.dll,-28752'
+  2 x 'Microsoft Edge WebView2 Runtime'
+  2 x '{78E1CD88-49E3-476E-B926-580E596AD309}'
+  2 x '@FirewallAPI.dll,-37002'
+  2 x '@wifidisplay.dll,-100'
+  2 x '@FirewallAPI.dll,-54001'
+  2 x '@FirewallAPI.dll,-37101'
+  2 x '@%systemroot%\system32\dosvc.dll,-100'
+  2 x '@wlansvc.dll,-36865'
+  1 x '@{Microsoft.XboxGamingOverlay_2.622.3232.0_x64__8wekyb3d8bbwe?ms-resource://Microsoft.XboxGamingOverlay/resources/GameBar}'
+  1 x '@{Microsoft.ZuneVideo_10.22020.10021.0_x64__8wekyb3d8bbwe?ms-resource://Microsoft.ZuneVideo/resources/IDS_MANIFEST_VIDEO_APP_NAME}'
+  1 x '@{Microsoft.SecHealthUI_1000.22621.1.0_x64__8wekyb3d8bbwe?ms-resource://Microsoft.SecHealthUI/resources/PackageDisplayName}'
+  1 x '@{microsoft.windowscommunicationsapps_16005.14326.20544.0_x64__8wekyb3d8bbwe?ms-resource://microsoft.windowscommunicationsapps/hxoutlookintl/AppManifest_OutlookDesktop_DisplayName}'
+  1 x '@{Microsoft.Windows.Photos_21.21030.25003.0_x64__8wekyb3d8bbwe?ms-resource://Microsoft.Windows.Photos/Resources/AppStoreName}'
+  1 x 'Copilot'
+  1 x 'Microsoft Edge'
+  1 x 'Google Chrome'
+--- the services and drivers that could filter
+  service BFE: Running Base Filtering Engine
+  service mpssvc: Running Windows Defender Firewall
+  service SharedAccess: Stopped Internet Connection Sharing (ICS)
+  service WinDefend: Running Microsoft Defender Antivirus Service
+  driver IDMWFP: Running C:\Windows\system32\drivers\idmwfp.sys
+  driver mpsdrv: Running C:\Windows\system32\drivers\mpsdrv.sys
+  driver NDIS: Running C:\Windows\system32\drivers\ndis.sys
+  driver NdisCap: Running C:\Windows\system32\drivers\ndiscap.sys
+  driver NdisTapi: Running C:\Windows\system32\DRIVERS\ndistapi.sys
+  driver NdisVirtualBus: Running C:\Windows\system32\drivers\NdisVirtualBus.sys
+  driver NdisWan: Running C:\Windows\system32\drivers\ndiswan.sys
+  driver WdFilter: Running C:\Windows\system32\drivers\wd\WdFilter.sys
+  driver WdNisDrv: Running C:\Windows\system32\drivers\wd\WdNisDrv.sys
+  driver WFPLWFS: Running C:\Windows\system32\drivers\wfplwfs.sys
+--- filter drivers that are loaded (fltmc)
+
+Filter Name                     Num Instances    Altitude    Frame
+------------------------------  -------------  ------------  -----
+bindflt                                 1       409800         0
+WdFilter                                4       328010         0
+applockerfltr                           3       265000         0
+storqosflt                              0       244000         0
+wcifs                                   0       189900         0
+CldFlt                                  0       180451         0
+bfs                                     6       150000         0
+FileCrypt                               0       141100         0
+luafv                                   1       135000         0
+npsvctrig                               1        46000         0
+Wof                                     2        40700         0
+FileInfo                                4        40500         0
+--- the interface of the tunnel
+  adapter index 26, interface description Tuntap Tunnel, status Up, virtual True
+  IP interface: IPv6 forwarding Disabled weakhostsend Disabled weakhostreceive Disabled baseline 
+  IP interface: IPv4 forwarding Disabled weakhostsend Disabled weakhostreceive Disabled baseline 

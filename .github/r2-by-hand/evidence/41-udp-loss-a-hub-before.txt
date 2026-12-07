@@ -1,0 +1,32 @@
+=== iperf3 listens on 10.10.0.1:5201, the address of this machine in the tunnel; WMI starts it (WINDOWS-11-R2, 17:47:29)
+rules of a moment on this machine: 3
+RESULT: WMI made the server: return value 0, pid 12760
+RESULT: iperf3 is process 11012, started by 12760
+RESULT: it listens (TCP) on 10.10.0.1:5201
+--- before on WINDOWS-11-R2 at 17:47:40.130, UTC 14:17:40.130
+wireguard to 10.10.0.2: tx_bytes 1402748008, rx_bytes 1178614692, last handshake 2026-12-07T14:16:41Z
+cpu tuntap-server pid 9452: 157.61 seconds of processor time over 9319 seconds of life; threads 17; memory 44 MB
+cpu iperf3 pid 11012: 0.19 seconds of processor time over 6 seconds of life; threads 6; memory 7 MB
+tcp Segments Received                   = 899517
+tcp Segments Sent                       = 959297
+tcp Segments Retransmitted              = 24572
+udp UDP Statistics for IPv4
+udp Datagrams Received    = 1508102
+udp No Ports              = 9731
+udp Receive Errors        = 0
+udp Datagrams Sent        = 1610877
+udp Active Connections
+udp Proto  Local Address          Foreign Address        State
+ip Packets Received                   = 2390378
+ip Received Header Errors             = 0
+ip Received Address Errors            = 97
+ip Received Packets Discarded         = 31641
+ip Received Packets Delivered         = 2385147
+ip Reassembly Required                = 8284
+ip Reassembly Successful              = 4142
+ip Reassembly Failures                = 0
+ip Datagrams Successfully Fragmented  = 0
+ip Datagrams Failing Fragmentation    = 0
+nic tapabdae76e-91: received 1302892 packets (1585316287 bytes), sent 1347495 (1479498940 bytes); errors in 0, out 0; discarded in 0, out 0
+nic tuntap: received 1113275 packets (1139793932 bytes), sent 1219259 (1360940686 bytes); errors in 20, out 0; discarded in 0, out 0
+RESULT: the snapshot before is taken on WINDOWS-11-R2

@@ -1,0 +1,4 @@
+=== the firewall of WINDOWS-11-R2 goes off for at most 60 seconds (17:15:23)
+RESULT: after the command: Domain=False, Private=False, Public=False
+the firewall was off for 60.2 seconds; the flag came: False
+RESULT: the firewall is on again: Domain=True, Private=True, Public=True (17:16:29)

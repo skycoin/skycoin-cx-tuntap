@@ -1,0 +1,39 @@
+=== what Windows Firewall wrote (WINDOWS-11-R2, 17:24:53; the times in the log are UTC)
+the file is C:\Windows\system32\LogFiles\Firewall\pfirewall.log; it is there: True
+--- the first lines, with the names of the columns
+  #Version: 1.5
+  #Software: Microsoft Windows Firewall
+  #Time Format: Local
+  #Fields: date time action protocol src-ip dst-ip src-port dst-port size tcpflags tcpsyn tcpack tcpwin icmptype icmpcode info path pid
+  
+RESULT: the log has 617 lines, and 15 with an address of the tunnel
+  2026-12-07 15:58:36 DROP ICMP 10.10.0.2 10.10.0.1 - - 60 - - - - 8 0 - RECEIVE 4
+  2026-12-07 15:58:41 DROP ICMP 10.10.0.2 10.10.0.1 - - 60 - - - - 8 0 - RECEIVE 4
+  2026-12-07 15:58:46 DROP ICMP 10.10.0.2 10.10.0.1 - - 60 - - - - 8 0 - RECEIVE 4
+  2026-12-07 15:58:51 DROP ICMP 10.10.0.2 10.10.0.1 - - 60 - - - - 8 0 - RECEIVE 4
+  2026-12-07 17:21:56 DROP ICMP 10.10.0.2 10.10.0.1 - - 60 - - - - 8 0 - RECEIVE 4
+  2026-12-07 17:22:01 DROP ICMP 10.10.0.2 10.10.0.1 - - 60 - - - - 8 0 - RECEIVE 4
+  2026-12-07 17:22:05 DROP ICMP 10.10.0.2 10.10.0.1 - - 60 - - - - 8 0 - RECEIVE 4
+  2026-12-07 17:22:11 DROP ICMP 10.10.0.2 10.10.0.1 - - 60 - - - - 8 0 - RECEIVE 4
+  2026-12-07 17:22:16 DROP ICMP 10.10.0.2 10.10.0.1 - - 60 - - - - 8 0 - RECEIVE 4
+  2026-12-07 17:22:20 DROP ICMP 10.10.0.2 10.10.0.1 - - 60 - - - - 8 0 - RECEIVE 4
+  2026-12-07 17:23:33 DROP TCP 10.10.0.2 10.10.0.1 60467 5201 52 S 1337307332 0 64860 - - - RECEIVE 1940
+  2026-12-07 17:23:34 DROP TCP 10.10.0.2 10.10.0.1 60467 5201 52 S 1337307332 0 64860 - - - RECEIVE 1940
+  2026-12-07 17:23:36 DROP TCP 10.10.0.2 10.10.0.1 60467 5201 52 S 1337307332 0 64860 - - - RECEIVE 1940
+  2026-12-07 17:23:40 DROP TCP 10.10.0.2 10.10.0.1 60467 5201 52 S 1337307332 0 64860 - - - RECEIVE 1940
+  2026-12-07 17:23:48 DROP TCP 10.10.0.2 10.10.0.1 60467 5201 52 S 1337307332 0 64860 - - - RECEIVE 1940
+--- the counts by action, protocol and destination
+  10 x DROP ICMP to 10.10.0.1
+  5 x DROP TCP to 10.10.0.1
+=== the log is turned off again
+after: Domain: LogBlocked=False LogDropped=
+after: Private: LogBlocked=False LogDropped=
+after: Public: LogBlocked=False LogDropped=
+RESULT: the file is gone: False
+Remove-Item : Cannot remove item C:\Windows\system32\LogFiles\Firewall\pfirewall.log: The process cannot access the 
+file 'C:\Windows\system32\LogFiles\Firewall\pfirewall.log' because it is being used by another process.
+At C:\ProgramData\r2\run.ps1:21 char:24
++ if (Test-Path $path) { Remove-Item $path -ErrorAction Continue }
++                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Windows\syst...l\pfirewall.log:FileInfo) [Remove-Item], IOException
+    + FullyQualifiedErrorId : RemoveFileSystemItemIOError,Microsoft.PowerShell.Commands.RemoveItemCommand

@@ -1,0 +1,100 @@
+2026/12/07 11:14:46 tuntap-server: tuntap-server 0.0.0 starts (windows/amd64)
+2026/12/07 11:14:46 tuntap-server: tuntap-server is ready: the local socket listens
+2026/12/07 11:14:46 tuntap-server: bringing the adapter "tuntap" up, as config.json says (address 10.10.0.2, routes [10.10.0.0/24], mtu 1420)
+2026/12/07 11:14:47 tuntap-server: Installing driver 0.14
+2026/12/07 11:14:47 tuntap-server: Extracting driver
+2026/12/07 11:14:47 tuntap-server: Installing driver
+2026/12/07 11:14:49 tuntap-server: Creating adapter
+2026/12/07 11:16:25 tuntap-server: down: asked through the API
+2026/12/07 11:16:25 tuntap-server: down: saving that the adapter should be down: config.json: invalid config: invalid character '\ufeff' looking for beginning of value
+2026/12/07 11:16:25 tuntap-server: api: POST /v1/down: saving that the adapter should be down: config.json: invalid config: invalid character '\ufeff' looking for beginning of value
+2026/12/07 11:16:29 tuntap-server: up: asked through the API
+2026/12/07 11:16:29 tuntap-server: api: POST /v1/up: config.json: invalid config: invalid character '\ufeff' looking for beginning of value
+2026/12/07 11:19:27 tuntap-server: up: asked through the API
+2026/12/07 11:19:28 tuntap-server: Using existing driver 0.14
+2026/12/07 11:19:28 tuntap-server: Creating adapter
+2026/12/07 11:19:28 tuntap-server: up: the adapter "tuntap" is up (address 10.10.0.1, routes [10.10.0.0/24], mtu 1420)
+2026/12/07 11:20:30 tuntap-server: peer add: asked through the API
+2026/12/07 11:20:30 tuntap-server: peer add: the peer 46a9c7a5d5a3701b3cf192a7bf5e9bf39e029ce027f996c21f0fce66835ab18c at 10.10.0.2 is given to the transport and saved
+2026/12/07 11:22:40 tuntap-server: peer remove: asked through the API
+2026/12/07 11:22:40 tuntap-server: peer remove: the peer 46a9c7a5d5a3701b3cf192a7bf5e9bf39e029ce027f996c21f0fce66835ab18c is taken from the transport and from config.json
+2026/12/07 11:22:40 tuntap-server: peer add: asked through the API
+2026/12/07 11:22:40 tuntap-server: peer add: the peer daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172 at 10.10.0.2 is given to the transport and saved
+2026/12/07 11:24:26 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:24:32 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:24:37 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:24:42 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:24:47 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:24:52 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:24:57 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:03 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:08 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:13 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:18 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:23 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:28 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:33 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:39 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:44 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:49 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:54 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:59 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:05 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:10 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:15 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:20 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:25 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:30 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:35 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:40 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:46 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:40:51 tuntap-server: tuntap-server stopped
+2026/12/07 11:42:21 tuntap-server: tuntap-server 0.0.0 starts (windows/amd64)
+2026/12/07 11:42:21 tuntap-server: tuntap-server is ready: the local socket listens
+2026/12/07 11:42:21 tuntap-server: bringing the adapter "tuntap" up, as config.json says (address 10.10.0.1, routes [10.10.0.0/24], mtu 1420)
+2026/12/07 11:42:21 tuntap-server: Using existing driver 0.14
+2026/12/07 11:42:21 tuntap-server: Creating adapter
+2026/12/07 11:43:09 tuntap-server: down: asked through the API
+2026/12/07 11:43:09 tuntap-server: up: asked through the API
+2026/12/07 11:43:09 tuntap-server: Using existing driver 0.14
+2026/12/07 11:43:09 tuntap-server: Creating adapter
+2026/12/07 11:43:10 tuntap-server: up: the adapter "tuntap" is up (address 10.10.0.1, routes [10.10.0.0/24], mtu 1420)
+2026/12/07 11:43:13 tuntap-server: up: asked through the API
+2026/12/07 11:43:13 tuntap-server: api: POST /v1/up: config.json: invalid config: it is written in UTF-16 or in UTF-32, and this program reads UTF-8; save it as UTF-8
+2026/12/07 11:43:13 tuntap-server: up: asked through the API
+2026/12/07 14:51:25 tuntap-server: tuntap-server stopped
+2026/12/07 14:52:41 tuntap-server: tuntap-server 0.0.0 starts (windows/amd64)
+2026/12/07 14:52:41 tuntap-server: tuntap-server is ready: the local socket listens
+2026/12/07 14:52:41 tuntap-server: bringing the adapter "tuntap" up, as config.json says (address 10.10.0.1, routes [10.10.0.0/24], mtu 1420)
+2026/12/07 14:52:43 tuntap-server: Using existing driver 0.14
+2026/12/07 14:52:43 tuntap-server: Creating adapter
+2026/12/07 15:00:53 tuntap-server: peer remove: asked through the API
+2026/12/07 15:00:53 tuntap-server: peer remove: the peer daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172 is taken from the transport and from config.json
+2026/12/07 15:00:53 tuntap-server: peer add: asked through the API
+2026/12/07 15:00:53 tuntap-server: peer add: the peer 3a0f51d4099776abb6850c77cc26bcd5562df8e184d86d4fb907fdf5d8275a63 at 10.10.0.2 is given to the transport and saved
+2026/12/07 15:00:53 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:00:59 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:01:04 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:01:09 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:01:14 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:01:20 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:01:25 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:01:30 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:01:35 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:01:40 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:01:45 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:01:50 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:01:56 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:02:01 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:02:06 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:02:11 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:02:17 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:02:22 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:02:27 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:02:32 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:02:37 tuntap-server: wireguard: peer(Og9R…nWmM) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 15:02:40 tuntap-server: peer remove: asked through the API
+2026/12/07 15:02:40 tuntap-server: peer remove: the peer 3a0f51d4099776abb6850c77cc26bcd5562df8e184d86d4fb907fdf5d8275a63 is taken from the transport and from config.json
+2026/12/07 15:02:40 tuntap-server: peer add: asked through the API
+2026/12/07 15:02:40 tuntap-server: peer add: the peer daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172 at 10.10.0.2 is given to the transport and saved
+2026/12/07 15:02:40 tuntap-server: wireguard: peer(2qkJ…p8XI) - Failed to send handshake initiation: no known endpoint for peer

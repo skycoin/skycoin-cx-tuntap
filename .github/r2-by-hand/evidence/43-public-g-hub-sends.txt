@@ -1,0 +1,5 @@
+=== this machine sends a file of 200 MB to <client-public>:5900, on the public address (WINDOWS-11-R2, 18:07:33)
+the file: 209715200 bytes, sha256 6ac1563fbfbf159746eeb9fd3be6018233f64726eac2c9edcc942cfae0101725
+connected to <client-public>:5900 at 18:07:38.015
+RESULT: sent 209715200 bytes in 0.53 seconds, sha256 6ac1563fbfbf159746eeb9fd3be6018233f64726eac2c9edcc942cfae0101725
+RESULT: the sender gave exit code 0 after 4.6 seconds

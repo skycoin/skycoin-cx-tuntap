@@ -1,0 +1,163 @@
+=== what the packet monitor saw on WINDOWS-11-R2 (16:20:26)
+after: Sent:       7.2 kB; Received:   10.9 kB
+Flushing logs...
+Merging metadata...
+Log file: C:\ProgramData\r2\cap.etl (No events lost)
+Removed all filters.
+Processing...
+
+Events formatted:    436
+Formatted file:      C:\ProgramData\r2\cap.txt
+RESULT: the text has 467 lines
+--- the lines that are not raw bytes
+  [00]2B98.2224::2026-12-07 16:19:52.672040000 [MSNT_SystemTrace] Event: Header, BufferSize: 16777216, Version: 131082, ProviderVersion: 22631, NumberOfProcessors: 8, EndTime: 134411214271730390, TimerResolution: 156250, MaxFileSize: 512, LogFileMode: 0x4010001, BuffersWritten: 3, StartBuffers: 1, PointerSize: 8, EventsLost: 0, CPUSpeed: 2195, LoggerName: 0x0, LogFileName: 0x0, TimeZoneInformation: , BootTime: 134411128275000000, PerfFreq: 10000000, StartTime: 134411213926720400, ReservedFlags: 0x1, BuffersLost: 0, SessionNameString: Relogger, LogFileNameString: C:\ProgramData\r2\cap.etl
+  [00]2B98.2224::2026-12-07 16:19:52.672040000 [MSNT_SystemTrace] Event: PartitionInfoExtensionV2, EventVersion: 0, Reserved: 0, PartitionType: 0, QpcOffsetFromRoot: 0, PartitionId: , ParentId: 
+  [00]2B98.2224::2026-12-07 16:19:52.672040000 [MSNT_SystemTrace] Event: PartitionInfoExtensionV2, EventVersion: 0, Reserved: 0, PartitionType: 0, QpcOffsetFromRoot: 0, PartitionId: , ParentId: 
+  [00]0004.070C::2026-12-07 16:19:56.757318700 [Microsoft-Windows-PktMon] PktGroupId 5, PktNumber 1, Appearance 1, Direction Rx , Type IP , Component 1, Edge 1, Filter 1, OriginalSize 52, LoggedSize 52 
+  	ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:19:56.757340700 [Microsoft-Windows-PktMon] PktGroupId 5, PktNumber 1, Appearance 2, Direction Rx , Type IP , Component 21, Edge 1, Filter 1, OriginalSize 52, LoggedSize 52 
+  	ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:19:56.757383900 [Microsoft-Windows-PktMon] Drop: PktGroupId 5, PktNumber 1, Appearance 3, Direction Rx , Type IP , Component 49, Filter 1, DropReason INET: transport endpoint was not found , DropLocation 0xE0004500, OriginalSize 52, LoggedSize 52 
+  	Drop: ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:19:56.757413000 [Microsoft-Windows-PktMon] Duplicate Drop: PktGroupId 5, PktNumber 1, Appearance 4, Direction Rx , Type IP , Component 49, Filter 1, DropReason INET: transport endpoint was not found , DropLocation 0xE0004704, OriginalSize 52, LoggedSize 52 
+  	Duplicate Drop: ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:19:56.757416400 [Microsoft-Windows-PktMon] Duplicate Drop: PktGroupId 5, PktNumber 1, Appearance 5, Direction Rx , Type IP , Component 49, Filter 1, DropReason Arbitration unhandled , DropLocation 0xE0004134, OriginalSize 52, LoggedSize 52 
+  	Duplicate Drop: ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [01]0004.070C::2026-12-07 16:19:57.767068800 [Microsoft-Windows-PktMon] PktGroupId 281474976710665, PktNumber 1, Appearance 1, Direction Rx , Type IP , Component 1, Edge 1, Filter 1, OriginalSize 52, LoggedSize 52 
+  	ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [01]0004.070C::2026-12-07 16:19:57.767085500 [Microsoft-Windows-PktMon] PktGroupId 281474976710665, PktNumber 1, Appearance 2, Direction Rx , Type IP , Component 21, Edge 1, Filter 1, OriginalSize 52, LoggedSize 52 
+  	ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [01]0004.070C::2026-12-07 16:19:57.767125800 [Microsoft-Windows-PktMon] Drop: PktGroupId 281474976710665, PktNumber 1, Appearance 3, Direction Rx , Type IP , Component 49, Filter 1, DropReason INET: transport endpoint was not found , DropLocation 0xE0004500, OriginalSize 52, LoggedSize 52 
+  	Drop: ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [01]0004.070C::2026-12-07 16:19:57.767164200 [Microsoft-Windows-PktMon] Duplicate Drop: PktGroupId 281474976710665, PktNumber 1, Appearance 4, Direction Rx , Type IP , Component 49, Filter 1, DropReason INET: transport endpoint was not found , DropLocation 0xE0004704, OriginalSize 52, LoggedSize 52 
+  	Duplicate Drop: ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [01]0004.070C::2026-12-07 16:19:57.767169300 [Microsoft-Windows-PktMon] Duplicate Drop: PktGroupId 281474976710665, PktNumber 1, Appearance 5, Direction Rx , Type IP , Component 49, Filter 1, DropReason Arbitration unhandled , DropLocation 0xE0004134, OriginalSize 52, LoggedSize 52 
+  	Duplicate Drop: ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:19:59.774670800 [Microsoft-Windows-PktMon] PktGroupId 6, PktNumber 1, Appearance 1, Direction Rx , Type IP , Component 1, Edge 1, Filter 1, OriginalSize 52, LoggedSize 52 
+  	ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:19:59.774677100 [Microsoft-Windows-PktMon] PktGroupId 6, PktNumber 1, Appearance 2, Direction Rx , Type IP , Component 21, Edge 1, Filter 1, OriginalSize 52, LoggedSize 52 
+  	ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:19:59.775004000 [Microsoft-Windows-PktMon] Drop: PktGroupId 6, PktNumber 1, Appearance 3, Direction Rx , Type IP , Component 49, Filter 1, DropReason INET: transport endpoint was not found , DropLocation 0xE0004500, OriginalSize 52, LoggedSize 52 
+  	Drop: ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:19:59.775031800 [Microsoft-Windows-PktMon] Duplicate Drop: PktGroupId 6, PktNumber 1, Appearance 4, Direction Rx , Type IP , Component 49, Filter 1, DropReason INET: transport endpoint was not found , DropLocation 0xE0004704, OriginalSize 52, LoggedSize 52 
+  	Duplicate Drop: ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:19:59.775035000 [Microsoft-Windows-PktMon] Duplicate Drop: PktGroupId 6, PktNumber 1, Appearance 5, Direction Rx , Type IP , Component 49, Filter 1, DropReason Arbitration unhandled , DropLocation 0xE0004134, OriginalSize 52, LoggedSize 52 
+  	Duplicate Drop: ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:20:03.802347000 [Microsoft-Windows-PktMon] PktGroupId 7, PktNumber 1, Appearance 1, Direction Rx , Type IP , Component 1, Edge 1, Filter 1, OriginalSize 52, LoggedSize 52 
+  	ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:20:03.802353300 [Microsoft-Windows-PktMon] PktGroupId 7, PktNumber 1, Appearance 2, Direction Rx , Type IP , Component 21, Edge 1, Filter 1, OriginalSize 52, LoggedSize 52 
+  	ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:20:03.802385700 [Microsoft-Windows-PktMon] Drop: PktGroupId 7, PktNumber 1, Appearance 3, Direction Rx , Type IP , Component 49, Filter 1, DropReason INET: transport endpoint was not found , DropLocation 0xE0004500, OriginalSize 52, LoggedSize 52 
+  	Drop: ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:20:03.802421200 [Microsoft-Windows-PktMon] Duplicate Drop: PktGroupId 7, PktNumber 1, Appearance 4, Direction Rx , Type IP , Component 49, Filter 1, DropReason INET: transport endpoint was not found , DropLocation 0xE0004704, OriginalSize 52, LoggedSize 52 
+  	Duplicate Drop: ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:20:03.802424700 [Microsoft-Windows-PktMon] Duplicate Drop: PktGroupId 7, PktNumber 1, Appearance 5, Direction Rx , Type IP , Component 49, Filter 1, DropReason Arbitration unhandled , DropLocation 0xE0004134, OriginalSize 52, LoggedSize 52 
+  	Duplicate Drop: ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:20:11.818316000 [Microsoft-Windows-PktMon] PktGroupId 8, PktNumber 1, Appearance 1, Direction Rx , Type IP , Component 1, Edge 1, Filter 1, OriginalSize 52, LoggedSize 52 
+  	ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:20:11.818335600 [Microsoft-Windows-PktMon] PktGroupId 8, PktNumber 1, Appearance 2, Direction Rx , Type IP , Component 21, Edge 1, Filter 1, OriginalSize 52, LoggedSize 52 
+  	ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:20:11.818361200 [Microsoft-Windows-PktMon] Drop: PktGroupId 8, PktNumber 1, Appearance 3, Direction Rx , Type IP , Component 49, Filter 1, DropReason INET: transport endpoint was not found , DropLocation 0xE0004500, OriginalSize 52, LoggedSize 52 
+  	Drop: ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:20:11.818391200 [Microsoft-Windows-PktMon] Duplicate Drop: PktGroupId 8, PktNumber 1, Appearance 4, Direction Rx , Type IP , Component 49, Filter 1, DropReason INET: transport endpoint was not found , DropLocation 0xE0004704, OriginalSize 52, LoggedSize 52 
+  	Duplicate Drop: ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [00]0004.070C::2026-12-07 16:20:11.818394800 [Microsoft-Windows-PktMon] Duplicate Drop: PktGroupId 8, PktNumber 1, Appearance 5, Direction Rx , Type IP , Component 49, Filter 1, DropReason Arbitration unhandled , DropLocation 0xE0004134, OriginalSize 52, LoggedSize 52 
+  	Duplicate Drop: ip: 10.10.0.2.60401 > 10.10.0.1.5201: tcp 0
+  [01]0004.070C::2026-12-07 16:20:17.954436800 [Microsoft-Windows-PktMon] PktGroupId 281474976710666, PktNumber 1, Appearance 1, Direction Rx , Type IP , Component 1, Edge 1, Filter 1, OriginalSize 39, LoggedSize 39 
+  	ip: 10.10.0.2.52914 > 10.10.0.1.5201: UDP, length 11
+  [01]0004.070C::2026-12-07 16:20:17.954448900 [Microsoft-Windows-PktMon] PktGroupId 281474976710666, PktNumber 1, Appearance 2, Direction Rx , Type IP , Component 21, Edge 1, Filter 1, OriginalSize 39, LoggedSize 39 
+  	ip: 10.10.0.2.52914 > 10.10.0.1.5201: UDP, length 11
+  [01]0004.070C::2026-12-07 16:20:17.954494600 [Microsoft-Windows-PktMon] Drop: PktGroupId 281474976710666, PktNumber 1, Appearance 3, Direction Rx , Type IP , Component 49, Filter 1, DropReason INET: transport endpoint was not found , DropLocation 0xE000460A, OriginalSize 39, LoggedSize 39 
+  	Drop: ip: 10.10.0.2.52914 > 10.10.0.1.5201: UDP, length 11
+  [01]0004.070C::2026-12-07 16:20:17.954530800 [Microsoft-Windows-PktMon] Duplicate Drop: PktGroupId 281474976710666, PktNumber 1, Appearance 4, Direction Rx , Type IP , Component 49, Filter 1, DropReason INET: transport endpoint was not found , DropLocation 0xE0004704, OriginalSize 39, LoggedSize 39 
+  	Duplicate Drop: ip: 10.10.0.2.52914 > 10.10.0.1.5201: UDP, length 11
+  [01]0004.070C::2026-12-07 16:20:17.954535100 [Microsoft-Windows-PktMon] Duplicate Drop: PktGroupId 281474976710666, PktNumber 1, Appearance 5, Direction Rx , Type IP , Component 49, Filter 1, DropReason Port unreachable , DropLocation 0xE0004134, OriginalSize 39, LoggedSize 39 
+  	Duplicate Drop: ip: 10.10.0.2.52914 > 10.10.0.1.5201: UDP, length 11
+  [01]0004.070C::2026-12-07 16:20:17.954645800 [Microsoft-Windows-PktMon] Drop: PktGroupId 281474976710667, PktNumber 1, Appearance 1, Direction Tx , Type IP , Component 49, Filter 1, DropReason Inspection drop , DropLocation 0xE0004170, OriginalSize 67, LoggedSize 67 
+  	Drop: ip: 10.10.0.1 > 10.10.0.2: ICMP 10.10.0.1 udp port 5201 unreachable, length 47
+  [01]1080.155C::2026-12-07 16:20:27.081998800 [Microsoft-Windows-PktMon] Component 61, Type HTTP Message , Name HTTP.SYS, HTTP Message 
+  [01]1080.155C::2026-12-07 16:20:27.082001300 [Microsoft-Windows-PktMon] Drop Counters: Component 61, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082003600 [Microsoft-Windows-PktMon] Flow Counters: Component 61, Edge Ssl, Edge Id 3, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082005200 [Microsoft-Windows-PktMon] Flow Counters: Component 61, Edge HttpLow, Edge Id 2, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082006700 [Microsoft-Windows-PktMon] Flow Counters: Component 61, Edge HttpUp, Edge Id 1, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082008200 [Microsoft-Windows-PktMon] Component 60, Type HTTP Protocol , Name http.sys, HTTP 
+  [01]1080.155C::2026-12-07 16:20:27.082009700 [Microsoft-Windows-PktMon] Property: Component 60, IP Address  = fe80::ec63:cf08:b41c:4077 
+  [01]1080.155C::2026-12-07 16:20:27.082011000 [Microsoft-Windows-PktMon] Property: Component 60, MiniportIfIndex  = 9 
+  [01]1080.155C::2026-12-07 16:20:27.082012200 [Microsoft-Windows-PktMon] Drop Counters: Component 60, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082014500 [Microsoft-Windows-PktMon] Flow Counters: Component 60, Edge Upper, Edge Id 2, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082016100 [Microsoft-Windows-PktMon] Flow Counters: Component 60, Edge Lower, Edge Id 1, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082017300 [Microsoft-Windows-PktMon] Component 59, Type HTTP Protocol , Name http.sys, HTTP 
+  [01]1080.155C::2026-12-07 16:20:27.082018200 [Microsoft-Windows-PktMon] Property: Component 59, IP Address  = fe80::a059:dacb:143a:1607 
+  [01]1080.155C::2026-12-07 16:20:27.082019700 [Microsoft-Windows-PktMon] Property: Component 59, MiniportIfIndex  = 26 
+  [01]1080.155C::2026-12-07 16:20:27.082020900 [Microsoft-Windows-PktMon] Drop Counters: Component 59, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082022400 [Microsoft-Windows-PktMon] Flow Counters: Component 59, Edge Upper, Edge Id 2, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082024400 [Microsoft-Windows-PktMon] Flow Counters: Component 59, Edge Lower, Edge Id 1, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082025400 [Microsoft-Windows-PktMon] Component 58, Type HTTP Protocol , Name http.sys, HTTP 
+  [01]1080.155C::2026-12-07 16:20:27.082026400 [Microsoft-Windows-PktMon] Property: Component 58, IP Address  = ::1 
+  [01]1080.155C::2026-12-07 16:20:27.082027600 [Microsoft-Windows-PktMon] Property: Component 58, MiniportIfIndex  = 1 
+  [01]1080.155C::2026-12-07 16:20:27.082028800 [Microsoft-Windows-PktMon] Drop Counters: Component 58, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082030100 [Microsoft-Windows-PktMon] Flow Counters: Component 58, Edge Upper, Edge Id 2, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082031600 [Microsoft-Windows-PktMon] Flow Counters: Component 58, Edge Lower, Edge Id 1, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082033300 [Microsoft-Windows-PktMon] Component 57, Type HTTP Protocol , Name http.sys, HTTP 
+  [01]1080.155C::2026-12-07 16:20:27.082034500 [Microsoft-Windows-PktMon] Property: Component 57, IP Address  = <hub-private> 
+  [01]1080.155C::2026-12-07 16:20:27.082035400 [Microsoft-Windows-PktMon] Property: Component 57, MiniportIfIndex  = 9 
+  [01]1080.155C::2026-12-07 16:20:27.082036400 [Microsoft-Windows-PktMon] Drop Counters: Component 57, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082037800 [Microsoft-Windows-PktMon] Flow Counters: Component 57, Edge Upper, Edge Id 2, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082039000 [Microsoft-Windows-PktMon] Flow Counters: Component 57, Edge Lower, Edge Id 1, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082040400 [Microsoft-Windows-PktMon] Component 56, Type HTTP Protocol , Name http.sys, HTTP 
+  [01]1080.155C::2026-12-07 16:20:27.082041100 [Microsoft-Windows-PktMon] Property: Component 56, IP Address  = 10.10.0.1 
+  [01]1080.155C::2026-12-07 16:20:27.082042100 [Microsoft-Windows-PktMon] Property: Component 56, MiniportIfIndex  = 26 
+  [01]1080.155C::2026-12-07 16:20:27.082043300 [Microsoft-Windows-PktMon] Drop Counters: Component 56, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082044800 [Microsoft-Windows-PktMon] Flow Counters: Component 56, Edge Upper, Edge Id 2, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082046200 [Microsoft-Windows-PktMon] Flow Counters: Component 56, Edge Lower, Edge Id 1, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082047300 [Microsoft-Windows-PktMon] Component 55, Type HTTP Protocol , Name http.sys, HTTP 
+  [01]1080.155C::2026-12-07 16:20:27.082048300 [Microsoft-Windows-PktMon] Property: Component 55, IP Address  = 127.0.0.1 
+  [01]1080.155C::2026-12-07 16:20:27.082049200 [Microsoft-Windows-PktMon] Property: Component 55, MiniportIfIndex  = 1 
+  [01]1080.155C::2026-12-07 16:20:27.082050200 [Microsoft-Windows-PktMon] Drop Counters: Component 55, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082051300 [Microsoft-Windows-PktMon] Flow Counters: Component 55, Edge Upper, Edge Id 2, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082052800 [Microsoft-Windows-PktMon] Flow Counters: Component 55, Edge Lower, Edge Id 1, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082054300 [Microsoft-Windows-PktMon] Component 54, Type IPSec , Name tcpip.sys, IPSEC 
+  [01]1080.155C::2026-12-07 16:20:27.082055400 [Microsoft-Windows-PktMon] Drop Counters: Component 54, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082057200 [Microsoft-Windows-PktMon] Component 53, Type 11, Name tcpip.sys, TCP/IPv6 - L3/L4 
+  [01]1080.155C::2026-12-07 16:20:27.082058200 [Microsoft-Windows-PktMon] Property: Component 53, IP Address  = fe80::ec63:cf08:b41c:4077 
+  [01]1080.155C::2026-12-07 16:20:27.082059300 [Microsoft-Windows-PktMon] Property: Component 53, Compartment ID  = 1 
+  [01]1080.155C::2026-12-07 16:20:27.082060200 [Microsoft-Windows-PktMon] Property: Component 53, IpIfIndex  = 9 
+  [01]1080.155C::2026-12-07 16:20:27.082061400 [Microsoft-Windows-PktMon] Drop Counters: Component 53, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082062500 [Microsoft-Windows-PktMon] Component 52, Type 11, Name tcpip.sys, TCP/IPv6 - L3/L4 
+  [01]1080.155C::2026-12-07 16:20:27.082063300 [Microsoft-Windows-PktMon] Property: Component 52, IP Address  = fe80::a059:dacb:143a:1607 
+  [01]1080.155C::2026-12-07 16:20:27.082064800 [Microsoft-Windows-PktMon] Property: Component 52, Compartment ID  = 1 
+  [01]1080.155C::2026-12-07 16:20:27.082065800 [Microsoft-Windows-PktMon] Property: Component 52, IpIfIndex  = 26 
+  [01]1080.155C::2026-12-07 16:20:27.082067100 [Microsoft-Windows-PktMon] Drop Counters: Component 52, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082068100 [Microsoft-Windows-PktMon] Component 51, Type 11, Name tcpip.sys, TCP/IPv6 - L3/L4 
+  [01]1080.155C::2026-12-07 16:20:27.082069200 [Microsoft-Windows-PktMon] Property: Component 51, IP Address  = ::1 
+  [01]1080.155C::2026-12-07 16:20:27.082070700 [Microsoft-Windows-PktMon] Property: Component 51, Compartment ID  = 1 
+  [01]1080.155C::2026-12-07 16:20:27.082071800 [Microsoft-Windows-PktMon] Property: Component 51, IpIfIndex  = 1 
+  [01]1080.155C::2026-12-07 16:20:27.082414600 [Microsoft-Windows-PktMon] Drop Counters: Component 51, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082416700 [Microsoft-Windows-PktMon] Component 50, Type 11, Name tcpip.sys, TCP/IPv4 - L3/L4 
+  [01]1080.155C::2026-12-07 16:20:27.082418000 [Microsoft-Windows-PktMon] Property: Component 50, IP Address  = <hub-private> 
+  [01]1080.155C::2026-12-07 16:20:27.082419000 [Microsoft-Windows-PktMon] Property: Component 50, Compartment ID  = 1 
+  [01]1080.155C::2026-12-07 16:20:27.082420200 [Microsoft-Windows-PktMon] Property: Component 50, IpIfIndex  = 9 
+  [01]1080.155C::2026-12-07 16:20:27.082421300 [Microsoft-Windows-PktMon] Drop Counters: Component 50, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082422300 [Microsoft-Windows-PktMon] Component 49, Type 11, Name tcpip.sys, TCP/IPv4 - L3/L4 
+  [01]1080.155C::2026-12-07 16:20:27.082423500 [Microsoft-Windows-PktMon] Property: Component 49, IP Address  = 10.10.0.1 
+  [01]1080.155C::2026-12-07 16:20:27.082424600 [Microsoft-Windows-PktMon] Property: Component 49, Compartment ID  = 1 
+  [01]1080.155C::2026-12-07 16:20:27.082425400 [Microsoft-Windows-PktMon] Property: Component 49, IpIfIndex  = 26 
+  [01]1080.155C::2026-12-07 16:20:27.082427500 [Microsoft-Windows-PktMon] Drop Counters: Component 49, Direction In = Rx , Packets In 6, Bytes In 179, Direction Out = Tx , Packets Out 1, Bytes Out 47 
+  [01]1080.155C::2026-12-07 16:20:27.082428500 [Microsoft-Windows-PktMon] Component 48, Type 11, Name tcpip.sys, TCP/IPv4 - L3/L4 
+  [01]1080.155C::2026-12-07 16:20:27.082429600 [Microsoft-Windows-PktMon] Property: Component 48, IP Address  = 127.0.0.1 
+  [01]1080.155C::2026-12-07 16:20:27.082430700 [Microsoft-Windows-PktMon] Property: Component 48, Compartment ID  = 1 
+  [01]1080.155C::2026-12-07 16:20:27.082431600 [Microsoft-Windows-PktMon] Property: Component 48, IpIfIndex  = 1 
+  [01]1080.155C::2026-12-07 16:20:27.082433000 [Microsoft-Windows-PktMon] Drop Counters: Component 48, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082434700 [Microsoft-Windows-PktMon] Component 47, Type Protocol , Name tcpip.sys, TCP/IPv6 - L2 
+  [01]1080.155C::2026-12-07 16:20:27.082436300 [Microsoft-Windows-PktMon] Property: Component 47, EtherType  = IPv6  
+  [01]1080.155C::2026-12-07 16:20:27.082437400 [Microsoft-Windows-PktMon] Property: Component 47, Compartment ID  = 1 
+  [01]1080.155C::2026-12-07 16:20:27.082438300 [Microsoft-Windows-PktMon] Property: Component 47, IpIfIndex  = 9 
+  [01]1080.155C::2026-12-07 16:20:27.082439200 [Microsoft-Windows-PktMon] Property: Component 47, MiniportIfIndex  = 9 
+  [01]1080.155C::2026-12-07 16:20:27.082440200 [Microsoft-Windows-PktMon] Drop Counters: Component 47, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+  [01]1080.155C::2026-12-07 16:20:27.082441300 [Microsoft-Windows-PktMon] Component 46, Type Protocol , Name tcpip.sys, TCP/IPv6 - L2 
+  [01]1080.155C::2026-12-07 16:20:27.082442100 [Microsoft-Windows-PktMon] Property: Component 46, EtherType  = IPv6  
+  [01]1080.155C::2026-12-07 16:20:27.082442800 [Microsoft-Windows-PktMon] Property: Component 46, Compartment ID  = 1 
+  [01]1080.155C::2026-12-07 16:20:27.082443600 [Microsoft-Windows-PktMon] Property: Component 46, IpIfIndex  = 26 
+  [01]1080.155C::2026-12-07 16:20:27.082444400 [Microsoft-Windows-PktMon] Property: Component 46, MiniportIfIndex  = 26 
+  [01]1080.155C::2026-12-07 16:20:27.082445500 [Microsoft-Windows-PktMon] Drop Counters: Component 46, Direction In = Rx , Packets In 0, Bytes In 0, Direction Out = Tx , Packets Out 0, Bytes Out 0 
+RESULT: the monitor is off:  | Packet Monitor is not running.

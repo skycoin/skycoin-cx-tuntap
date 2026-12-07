@@ -1,0 +1,5 @@
+=== the client sends 1000 bytes through the tunnel to four receivers on the hub (WINDOWS-10-R2, 16:51:46)
+RESULT: TCP 10.10.0.1:5201 : CONNECTED, 1000 bytes sent after 0.1 seconds
+RESULT: TCP 10.10.0.1:5203 : no connection: A connection attempt failed because the connected party did  after 21.1 seconds
+RESULT: TCP 10.10.0.1:5204 : CONNECTED, 1000 bytes sent after 0 seconds
+RESULT: TCP 10.10.0.1:5205 : CONNECTED, 1000 bytes sent after 0 seconds

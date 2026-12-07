@@ -1,0 +1,74 @@
+
+=== the hub after the tries of the client (17:22:28, machine WINDOWS-11-R2)
+
+=== the peers as the server has them
+Peer 10.10.0.2:
+  Key:        daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172
+  Endpoint:   <client-public>:29899
+  Handshake:  32s ago
+  Sent:       19.4 kB
+  Received:   45.3 kB
+
+=== config.json has the peers
+
+  "address": "10.10.0.1",
+      "public_key": "daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172",
+      "address": "10.10.0.2"
+
+=== status as text
+State:    up
+Adapter:  tuntap
+Role:     hub
+Address:  10.10.0.1
+Routes:   10.10.0.0/24
+MTU:      1420
+Key:      02a465eeab70588986778fe100dbc8677de22d3d983cb1c9e4db4904a8c87c4b
+UDP port: 51820
+Peers:    1
+Peer 10.10.0.2:
+  Key:        daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172
+  Endpoint:   <client-public>:29899
+  Handshake:  33s ago
+  Sent:       19.4 kB
+  Received:   45.3 kB
+Version:  0.0.0
+
+=== status as JSON
+{
+  "version": "0.0.0",
+  "state": "up",
+  "busy": false,
+  "adapter": "tuntap",
+  "address": "10.10.0.1",
+  "routes": [
+    "10.10.0.0/24"
+  ],
+  "mtu": 1420,
+  "error": "",
+  "role": "hub",
+  "public_key": "02a465eeab70588986778fe100dbc8677de22d3d983cb1c9e4db4904a8c87c4b",
+  "udp_port": 51820,
+  "peers": [
+    {
+      "public_key": "daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172",
+      "address": "10.10.0.2",
+      "endpoint": "<client-public>:29899",
+      "last_handshake": "2026-12-07T13:51:56Z",
+      "tx_bytes": 19872,
+      "rx_bytes": 46340
+    }
+  ],
+  "warning": ""
+}
+
+=== the log of the server, the last 8 lines
+2026/12/07 11:43:09 tuntap-server: down: asked through the API
+2026/12/07 11:43:09 tuntap-server: up: asked through the API
+2026/12/07 11:43:09 tuntap-server: Using existing driver 0.14
+2026/12/07 11:43:09 tuntap-server: Creating adapter
+2026/12/07 11:43:10 tuntap-server: up: the adapter "tuntap" is up (address 10.10.0.1, routes [10.10.0.0/24], mtu 1420)
+2026/12/07 11:43:13 tuntap-server: up: asked through the API
+2026/12/07 11:43:13 tuntap-server: api: POST /v1/up: config.json: invalid config: it is written in UTF-16 or in UTF-32, and this program reads UTF-8; save it as UTF-8
+2026/12/07 11:43:13 tuntap-server: up: asked through the API
+
+

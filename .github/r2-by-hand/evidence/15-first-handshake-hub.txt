@@ -1,0 +1,53 @@
+=== the tunnel is made: the status of WINDOWS-11-R2 (2026-12-07 15:50:01, the log is in UTC)
+State:    up
+Adapter:  tuntap
+Role:     hub
+Address:  10.10.0.1
+Routes:   10.10.0.0/24
+MTU:      1420
+Key:      02a465eeab70588986778fe100dbc8677de22d3d983cb1c9e4db4904a8c87c4b
+UDP port: 51820
+Peers:    1
+Peer 10.10.0.2:
+  Key:        daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172
+  Endpoint:   <client-public>:29899
+  Handshake:  1m ago
+  Sent:       92 B
+  Received:   244 B
+Version:  0.0.0
+=== the peers
+Peer 10.10.0.2:
+  Key:        daa9097fcce6194aef31c9f20f4dcfc8392941f4a0e805751b0bd3849d29f172
+  Endpoint:   <client-public>:29899
+  Handshake:  1m ago
+  Sent:       92 B
+  Received:   244 B
+=== the log of the server, the lines of handshakes and of the peer's endpoint, the last 16
+2026/12/07 11:25:28 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:33 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:39 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:44 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:49 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:54 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:25:59 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:05 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:10 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:15 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:20 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:25 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:30 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:35 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:40 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+2026/12/07 11:26:46 tuntap-server: wireguard: peer(2qkJâ€¦p8XI) - Failed to send handshake initiation: no known endpoint for peer
+=== the log of the server, the last 10 lines
+2026/12/07 11:42:21 tuntap-server: Using existing driver 0.14
+2026/12/07 11:42:21 tuntap-server: Creating adapter
+2026/12/07 11:43:09 tuntap-server: down: asked through the API
+2026/12/07 11:43:09 tuntap-server: up: asked through the API
+2026/12/07 11:43:09 tuntap-server: Using existing driver 0.14
+2026/12/07 11:43:09 tuntap-server: Creating adapter
+2026/12/07 11:43:10 tuntap-server: up: the adapter "tuntap" is up (address 10.10.0.1, routes [10.10.0.0/24], mtu 1420)
+2026/12/07 11:43:13 tuntap-server: up: asked through the API
+2026/12/07 11:43:13 tuntap-server: api: POST /v1/up: config.json: invalid config: it is written in UTF-16 or in UTF-32, and this program reads UTF-8; save it as UTF-8
+2026/12/07 11:43:13 tuntap-server: up: asked through the API
+RESULT: the log has 64 lines
