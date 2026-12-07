@@ -142,6 +142,11 @@ func TestAnEntrySaysTheTypeOfICMPAsWhatItIs(t *testing.T) {
 		{Conn{Proto: protoICMPv6, ICMPType: icmpv6EchoReply}, "echo reply"},
 		{Conn{Proto: protoICMPv6, ICMPType: icmpv6EchoRequest}, "echo request"},
 		{Conn{Proto: protoICMP, ICMPType: 3, ICMPCode: 1}, "type 3, code 1"},
+		// A packet of IPv6 whose source is in the IPv6 form of an IPv4
+		// address: its entry has the IPv4 address, and is ICMPv6 all the
+		// same.
+		{Conn{Proto: protoICMPv6, Src: addr(src4), ICMPType: icmpv6EchoRequest},
+			"echo request"},
 		{Conn{Proto: protoTCP, ICMPType: icmpEchoRequest}, ""},
 		{Conn{Proto: protoUDP, ICMPType: icmpv6EchoReply}, ""},
 		{Conn{}, ""},

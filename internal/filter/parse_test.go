@@ -284,6 +284,24 @@ func TestParseReadsAnAddressInIPv6FormAsIPv4(t *testing.T) {
 		SrcPort: 1, DstPort: 2, Length: 60}); p != want {
 		t.Errorf("Parse read %+v, want %+v", p, want)
 	}
+
+	// A message of ICMPv6 in a packet of IPv6 is read as one, whatever
+	// its addresses look like. The fuzzing found this case
+	// (testdata/fuzz/FuzzParse): a packet of this form was taken for
+	// one that cannot be, since its source looks like IPv4.
+	pkt := ip6("::ffff:10.10.0.2", "::ffff:10.10.0.1", protoICMPv6,
+		icmp4(icmpv6EchoRequest, 0, 1, 1))
+	p = Packet{}
+	if err := p.Parse(pkt); err != nil {
+		t.Fatal(err)
+	}
+	if want := (Packet{Src: addr(src4), Dst: addr(dst4), Proto: protoICMPv6,
+		ICMPType: icmpv6EchoRequest, Length: 48}); p != want {
+		t.Errorf("Parse read %+v, want %+v", p, want)
+	}
+	if !sound(pkt, &p) {
+		t.Errorf("what Parse read is sound, and the fuzz test would say it is not:\n%+v", p)
+	}
 }
 
 func TestParseRefusesWhatCannotBeParsed(t *testing.T) {
@@ -441,6 +459,8 @@ func seedPackets() [][]byte {
 		ip6(src6, dst6, protoESP, make([]byte, 16)),
 		ip6(src6, dst6, protoNoNextHead, nil),
 		ip6("::ffff:10.10.0.2", "::ffff:10.10.0.1", protoTCP, tcp(1, 2)),
+		ip6("::ffff:10.10.0.2", "::ffff:10.10.0.1", protoICMPv6,
+			icmp4(icmpv6EchoRequest, 0, 1, 1)),
 	}
 }
 
@@ -462,7 +482,14 @@ func sound(pkt []byte, p *Packet) bool {
 	if p.Proto != protoTCP && p.Proto != protoUDP && (p.SrcPort != 0 || p.DstPort != 0) {
 		return false
 	}
-	icmp := p.Proto == protoICMP || (p.Proto == protoICMPv6 && p.Src.Is6())
+	// A message of ICMP is read for ICMP in IPv4, and for ICMPv6 in IPv6.
+	// The version is that of the packet, and not what an address looks
+	// like: one in the IPv6 form of an IPv4 address is read as the IPv4
+	// address, also in a packet of IPv6.
+	icmp := p.Proto == protoICMP
+	if pkt[0]>>4 == 6 {
+		icmp = p.Proto == protoICMPv6
+	}
 	if !icmp && (p.ICMPType != 0 || p.ICMPCode != 0) {
 		return false
 	}
