@@ -1,6 +1,0 @@
-183adac21e7d96c508c8fd34d394b7b6708bc81564ad1bad61ab66143a008cd2  out/windows_amd64/LICENSE.txt
-3a626bade047d6a7c81156cd66e9a09230c1e10b1b3d3bca4ac448a390036d33  out/windows_amd64/tuntap-cli.exe
-aac4a09944a9a182ea5dce2404d320a5cd475392a7055aba80774384ff1b4a27  out/windows_amd64/tuntap-gui.exe
-3fff8a94ae5c37ff34426072b753ec20d5abb045b5ab256d173eae4aee3090ff  out/windows_amd64/tuntap-server.exe
-e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce  out/windows_amd64/wintun.dll
-e6e4121d5bff91d13a07dc84c7cadf222cca93a5adcec3df21a03ca384604962  /tmp/r2/iperf-3.22.1-win64.zip

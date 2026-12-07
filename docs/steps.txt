@@ -113,6 +113,8 @@ Transport, two machines
            request ends too, and answers "context canceled" while the
            newer one brings the adapter up. M1 made it so, and M2
            leaves it.
+           2026-12-08: S2 passed. R2 has no decision yet, so M2 is not
+           closed. See docs/reviews/S2.md.
   [ ] R2   Tech and code review of M2.
            2026-12-07: the run by hand is done, on one machine with
            Windows 11 and one with Windows 10, both in a cloud, and
@@ -138,15 +140,26 @@ Transport, two machines
            Not done: no snapshot of the clean state before install;
            the throughput on two machines that do not share a
            processor.
-  [ ] S2   Security review of M2 (light).
+  [x] S2   Security review of M2 (light).
            Areas: transport and keys, local API, build and supply
-           chain, logs.
-           2026-12-08: the notes for S2 are at the end of
-           docs/reviews/S1.md. govulncheck has not run for M2: on
-           2026-12-08 vuln.go.dev did not answer the Mac (403). It is
-           to be run from a network where it answers.
+           chain, logs. 2026-12-08: pass. S2-01 (the temporary R2
+           harness), S2-02 (the firewall rule of a hub stayed after a
+           role change) and S2-03 (the private key stayed in a
+           transport whose Start failed) are low and fixed. govulncheck
+           ran against the official local database, because vuln.go.dev
+           answered 403; the online scan is still to be run where it
+           answers. M2 is not closed: R2 has no decision yet. See
+           docs/reviews/S2.md.
 
 Allow / deny lists
+
+  From S2: the filter of M3 wraps the adapter and is the only device the
+  transport sees; deny wins over allow; a list that cannot be loaded
+  passes no traffic and says so in "status"; S3 is a full review, with
+  the fuzz test for an hour. The Windows Firewall still blocks inbound
+  on the tunnel adapter unless an administrator adds a rule (R2-02), so
+  the M3 tests need the rules of the moment that R2 used. See
+  docs/reviews/S2.md, "Notes for S3".
 
   Before M3: design note (one page), reviewed. The boss's answer on
   the list details is needed (default, which address).

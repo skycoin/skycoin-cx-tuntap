@@ -1,2 +1,0 @@
-=== the rules of a moment go away (WINDOWS-10-R2)
-RESULT: rules of a moment left: 0

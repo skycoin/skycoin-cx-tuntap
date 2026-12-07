@@ -16,9 +16,9 @@ const (
 	alicePrivate = "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"
 	alicePublic  = "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"
 
-	keyOne   = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	keyTwo   = "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"
-	keyThree = "e1c58d69a5b773a06a1ae464c0746c9e6e7f8b8f3a4b4c5d6e7f809a1b2c3d4e"
+	keyOne   = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" //gitleaks:allow (a made-up public key)
+	keyTwo   = "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a" //gitleaks:allow (the public key of Alice in RFC 7748)
+	keyThree = "e1c58d69a5b773a06a1ae464c0746c9e6e7f8b8f3a4b4c5d6e7f809a1b2c3d4e" //gitleaks:allow (a made-up public key)
 )
 
 func hubConfig() Config {

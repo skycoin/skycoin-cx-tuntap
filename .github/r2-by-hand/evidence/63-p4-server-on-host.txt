@@ -1,5 +1,0 @@
-=== iperf3 listens on 192.168.1.138:5201, the address of the laptop on its network, outside the tunnel; WMI starts it (<the laptop>, 23:22:13)
-rules of a moment on this machine: 6
-RESULT: WMI made the server: return value 0, pid 9984
-RESULT: iperf3 is process 348, started by 9984
-RESULT: it listens (TCP) on 192.168.1.138:5201

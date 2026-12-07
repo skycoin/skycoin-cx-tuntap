@@ -1,5 +1,0 @@
-=== the client connects through the tunnel to the two listeners of each probe on the hub (WINDOWS-10-R2, 17:13:18)
-RESULT: TCP 10.10.0.1:5298 : CONNECTED
-RESULT: TCP 10.10.0.1:5299 : no connection
-RESULT: TCP 10.10.0.1:5296 : no connection
-RESULT: TCP 10.10.0.1:5297 : no connection

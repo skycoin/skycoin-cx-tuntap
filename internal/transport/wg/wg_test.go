@@ -942,6 +942,27 @@ func TestDoneBeforeStartNeverEnds(t *testing.T) {
 	}
 }
 
+// TestCloseOfATransportThatNeverStartedClearsTheKey: a transport whose
+// Start failed has no device, and Close gives its copy of the private key
+// back all the same. The engine calls Close after a failed Start (rule C5).
+func TestCloseOfATransportThatNeverStartedClearsTheKey(t *testing.T) {
+	tt := newTestTransport(t, 0)
+	if err := tt.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.opts.PrivateKey.IsZero() {
+		t.Error("the transport still has the private key after Close")
+	}
+	if tt.secrets != nil {
+		t.Error("the transport still has the forms of the private key after Close")
+	}
+	select {
+	case <-tt.Done():
+		t.Fatal("Done is closed after Close of a transport that never ran")
+	default:
+	}
+}
+
 func TestNewNeedsAPrivateKey(t *testing.T) {
 	if _, err := New(Options{}); err == nil {
 		t.Fatal("New made a transport without a private key")

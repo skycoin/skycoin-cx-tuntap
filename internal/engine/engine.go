@@ -49,11 +49,15 @@ type NetworkConfigurer interface {
 // once (package transport).
 type TransportMaker func(private key.Private, port uint16) (transport.Transport, error)
 
-// HubFirewall lets the UDP packets of a hub through the firewall of the
-// system. The engine asks after a hub came up. On Windows it is
-// svc.HubFirewall; on other systems a hub needs no rule.
+// HubFirewall keeps the firewall rule of a hub right: the UDP port of a
+// hub is open, and a machine that is not a hub has no such rule. The engine
+// asks at every start (a machine that is not a hub takes the rule away
+// then) and after the adapter came up (a hub makes the rule, a client takes
+// it away). On Windows it is svc.Firewall; on other systems a hub needs no
+// rule.
 type HubFirewall interface {
 	AllowHub(port uint16) error
+	RemoveRule() error
 }
 
 // Options says what the engine uses.
@@ -68,8 +72,8 @@ type Options struct {
 	// Transport makes the transport of the adapter. nil is the WireGuard
 	// transport (package wg), which logs to Logger.
 	Transport TransportMaker
-	// Firewall is what lets the UDP port of a hub through the firewall of
-	// the system. nil is none.
+	// Firewall keeps the rule of a hub's UDP port right: open for a hub,
+	// and taken away when this machine is a client. nil is none.
 	Firewall HubFirewall
 	// Logger is where the engine logs. nil is log.Default().
 	Logger *log.Logger
@@ -223,6 +227,15 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 	}
 	e.mu.Unlock()
 
+	// A machine that was a hub and is a client now has no rule for a
+	// port: the rule of the hub is taken away before the API answers,
+	// also when the adapter stays down. A hub's rule is made after its
+	// adapter came up, so that a port is not opened for a hub that
+	// cannot listen.
+	if loadErr != nil || loaded.Role != state.RoleHub {
+		e.firewallRule(loaded)
+	}
+
 	started := make(chan struct{})
 	if loadErr == nil && loaded.Up {
 		startCtx, stop := e.beginUp(ctx)
@@ -294,7 +307,7 @@ func (e *Engine) cameUp(dev tun.Device, tr transport.Transport,
 	e.watchers.Add(1)
 	e.mu.Unlock()
 	go e.watch(dev, tr)
-	e.allowHub(cfg)
+	e.firewallRule(cfg)
 }
 
 // watch waits until the transport of the adapter stops. When it stopped by
@@ -637,8 +650,14 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 	}
 	if err := tr.Start(dev); err != nil {
 		// However Start ended, the transport closes the adapter (see
-		// the Transport interface).
-		return nil, nil, fmt.Errorf("starting the transport: %w", err)
+		// the Transport interface). Close gives back its copy of the
+		// private key too.
+		err = fmt.Errorf("starting the transport: %w", err)
+		if cerr := tr.Close(); cerr != nil {
+			err = errors.Join(err,
+				fmt.Errorf("closing the transport after that: %w", cerr))
+		}
+		return nil, nil, err
 	}
 	if err := tr.SetPeers(ctx, transportPeers(cfg, cfg.Peers)); err != nil {
 		err = fmt.Errorf("giving the peers to the transport: %w", err)
@@ -709,23 +728,36 @@ func (e *Engine) stopAdapter() {
 	e.mu.Unlock()
 }
 
-// allowHub makes the firewall rule of a hub. When it cannot be made, the
-// adapter is up all the same: the rule is made again at the next "up", and
-// the status carries a warning. The caller has opMu.
-func (e *Engine) allowHub(cfg state.Config) {
-	if cfg.Role != state.RoleHub || e.opts.Firewall == nil {
+// firewallRule makes the firewall say what cfg needs: the UDP port of a
+// hub open, and no rule of ours when this machine is not a hub. So a rule
+// does not stay after a hub is made a client, and a client is not left
+// with a port that another program could listen on. When it cannot be
+// done, the adapter is up all the same: it is tried again at the next
+// start or "up", and the status carries a warning. The caller has opMu.
+func (e *Engine) firewallRule(cfg state.Config) {
+	if e.opts.Firewall == nil {
 		return
 	}
-	port := uint16(cfg.Port)
-	err := e.opts.Firewall.AllowHub(port)
+	var (
+		err  error
+		what string
+	)
+	if cfg.Role == state.RoleHub {
+		port := uint16(cfg.Port)
+		what = fmt.Sprintf("the firewall rule for the UDP port %d of the hub "+
+			"could not be made", port)
+		err = e.opts.Firewall.AllowHub(port)
+	} else {
+		what = "the firewall rule of a hub could not be taken away"
+		err = e.opts.Firewall.RemoveRule()
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err == nil {
 		e.warning = ""
 		return
 	}
-	err = fmt.Errorf("the firewall rule for the UDP port %d of the hub "+
-		"could not be made: %w", port, err)
+	err = fmt.Errorf("%s: %w", what, err)
 	e.warning = err.Error()
 	// Said here: nobody else sees that it went wrong, the adapter being
 	// up all the same.

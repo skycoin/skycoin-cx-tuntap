@@ -208,7 +208,11 @@ macOS (M7) and Linux (M9) do not run yet; the programs say so.
    A new installation is a client (see "Two machines"): it listens on
    no port and needs no firewall rule. When `config.json` says `"role":
    "hub"`, `install` makes an inbound rule `tuntap` in Windows Firewall
-   for the UDP port of the hub, and `uninstall` removes it.
+   for the UDP port of the hub, and `uninstall` removes it. The server
+   keeps the rule right as well: a hub makes it when it comes up, and a
+   machine that is a client takes it away at its next start, or when its
+   adapter is brought up again, so a port does not stay open after a hub
+   is made a client.
 
    Windows counts the service as running only once the server has its
    state folder, its log and its local socket: `install` returns then.

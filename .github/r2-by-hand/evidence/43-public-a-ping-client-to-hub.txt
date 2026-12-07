@@ -1,7 +1,0 @@
-=== 100 pings from WINDOWS-10-R2 to <hub-public> on the public address, outside the tunnel (18:04:39)
-
-    Packets: Sent = 100, Received = 87, Lost = 13 (13% loss),
-    Minimum = 1ms, Maximum = 13ms, Average = 2ms
-RESULT: exit code 0
-
-

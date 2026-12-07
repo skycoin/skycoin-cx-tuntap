@@ -1,7 +1,0 @@
-At C:\ProgramData\r2\run-ludpfine-vm-to-hub-outside_.ps1:23 char:142
-+ ... ne"; args = "-c 192.168.1.138 -p 5201 -t 10 -u -b 500M -R -l 1200" },
-+                                                                          ~
-Missing expression after ','.
-    + CategoryInfo          : ParserError: (:) [], ParentContainsErrorRecordException
-    + FullyQualifiedErrorId : MissingExpressionAfterToken
- 

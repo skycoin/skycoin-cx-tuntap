@@ -1,3 +1,0 @@
-=== what the receiver on 10.10.0.1:5201 got (WINDOWS-11-R2, 17:23:58)
-listening on 10.10.0.1:5201 since 17:23:19.840, as windows-11-r2\administrator, pid 1940, started by WmiPrvSE.exe (15576)
-RESULT: no file is there

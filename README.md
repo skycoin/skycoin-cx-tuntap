@@ -21,7 +21,7 @@ security review (S), and is closed only when both pass.
 |-----------|------|-------|
 | M0 | Repository and offline build | closed (R0, S0 passed) |
 | M1 | Windows: adapter, server, CLI | closed (R1, S1 passed) |
-| M2 | Transport (WireGuard), two machines | open; the code is in its pull request, R2 and S2 are not run |
+| M2 | Transport (WireGuard), two machines | open; S2 passed, R2 is not passed yet |
 | M3 | Allow / deny lists | open |
 | M4 | CX manager | open |
 | M5 | Web GUI | open |
@@ -47,10 +47,12 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   at its first start and keeps the private key in the state folder. The
   CLI has `key`, `peer list`, `peer add` and `peer remove`, and
   `status` shows each peer with its last handshake and its counters.
-  `install` makes the firewall rule of a hub. The code is tested with
-  the real WireGuard device, over UDP on one machine; the run on two
-  Windows machines and the throughput measurement are still to do
-  (review R2).
+  `install` makes the firewall rule of a hub, and the server keeps it
+  right, also when a hub is made a client. The code is tested with the
+  real WireGuard device, over UDP on one machine; the runs on two
+  Windows machines and the throughput measurement are in the record of
+  R2 (`docs/reviews/R2.md`). The security review S2 passed on
+  2026-12-08 (`docs/reviews/S2.md`); M2 closes when R2 passes.
 - On macOS and Linux the programs start and say that they do not run
   there yet (M7 and M9).
 

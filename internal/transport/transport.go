@@ -56,7 +56,9 @@ type Transport interface {
 	// once the adapter is closed, and can log one line until then.
 	//
 	// Close of a transport that was not started, or is closed already,
-	// does nothing: a transport that was not started has no adapter.
+	// does nothing to an adapter: a transport that was not started has
+	// none. It clears the private key all the same, so the owner calls
+	// it also when Start failed.
 	Close() error
 }
 

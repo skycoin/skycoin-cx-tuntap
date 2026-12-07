@@ -1,5 +1,0 @@
-=== iperf3 listens on 10.10.0.1:5201, the address of this machine in the tunnel; WMI starts it (WINDOWS-11-R2, 17:30:23)
-rules of a moment on this machine: 3
-RESULT: WMI made the server: return value 0, pid 11708
-RESULT: iperf3 is process 5016, started by 11708
-RESULT: it listens (TCP) on 10.10.0.1:5201

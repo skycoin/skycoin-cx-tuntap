@@ -1,3 +1,0 @@
-=== the watcher of the processor time (<the client>, 22:33:18)
-RESULT: WMI made the watcher: return value 0, pid 484
-RESULT: lines after 7 seconds: 0
