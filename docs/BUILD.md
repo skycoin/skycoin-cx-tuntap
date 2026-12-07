@@ -249,7 +249,8 @@ denied" from the CLI: the local socket is a named pipe that only SYSTEM
 and Administrators can open.
 
 `uninstall` keeps the program files and the state folder. Delete them
-by hand to remove everything.
+by hand to remove those. The driver of Wintun stays in the store of
+drivers of Windows (docs/reviews/R2.md, R2-04).
 
 ### What is where
 
@@ -398,22 +399,47 @@ peer, the hub, and reaches it at its endpoint.
        tuntap-cli peer add <public key of the hub> 10.10.0.1 203.0.113.7:51820
 
 6. Check it on both machines: `tuntap-cli status` shows the other
-   machine under `Peers`, and `ping <address of the other machine>`
-   goes through the tunnel. `Handshake` says `(none)` until the first
-   packet is sent.
+   machine under `Peers`. `Handshake` says `(none)` until the first
+   packet: a client sends one when the tunnel comes up, and on a hub it
+   says `(none)` until a client sends.
+
+   A ping from one machine to the other does not go through by default,
+   and neither does a TCP connection. Windows Firewall counts the
+   adapter `tuntap` as a network of the Public profile, and lets nothing
+   come in on it that has no rule. Allow on each machine what the tunnel
+   should let in, in PowerShell as administrator. For ping:
+
+       New-NetFirewallRule -DisplayName "ping on the tunnel" -Direction Inbound -Action Allow -Protocol ICMPv4 -IcmpType 8 -InterfaceAlias tuntap
+
+   A TCP connection needs a rule for its port on the machine that
+   answers, made in the same way with `-Protocol TCP -LocalPort
+   <port>`. The rules stay until they are taken away. What the program
+   should make of them itself is open in the review R2
+   (docs/reviews/R2.md, R2-02).
+
+   When the hub is behind another firewall, as on a machine in a cloud,
+   its UDP port must be open there too. A ping to the public address of
+   the hub says nothing about that: the cloud may let TCP in and stop
+   UDP.
 
 **After a restart.** The service starts by itself and brings the
 adapter up as `config.json` says. The tunnel comes back without a step
 by hand, but not at once: a hub that restarted has no session with its
 clients, and does not know where they are until each of them sends. A
-client sends a packet every 25 seconds when it has nothing else to send.
-A client that is sending shakes hands again when the hub no longer
-answers: in four runs on macOS the tunnel was back after 16 seconds.
+client sends a packet every 25 seconds when it has nothing else to
+send. When a client sends a packet and nothing comes back for 15
+seconds, it begins a new handshake, and tries again every 5 seconds.
+In four runs on macOS, with a packet every two seconds, the tunnel was
+back after 16 seconds. A client that comes back shakes hands at once.
 `TestAChangedListKeepsTheSessionOfThePeersThatStayed` in
 `internal/transport/wg` sends a packet every two seconds, and wants the
-tunnel back within 30 seconds, and not at once. How long a client that
-is idle takes, and what a restart of each side costs on real machines,
-is measured in the review R2 and written down here.
+tunnel back within 30 seconds, and not at once.
+
+On the two machines of the review R2 (docs/reviews/R2.md), after a
+restart of the client, the hub had a handshake about 5 seconds after
+the service of the client started. After a restart of the hub, the
+handshake was back 23 seconds after the service of the hub started. On
+those machines the service started 53 and 60 seconds after the boot.
 
 **A peer that went and came back.** On a hub, a peer that is removed
 and added again (with `peer remove` and `peer add`) is the same case:
@@ -424,18 +450,27 @@ go.
 **A wrong key.** When a peer has another key than the other machine
 has for it, nothing comes through, and nothing says so on the network:
 the packets are dropped in silence. `status` shows `Handshake: (none)`
-and `Received: 0 B` for that peer, on both machines. Give the right key
-(`peer remove` and `peer add`), or `tuntap-cli down` and `up` after a
-change of the file.
+and `Received: 0 B` for that peer on the machine that has the wrong
+key, while `Sent` grows. The other machine still has the right key of
+the peer, and shows the time of its last handshake. On a hub, `Endpoint:
+(none)` and `Handshake: (none)` say only that the hub has not heard
+from that client: it shows the same when the client is off and when the
+client cannot reach it. And on a client, a wrong key for the hub looks
+the same as a hub that is not reached: `Handshake: (none)` and
+`Received: 0 B` while `Sent` grows. Give the right key (`peer remove`
+and `peer add`), or `tuntap-cli down` and `up` after a change of the
+file: the handshake follows at once.
 
 **Throughput.** Measure it over the tunnel with iperf3: on the hub
 `iperf3 -s`, on the client `iperf3 -c 10.10.0.1 -t 30` and once more
 with `-R` for the other direction. The MTU of the tunnel is `mtu` from
-`config.json`.
+`config.json`. Measure on a path that loses no packets. On one that
+loses, the tunnel gives a fraction of what it can (docs/reviews/R2.md,
+row 4).
 
 M2 is not accepted until these are run on two Windows machines and the
 throughput is written down (playbook, section 6). That run is the
-review R2.
+review R2. The run so far is in docs/reviews/R2.md.
 
 To change the address or the routes, edit the file in an editor that
 runs as administrator. The server reads the file at every `up`, so
@@ -665,6 +700,15 @@ machines": a wrong key, the firewall rule of the hub, or a wrong
 endpoint. When the hub is on a machine in a cloud, the port of the hub
 must be open in the firewall of the cloud too, and a ping to the
 machine's public address says nothing about UDP.
+
+**"Request timed out." from a ping through the tunnel, or a connection
+through the tunnel that gets no answer**, while `status` shows a
+handshake on both machines. Windows Firewall lets nothing come in on
+the adapter `tuntap` that has no rule. Step 6 of "Two machines" has the
+rules. To see what the firewall drops, switch its log on
+(`Set-NetFirewallProfile -LogBlocked True`): it is
+`C:\Windows\System32\LogFiles\Firewall\pfirewall.log`, and a dropped
+packet of the tunnel has an address of the tunnel in it.
 
 **"config.json: invalid config: it is written in UTF-16 or in UTF-32
 ..."** (from `tuntap-cli up` or `down`, or in `status`). An editor or a
