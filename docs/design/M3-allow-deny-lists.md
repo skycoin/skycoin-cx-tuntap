@@ -1,0 +1,115 @@
+# M3 — Allow / deny lists: design note
+
+- Date: 2026-12-08. Author: the M3 maintainer.
+- Status: written before the code of M3, as the playbook asks, and to
+  be reviewed first (section 7, "Design note"). What the reviewer
+  changes is changed in the code before R3.
+
+## 1. Where the filter sits
+
+    adapter  <->  filter  <->  transport  <->  peers
+
+The filter wraps the adapter and is a `tun.Device` itself (playbook,
+5.1). The engine makes the adapter, sets its address and routes on it,
+puts the filter around it, and gives the filter to the transport. The
+transport never gets the adapter itself: no packet reaches it that did
+not pass the lists. Read (a packet leaving) and Write (a packet
+arriving) both pass them.
+
+## 2. The rule order
+
+The first line that applies is the verdict:
+
+1. Not IP, or a header that cannot be parsed: drop, whatever the lists
+   say.
+2. The remote address is in the deny list: drop.
+3. The remote address is in the allow list: pass.
+4. Otherwise the default, a setting in config.json: "deny" or "allow",
+   shipped as "deny".
+
+Deny wins over allow. The deny list makes exceptions inside an allowed
+range.
+
+## 3. The address that is matched
+
+The remote one: the destination of a packet that leaves, the source of
+a packet that arrives. Ports and protocols are never matched. An IPv4
+rule matches IPv4 packets only, an IPv6 rule IPv6 packets. An address
+in the IPv6 form of an IPv4 one (`::ffff:10.0.0.1`) counts as the IPv4
+address, in a packet and in a rule: one rule covers both spellings.
+
+## 4. A rule
+
+An address (`10.10.0.1`: one machine) or a network (`10.10.0.0/24`).
+Bits after the network (`10.10.0.9/24`) are refused and not cut off:
+the rule would be wider than what was typed. `0.0.0.0/0` and `::/0`
+are a whole family. A list holds a rule once. The same rule may be in
+both lists, and is denied then. A list holds at most 1024 rules, so the
+work per packet is bounded.
+
+## 5. The parser
+
+IPv4 and IPv6, with TCP, UDP, ICMP and ICMPv6. It reads only inside the
+packet. A fuzz test covers it.
+
+- IPv4: the header is whole, and the total length is within what came.
+- IPv6: the extension headers are walked up to the transport header,
+  each within the packet. A chain that does not fit cannot be parsed.
+- A fragment that is not the first has the addresses and no transport
+  header. It gets the verdict of the first one, and its entry has no
+  ports. A first fragment without a whole transport header is dropped
+  (RFC 1858).
+- ESP cannot be looked into. The verdict is by the address all the
+  same.
+
+## 6. The connection table
+
+- An entry is one direction: protocol, source, destination and ports
+  (for ICMP the type). The other direction is an entry of its own, so
+  each entry has one verdict.
+- Each says first seen, last seen, packets, bytes and the verdict.
+- At most 4096 entries. When the table is full, the entry not seen for
+  the longest goes. An entry that nothing was seen of for 10 minutes
+  expires.
+- The table is cleaned when a packet comes or "conns" asks, at most
+  once a minute. It has no goroutine of its own (rule C3).
+- A packet that is not IP gets no entry. The table starts empty at
+  every "up". It holds addresses, ports and counts, never a packet's
+  contents, and nothing of it goes into the log.
+
+## 7. The lists in config.json, and a change
+
+    "filter": { "default": "deny", "allow": ["10.10.0.0/24"], "deny": [] }
+
+config.json has version 2. A file of version 1 is read with empty lists
+and "deny", and is written as version 2 at the next save. So a tunnel
+that is upgraded passes nothing until an administrator allows
+something.
+
+The CLI commands give the change to the filter at once and then save
+it. The whole rule set is swapped in one step, so no packet sees half
+of a change. When the save fails, the filter gets back what it had.
+The default is changed by hand in config.json, like the address, and
+applies at the next "up". When the lists cannot be read at "up", the
+adapter does not come up and "status" says why: nothing passes. A
+filter without a rule set passes nothing.
+
+## 8. The API
+
+    GET     /v1/allow                  the rules, as a list of texts
+    POST    /v1/allow                  body {"rule": "10.10.0.0/24"}
+    DELETE  /v1/allow/10.10.0.0%2F24   the rule in the path
+    GET     /v1/conns                  the table, newest first
+    (the same three for /v1/deny)
+
+POST and DELETE answer with the status that follows, as the paths of
+the peers do. "status" says the default and both lists. A rule that is
+there already is 409, one that is not there is 404, and what is no
+rule is 400. The CLI has `allow` and `deny` with `list`, `add` and
+`remove`, and `conns`, in the form the proposal gives (section 7).
+
+## 9. For the reviewer to decide
+
+- The three numbers: 1024 rules in a list, 4096 entries, 10 minutes.
+- The step of config.json to version 2.
+- That the table is empty after every "up".
