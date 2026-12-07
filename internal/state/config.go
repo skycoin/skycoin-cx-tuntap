@@ -161,7 +161,15 @@ func checkAddress(a netip.Addr) error {
 // ParseConfig reads config.json from data. A field that is missing gets the
 // value of DefaultConfig. A field that is not known is an error, so that a
 // misspelled field is seen and not passed over.
+//
+// A byte order mark of UTF-8 in front of the file is passed over, since an
+// administrator saves the file with Windows PowerShell or with an editor. A
+// file in UTF-16 or in UTF-32 is refused in so many words.
 func ParseConfig(data []byte) (Config, error) {
+	data, err := withoutBOM(data)
+	if err != nil {
+		return Config{}, invalid("%v", err)
+	}
 	// The version is read alone. A file of another version is refused
 	// before any field of it means anything to this program, so the
 	// fields of that version are not looked at here.

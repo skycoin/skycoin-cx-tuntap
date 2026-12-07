@@ -58,9 +58,14 @@ func (s *Store) private() (key.Private, error) {
 }
 
 // parsePrivateKey reads a private key from the content of private.key: the
-// key as 64 hex characters. The error says what is wrong with the file,
-// and no word of what is in it.
+// key as 64 hex characters, with the byte order mark of UTF-8 in front when
+// an editor put one there (R2-01). The error says what is wrong with the
+// file, and no word of what is in it.
 func parsePrivateKey(data []byte) (key.Private, error) {
+	data, err := withoutBOM(data)
+	if err != nil {
+		return key.Private{}, err
+	}
 	text := strings.TrimRight(string(data), "\r\n")
 	k, err := key.Parse(text)
 	if err != nil {

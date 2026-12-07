@@ -179,6 +179,45 @@ func TestPrivateReadsWhatAnAdministratorPutsThere(t *testing.T) {
 	}
 }
 
+// TestPrivateReadsAFileWithAByteOrderMark proves that an editor which puts
+// the byte order mark of UTF-8 in front of private.key does not make the key
+// unreadable (R2-01).
+func TestPrivateReadsAFileWithAByteOrderMark(t *testing.T) {
+	s := testStore(t)
+	path := filepath.Join(s.Dir(), PrivateKeyFile)
+	if err := os.WriteFile(path, []byte("\xef\xbb\xbf"+alicePrivate+"\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	private, err := s.Private()
+	if err != nil {
+		t.Fatalf("Private gave %v for a file with the byte order mark", err)
+	}
+	if got := hexOf(private.Bytes()); got != alicePrivate {
+		t.Errorf("the key is %s, want %s", got, alicePrivate)
+	}
+}
+
+// TestPrivateSaysWhenTheFileIsNotUTF8 proves that a private.key in UTF-16, as
+// a redirection of Windows PowerShell 5.1 writes it, is refused with what to
+// do, and without a word of what is in the file.
+func TestPrivateSaysWhenTheFileIsNotUTF8(t *testing.T) {
+	s := testStore(t)
+	text := []byte{0xff, 0xfe}
+	for _, r := range alicePrivate + "\r\n" {
+		text = append(text, byte(r), 0)
+	}
+	if err := os.WriteFile(filepath.Join(s.Dir(), PrivateKeyFile), text, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.Private()
+	if err == nil || !strings.Contains(err.Error(), "save it as UTF-8") {
+		t.Fatalf("Private gave %v; it must say to save the file as UTF-8", err)
+	}
+	if strings.Contains(err.Error(), alicePrivate[:16]) {
+		t.Errorf("the error repeats what is in the file: %v", err)
+	}
+}
+
 func TestPrivateSaysWhenTheFileCannotBeRead(t *testing.T) {
 	// A folder in the place of the file cannot be read as one.
 	s := testStore(t)

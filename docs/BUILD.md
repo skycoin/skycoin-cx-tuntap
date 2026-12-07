@@ -333,6 +333,10 @@ peers
     client reaches the hub first, and the hub learns where the client
     is from that packet.
 
+The file is UTF-8. A byte order mark in front of it is passed over, since
+Windows PowerShell puts one there when it saves as UTF-8. A file in UTF-16
+or in UTF-32 is refused, and `status` says to save it as UTF-8.
+
 The address plan is a starting point: the proposal and the playbook do
 not give one.
 
@@ -343,7 +347,9 @@ this machine, of another peer, or the public key of this machine.
 ### private.key
 
 `%ProgramData%\tuntap\private.key` holds the private key of this
-machine, as 64 hex characters. The server makes it at the first start
+machine, as 64 hex characters. A byte order mark in front of the file is
+passed over, and nothing else may be in front of the key. The server
+makes it at the first start
 with `crypto/ecdh` (X25519). The public key that belongs to it is what
 the hub needs of a client and a client of its hub: `tuntap-cli key`
 prints it. The server never gives the private key out: it is in no log,
@@ -656,7 +662,14 @@ stays "up".
 **"Handshake: (none)"** for a peer that should be connected, or
 `Received: 0 B`. No packet of that machine comes through. See "Two
 machines": a wrong key, the firewall rule of the hub, or a wrong
-endpoint.
+endpoint. When the hub is on a machine in a cloud, the port of the hub
+must be open in the firewall of the cloud too, and a ping to the
+machine's public address says nothing about UDP.
+
+**"config.json: invalid config: it is written in UTF-16 or in UTF-32
+..."** (from `tuntap-cli up` or `down`, or in `status`). An editor or a
+redirection of Windows PowerShell saved the file in UTF-16. Save it as
+UTF-8. A byte order mark in front of the file is passed over.
 
 **"Warning: the firewall rule for the UDP port ... could not be made"**
 (from `tuntap-cli status`). The hub is up, but its port is not open in
