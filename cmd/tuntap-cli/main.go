@@ -8,6 +8,13 @@
 //	tuntap-cli peer list [-json]     list the peers
 //	tuntap-cli peer add <public-key> <address> [<endpoint>]
 //	tuntap-cli peer remove <public-key>
+//	tuntap-cli allow list [-json]    list the rules that let traffic pass
+//	tuntap-cli allow add <rule>
+//	tuntap-cli allow remove <rule>
+//	tuntap-cli deny list [-json]     list the rules that drop traffic
+//	tuntap-cli deny add <rule>
+//	tuntap-cli deny remove <rule>
+//	tuntap-cli conns [-json]         show what passed and what was dropped
 //	tuntap-cli version               print the version
 //
 // It needs administrator rights: only administrators can open the local
@@ -21,8 +28,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
+	"strconv"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/skycoin/tuntap/internal/api"
@@ -40,8 +50,8 @@ var dial = ipc.DialContext
 // after a boot, Windows needs time before the adapter is there.
 var timeout = time.Minute
 
-// answer is what the server said to a request: a status, or the list of
-// the peers.
+// answer is what the server said to a request: a status, the list of the
+// peers, the rules of a list, or the connection table.
 type answer any
 
 func main() {
@@ -117,6 +127,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if !ok {
 			return 2
 		}
+	case "allow", "deny":
+		var ok bool
+		call, asJSON, rest, ok = listCommand(api.List(command), rest, flags, stderr)
+		if !ok {
+			return 2
+		}
+	case "conns":
+		call = connsOf
+		f := flags("conns")
+		f.BoolVar(&asJSON, "json", false,
+			"print the connections as JSON, as the API sends them")
+		if err := f.Parse(rest); err != nil {
+			return 2
+		}
+		rest = f.Args()
 	default:
 		fmt.Fprintf(stderr, "%s: %q is not a command\n\n", name, command)
 		usage(stderr)
@@ -155,10 +180,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// statusOf, upOf and downOf are requests of the API as the CLI calls
-// them: each gives what the server answered.
+// statusOf, upOf, downOf and connsOf are requests of the API as the CLI
+// calls them: each gives what the server answered.
 func statusOf(c *api.Client, ctx context.Context) (answer, error) {
 	return c.Status(ctx)
+}
+
+func connsOf(c *api.Client, ctx context.Context) (answer, error) {
+	return c.Conns(ctx)
 }
 
 func upOf(c *api.Client, ctx context.Context) (answer, error) {
@@ -230,6 +259,56 @@ func peerCommand(args []string, flags func(string) *flag.FlagSet,
 	return nil, false, nil, false
 }
 
+// listCommand is the command after "allow" or "deny": list, add or
+// remove, for that list of the filter. It returns what the command asks of
+// the server, whether the answer is printed as JSON, the arguments that
+// are left, and whether the command is one. When it is not, it says so on
+// stderr, with the usage.
+func listCommand(list api.List, args []string,
+	flags func(string) *flag.FlagSet, stderr io.Writer) (
+	call func(*api.Client, context.Context) (answer, error), asJSON bool,
+	rest []string, ok bool) {
+	if len(args) == 0 {
+		fmt.Fprintf(stderr, "%s: %s takes a command: list, add or remove\n\n",
+			name, list)
+		usage(stderr)
+		return nil, false, nil, false
+	}
+	sub, args := args[0], args[1:]
+	switch sub {
+	case "list":
+		call = func(c *api.Client, ctx context.Context) (answer, error) {
+			return c.Rules(ctx, list)
+		}
+		f := flags(string(list) + " list")
+		f.BoolVar(&asJSON, "json", false,
+			"print the rules as JSON, as the API sends them")
+		if err := f.Parse(args); err != nil {
+			return nil, false, nil, false
+		}
+		return call, asJSON, f.Args(), true
+	case "add", "remove":
+		if len(args) != 1 {
+			fmt.Fprintf(stderr, "%s: %s %s takes one rule: an address, "+
+				"\"10.10.0.1\", or a network, \"10.10.0.0/24\". Got %d "+
+				"arguments\n\n", name, list, sub, len(args))
+			usage(stderr)
+			return nil, false, nil, false
+		}
+		rule := args[0]
+		call = func(c *api.Client, ctx context.Context) (answer, error) {
+			if sub == "add" {
+				return c.AddRule(ctx, list, rule)
+			}
+			return c.RemoveRule(ctx, list, rule)
+		}
+		return call, false, nil, true
+	}
+	fmt.Fprintf(stderr, "%s: %q is not a command of %q\n\n", name, sub, list)
+	usage(stderr)
+	return nil, false, nil, false
+}
+
 // failed prints err in words that say what to do, and returns 1.
 func failed(stderr io.Writer, err error) int {
 	fmt.Fprintf(stderr, "%s: %s\n", name, explain(err))
@@ -258,7 +337,9 @@ func explain(err error) string {
 }
 
 // printAnswer prints what the server said as text: a status as "status"
-// does, the list of the peers as "peer list" does.
+// does, the list of the peers as "peer list" does, the rules of a list as
+// "allow list" and "deny list" do, and the connection table as "conns"
+// does.
 func printAnswer(w io.Writer, what answer) error {
 	switch said := what.(type) {
 	case api.Status:
@@ -267,6 +348,11 @@ func printAnswer(w io.Writer, what answer) error {
 	case []api.PeerStatus:
 		printPeers(w, said)
 		return nil
+	case []string:
+		printRules(w, said)
+		return nil
+	case []api.Conn:
+		return printConns(w, said)
 	}
 	return fmt.Errorf("the server answered something that is not known: %T", what)
 }
@@ -299,6 +385,13 @@ func printStatus(w io.Writer, st api.Status) {
 		fmt.Fprintf(w, "Peers:    %d\n", len(st.Peers))
 	}
 	printPeers(w, st.Peers)
+	if st.Filter.Default == "" {
+		fmt.Fprint(w, "Filter:   (none)\n") // config.json could not be read
+	} else {
+		fmt.Fprintf(w, "Filter:   default %s\n", st.Filter.Default)
+	}
+	printRuleList(w, "Allow:    ", st.Filter.Allow)
+	printRuleList(w, "Deny:     ", st.Filter.Deny)
 	if st.Warning != "" {
 		fmt.Fprintf(w, "Warning:  %s\n", st.Warning)
 	}
@@ -322,6 +415,74 @@ func printPeers(w io.Writer, peers []api.PeerStatus) {
 		fmt.Fprintf(w, "  Sent:       %s\n", size(p.TxBytes))
 		fmt.Fprintf(w, "  Received:   %s\n", size(p.RxBytes))
 	}
+}
+
+// printRules prints each rule of a list on its own line, as it is kept: a
+// network, so "10.10.0.1/32" for one machine.
+func printRules(w io.Writer, rules []string) {
+	if len(rules) == 0 {
+		fmt.Fprint(w, "(none)\n")
+		return
+	}
+	for _, rule := range rules {
+		fmt.Fprintln(w, rule)
+	}
+}
+
+// printRuleList prints how many rules a list of the status has, and each
+// rule under it.
+func printRuleList(w io.Writer, label string, rules []string) {
+	if len(rules) == 0 {
+		fmt.Fprintf(w, "%s(none)\n", label)
+		return
+	}
+	fmt.Fprintf(w, "%s%d\n", label, len(rules))
+	for _, rule := range rules {
+		fmt.Fprintf(w, "  %s\n", rule)
+	}
+}
+
+// printConns prints the connection table, the entry seen last first.
+func printConns(w io.Writer, conns []api.Conn) error {
+	if len(conns) == 0 {
+		fmt.Fprint(w, "Connections: (none)\n")
+		return nil
+	}
+	fmt.Fprintf(w, "Connections: %d\n", len(conns))
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "Verdict\tDir\tProtocol\tSource\tDestination\t"+
+		"First seen\tLast seen\tPackets\tBytes")
+	for _, c := range conns {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n",
+			c.Verdict, c.Direction, protocolOf(c),
+			endPoint(c.Src, c.SrcPort), endPoint(c.Dst, c.DstPort),
+			ago(c.FirstSeen), ago(c.LastSeen), c.Packets, size(c.Bytes))
+	}
+	return tw.Flush()
+}
+
+// protocolOf is what an entry says of its protocol, with what makes its
+// packets what they are: the type of a message of ICMP, or that they are
+// fragments.
+func protocolOf(c api.Conn) string {
+	p := c.Protocol
+	if c.ICMP != "" {
+		p += " " + c.ICMP
+	}
+	if c.Fragment {
+		p += " fragment"
+	}
+	return p
+}
+
+// endPoint is an address with its port, when the protocol has one. An
+// address of IPv6 is put in brackets, so that none of its ":" is read as
+// the one before the port.
+func endPoint(address string, port uint16) string {
+	if port == 0 {
+		return address
+	}
+	return net.JoinHostPort(address, strconv.Itoa(int(port)))
 }
 
 // printKey prints the public key of this machine, which the hub needs of
@@ -418,7 +579,22 @@ func usage(w io.Writer) {
                         leaves it out, as a client reaches the hub
   peer remove <public-key>
                         take a peer away
+  allow list [-json]    list the rules that let traffic pass
+  allow add <rule>      let the traffic to an address or to a network
+                        pass: "10.10.0.1" for one machine,
+                        "10.10.0.0/24" for a network. The rule is
+                        applied at once, and saved in config.json
+  allow remove <rule>   take a rule away
+  deny list [-json]     list the rules that drop traffic. They win
+                        over the allow list
+  deny add <rule>       drop the traffic to an address or to a network
+  deny remove <rule>    take a rule away
+  conns [-json]         show what passed and what was dropped: the
+                        addresses, the ports, when it was seen
   version               print the version
+
+An address in neither list gets the default, which is "deny": nothing
+passes through the tunnel until "allow add" says what may.
 
 The CLI needs administrator rights, like everything that opens the local
 socket of the server.`)

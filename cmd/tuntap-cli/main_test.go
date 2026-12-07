@@ -24,17 +24,19 @@ import (
 type fakeServer struct {
 	status     api.Status
 	peers      []api.PeerStatus
+	rules      map[api.List][]string
+	conns      []api.Conn
 	upErr      error
-	addErr     error // what "peer add" answers, and with what code
+	addErr     error // what "peer add" and "allow add" answer, and with what code
 	addCode    int
-	removeErr  error // what "peer remove" answers, and with what code
+	removeErr  error // what "peer remove" and "allow remove" answer, and with what code
 	removeCode int
 	requests   []string // what came in: the method, the path, and the body
 	sleep      time.Duration
 }
 
 func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	got := r.Method + " " + r.URL.Path
+	got := r.Method + " " + r.URL.EscapedPath() // as it is on the wire
 	if r.Method == http.MethodPost || r.Method == http.MethodDelete {
 		body, _ := io.ReadAll(r.Body)
 		if len(body) > 0 {
@@ -58,6 +60,26 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, api.Status{Version: s.status.Version, State: api.StateDown})
 	case r.URL.Path == api.PeersPath && r.Method == http.MethodGet:
 		writeJSON(w, s.peers)
+	case r.URL.Path == api.ConnsPath && r.Method == http.MethodGet:
+		writeJSON(w, s.conns)
+	case (r.URL.Path == api.AllowPath || r.URL.Path == api.DenyPath) &&
+		r.Method == http.MethodGet:
+		writeJSON(w, s.rulesOf(r.URL.Path))
+	case (r.URL.Path == api.AllowPath || r.URL.Path == api.DenyPath) &&
+		r.Method == http.MethodPost:
+		if s.addErr != nil {
+			writeJSONError(w, s.addCode, s.addErr.Error())
+			return
+		}
+		writeJSON(w, s.status)
+	case (strings.HasPrefix(r.URL.Path, api.AllowPath+"/") ||
+		strings.HasPrefix(r.URL.Path, api.DenyPath+"/")) &&
+		r.Method == http.MethodDelete:
+		if s.removeErr != nil {
+			writeJSONError(w, s.removeCode, s.removeErr.Error())
+			return
+		}
+		writeJSON(w, api.Status{Version: s.status.Version, State: s.status.State})
 	case r.URL.Path == api.PeersPath && r.Method == http.MethodPost:
 		if s.addErr != nil {
 			writeJSONError(w, s.addCode, s.addErr.Error())
@@ -109,6 +131,11 @@ var upStatus = api.Status{
 		TxBytes:       1500,
 		RxBytes:       2500000,
 	}},
+	Filter: api.FilterStatus{
+		Default: api.VerdictDeny,
+		Allow:   []string{"10.10.0.0/24"},
+		Deny:    []string{"10.20.0.1/32", "fd00::/8"},
+	},
 }
 
 // hubPeer is the peer of upStatus, as "peer list" sends it.
@@ -161,6 +188,12 @@ Peer 10.10.0.1:
   Handshake:  2026-01-02T03:04:05Z
   Sent:       1.5 kB
   Received:   2.4 MB
+Filter:   default deny
+Allow:    1
+  10.10.0.0/24
+Deny:     2
+  10.20.0.1/32
+  fd00::/8
 Version:  1.2.3
 `
 	if stdout != want {
@@ -188,6 +221,9 @@ MTU:      (none)
 Key:      (none)
 UDP port: (none)
 Peers:    (none)
+Filter:   (none)
+Allow:    (none)
+Deny:     (none)
 Error:    making the adapter: the driver is missing
 Version:  
 `
@@ -209,7 +245,10 @@ func TestStatusAsJSON(t *testing.T) {
 	}
 	if st.State != api.StateUp || st.Adapter != "tuntap" || len(st.Routes) != 2 ||
 		st.MTU != 1420 || st.PublicKey != ownKey ||
-		!slices.Equal(st.Peers, []api.PeerStatus{hubPeer}) {
+		!slices.Equal(st.Peers, []api.PeerStatus{hubPeer}) ||
+		st.Filter.Default != api.VerdictDeny ||
+		!slices.Equal(st.Filter.Allow, []string{"10.10.0.0/24"}) ||
+		!slices.Equal(st.Filter.Deny, []string{"10.20.0.1/32", "fd00::/8"}) {
 		t.Errorf("got %+v", st)
 	}
 	// The two spellings of the flag are the same.
@@ -269,7 +308,8 @@ func TestWhatTheCLISaysWhenItCannotReachTheServer(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dial = func(context.Context) (net.Conn, error) { return nil, tt.err }
-			for _, command := range []string{"status", "up", "down", "key", "peer list"} {
+			for _, command := range []string{"status", "up", "down", "key", "peer list",
+				"allow list", "deny list", "conns"} {
 				var out, errOut strings.Builder
 				code := run(strings.Fields(command), &out, &errOut)
 				if code != 1 || out.Len() != 0 {
@@ -283,6 +323,8 @@ func TestWhatTheCLISaysWhenItCannotReachTheServer(t *testing.T) {
 					want = fmt.Sprintf("tuntap-cli: %s: open: the pipe is broken\n", map[string]string{
 						"status": api.StatusPath, "up": api.UpPath, "down": api.DownPath,
 						"key": api.StatusPath, "peer list": api.PeersPath,
+						"allow list": api.AllowPath, "deny list": api.DenyPath,
+						"conns": api.ConnsPath,
 					}[command])
 				}
 				if errOut.String() != want {
@@ -330,6 +372,19 @@ func TestCommandsThatDoNotWork(t *testing.T) {
 		{[]string{"peer", "add", hubKey, "10.10.0.1", "x:1", "y"}, "peer add takes the public key"},
 		{[]string{"peer", "remove"}, "peer remove takes the public key"},
 		{[]string{"peer", "remove", hubKey, hubKey}, "peer remove takes the public key"},
+		{[]string{"allow"}, "allow takes a command"},
+		{[]string{"deny"}, "deny takes a command"},
+		{[]string{"allow", "bogus"}, `"bogus" is not a command of "allow"`},
+		{[]string{"deny", "Add", "10.10.0.1"}, `"Add" is not a command of "deny"`},
+		{[]string{"allow", "list", "more"}, `takes no argument "more"`},
+		{[]string{"deny", "list", "-yaml"}, "flag provided but not defined"},
+		{[]string{"allow", "add"}, "allow add takes one rule"},
+		{[]string{"deny", "add"}, "deny add takes one rule"},
+		{[]string{"allow", "add", "10.10.0.1", "10.10.0.2"}, "allow add takes one rule"},
+		{[]string{"allow", "remove"}, "allow remove takes one rule"},
+		{[]string{"deny", "remove", "10.10.0.1", "10.10.0.2"}, "deny remove takes one rule"},
+		{[]string{"conns", "more"}, `conns takes no argument "more"`},
+		{[]string{"conns", "-yaml"}, "flag provided but not defined"},
 	}
 	for _, tt := range tests {
 		var out, errOut strings.Builder
@@ -360,7 +415,9 @@ func TestVersionAndHelp(t *testing.T) {
 		t.Errorf("help: exit code %d", code)
 	}
 	for _, command := range []string{"status", "up", "down", "version", "key",
-		"peer list", "peer add", "peer remove"} {
+		"peer list", "peer add", "peer remove",
+		"allow list", "allow add", "allow remove",
+		"deny list", "deny add", "deny remove", "conns"} {
 		if !strings.Contains(out.String(), command) {
 			t.Errorf("the help does not name %q:\n%s", command, out.String())
 		}
@@ -408,6 +465,9 @@ Peer (unknown):
   Handshake:  (none)
   Sent:       0 B
   Received:   0 B
+Filter:   (none)
+Allow:    (none)
+Deny:     (none)
 Warning:  the firewall rule for the UDP port 51820 of the hub could not be made: access is denied
 Version:  1.2.3
 `
