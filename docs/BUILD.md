@@ -465,12 +465,16 @@ file: the handshake follows at once.
 `iperf3 -s`, on the client `iperf3 -c 10.10.0.1 -t 30` and once more
 with `-R` for the other direction. The MTU of the tunnel is `mtu` from
 `config.json`. Measure on a path that loses no packets. On one that
-loses, the tunnel gives a fraction of what it can (docs/reviews/R2.md,
-row 4).
+loses, the tunnel gives a fraction of what it can. The processor holds
+it back too: `tuntap-server` takes most of one processor on each side
+for 115 to 140 Mbit/s, and a client with one processor gave half of
+that. On an old laptop with two cores, shared by the hub and a client
+in VirtualBox on it, the tunnel gave 114 to 140 Mbit/s over TCP and
+100 Mbit/s of UDP without loss (docs/reviews/R2.md, row 4).
 
 M2 is not accepted until these are run on two Windows machines and the
 throughput is written down (playbook, section 6). That run is the
-review R2. The run so far is in docs/reviews/R2.md.
+review R2. The runs so far are in docs/reviews/R2.md.
 
 To change the address or the routes, edit the file in an editor that
 runs as administrator. The server reads the file at every `up`, so

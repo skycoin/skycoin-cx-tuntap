@@ -115,13 +115,18 @@ Transport, two machines
            leaves it.
   [ ] R2   Tech and code review of M2.
            2026-12-07: the run by hand is done, on one machine with
-           Windows 11 and one with Windows 10, both in a cloud
+           Windows 11 and one with Windows 10, both in a cloud, and
+           once more in the evening on a laptop with Windows 10 and a
+           machine with Windows 10 in VirtualBox on it
            (docs/reviews/R2.md). All five rows of the "done when" list
-           ran on 6f68ad0. Four hold. The fourth, the throughput, was
-           measured on a path that loses packets: it is written down,
-           and it is to be measured again on a path without loss, on
-           two machines of the one who has them. R2 stays open until
-           then, as they decided. The review itself has not started.
+           ran on 6f68ad0. Four hold on both pairs. The fourth, the
+           throughput, on the cloud: 30 to 69 Mbit/s over TCP, on a
+           path that loses packets. On the laptop, on a path that
+           loses nothing: 114 to 140 Mbit/s over TCP and 100 Mbit/s of
+           UDP without loss. That is the processor's number, since
+           both machines share the two cores of the laptop. R2 stayed
+           open for that measurement, as they decided; it is made.
+           The review itself has not started.
            Found: R2-01, a byte order mark in config.json or in
            private.key made the file invalid (fixed, 6f68ad0).
            R2-02, on a default Windows the firewall of Windows lets no
@@ -130,7 +135,9 @@ Transport, two machines
            reviewer. R2-03 to R2-05, low: an error line that fills the
            log of a hub, the driver that uninstall leaves, and no line
            in the log when the adapter is up after a boot. Open.
-           Not done: no snapshot of the clean state before install.
+           Not done: no snapshot of the clean state before install;
+           the throughput on two machines that do not share a
+           processor.
   [ ] S2   Security review of M2 (light).
            Areas: transport and keys, local API, build and supply
            chain, logs.
