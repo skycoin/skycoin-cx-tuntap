@@ -1,0 +1,16 @@
+
+=== what runs of the test (<the laptop>, 23:46:21)
+the watchers of the processor time that run: 0
+
+=== C:\ProgramData\r2 goes
+RESULT: what was in C:\ProgramData\r2 is gone but for this script: 0 things are left; it was 48 MB
+RESULT: a command that takes the folder away 5 seconds from now is started by WMI: return value 0
+
+=== what is left
+RESULT: rules named r2: 0; rules named tuntap: 0
+RESULT: service tuntap: 0; adapters named tuntap: 0; program folder: True; state folder: True
+Wintun drivers in the store: 1
+the firewall logs the packets it drops: Domain False, Private False, Public False
+the network of each adapter: Wi-Fi Private
+the access by SSH stays: service sshd is Running, start Automatic; rules of the firewall that name OpenSSH: OpenSSH Server (sshd), any network
+free on C: 4.4 GB

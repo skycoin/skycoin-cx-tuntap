@@ -1,0 +1,2 @@
+=== the rule for ping, of a moment (<the client>, 23:06:52)
+RESULT: the rule is there: True, Inbound, Allow, profile Any

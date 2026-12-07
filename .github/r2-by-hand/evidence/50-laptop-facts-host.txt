@@ -1,0 +1,48 @@
+=== Windows
+Caption:       Microsoft Windows 10 Pro
+Version:       10.0.19045, build 19045, UBR 6456
+DisplayVersion: 22H2
+Installed:     08/07/2023 19:28:09
+Last boot:     12/07/2026 21:01:28
+Now:           2026-12-07 22:00:39
+PowerShell:    5.1.19041.6456
+=== The machine
+Manufacturer:  TOSHIBA
+Model:         SATELLITE S50-B
+Hypervisor:    present = False
+Memory:        15.9 GB, 10.1 GB free
+Processor:     Intel(R) Core(TM) i5-4200U CPU @ 1.60GHz, 2 cores,  threads, 2301 MHz
+Disk C:        76.5 GB, 2.1 GB free
+Battery:       status 2, 98 percent
+=== The network
+Adapter: Ethernet 2 | VirtualBox Host-Only Ethernet Adapter | Up | 1 Gbps | index 3
+Adapter: Ethernet | Realtek PCIe GBE Family Controller | Disconnected | 0 bps | index 5
+Adapter: Wi-Fi | Intel(R) Dual Band Wireless-AC 3160 | Up | 72.2 Mbps | index 9
+Adapter: Local Area Connection | Wintun Userspace Tunnel | Disconnected | 100 Gbps | index 11
+Adapter: Bluetooth Network Connection | Bluetooth Device (Personal Area Network) | Disconnected | 3 Mbps | index 18
+IPv4:          192.168.56.1/24 on Ethernet 2
+IPv4:          169.254.27.142/16 on Bluetooth Network Connection
+IPv4:          169.254.39.7/16 on Local Area Connection* 2
+IPv4:          169.254.222.41/16 on Local Area Connection* 1
+IPv4:          169.254.76.78/16 on Ethernet
+IPv4:          192.168.1.138/24 on Wi-Fi
+IPv4:          169.254.174.92/16 on Local Area Connection
+Gateway:       192.168.1.1 on Wi-Fi, metric 0
+DNS:           192.168.1.1 on Wi-Fi
+Profile:       Wi-Fi: Private, <the network at home>
+=== Windows Firewall
+Profile Domain: enabled=True, inbound NotConfigured, outbound NotConfigured
+Profile Private: enabled=True, inbound NotConfigured, outbound NotConfigured
+Profile Public: enabled=True, inbound NotConfigured, outbound NotConfigured
+Rules named tuntap: 0
+=== Defender
+Service WinDefend: Running
+=== VirtualBox on this machine
+VBoxManage: 7.1.6r167084
+vm: "<the machine in VirtualBox>" {<the number of the machine in VirtualBox>}
+=== What is installed of tuntap
+Service tuntap: 0, folder: False, state folder: False
+Wintun drivers in the store: 1
+=== Who is here
+<the laptop>\windows10
+Is administrator: True

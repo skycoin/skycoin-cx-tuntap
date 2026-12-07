@@ -1,0 +1,76 @@
+
+=== config.json with role hub, address 10.10.0.1 and port 51820, written as UTF-8 without the byte order mark (22:13:12)
+first bytes: 7b 0d 0a
+{
+    "version":  1,
+    "address":  "10.10.0.1",
+    "routes":  [
+                   "10.10.0.0/24"
+               ],
+    "mtu":  1420,
+    "up":  true,
+    "role":  "hub",
+    "port":  51820,
+    "peers":  [
+
+              ]
+}
+
+=== down, then up
+State:    down
+Adapter:  (none)
+Role:     client
+Address:  10.10.0.2
+Routes:   10.10.0.0/24
+MTU:      1420
+Key:      f15e39d950f10ed5f430df4b786c31ba1859c3bae31935fa86999dcb58632c3e
+UDP port: (none)
+Peers:    (none)
+Version:  0.0.0
+RESULT: down gave exit code 0
+State:    up
+Adapter:  tuntap
+Role:     hub
+Address:  10.10.0.1
+Routes:   10.10.0.0/24
+MTU:      1420
+Key:      f15e39d950f10ed5f430df4b786c31ba1859c3bae31935fa86999dcb58632c3e
+UDP port: 51820
+Peers:    (none)
+Version:  0.0.0
+RESULT: up gave exit code 0 after 1.7 seconds
+RESULT: up 1 seconds after the command up: True
+State:    up
+Adapter:  tuntap
+Role:     hub
+Address:  10.10.0.1
+Routes:   10.10.0.0/24
+MTU:      1420
+Key:      f15e39d950f10ed5f430df4b786c31ba1859c3bae31935fa86999dcb58632c3e
+UDP port: 51820
+Peers:    (none)
+Version:  0.0.0
+adapter: Up, index 51
+addresses: 10.10.0.1/32
+routes: 10.10.0.255/32/0.0.0.0, 10.10.0.1/32/0.0.0.0, 10.10.0.0/24/0.0.0.0
+profile of the tunnel adapter: Public
+
+=== the firewall rule of the hub
+rules named tuntap: 1
+RESULT: the rule is on=True, Inbound, Allow, protocol UDP, local port 51820, profile Any
+
+=== what listens on UDP 51820
+RESULT: UDP :::51820, process 7436 tuntap-server
+RESULT: UDP 0.0.0.0:51820, process 7436 tuntap-server
+
+=== the log of the server, the last 20 lines
+2026/12/07 18:41:46 tuntap-server: tuntap-server 0.0.0 starts (windows/amd64)
+2026/12/07 18:41:46 tuntap-server: tuntap-server is ready: the local socket listens
+2026/12/07 18:41:46 tuntap-server: bringing the adapter "tuntap" up, as config.json says (address 10.10.0.2, routes [10.10.0.0/24], mtu 1420)
+2026/12/07 18:41:47 tuntap-server: Using existing driver 0.14
+2026/12/07 18:41:47 tuntap-server: Creating adapter
+2026/12/07 18:43:12 tuntap-server: down: asked through the API
+2026/12/07 18:43:12 tuntap-server: up: asked through the API
+2026/12/07 18:43:13 tuntap-server: Using existing driver 0.14
+2026/12/07 18:43:13 tuntap-server: Creating adapter
+2026/12/07 18:43:13 tuntap-server: up: the adapter "tuntap" is up (address 10.10.0.1, routes [10.10.0.0/24], mtu 1420)

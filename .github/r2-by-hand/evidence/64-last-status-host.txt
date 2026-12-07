@@ -1,0 +1,2 @@
+UTC 20:14:37 on <the laptop> : State: up ; UDP port: 51820 ; Peer 10.10.0.2: ; Endpoint: 192.168.1.140:56851 ; Handshake: 1m ago ; Sent: 7.1 GB ; Received: 3.7 GB
+service: Running, start Auto ; adapter: Up ; booted at 21:01:28 (UTC 17:31:28)

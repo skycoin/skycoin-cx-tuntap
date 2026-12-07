@@ -1,0 +1,2 @@
+UTC 19:19:53 on <the client> : State: up ; UDP port: 56851 ; Peer 10.10.0.1: ; Endpoint: 192.168.1.138:51820 ; Handshake: 54s ago ; Sent: 1.2 kB ; Received: 368 B
+service: Running, start Auto ; adapter: Up ; booted at 22:42:00 (UTC 19:12:00)

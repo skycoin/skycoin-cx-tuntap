@@ -1,0 +1,18 @@
+=== <the client> at 23:01:06
+processor time: 40, 45 percent
+--- what uses more than 3 percent of the processor
+  system (4): 34 percent now, 35 seconds since it started; services: 
+  svchost (372,740,848,856,960,972,1068,1248,1340,1352,1484,1492,1692,1784,1796,1840,1988,2016,2236,2600,2688,2788,3740,4180,5360): 11 percent now, 10 seconds since it started; services: AudioEndpointBuilder, Audiosrv, BFE, BITS, BrokerInfrastructure, CDPSvc, CoreMessagingRegistrar, CryptSvc, DcomLaunch, defragsvc, Dhcp, DiagTrack, DispBrokerDesktopSvc, Dnscache, DPS, DusmSvc, EventLog, EventSystem, FontCache, gpsvc, InstallService, iphlpsvc, LanmanServer, LanmanWorkstation, lfsvc, lmhosts, LSM, mpssvc, NcbService, netprofm, NlaSvc, nsi, PcaSvc, PlugPlay, PolicyAgent, Power, ProfSvc, RasMan, RmSvc, RpcEptMapper, RpcSs, Schedule, SEMgrSvc, SENS, ShellHWDetection, SSDPSRV, SstpSvc, StateRepository, StorSvc, SysMain, SystemEventsBroker, TabletInputService, Themes, TimeBrokerSvc, TokenBroker, TrkWks, UserManager, UsoSvc, Wcmsvc, WdiServiceHost, WdiSystemHost, WinHttpAutoProxySvc, Winmgmt, wlidsvc, WpnService, wscsvc, cbdhsvc_35343, CDPUserSvc_35343, OneSyncSvc_35343, WpnUserService_35343
+  msmpeng (2180): 10 percent now, 47 seconds since it started; services: WinDefend
+  ngen (1804): 6 percent now, 0 seconds since it started; services: 
+--- Windows Update
+service BITS: Running
+service dot3svc: Stopped
+service TrustedInstaller: Stopped
+service UsoSvc: Running
+service WSearch: Running
+service wuauserv: Stopped
+processes named TiWorker, MoUsoCoreWorker, mscorsvw, MusToastHandler, SetupHost: 
+reboot of an update asked: False
+--- Defender
+scan by Defender in course:  or 

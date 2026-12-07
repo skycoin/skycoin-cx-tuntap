@@ -1,0 +1,25 @@
+--- now on <the client> at 23:22:03.049, UTC 19:52:03.066
+wireguard to 10.10.0.1: tx_bytes 2486249104, rx_bytes 3294810196, last handshake 2026-12-07T19:50:07Z
+cpu tuntap-server pid 2144: 278.11 seconds of processor time over 2388 seconds of life; threads 12; memory 40 MB
+tcp Segments Received                   = 1419395
+tcp Segments Sent                       = 1371205
+tcp Segments Retransmitted              = 529
+udp UDP Statistics for IPv4
+udp Datagrams Received    = 4592949
+udp No Ports              = 26
+udp Receive Errors        = 63
+udp Datagrams Sent        = 4515937
+udp Active Connections
+udp Proto  Local Address          Foreign Address        State
+ip Packets Received                   = 6012672
+ip Received Header Errors             = 0
+ip Received Address Errors            = 0
+ip Received Packets Discarded         = 283
+ip Received Packets Delivered         = 6012769
+ip Reassembly Required                = 0
+ip Reassembly Successful              = 0
+ip Reassembly Failures                = 0
+ip Datagrams Successfully Fragmented  = 0
+ip Datagrams Failing Fragmentation    = 0
+nic tuntap: received 2866221 packets (3193801204 bytes), sent 2306572 (2404655162 bytes); errors in 36, out 0; discarded in 0, out 1267486
+RESULT: the snapshot now is taken on <the client>

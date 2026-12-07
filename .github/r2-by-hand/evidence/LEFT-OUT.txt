@@ -1,8 +1,8 @@
-Files of the run that are not in this folder
-================================================
+Files of the runs that are not in this folder
+==============================================
 
-The evidence of the run by hand of R2 is in this folder but for
-these. They are left out on purpose.
+The evidence of the two runs by hand of R2 is in this folder
+but for these. They are left out on purpose.
 
 - 00-facts-.txt: Empty, a file of a failed run.
 - 06-row3-wrong-key.txt
@@ -28,3 +28,10 @@ these. They are left out on purpose.
 - tmp-pktmon-help-hub.txt: The help of pktmon, looked at twice.
 - tmp-pktmon-help2-client.txt: The help of pktmon, looked at twice.
 - tmp-pktmon-help2-hub.txt: The help of pktmon, looked at twice.
+- 62-p2-before-host.txt, 62-p2-before-vm.txt
+
+  The snapshots before a second pass with one processor on the
+  client. It was stopped before its first test: the one who has
+  the machines gave the client its second processor instead, and
+  the pass ran from the start with two (63-p2-*).
+
