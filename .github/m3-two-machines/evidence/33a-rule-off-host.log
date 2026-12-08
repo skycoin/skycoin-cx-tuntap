@@ -1,4 +1,0 @@
-
-=== switch the rule tuntap tunnel off by hand  (08:48:23)
-RESULT RULES the hub, the rule switched off by hand : [tuntap] enabled True, Inbound, Allow, profile Any, protocol UDP, local port [51820], for the adapters [Any]
-RESULT RULES the hub, the rule switched off by hand : [tuntap tunnel] enabled False, Inbound, Allow, profile Any, protocol Any, local port [Any], for the adapters [tuntap]
