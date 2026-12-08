@@ -19,18 +19,31 @@ import (
 // logger is what WireGuard logs with. It says nothing at its verbose
 // level: that is chatter, and it names a peer for every packet. Its errors
 // go to the log of the transport, with the private key taken out if a line
-// ever had it in.
+// ever had it in. A line that comes again and again is said now and then
+// (lineRepeats).
 //
 // WireGuard logs from its own goroutines, and one of them can log after
 // Close returned (see Close). So the logger has the forms of the key for
 // itself, and reads nothing of the transport that changes after the start.
 func (t *Transport) logger() *wgdevice.Logger {
 	forms := t.secrets
+	repeats := newRepeats()
 	return &wgdevice.Logger{
 		Verbosef: wgdevice.DiscardLogf,
 		Errorf: func(format string, args ...any) {
 			line := redact(fmt.Sprintf(format, args...), forms)
+			// Set from every line, said or not: the last error is the
+			// nearest to a reason there is when the transport stops.
 			t.lastErr.set(errors.New(line))
+			say, came := repeats.note(line)
+			if !say {
+				return
+			}
+			if came > 0 {
+				t.opts.Logf("wireguard: %s (and %d more times since it was "+
+					"said last)", line, came)
+				return
+			}
 			t.opts.Logf("wireguard: %s", line)
 		},
 	}

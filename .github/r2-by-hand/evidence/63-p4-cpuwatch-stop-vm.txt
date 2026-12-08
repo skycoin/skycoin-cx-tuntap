@@ -1,2 +1,0 @@
-=== the watcher of the processor time ended (<the client>, 23:26:24)
-RESULT: the watcher is gone after 1.6 seconds; lines: 121; first: 23:21:26.136 278.109 - 0; last: 23:26:22.681 278.141 - 55

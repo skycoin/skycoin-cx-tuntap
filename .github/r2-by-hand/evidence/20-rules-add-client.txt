@@ -1,8 +1,0 @@
-
-=== rules of a moment on WINDOWS-10-R2 (16:07:58)
-RESULT: r2: ping on the tunnel: True, Inbound, Allow, ICMPv4 RPC 8, profile Any
-  on interface: tuntap
-RESULT: r2: TCP 5201 on the tunnel: True, Inbound, Allow, TCP 5201 Any, profile Any
-  on interface: tuntap
-RESULT: r2: UDP 5201 on the tunnel: True, Inbound, Allow, UDP 5201 Any, profile Any
-  on interface: tuntap

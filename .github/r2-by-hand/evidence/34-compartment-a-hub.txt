@@ -1,4 +1,0 @@
-=== the compartment of a process of the SSH session and of one that WMI makes (WINDOWS-11-R2, 17:07:38)
-WMI made the probe: return value 0, pid 5708
-the SSH session made the probe: pid 11720
-RESULT: listeners: 10.10.0.1:5298 pid 5708 | 10.10.0.1:5296 pid 11720

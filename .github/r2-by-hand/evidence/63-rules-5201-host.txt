@@ -1,2 +1,0 @@
-RESULT: r2: TCP 5201 from anywhere is there: True, Inbound, Allow, profile Any
-RESULT: r2: UDP 5201 from anywhere is there: True, Inbound, Allow, profile Any

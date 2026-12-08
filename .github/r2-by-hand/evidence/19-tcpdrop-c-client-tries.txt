@@ -1,5 +1,0 @@
-=== the client tries a TCP connection to 10.10.0.1:5201, where a receiver of files listens (WINDOWS-10-R2, 16:05:17)
-rules of a moment on this machine: 0
-before: Sent:       57.1 kB; Received:   3.9 kB
-RESULT: TCP connect to 10.10.0.1:5201: no connection: A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond 10.10.0.1:5201 after 21.2 seconds
-after: Sent:       57.7 kB; Received:   4.1 kB

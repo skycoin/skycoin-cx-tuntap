@@ -1,7 +1,0 @@
-=== on the hub: a listener on every address, a UDP answer, a broad rule, and a connection to its own address (WINDOWS-11-R2, 16:19:35)
-RESULT: broad rule added: 1
-RESULT: the TCP receiver is process 2512; listeners on 5201: 0.0.0.0:5201
-RESULT: the UDP echo is process 9952; listeners on UDP 5201: 10.10.0.1:5201
-udp echo on 10.10.0.1:5201 at 16:19:44.289
---- the hub connects to its own 10.10.0.1:5201
-RESULT: connected to itself: True

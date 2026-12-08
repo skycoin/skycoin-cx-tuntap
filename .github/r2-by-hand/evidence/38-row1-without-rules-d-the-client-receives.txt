@@ -1,5 +1,0 @@
-=== the client receives: WMI starts a receiver on 10.10.0.2:5201 (WINDOWS-10-R2, 17:24:02)
-rules of a moment on this machine: 0
-RESULT: WMI made the receiver: return value 0, pid 8640
-RESULT: it listens: 10.10.0.2:5201 pid 8640
-listening on 10.10.0.2:5201 since 17:24:08.459, as windows-10-r2\administrator, pid 8640, started by WmiPrvSE.exe (3628)

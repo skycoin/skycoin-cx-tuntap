@@ -88,8 +88,9 @@ Transport, two machines
            The state folder is still refused when another account
            owns it or changed its protection.
 
-  [ ] M2   Transport interface, WireGuard implementation, keys, hub
+  [x] M2   Transport interface, WireGuard implementation, keys, hub
            and client roles, peer commands.
+           2026-12-08: closed with R2 and S2.
            2026-12-07: the code is in its pull request. What ran, on
            one machine with Windows Server 2025, a runner of GitHub:
            tools/check; TestFirewallRule and TestInstallAndUninstall
@@ -107,46 +108,84 @@ Transport, two machines
            restart, wrong key) and the throughput ran in R2, on
            2026-12-07: see there.
            TestAddressOfAnotherAdapter did not run again in M2.
-           For R2 to say: an "up" through the API ends an "up" that
-           runs. That is wanted for the one of the start, which can
-           wait for minutes after a boot. But an "up" of an older
-           request ends too, and answers "context canceled" while the
-           newer one brings the adapter up. M1 made it so, and M2
-           leaves it.
-  [ ] R2   Tech and code review of M2.
-           2026-12-07: the run by hand is done, on one machine with
-           Windows 11 and one with Windows 10, both in a cloud, and
-           once more in the evening on a laptop with Windows 10 and a
-           machine with Windows 10 in VirtualBox on it
-           (docs/reviews/R2.md). All five rows of the "done when" list
-           ran on 6f68ad0. Four hold on both pairs. The fourth, the
-           throughput, on the cloud: 30 to 69 Mbit/s over TCP, on a
-           path that loses packets. On the laptop, on a path that
-           loses nothing: 114 to 140 Mbit/s over TCP and 100 Mbit/s of
-           UDP without loss. That is the processor's number, since
-           both machines share the two cores of the laptop. R2 stayed
-           open for that measurement, as they decided; it is made.
-           The review itself has not started.
-           Found: R2-01, a byte order mark in config.json or in
-           private.key made the file invalid (fixed, 6f68ad0).
-           R2-02, on a default Windows the firewall of Windows lets no
-           ping and no TCP in through the tunnel adapter: the guide
-           says what to do, and what the program does is for the
-           reviewer. R2-03 to R2-05, low: an error line that fills the
-           log of a hub, the driver that uninstall leaves, and no line
-           in the log when the adapter is up after a boot. Open.
-           Not done: no snapshot of the clean state before install;
-           the throughput on two machines that do not share a
-           processor.
-  [ ] S2   Security review of M2 (light).
+           An "up" through the API ends an "up" that runs. That is
+           wanted for the one of the start, which can wait for minutes
+           after a boot. But an "up" of an older request ends too, and
+           answers "context canceled" while the newer one brings the
+           adapter up. M1 made it so, and R2 left it so
+           (docs/reviews/R2.md, "Decisions of the review").
+  [x] R2   Tech and code review of M2.
+           2026-12-08, review of 36edae3: pass. The five rows of the
+           "done when" list hold on the evidence of the runs by hand,
+           and the checklist passes. Before the branch is merged, every
+           job of CI is to pass on its head: nothing after 6f68ad0 ran
+           on Windows.
+           Decided: R2-02, on a default Windows nothing comes in on
+           the tunnel adapter that Windows Firewall has no rule for.
+           For M2 the guide says what an administrator lets in. The
+           program makes the rule in M3, where it is the first work.
+           Fixed with the review: R2-03, R2-04 and R2-05, and three
+           that it found. R2-06: a private key that cannot be read was
+           tried again for five minutes after a boot. R2-08: the
+           record pointed at evidence that S2-01 took out of the
+           branch. R2-09: a peer could not be removed by its key in
+           base64 when that has a slash, as about one key in two has.
+           For the boss: R2-07, the transport has a file for Windows
+           outside the platform packages (rule C1).
+           The runs by hand, 2026-12-07, on the build of 6f68ad0: one
+           machine with Windows 11 and one with Windows 10, both in a
+           cloud, and once more in the evening on a laptop with Windows
+           10 and a machine with Windows 10 in VirtualBox on it. Four
+           rows hold on both pairs. The fourth, the throughput, on the
+           cloud: 30 to 69 Mbit/s over TCP, on a path that loses
+           packets. On the laptop, on a path that loses nothing: 114
+           to 140 Mbit/s over TCP and 100 Mbit/s of UDP without loss.
+           That is the number of M2, with its condition: the two
+           machines share the two cores of the laptop.
+           Found in the runs: R2-01, a byte order mark in config.json
+           or in private.key made the file invalid (fixed, 6f68ad0).
+           Not done: no snapshot of the clean state before install,
+           which R2 accepted as R1 did; the throughput on two machines
+           that do not share a processor, which is wanted before the
+           release.
+           The scripts and the evidence of the runs are in the history
+           of the branch at 0cb5b17, and not at its head.
+  [x] S2   Security review of M2 (light).
            Areas: transport and keys, local API, build and supply
-           chain, logs.
-           2026-12-08: the notes for S2 are at the end of
-           docs/reviews/S1.md. govulncheck has not run for M2: on
-           2026-12-08 vuln.go.dev did not answer the Mac (403). It is
-           to be run from a network where it answers.
+           chain, logs. 2026-12-08: pass. S2-01 (the temporary R2
+           harness), S2-02 (the firewall rule of a hub stayed after a
+           role change) and S2-03 (the private key stayed in a
+           transport whose Start failed) are low and fixed. govulncheck
+           ran against the official local database, because vuln.go.dev
+           answered 403 at first, and later the same day against
+           vuln.go.dev itself: no vulnerabilities. R2 passed the same
+           day. See docs/reviews/S2.md, whose end says what changed in
+           the code after it.
 
 Allow / deny lists
+
+  From S2: the filter of M3 wraps the adapter and is the only device the
+           transport sees; deny wins over allow; a list that cannot be
+           loaded passes no traffic and says so in "status"; S3 is a full
+           review, with the fuzz test for an hour. Until M3 makes the rule
+           below, the Windows Firewall still blocks inbound on the tunnel
+           adapter unless an administrator adds a rule (R2-02), so the M3
+           tests need the rules of the moment that R2 used. See
+           docs/reviews/S2.md, "Notes for S3".
+
+  From R2: R2-02 is the first work of M3, and its design note says how.
+           The reviewer proposes one inbound rule for the interface
+           tuntap, made when the adapter comes up and taken away with
+           uninstall; by then the filter stands before the adapter, and
+           S3 looks at the rule (docs/reviews/R2.md, R2-02).
+           M3 compares its throughput with the number of M2 on the two
+           machines of the second run of R2, with the same scripts,
+           which are in the history of the branch at 0cb5b17.
+           The first run on two machines in M3 looks that a client
+           which was a hub has no rule named tuntap after a start: no
+           machine has shown the fix of S2-02 yet.
+           R2-07 is for the boss: rule C1, and
+           internal/transport/wg/port_windows.go.
 
   Before M3: design note (one page), reviewed. The boss's answer on
   the list details is needed (default, which address).

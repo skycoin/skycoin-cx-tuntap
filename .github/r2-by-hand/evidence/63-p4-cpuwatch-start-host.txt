@@ -1,5 +1,0 @@
-=== the watcher of the processor time (<the laptop>, 23:21:04)
-RESULT: WMI made the watcher: return value 0, pid 2960
-RESULT: lines after 7 seconds: 3
-23:21:07.198 311.188 - 1
-23:21:09.512 311.188 - 0

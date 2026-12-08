@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -413,6 +414,18 @@ func TestRemovePeerRefusesWhatIsNoPeer(t *testing.T) {
 		if b.removed != nil {
 			t.Errorf("DELETE %s came to the backend: %v", path, b.removed)
 		}
+	}
+	// A key in base64 that is no key at all is for the backend to say, as
+	// any other: it is one part of the path, with its slash escaped.
+	b.removed = nil
+	rec = serve(t, s, http.MethodDelete, PeerPath+"aa%2Fbb", "", false)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "no public key") {
+		t.Errorf("peer remove with %q in base64 answered %d: %s, want 400 and "+
+			"what is wrong with the key", "aa/bb", rec.Code, rec.Body.String())
+	}
+	if len(b.removed) != 1 || b.removed[0] != "aa/bb" {
+		t.Errorf("the backend was asked to remove %v, want aa/bb as it was sent",
+			b.removed)
 	}
 }
 
@@ -939,6 +952,42 @@ func TestPeersThroughTheAPI(t *testing.T) {
 	}
 	if calls := b.called(); strings.Join(calls, " ") != "status add status remove status" {
 		t.Errorf("the backend got %v", calls)
+	}
+}
+
+// TestAPeerIsRemovedByItsKeyInBase64ThroughTheAPI: "peer remove" takes a
+// key as "wg" writes it, 44 characters of base64. About one key in two has
+// a slash in it, which the client sends as %2F. The server read the path
+// decoded, saw a slash, and answered that there is no such path (R2-09). Now
+// the backend gets the key whole, slash or plus.
+func TestAPeerIsRemovedByItsKeyInBase64ThroughTheAPI(t *testing.T) {
+	b := &fakeBackend{status: upStatus}
+	c := clientServer(t, b)
+	// Two keys, as "wg" writes them: one whose base64 is all slashes (32
+	// bytes of 0xff), and one with pluses (the bytes 0xfb, 0xef, 0xbe).
+	allOnes := make([]byte, 32)
+	for i := range allOnes {
+		allOnes[i] = 0xff
+	}
+	plus := make([]byte, 32)
+	for i := range plus {
+		plus[i] = [3]byte{0xfb, 0xef, 0xbe}[i%3]
+	}
+	for _, tc := range []struct{ key, has string }{
+		{string(allOnes), "/"}, {string(plus), "+"}} {
+		inBase64 := base64.StdEncoding.EncodeToString([]byte(tc.key))
+		if !strings.Contains(inBase64, tc.has) {
+			t.Fatalf("the example %q has no %q in base64", tc.key, tc.has)
+		}
+		b.removed = nil
+		if _, err := c.RemovePeer(context.Background(), inBase64); err != nil {
+			t.Errorf("peer remove with the key %q in base64 gave %v", inBase64,
+				err)
+		}
+		if len(b.removed) != 1 || b.removed[0] != inBase64 {
+			t.Errorf("the backend was asked to remove %v, want %q", b.removed,
+				inBase64)
+		}
 	}
 }
 

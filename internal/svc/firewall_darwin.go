@@ -7,3 +7,6 @@ package svc
 
 // AllowHub does nothing (see Firewall).
 func (Firewall) AllowHub(uint16) error { return nil }
+
+// RemoveRule does nothing: there is no rule to take away (see Firewall).
+func (Firewall) RemoveRule() error { return nil }

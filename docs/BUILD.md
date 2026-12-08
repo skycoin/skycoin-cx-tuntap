@@ -218,7 +218,11 @@ Linux (M9) do not run yet; the programs say so.
    A new installation is a client (see "Two machines"): it listens on
    no port and needs no firewall rule. When `config.json` says `"role":
    "hub"`, `install` makes an inbound rule `tuntap` in Windows Firewall
-   for the UDP port of the hub, and `uninstall` removes it.
+   for the UDP port of the hub, and `uninstall` removes it. The server
+   keeps the rule right as well: a hub makes it when it comes up, and a
+   machine that is a client takes it away at its next start, or when its
+   adapter is brought up again, so a port does not stay open after a hub
+   is made a client.
 
    Windows counts the service as running only once the server has its
    state folder, its log and its local socket: `install` returns then.
@@ -272,9 +276,51 @@ Both programs need administrator rights. A normal user gets "Access is
 denied" from the CLI: the local socket is a named pipe that only SYSTEM
 and Administrators can open.
 
-`uninstall` keeps the program files and the state folder. Delete them
-by hand to remove those. The driver of Wintun stays in the store of
-drivers of Windows (docs/reviews/R2.md, R2-04).
+`uninstall` keeps the program files, the state folder and the driver of
+Wintun. The driver stays in the driver store of Windows, since another
+program on the machine may use it, as one did on a machine of the review
+R2 (docs/reviews/R2.md, R2-04). To remove everything, delete the two
+folders. Take the driver away only when no other program uses Wintun:
+
+    pnputil /enum-drivers
+    pnputil /delete-driver oem<N>.inf
+
+The first lists the driver packages of others, each with its published
+name (`oem13.inf`, for example) and its original name (`wintun.inf`).
+The second takes one away.
+
+### The local API
+
+The CLI is the way to call the server. The API under it is HTTP with
+JSON over the local socket, and the GUI (M5) will call it too. Every
+path starts with `/v1`:
+
+| Method and path      | Body                    | Answer                  |
+|----------------------|-------------------------|-------------------------|
+| `GET /v1/status`     | none                    | the status              |
+| `POST /v1/up`        | none                    | the status that follows |
+| `POST /v1/down`      | none                    | the status that follows |
+| `GET /v1/peers`      | none                    | the list of the peers   |
+| `POST /v1/peers`     | one peer                | the status that follows |
+| `DELETE /v1/peers/{public key}` | none          | the status that follows |
+
+The body of `POST /v1/peers` is one peer and nothing more, with the
+fields of a peer in `config.json`: `public_key`, `address`, and
+`endpoint` when there is one. The public key in the path of `DELETE` is
+64 hex characters or 44 of base64. A body has at most 1 MiB, and a
+field that the API does not know is an error.
+
+Every error has one form, `{"error": "..."}`, with its code: 400 for
+what cannot be used, 404 for what is not there, 405 for a method that
+the path does not take, 409 for what is there already, and 500 for a
+fault of the server.
+
+The status is one object. Its fields are `version`, `state`, `busy`,
+`adapter`, `address`, `routes`, `mtu`, `error`, `role`, `public_key`,
+`udp_port`, `warning`, and `peers`: for each peer its `public_key`,
+`address`, `endpoint`, `last_handshake`, `tx_bytes` and `rx_bytes`.
+`tuntap-cli status -json` and `peer list -json` print them as the API
+sends them. There is no field for a private key.
 
 ### What is where
 
@@ -285,6 +331,11 @@ drivers of Windows (docs/reviews/R2.md, R2-04).
     Windows Firewall, inbound rule "tuntap"    only on a hub: its UDP port
     \\.\pipe\ProtectedPrefix\Administrators\tuntap    the local socket
     Event Viewer, Windows Logs, Application     when the service did not start or ended with an error
+
+A line of the log that comes again and again, as the one of WireGuard
+about a peer it cannot reach, is said now and then, with how many times
+it came since it was said last: once a minute at first, then less often,
+up to once an hour.
 
 Only SYSTEM and Administrators can read the state folder. At every start
 the server checks that the folder is the one `install` made: owned by
@@ -467,8 +518,10 @@ peer, the hub, and reaches it at its endpoint.
 
    A TCP connection needs a rule for its port on the machine that
    answers, made in the same way with `-Protocol TCP -LocalPort
-   <port>`. The rules stay until they are taken away. What the program
-   should make of them itself is open in the review R2
+   <port>`. The rules stay until they are taken away. The program makes
+   no rule for what comes in on the tunnel itself in M2: Windows
+   Firewall is the administrator's here, as it is on any other network
+   of the machine. That comes to the program in M3, with the filter
    (docs/reviews/R2.md, R2-02).
 
    When the hub is behind another firewall, as on a machine in a cloud,
@@ -537,12 +590,12 @@ that. On an old laptop with two cores, shared by the hub and a client
 in VirtualBox on it, the tunnel gave 114 to 140 Mbit/s over TCP and
 100 Mbit/s of UDP without loss (docs/reviews/R2.md, row 4).
 
-M2 is not accepted until these are run on two Windows machines and the
-throughput is written down (playbook, section 6). That run is the
-review R2. The runs so far are in docs/reviews/R2.md. For M3 the same
-machines run the lists (the "done when" list of M3, playbook, section
-6), and measure the throughput with the filter on; that is the review
-R3.
+M2 was accepted on 2026-12-08: the review R2 and the security review S2
+passed. The runs on two Windows machines are in docs/reviews/R2.md, and
+the number that later milestones compare against is in its row 4: the
+one of the second run, measured on the two machines that made it. The
+lists of M3 ran on the same two machines, with the filter on
+(docs/reviews/R3.md).
 
 To change the address or the routes, edit the file in an editor that
 runs as administrator. The server reads the file at every `up`, so
@@ -817,6 +870,11 @@ the adapter up again on its own when it was up for a minute or more;
 before that, `tuntap-cli up` does it. The setting in `config.json`
 stays "up".
 
+**"context canceled"** (from `tuntap-cli up`). Another `up` or a `down`
+ended this one: an `up` that runs ends when a newer one comes, so that
+nobody waits for the minutes of a boot. When the newer one was an `up`,
+it brings the adapter up, which is what both asked for: ask `status`.
+
 **"Handshake: (none)"** for a peer that should be connected, or
 `Received: 0 B`. No packet of that machine comes through. See "Two
 machines": a wrong key, the firewall rule of the hub, or a wrong
@@ -851,9 +909,17 @@ Windows Firewall, so no client reaches it. The Windows Firewall service
 (`MpsSvc`) must run, and the server needs administrator rights for the
 rule. `tuntap-cli down` and `up` try again.
 
+**"Warning: the firewall rule of a hub could not be taken away"** (from
+`tuntap-cli status`, on a machine that is a client now). A rule of the
+time when the machine was a hub is still in Windows Firewall: its old
+UDP port is open, and nothing of tuntap listens on it. As above, the
+Windows Firewall service must run. `tuntap-cli down` and `up` try again,
+and so does the next start of the server.
+
 **"reading the private key: ..."** (from `tuntap-cli up`, or in
 `status`). `private.key` cannot be read as a key. The server does not
-replace it. See "private.key".
+replace it, and does not try again: an administrator has to decide. See
+"private.key".
 
 **"the public key of this machine"** (from `tuntap-cli up`, or from
 `peer add`). A peer must be another machine, with a key of its own.

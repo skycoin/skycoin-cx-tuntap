@@ -1,2 +1,0 @@
-=== the rules of a moment go away (<the client>)
-RESULT: rules of a moment left: 0

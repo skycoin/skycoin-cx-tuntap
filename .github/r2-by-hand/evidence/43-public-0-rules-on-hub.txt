@@ -1,3 +1,0 @@
-=== rules of a moment on the network card of WINDOWS-11-R2, for the path outside the tunnel (18:04:16)
-RESULT: r2: TCP 5900 from the client on the network card: Allow, TCP 5900Any
-RESULT: r2: echo from the client on the network card: Allow, ICMPv4 RPC8

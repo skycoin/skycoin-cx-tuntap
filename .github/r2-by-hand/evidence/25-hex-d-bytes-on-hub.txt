@@ -1,8 +1,0 @@
-=== the bytes of the packets of the tunnel, as they came out of the tunnel adapter on WINDOWS-11-R2
-RESULT: the first TCP packet from the tunnel is at line -1 of 455
---- the first line with DROP, and what follows
-[00]0004.070C::2026-12-07 16:23:20.890409800 [Microsoft-Windows-PktMon] Drop: PktGroupId 9, PktNumber 1, Appearance 3, Direction Rx , Type IP , Component 49, Filter 1, DropReason INET: trans
-	Drop: ip: 10.10.0.2.60402 > 10.10.0.1.5201: Flags [S], seq 3995811201, win 64860, options [mss 1380,nop,wscale 8,nop,nop,sackOK], length 0
-[00]0004.070C::2026-12-07 16:23:20.890465700 [Microsoft-Windows-PktMon] Duplicate Drop: PktGroupId 9, PktNumber 1, Appearance 4, Direction Rx , Type IP , Component 49, Filter 1, DropReason I
-	Duplicate Drop: ip: 10.10.0.2.60402 > 10.10.0.1.5201: Flags [S], seq 3995811201, win 64860, options [mss 1380,nop,wscale 8,nop,nop,sackOK], length 0
-[00]0004.070C::2026-12-07 16:23:20.890471800 [Microsoft-Windows-PktMon] Duplicate Drop: PktGroupId 9, PktNumber 1, Appearance 5, Direction Rx , Type IP , Component 49, Filter 1, DropReason A

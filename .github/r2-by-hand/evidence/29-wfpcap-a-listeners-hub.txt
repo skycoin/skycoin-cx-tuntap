@@ -1,6 +1,0 @@
-=== on the hub: a listener on every address and a UDP answer (WINDOWS-11-R2, 16:39:09)
-RESULT: broad rule added: 1
-RESULT: the TCP receiver is process 4560; listeners on 5201: 0.0.0.0:5201
-RESULT: the UDP echo is process 7384; listeners on UDP 5201: 10.10.0.1:5201
-udp echo on 10.10.0.1:5201 at 16:39:18.873
-(no connection of the hub to itself this time: the receiver stays for the client)

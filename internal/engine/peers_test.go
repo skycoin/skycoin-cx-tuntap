@@ -59,20 +59,21 @@ func TestAPeerIsAddedAndRemovedThroughTheAPI(t *testing.T) {
 		t.Errorf("config.json keeps %+v, want the peer %s at 10.10.0.2", got, aKey(1))
 	}
 
-	// In base64, with an endpoint.
-	encoded := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32))
+	// In base64, with an endpoint. The key is 32 bytes of 0xff: as "wg"
+	// writes it, it is all slashes.
+	encoded := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xff}, 32))
 	st, err = client.AddPeer(ctx, api.PeerConfig{
 		PublicKey: encoded, Address: "10.10.0.3",
 		Endpoint: "192.0.2.9:51820"})
 	if err != nil {
 		t.Fatalf("peer add with a key in base64 gave %v", err)
 	}
-	want = append(want, api.PeerStatus{PublicKey: aKey(2),
+	want = append(want, api.PeerStatus{PublicKey: aKey(255),
 		Address: "10.10.0.3", Endpoint: "192.0.2.9:51820"})
 	if !slices.Equal(st.Peers, want) {
 		t.Errorf("after the second peer add the status says %+v, want %+v", st.Peers, want)
 	}
-	if got := peersOf(t, te.store); len(got) != 2 || got[1].PublicKey != aKey(2) {
+	if got := peersOf(t, te.store); len(got) != 2 || got[1].PublicKey != aKey(255) {
 		t.Errorf("config.json keeps %+v; the key must be in hex", got)
 	}
 	// The list says what the status says.
@@ -88,7 +89,7 @@ func TestAPeerIsAddedAndRemovedThroughTheAPI(t *testing.T) {
 	if !slices.Equal(st.Peers, want[1:]) {
 		t.Errorf("after peer remove the status says %+v, want %+v", st.Peers, want[1:])
 	}
-	wantSet[0] = transport.Peer{PublicKey: aKey(2),
+	wantSet[0] = transport.Peer{PublicKey: aKey(255),
 		Address:  netip.MustParseAddr("10.10.0.3"),
 		Endpoint: "192.0.2.9:51820",
 		AllowedIPs: []netip.Prefix{
@@ -97,8 +98,21 @@ func TestAPeerIsAddedAndRemovedThroughTheAPI(t *testing.T) {
 	if !sameTransportPeers(tr.lastSet(), wantSet) {
 		t.Errorf("after peer remove the transport has %+v, want %+v", tr.lastSet(), wantSet)
 	}
-	if got := peersOf(t, te.store); len(got) != 1 || got[0].PublicKey != aKey(2) {
-		t.Errorf("config.json keeps %+v, want only the peer %s", got, aKey(2))
+	if got := peersOf(t, te.store); len(got) != 1 || got[0].PublicKey != aKey(255) {
+		t.Errorf("config.json keeps %+v, want only the peer %s", got, aKey(255))
+	}
+
+	// Removed by its key as "wg" writes it, all slashes. The server took the
+	// key from the path decoded, saw a slash, and said that there is no such
+	// path (R2-09).
+	st, err = client.RemovePeer(ctx, encoded)
+	if err != nil {
+		t.Fatalf("peer remove with the key in base64 gave %v", err)
+	}
+	if len(st.Peers) != 0 || len(tr.lastSet()) != 0 || len(peersOf(t, te.store)) != 0 {
+		t.Errorf("after the second peer remove the status says %+v, the transport "+
+			"has %+v and config.json %+v; want no peer", st.Peers, tr.lastSet(),
+			peersOf(t, te.store))
 	}
 }
 

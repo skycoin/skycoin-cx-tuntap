@@ -1,5 +1,0 @@
-=== on the hub: now a listener that WMI starts on 0.0.0.0:5900 (WINDOWS-11-R2, 17:18:55)
---- what the listener of the SSH session got
-listening on 0.0.0.0:5900 since 17:18:22.171 as windows-11-r2\administrator, pid 5096, session 0, integrity Mandatory Label\High Mandatory Level Label S-1-16-12288 
-WMI made the listener: return value 0, pid 10900
-RESULT: the listener of WMI is there: 0.0.0.0:5900 pid 10900

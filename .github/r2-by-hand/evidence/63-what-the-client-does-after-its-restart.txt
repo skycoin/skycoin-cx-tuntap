@@ -1,8 +1,0 @@
-=== <the client> at 22:50:51
-processor time: 11, 11 percent
---- what uses more than 3 percent of the processor
---- Windows Update and the setup of Windows
-service BITS: Running
-service TrustedInstaller: Stopped
-service wuauserv: Running
-processes named setup, oobe, sysprep, TiWorker, MusToastHandler, MoUsoCoreWorker: 

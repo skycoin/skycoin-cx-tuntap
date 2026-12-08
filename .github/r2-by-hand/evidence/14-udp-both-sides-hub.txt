@@ -1,5 +1,0 @@
-=== UDP from both sides at once, outside WireGuard: this is the hub on WINDOWS-11-R2, peer <client-public> (15:36:31)
-=== phase 1, 0 to 12 seconds: only the client sends. Phase 2, 12 to 30 seconds: both send. One datagram every 700 ms.
-RESULT: the hub sent 59 datagrams and 0 came in
-RESULT: the last that came in: none
-the rule of a moment is gone: .Count left

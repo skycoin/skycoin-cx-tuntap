@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/skycoin/tuntap/internal/state"
 )
 
 // keepLogger puts the standard logger back after the test: uninstall
@@ -50,6 +52,32 @@ func TestUninstallThatGoesWellSaysNothingOfTheDriver(t *testing.T) {
 	if errOut.Len() != 0 {
 		t.Errorf("what the driver said after Uninstall returned was "+
 			"printed:\n%s", errOut.String())
+	}
+}
+
+// TestUninstallSaysEverythingThatStays: the message named the program files
+// and the state folder, and not the driver of Wintun, which stays in the
+// driver store of Windows (R2-04). It says now what stays and where, and
+// what takes the driver away.
+func TestUninstallSaysEverythingThatStays(t *testing.T) {
+	keepLogger(t)
+	var out, errOut bytes.Buffer
+
+	uninstallWith(&out, &errOut, func() error { return nil })
+	said := out.String()
+	for _, want := range []string{
+		"the program files stay",
+		"the state folder " + state.DefaultDir(),
+		"config.json, the private key and the log",
+		"the driver of Wintun stays in the driver store of Windows",
+		"another program may use it",
+		"pnputil /enum-drivers",
+		"wintun.inf",
+		"pnputil /delete-driver oem<N>.inf",
+	} {
+		if !strings.Contains(strings.ToLower(said), strings.ToLower(want)) {
+			t.Errorf("uninstall did not say %q:\n%s", want, said)
+		}
 	}
 }
 

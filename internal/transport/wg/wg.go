@@ -278,6 +278,12 @@ func (t *Transport) Close() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.dev == nil {
+		// A transport that never started has no device to stop, but it
+		// has the copy of the private key (see Options) and the forms
+		// that keep it out of the log. They go with the transport, also
+		// when its Start failed.
+		t.opts.PrivateKey.Clear()
+		t.secrets = nil
 		return nil
 	}
 	t.dev.Close()

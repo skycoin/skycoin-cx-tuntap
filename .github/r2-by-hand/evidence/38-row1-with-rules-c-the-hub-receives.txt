@@ -1,5 +1,0 @@
-=== the hub receives: WMI starts a receiver on 10.10.0.1:5201 (WINDOWS-11-R2, 17:26:54)
-rules of a moment on this machine: 3
-RESULT: WMI made the receiver: return value 0, pid 15892
-RESULT: it listens: 10.10.0.1:5201 pid 15892
-listening on 10.10.0.1:5201 since 17:27:00.591, as windows-11-r2\administrator, pid 15892, started by WmiPrvSE.exe (15576)
