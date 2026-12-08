@@ -178,10 +178,10 @@ Allow / deny lists
            The throughput on one machine, with the benchmark of the
            engine (two engines, the real WireGuard, packets of 1400
            bytes): 13.7 to 14.2 microseconds a packet on e96e98f,
-           without the filter, and 13.6 to 14.7 with it. The filter
-           takes about 250 nanoseconds a packet, and makes no
-           allocation. That is not the number of two machines: R3
-           measures it there.
+           without the filter, and 13.6 to 14.7 with it, with the same
+           11 allocations a packet in both. The filter alone takes about
+           250 nanoseconds a packet. That is not the number of two
+           machines: R3 measures it there.
            On one machine with Windows Server 2025, a runner of GitHub,
            with a temporary workflow: a pass through the real service
            with the CLI, and a program of ours in the place of the
