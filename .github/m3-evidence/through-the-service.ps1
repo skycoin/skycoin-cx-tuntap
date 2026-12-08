@@ -328,12 +328,12 @@ try {
     }
     Run-Program $cli deny add fd00::1
     $cfg = Get-Content $config -Raw | ConvertFrom-Json
-    if ("$($cfg.filter.deny)" -ne "fd00::1/32") { throw "config.json does not keep the rule added while down" }
+    if ("$($cfg.filter.deny)" -ne "fd00::1/128") { throw "config.json does not keep the rule added while down" }
     Write-Host "RESULT M3-26: conns says (none) while the adapter is down, and a rule added then is in config.json"
     Run-Program $cli up
     $status = Wait-Handshake
     Write-Host $status
-    if ($status -notmatch "(?m)^Deny:\s+1" -or $status -notmatch "(?m)^\s+fd00::1/32\r?$") {
+    if ($status -notmatch "(?m)^Deny:\s+1" -or $status -notmatch "(?m)^\s+fd00::1/128\r?$") {
         throw "after up the status does not show the rule that was added while down"
     }
     Check-Pings "M3-27 (after up, the other machine is reached as the lists say)" "answered"
