@@ -11,7 +11,6 @@ import (
 	"net/netip"
 	"sync"
 
-	"golang.zx2c4.com/wireguard/conn"
 	wgdevice "golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
 
@@ -71,9 +70,10 @@ type device interface {
 }
 
 var (
-	// newDevice makes the WireGuard device of the adapter dev.
+	// newDevice makes the WireGuard device of the adapter dev, on the
+	// bind of newBind.
 	newDevice = func(dev tun.Device, logger *wgdevice.Logger) device {
-		return wgdevice.NewDevice(dev, conn.NewDefaultBind(), logger)
+		return wgdevice.NewDevice(dev, newBind(), logger)
 	}
 	// lookupHost gives the addresses of a host by its name. An endpoint
 	// that names a host is the only place where the transport looks a
