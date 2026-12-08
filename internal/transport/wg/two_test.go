@@ -45,8 +45,16 @@ func newNode(t *testing.T, port uint16) *node {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return newNodeWithKey(t, private, port)
+}
+
+// newNodeWithKey is a node with this private key: a machine that comes
+// back keeps its key.
+func newNodeWithKey(t *testing.T, private key.Private, port uint16) *node {
+	t.Helper()
 	n := &node{private: private, adapter: tuntest.NewChannelTUN(),
 		log: &bytes.Buffer{}}
+	var err error
 	n.tr, err = New(Options{PrivateKey: private, Port: port,
 		Logf: func(format string, args ...any) {
 			fmt.Fprintf(n.log, format+"\n", args...)
@@ -168,6 +176,41 @@ func connected(t *testing.T) (hub, client *node) {
 	receive(t, hub)
 	handshakenWith(t, hub, client.publicKey())
 	return hub, client
+}
+
+// TestTheHubHearsAClientThatWentAndCameBack: the client goes away while
+// the hub has a packet for it, as when the service of the client restarts.
+// The hub sends to the port where the client was, and nothing listens
+// there now: the system of the client says "port unreachable". On Windows
+// that comes to the socket of the hub as a reset of the connection. The
+// hub must hear the client when it comes back: the same machine, so the
+// same key, and another port.
+func TestTheHubHearsAClientThatWentAndCameBack(t *testing.T) {
+	hub, client := connected(t)
+	if err := client.tr.Close(); err != nil {
+		t.Fatalf("taking the client away: %v", err)
+	}
+	// What the hub had for the client, and more of the same.
+	for i := 0; i < 5; i++ {
+		send(t, hub, ping(clientAddress, hubAddress))
+		time.Sleep(20 * time.Millisecond)
+	}
+	// The system says "port unreachable" once for each.
+	time.Sleep(300 * time.Millisecond)
+
+	back := newNodeWithKey(t, client.private, 0)
+	mustSet(t, back.tr, aPeerFor(hub.publicKey(), hubAddress, hub.endpoint(),
+		25*time.Second, netip.MustParsePrefix(hubNetwork)))
+	hello := ping(hubAddress, clientAddress)
+	send(t, back, hello)
+	if got := receive(t, hub); !bytes.Equal(got, hello) {
+		t.Fatalf("the hub got another packet than the client that came back sent:\n%x\n%x", got, hello)
+	}
+	answer := ping(clientAddress, hubAddress)
+	send(t, hub, answer)
+	if got := receive(t, back); !bytes.Equal(got, answer) {
+		t.Fatalf("the client that came back got another packet than the hub sent:\n%x\n%x", got, answer)
+	}
 }
 
 func TestTwoTransportsPassPacketsOverUDP(t *testing.T) {
