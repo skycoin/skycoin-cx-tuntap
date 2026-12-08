@@ -64,9 +64,10 @@ packet. A fuzz test covers it.
 
 ## 6. The connection table
 
-- An entry is one direction: protocol, source, destination and ports
-  (for ICMP the type). The other direction is an entry of its own, so
-  each entry has one verdict.
+- An entry is one way of a connection: the direction with the
+  protocol, source, destination and ports (for ICMP the type and the
+  code). The other way is an entry of its own, whatever its addresses,
+  so each entry has one verdict (R3-01).
 - Each says first seen, last seen, packets, bytes and the verdict.
 - At most 4096 entries. When the table is full, the entry not seen for
   the longest goes. An entry that nothing was seen of for 10 minutes

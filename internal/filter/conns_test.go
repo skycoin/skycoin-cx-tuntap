@@ -130,6 +130,25 @@ func TestTheTableIsNewestFirst(t *testing.T) {
 	}
 }
 
+// TestTheTwoWaysOfTheSameAddressesAreTwoEntries: a packet that leaves and
+// one that arrives are never counted together, although they have the same
+// addresses and ports (R3-01).
+func TestTheTwoWaysOfTheSameAddressesAreTwoEntries(t *testing.T) {
+	tbl := smallTable(10, time.Minute)
+	out := parsed(t, tcp4()) // 10.10.0.2:51000 -> 10.10.0.1:5201, leaving
+	in := parsed(t, tcp4())  // the same addresses and ports, arriving
+	tbl.add(&out, Out, Allow, start)
+	tbl.add(&in, In, Allow, start.Add(time.Second))
+	tbl.add(&out, Out, Allow, start.Add(2*time.Second))
+	want := []string{
+		"allow out 10.10.0.2 -> 10.10.0.1 2 pkts",
+		"allow in 10.10.0.2 -> 10.10.0.1 1 pkts",
+	}
+	if got := connsOf(t, tbl, start.Add(3*time.Second)); !slicesEqual(got, want) {
+		t.Errorf("the table is\n got %v\nwant %v", got, want)
+	}
+}
+
 // TestAnEntrySaysTheTypeOfICMPAsWhatItIs: an echo request and an echo
 // reply by name, any other type by its numbers, and nothing for a protocol
 // that is not ICMP.
@@ -305,7 +324,7 @@ func TestTheTableFromManyGoroutines(t *testing.T) {
 	seen := map[connKey]int{}
 	for _, c := range conns {
 		p := Packet{Src: c.Src, Dst: c.Dst, SrcPort: c.SrcPort, DstPort: c.DstPort, Proto: c.Proto}
-		k := p.key(c.Verdict)
+		k := p.key(c.Direction, c.Verdict)
 		seen[k]++
 	}
 	for k, n := range seen {

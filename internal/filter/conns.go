@@ -48,10 +48,12 @@ func (d Direction) String() string {
 // Conn is one entry of the connection table (playbook, M3): one direction
 // of one connection, and what was seen of it.
 //
-// The other direction of a connection is an entry of its own. So every
-// entry has one verdict, and a connection that was allowed and then
-// denied is two entries: one for the packets that passed, and one for
-// those that did not.
+// The other direction of a connection is an entry of its own, whatever
+// its addresses: a packet that leaves and one that arrives are never
+// counted together, even when they have the same addresses and ports
+// (R3-01). So every entry has one verdict, and a connection that was
+// allowed and then denied is two entries: one for the packets that
+// passed, and one for those that did not.
 type Conn struct {
 	Verdict   Verdict
 	Direction Direction
@@ -86,18 +88,23 @@ func (c Conn) ICMPText() string {
 }
 
 // connKey is what makes an entry: a connection in one direction, and the
-// verdict that its packets got.
+// verdict that its packets got. The direction is part of it, so that a
+// packet that leaves and one that arrives with the same addresses and
+// ports are two entries (R3-01).
 type connKey struct {
 	verdict            Verdict
+	in                 bool
 	proto              uint8
 	src, dst           netip.Addr
 	srcPort, dstPort   uint16
 	icmpType, icmpCode uint8
 }
 
-// key is the entry a packet belongs to.
-func (p *Packet) key(verdict Verdict) connKey {
-	return connKey{verdict: verdict, proto: p.Proto, src: p.Src, dst: p.Dst,
+// key is the entry a packet belongs to: the packet as it was read, in the
+// way it went, with the verdict that it got.
+func (p *Packet) key(dir Direction, verdict Verdict) connKey {
+	return connKey{verdict: verdict, in: dir == In, proto: p.Proto,
+		src: p.Src, dst: p.Dst,
 		srcPort: p.SrcPort, dstPort: p.DstPort,
 		icmpType: p.ICMPType, icmpCode: p.ICMPCode}
 }
@@ -151,7 +158,7 @@ func (t *table) add(p *Packet, dir Direction, verdict Verdict, now time.Time) {
 	defer t.mu.Unlock()
 	t.sweepLocked(now)
 
-	key := p.key(verdict)
+	key := p.key(dir, verdict)
 	e, there := t.entries[key]
 	if !there {
 		if t.entries == nil {
