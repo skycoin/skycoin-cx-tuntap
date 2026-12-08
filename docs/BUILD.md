@@ -158,11 +158,11 @@ every push to the main branch. The workflow is
   The Windows job is the only one that runs the Windows-only tests: the
   named pipe, the protection of the state folder and the security
   descriptors. Tests that need a real installation are skipped there.
-  Three of them run by hand on Windows, with administrator rights and
-  `TUNTAP_SERVICE_TEST=1`: `TestInstallAndUninstall` and
-  `TestFirewallRule` in `internal/svc`, and
-  `TestAddressOfAnotherAdapter` in `internal/netcfg`. The comment of
-  each test says what it needs.
+  Four of them run by hand on Windows, with administrator rights and
+  `TUNTAP_SERVICE_TEST=1`: `TestInstallAndUninstall`,
+  `TestFirewallRule` and `TestTunnelFirewallRule` in `internal/svc`,
+  and `TestAddressOfAnotherAdapter` in `internal/netcfg`. The comment
+  of each test says what it needs.
 
   The transport is tested with the real WireGuard device on both
   systems: two transports in one process talk to each other over UDP on
@@ -190,8 +190,9 @@ M1 brings the Windows service, the adapter and the CLI. M2 brings the
 transport: a tunnel between two machines, with the peers of a machine in
 `config.json` and the private key of the machine in the state folder.
 M3 brings the allow and deny lists: a filter around the adapter passes
-only what the lists allow, and the CLI changes them. macOS (M7) and
-Linux (M9) do not run yet; the programs say so.
+only what the lists allow, the CLI changes them, and the program makes
+the rule of Windows Firewall that lets what the filter passed come in.
+macOS (M7) and Linux (M9) do not run yet; the programs say so.
 
 ### Install
 
@@ -216,13 +217,21 @@ Linux (M9) do not run yet; the programs say so.
    ends with an error.
 
    A new installation is a client (see "Two machines"): it listens on
-   no port and needs no firewall rule. When `config.json` says `"role":
-   "hub"`, `install` makes an inbound rule `tuntap` in Windows Firewall
-   for the UDP port of the hub, and `uninstall` removes it. The server
-   keeps the rule right as well: a hub makes it when it comes up, and a
-   machine that is a client takes it away at its next start, or when its
-   adapter is brought up again, so a port does not stay open after a hub
-   is made a client.
+   no port and needs no firewall rule for a port. When `config.json`
+   says `"role": "hub"`, `install` makes an inbound rule `tuntap` in
+   Windows Firewall for the UDP port of the hub. The server keeps the
+   rule right as well: a hub makes it when it comes up, and a machine
+   that is a client takes it away at its next start, or when its adapter
+   is brought up again, so a port does not stay open after a hub is made
+   a client.
+
+   The server makes one more rule, `tuntap tunnel`, when the adapter
+   comes up, on a client as on a hub: Windows Firewall lets nothing come
+   in on the adapter `tuntap` that has no rule. The rule lets what the
+   filter passed come in on that adapter, and on no other network of the
+   machine. It is made anew, and on, whenever the adapter comes up, also
+   when it was taken away or switched off by hand. `uninstall` removes
+   both rules.
 
    Windows counts the service as running only once the server has its
    state folder, its log and its local socket: `install` returns then.
@@ -329,6 +338,7 @@ sends them. There is no field for a private key.
     %ProgramData%\tuntap\private.key            the private key of this machine
     %ProgramData%\tuntap\tuntap.log             the log: two files of 1 MiB at most
     Windows Firewall, inbound rule "tuntap"    only on a hub: its UDP port
+    Windows Firewall, inbound rule "tuntap tunnel"   lets in what the filter passed, on the adapter only
     \\.\pipe\ProtectedPrefix\Administrators\tuntap    the local socket
     Event Viewer, Windows Logs, Application     when the service did not start or ended with an error
 
@@ -507,22 +517,20 @@ peer, the hub, and reaches it at its endpoint.
    says `(none)` until a client sends.
 
    A ping from one machine to the other does not go through by default,
-   and neither does a TCP connection. Two things stop it: Windows
-   Firewall, here, and the lists of the filter, in step 7. Windows
-   Firewall counts the adapter `tuntap` as a network of the Public
-   profile, and lets nothing come in on it that has no rule. Allow on
-   each machine what the tunnel should let in, in PowerShell as
-   administrator. For ping:
+   and neither does a TCP connection: the lists of the filter stop it,
+   in step 7. Windows Firewall does not stop it again. It counts the
+   adapter `tuntap` as a network of the Public profile, and lets nothing
+   come in on it that has no rule, and the program makes that rule:
+   `tuntap tunnel`, which lets what the filter passed come in on the
+   adapter (see "Install"). So the lists say what reaches this machine
+   through the tunnel. When `status` shows a warning that a firewall
+   rule could not be made, nothing comes in: see "When something
+   fails".
 
-       New-NetFirewallRule -DisplayName "ping on the tunnel" -Direction Inbound -Action Allow -Protocol ICMPv4 -IcmpType 8 -InterfaceAlias tuntap
-
-   A TCP connection needs a rule for its port on the machine that
-   answers, made in the same way with `-Protocol TCP -LocalPort
-   <port>`. The rules stay until they are taken away. The program makes
-   no rule for what comes in on the tunnel itself in M2: Windows
-   Firewall is the administrator's here, as it is on any other network
-   of the machine. That comes to the program in M3, with the filter
-   (docs/reviews/R2.md, R2-02).
+   A block rule of Windows Firewall of your own wins over the rule of the
+   program: Windows Firewall blocks before it allows. So an
+   administrator can stop more than the lists stop, with a block rule,
+   and needs no rule of the program to be off.
 
    When the hub is behind another firewall, as on a machine in a cloud,
    its UDP port must be open there too. A ping to the public address of
@@ -681,9 +689,9 @@ The design of the filter is in `docs/design/M3-allow-deny-lists.md`.
 
 The log then goes to the console and to the log file. The console says
 when the server is ready and the CLI can connect. Only one server can
-run: a second one does not get the local socket. A hub makes its
-firewall rule in the same way from a console; that needs the
-administrator rights too.
+run: a second one does not get the local socket. The firewall rules are
+made in the same way from a console, the one of a hub and the one of
+the tunnel; that needs the administrator rights too.
 
 ## Proof of the offline build
 
@@ -903,10 +911,11 @@ the address, since it is in the deny list, or in neither list while the
 default is "deny". `tuntap-cli status` shows the lists, and
 `tuntap-cli allow add <rule>` lets the address pass (step 7 of "Two
 machines"). An entry with `allow` and no answer: the packet went
-through the tunnel, and Windows Firewall lets nothing come in on the
-adapter `tuntap` that has no rule. Step 6 of "Two machines" has the
-rules. To see what the firewall drops, switch its log on
-(`Set-NetFirewallProfile -LogBlocked True`): it is
+through the tunnel, and Windows Firewall did not let it come in. The
+rule of the tunnel could not be made, and `status` shows a warning
+(next entry); or a block rule stops it; or the rule `tuntap tunnel` is
+off, which lasts until the next `up`. To see what the firewall drops,
+switch its log on (`Set-NetFirewallProfile -LogBlocked True`): it is
 `C:\Windows\System32\LogFiles\Firewall\pfirewall.log`, and a dropped
 packet of the tunnel has an address of the tunnel in it.
 
@@ -920,6 +929,12 @@ UTF-8. A byte order mark in front of the file is passed over.
 Windows Firewall, so no client reaches it. The Windows Firewall service
 (`MpsSvc`) must run, and the server needs administrator rights for the
 rule. `tuntap-cli down` and `up` try again.
+
+**"Warning: the firewall rule for the tunnel adapter "tuntap" could not
+be made"** (from `tuntap-cli status`). The adapter is up, but Windows
+Firewall lets nothing come in on it: nothing reaches this machine
+through the tunnel, whatever the lists say. As below, the Windows
+Firewall service must run. `tuntap-cli down` and `up` try again.
 
 **"Warning: the firewall rule of a hub could not be taken away"** (from
 `tuntap-cli status`, on a machine that is a client now). A rule of the

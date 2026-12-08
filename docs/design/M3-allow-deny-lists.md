@@ -121,8 +121,28 @@ there already is 409, one that is not there is 404, and what is no
 rule is 400. The CLI has `allow` and `deny` with `list`, `add` and
 `remove`, and `conns`, in the form the proposal gives (section 7).
 
-## 9. For the reviewer to decide
+## 9. What was left to the reviewer
 
 - The three numbers: 1024 rules in a list, 4096 entries, 10 minutes.
 - The step of config.json to version 2.
 - That the table is empty after every "up".
+
+R3 found all three right for this tunnel, and the owner signed them
+off when M3 was closed. They stay as they are.
+
+## 10. The tunnel adapter and Windows Firewall (R2-02)
+
+Windows Firewall lets nothing come in on the adapter `tuntap` that has
+no rule, as on any other network of the machine. Without a rule an
+allowed address is not reachable. Of the three ways in the record of R2,
+this is the first: the program makes one inbound rule for the interface
+`tuntap`, named `tuntap tunnel`, when the adapter comes up, and
+`uninstall` takes it away. By then the filter stands before the
+adapter: what comes in there has passed WireGuard and the lists, so
+Windows Firewall is the second gate and not the only one.
+
+The rule is for that adapter only, and for every protocol: on another
+network of the machine the firewall stays as it is, and no filter of
+tuntap stands there. A block rule of the administrator wins over it.
+When the rule cannot be made, the adapter is up all the same and
+"status" carries a warning, as for the rule of a hub.

@@ -117,7 +117,8 @@ func serve(ctx context.Context, console bool, ready func()) (err error) {
 		runtime.GOOS+"/"+runtime.GOARCH)
 
 	// The firewall rule of a hub is made by the engine after the hub
-	// came up, so that it is right whatever config.json says now.
+	// came up, so that it is right whatever config.json says now, and the
+	// rule of the tunnel after the adapter came up.
 	eng, err := engine.New(engine.Options{Store: store, Firewall: svc.Firewall{}})
 	if err != nil {
 		return err

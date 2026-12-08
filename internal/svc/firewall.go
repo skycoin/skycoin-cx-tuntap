@@ -1,12 +1,22 @@
 package svc
 
-// Firewall keeps the firewall rule of a hub (playbook, M2): the UDP port
-// of a hub is open, and a machine that is not a hub has no such rule. The
-// engine asks for it at every start (for a machine that is not a hub) and
-// after the adapter came up (engine.HubFirewall); install makes the rule
-// for the config that it finds there.
+// Firewall keeps the rules of tuntap right in Windows Firewall. One is the
+// rule of a hub (playbook, M2): the UDP port of a hub is open, and a
+// machine that is not a hub has no such rule. The engine asks for it at
+// every start (for a machine that is not a hub) and after the adapter came
+// up (engine.HubFirewall); install makes the rule for the config that it
+// finds there.
 //
-// On Windows it is one inbound rule in Windows Firewall, named as the
-// service. Nothing is logged of a packet that passes, and nothing else is
-// opened: one rule, one protocol, one port.
+// The other is the rule of the tunnel (R2-02): Windows Firewall lets
+// nothing come in on the adapter of the tunnel that has no rule, as on any
+// other network of the machine. The rule lets what arrives on that adapter
+// come in. What arrives there has passed WireGuard and the filter, which
+// stands before the adapter. The engine makes the rule after the adapter
+// came up, and uninstall takes it away.
+//
+// On Windows each is one inbound rule, named as the service, and the rule
+// of the tunnel with " tunnel" after that name. Nothing is logged of a
+// packet that passes, and nothing else is opened: the rule of a hub is one
+// protocol and one port, and the rule of the tunnel is for the adapter of
+// the tunnel only.
 type Firewall struct{}

@@ -28,6 +28,13 @@ var (
 	sysAllocStringLen = oleaut32.NewProc("SysAllocStringLen")
 	sysStringLen      = oleaut32.NewProc("SysStringLen")
 	sysFreeString     = oleaut32.NewProc("SysFreeString")
+
+	// For a VARIANT (variant_windows.go): what it holds is let go, and an
+	// array is read.
+	variantClear        = oleaut32.NewProc("VariantClear")
+	safeArrayGetLBound  = oleaut32.NewProc("SafeArrayGetLBound")
+	safeArrayGetUBound  = oleaut32.NewProc("SafeArrayGetUBound")
+	safeArrayGetElement = oleaut32.NewProc("SafeArrayGetElement")
 )
 
 // withCOM calls fn on a thread of its own, with COM made ready for it.
@@ -63,6 +70,16 @@ type comObject struct{ vtbl *[48]uintptr }
 func (o *comObject) call(at int, args ...uintptr) error {
 	this := []uintptr{uintptr(unsafe.Pointer(o))}
 	hr, _, _ := syscall.SyscallN(o.vtbl[at], append(this, args...)...)
+	if hr == 0 {
+		return nil
+	}
+	return comError(hr)
+}
+
+// callProc is a function of a DLL of COM (oleaut32), with args. These say
+// in their answer whether the call went well, as an object of COM does.
+func callProc(proc *windows.LazyProc, args ...uintptr) error {
+	hr, _, _ := syscall.SyscallN(proc.Addr(), args...)
 	if hr == 0 {
 		return nil
 	}

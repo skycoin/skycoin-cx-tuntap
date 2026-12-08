@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,15 +53,21 @@ type NetworkConfigurer interface {
 // once (package transport).
 type TransportMaker func(private key.Private, port uint16) (transport.Transport, error)
 
-// HubFirewall keeps the firewall rule of a hub right: the UDP port of a
-// hub is open, and a machine that is not a hub has no such rule. The engine
-// asks at every start (a machine that is not a hub takes the rule away
-// then) and after the adapter came up (a hub makes the rule, a client takes
-// it away). On Windows it is svc.Firewall; on other systems a hub needs no
-// rule.
+// HubFirewall keeps the rules of tuntap right in the firewall of the
+// machine. The rule of a hub: the UDP port of a hub is open, and a machine
+// that is not a hub has no such rule. The engine asks at every start (a
+// machine that is not a hub takes the rule away then) and after the adapter
+// came up (a hub makes the rule, a client takes it away). And the rule of
+// the tunnel (R2-02): Windows Firewall lets nothing come in on the adapter
+// of the tunnel that has no rule. The engine makes it after the adapter
+// came up, on a hub as on a client. On Windows it is svc.Firewall; on other
+// systems a hub needs no rule.
 type HubFirewall interface {
 	AllowHub(port uint16) error
 	RemoveRule() error
+	// AllowTunnel makes the rule that lets what arrives on the adapter come
+	// in. What arrives there has passed the filter.
+	AllowTunnel(adapter string) error
 }
 
 // Options says what the engine uses.
@@ -75,8 +82,9 @@ type Options struct {
 	// Transport makes the transport of the adapter. nil is the WireGuard
 	// transport (package wg), which logs to Logger.
 	Transport TransportMaker
-	// Firewall keeps the rule of a hub's UDP port right: open for a hub,
-	// and taken away when this machine is a client. nil is none.
+	// Firewall keeps the rule of a hub's UDP port right (open for a hub,
+	// and taken away when this machine is a client), and makes the rule of
+	// the tunnel when the adapter came up. nil is none.
 	Firewall HubFirewall
 	// Logger is where the engine logs. nil is log.Default().
 	Logger *log.Logger
@@ -308,8 +316,8 @@ func (e *Engine) start(ctx context.Context, cfg state.Config) {
 }
 
 // cameUp keeps what "status" says after the adapter came up, and begins
-// what runs while it is up: the watcher of the transport, and the firewall
-// rule of a hub. The caller has opMu.
+// what runs while it is up: the watcher of the transport, the rule of the
+// tunnel, and the firewall rule of a hub. The caller has opMu.
 func (e *Engine) cameUp(dev tun.Device, flt *filter.Device,
 	tr transport.Transport, cfg state.Config) {
 	e.mu.Lock()
@@ -317,7 +325,7 @@ func (e *Engine) cameUp(dev tun.Device, flt *filter.Device,
 	e.watchers.Add(1)
 	e.mu.Unlock()
 	go e.watch(dev, tr)
-	e.firewallRule(cfg)
+	e.warnOf(e.tunnelRule(), e.hubRule(cfg))
 }
 
 // watch waits until the transport of the adapter stops. When it stopped by
@@ -775,40 +783,69 @@ func (e *Engine) stopAdapter() {
 	e.mu.Unlock()
 }
 
-// firewallRule makes the firewall say what cfg needs: the UDP port of a
-// hub open, and no rule of ours when this machine is not a hub. So a rule
-// does not stay after a hub is made a client, and a client is not left
-// with a port that another program could listen on. When it cannot be
-// done, the adapter is up all the same: it is tried again at the next
-// start or "up", and the status carries a warning. The caller has opMu.
+// firewallRule makes the firewall say what cfg needs at a start, while the
+// adapter is not up: the UDP port of a hub open, and no rule of ours when
+// this machine is not a hub. So a rule does not stay after a hub is made a
+// client, and a client is not left with a port that another program could
+// listen on. The caller has opMu.
 func (e *Engine) firewallRule(cfg state.Config) {
+	e.warnOf(e.hubRule(cfg))
+}
+
+// tunnelRule makes the rule that lets what the filter passed come in on the
+// adapter (R2-02). Without it nothing comes in on the adapter of the tunnel
+// on a default Windows, whatever the lists say. The caller has opMu.
+func (e *Engine) tunnelRule() error {
 	if e.opts.Firewall == nil {
-		return
+		return nil
 	}
-	var (
-		err  error
-		what string
-	)
+	if err := e.opts.Firewall.AllowTunnel(e.adapter); err != nil {
+		return fmt.Errorf("the firewall rule for the tunnel adapter %q could "+
+			"not be made: %w", e.adapter, err)
+	}
+	return nil
+}
+
+// hubRule makes the firewall say what cfg needs for a hub: the UDP port of
+// a hub open, and no rule of ours when this machine is not a hub. The caller
+// has opMu.
+func (e *Engine) hubRule(cfg state.Config) error {
+	if e.opts.Firewall == nil {
+		return nil
+	}
 	if cfg.Role == state.RoleHub {
 		port := uint16(cfg.Port)
-		what = fmt.Sprintf("the firewall rule for the UDP port %d of the hub "+
-			"could not be made", port)
-		err = e.opts.Firewall.AllowHub(port)
-	} else {
-		what = "the firewall rule of a hub could not be taken away"
-		err = e.opts.Firewall.RemoveRule()
+		if err := e.opts.Firewall.AllowHub(port); err != nil {
+			return fmt.Errorf("the firewall rule for the UDP port %d of the hub "+
+				"could not be made: %w", port, err)
+		}
+		return nil
+	}
+	if err := e.opts.Firewall.RemoveRule(); err != nil {
+		return fmt.Errorf("the firewall rule of a hub could not be taken away: %w", err)
+	}
+	return nil
+}
+
+// warnOf keeps what went wrong of the firewall without keeping the adapter
+// from coming up: "status" carries it as a warning, and the log says it. It
+// is tried again at the next start or "up". Nothing of it, and there is no
+// warning. The caller has opMu.
+func (e *Engine) warnOf(errs ...error) {
+	var said []string
+	for _, err := range errs {
+		if err != nil {
+			said = append(said, err.Error())
+		}
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if err == nil {
-		e.warning = ""
-		return
+	e.warning = strings.Join(said, "; ")
+	if len(said) > 0 {
+		// Said here: nobody else sees that it went wrong, the adapter being
+		// up all the same.
+		e.log.Print(e.warning)
 	}
-	err = fmt.Errorf("%s: %w", what, err)
-	e.warning = err.Error()
-	// Said here: nobody else sees that it went wrong, the adapter being
-	// up all the same.
-	e.log.Print(err)
 }
 
 // parts is the adapter, the filter around it, the config it was made with,

@@ -49,10 +49,9 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   `peer add` and `peer remove`, and `status` shows each peer with its
   last handshake and its counters. `install` makes the firewall rule of
   a hub, and the server keeps it right, also when a hub is made a
-  client. Windows Firewall lets nothing come in on the tunnel that it
-  has no rule for, as on any other network of the machine: the
-  administrator says what the tunnel lets in (`docs/BUILD.md`, "Two
-  machines"). The code is tested with the real WireGuard device, over
+  client. Windows Firewall lets nothing come in on the tunnel that has
+  no rule: the program makes the rule for the tunnel adapter, and the
+  lists say what passes (`docs/BUILD.md`, "Two machines"). The code is tested with the real WireGuard device, over
   UDP on one machine, and the "done when" list ran on two pairs of
   Windows machines. The record of R2 has the runs and the number of the
   throughput (`docs/reviews/R2.md`).

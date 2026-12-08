@@ -341,14 +341,18 @@ func (tr *fakeTransport) lastSet() []transport.Peer {
 	return tr.sets[len(tr.sets)-1]
 }
 
-// fakeFirewall is what lets the UDP port of a hub through, and what takes
-// the rule away for a client, in a test.
+// fakeFirewall is what lets the UDP port of a hub through, what takes the
+// rule away for a client, and what lets what arrives on the tunnel come in,
+// in a test.
 type fakeFirewall struct {
 	mu        sync.Mutex
 	ports     []uint16
 	removals  int
 	err       error // what AllowHub gives
 	removeErr error // what RemoveRule gives
+	adapters  []string
+	tunnelErr error  // what AllowTunnel gives
+	onTunnel  func() // called by AllowTunnel before it answers
 }
 
 func (f *fakeFirewall) AllowHub(port uint16) error {
@@ -356,6 +360,16 @@ func (f *fakeFirewall) AllowHub(port uint16) error {
 	defer f.mu.Unlock()
 	f.ports = append(f.ports, port)
 	return f.err
+}
+
+func (f *fakeFirewall) AllowTunnel(adapter string) error {
+	f.mu.Lock()
+	f.adapters = append(f.adapters, adapter)
+	f.mu.Unlock()
+	if f.onTunnel != nil {
+		f.onTunnel()
+	}
+	return f.tunnelErr
 }
 
 func (f *fakeFirewall) RemoveRule() error {
@@ -369,6 +383,13 @@ func (f *fakeFirewall) asked() []uint16 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.ports)
+}
+
+// tunnels is the adapters the rule of the tunnel was asked for.
+func (f *fakeFirewall) tunnels() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.adapters)
 }
 
 // removed is how often the rule was taken away.
@@ -1820,6 +1841,109 @@ func TestAServerThatStartsWithAClientRemovesTheHubRule(t *testing.T) {
 	})
 	if asked := firewall.asked(); len(asked) != 0 {
 		t.Errorf("the firewall was asked for the ports %v, want none", asked)
+	}
+	// The rule of the tunnel is made when the adapter comes up, and the
+	// adapter stays down here.
+	if asked := firewall.tunnels(); len(asked) != 0 {
+		t.Errorf("the rule of the tunnel was asked for %v while the adapter is down, want none", asked)
+	}
+}
+
+// TestTheRuleOfTheTunnelIsMadeWhenTheAdapterComesUp: on a client as on a
+// hub, and only once the adapter is there, since the rule is for the adapter
+// by its name. It stays when the adapter goes down, and is made sure of
+// again when the adapter comes up (R2-02).
+func TestTheRuleOfTheTunnelIsMadeWhenTheAdapterComesUp(t *testing.T) {
+	for _, role := range []struct {
+		name string
+		cfg  state.Config
+	}{{"a client", clientConfig(false)}, {"a hub", hubConfig(false)}} {
+		t.Run(role.name, func(t *testing.T) {
+			te := newTestEngine(t, role.cfg)
+			firewall := &fakeFirewall{}
+			te.e.opts.Firewall = firewall
+			// What the status said of the adapter each time the rule was
+			// asked for. Up runs in the goroutine of the test, so this is
+			// read after it wrote.
+			var adapterWhenAsked []string
+			firewall.onTunnel = func() {
+				adapterWhenAsked = append(adapterWhenAsked, te.e.Status().Adapter)
+			}
+			ctx := context.Background()
+			if err := te.e.Up(ctx); err != nil {
+				t.Fatal(err)
+			}
+			want := []string{te.e.adapter}
+			if asked := firewall.tunnels(); !slices.Equal(asked, want) {
+				t.Errorf("the rule of the tunnel was asked for %v, want %v once", asked, want)
+			}
+			if !slices.Equal(adapterWhenAsked, want) {
+				t.Errorf("when the rule was asked for, the status said the adapter "+
+					"%q: the adapter must be up then, or the rule is for nothing",
+					adapterWhenAsked)
+			}
+
+			// Down: the rule stays. Up again: it is made sure of.
+			if err := te.e.Down(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if asked := firewall.tunnels(); len(asked) != 1 {
+				t.Errorf("after down the rule of the tunnel was asked for %v, want once still", asked)
+			}
+			if err := te.e.Up(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if asked := firewall.tunnels(); !slices.Equal(asked, []string{te.e.adapter, te.e.adapter}) {
+				t.Errorf("after down and up the rule of the tunnel was asked for %v, want twice", asked)
+			}
+		})
+	}
+}
+
+// TestARuleOfTheTunnelThatCannotBeMadeIsAWarning: as for the rule of a hub.
+// The adapter comes up all the same, and the status says what went wrong: an
+// administrator must see that nothing comes in through the tunnel.
+func TestARuleOfTheTunnelThatCannotBeMadeIsAWarning(t *testing.T) {
+	te := newTestEngine(t, clientConfig(false))
+	firewall := &fakeFirewall{tunnelErr: errors.New("access is denied")}
+	te.e.opts.Firewall = firewall
+	ctx := context.Background()
+	if err := te.e.Up(ctx); err != nil {
+		t.Fatalf("the adapter did not come up because of the firewall rule: %v", err)
+	}
+	st := te.e.Status()
+	for _, want := range []string{"firewall rule", `tunnel adapter "tuntap"`, "access is denied"} {
+		if !strings.Contains(st.Warning, want) {
+			t.Errorf("the warning %q does not say %q", st.Warning, want)
+		}
+		if !strings.Contains(te.log.String(), want) {
+			t.Errorf("the log does not say %q:\n%s", want, te.log.String())
+		}
+	}
+	// The warning goes with the adapter.
+	if err := te.e.Down(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := te.e.Status(); st.Warning != "" {
+		t.Errorf("after down the warning is %q", st.Warning)
+	}
+}
+
+// TestBothRulesThatCannotBeMadeAreOneWarning: the status says both, in one
+// line, and in the order in which they are made.
+func TestBothRulesThatCannotBeMadeAreOneWarning(t *testing.T) {
+	te := newTestEngine(t, hubConfig(false))
+	firewall := &fakeFirewall{err: errors.New("the port is refused"),
+		tunnelErr: errors.New("the adapter is refused")}
+	te.e.opts.Firewall = firewall
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatalf("the adapter did not come up because of the firewall rules: %v", err)
+	}
+	want := "the firewall rule for the tunnel adapter \"tuntap\" could not be made: " +
+		"the adapter is refused; the firewall rule for the UDP port 51820 of the hub " +
+		"could not be made: the port is refused"
+	if st := te.e.Status(); st.Warning != want {
+		t.Errorf("the warning is %q, want %q", st.Warning, want)
 	}
 }
 
