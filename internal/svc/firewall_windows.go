@@ -411,6 +411,7 @@ func (r *comObject) setInterfaces(adapter string) error {
 func newRule(port uint16) (*comObject, error) {
 	return newRuleNamed(Name,
 		"tuntap: the UDP port of the hub, where the clients reach it",
+		"the protocol and the ports",
 		func(rule *comObject) error {
 			if err := rule.call(ruleSetProtocol, udp); err != nil {
 				return err
@@ -426,6 +427,7 @@ func newTunnelRule(adapter string) (*comObject, error) {
 	return newRuleNamed(tunnelRuleName,
 		"tuntap: what comes in on the tunnel adapter, which the filter of "+
 			"tuntap let pass",
+		"the protocol and the adapters",
 		func(rule *comObject) error {
 			if err := rule.call(ruleSetProtocol, anyProtocol); err != nil {
 				return err
@@ -438,37 +440,33 @@ func newTunnelRule(adapter string) (*comObject, error) {
 
 // newRuleNamed is a rule of tuntap with the name and the description: on,
 // inbound, in every profile, and allowing. say gives what is the rule's
-// own, the protocol and the ports or the adapters.
+// own, as the protocol and the ports or the adapters, and names it for
+// the error. When something of it is refused, the error says what.
 func newRuleNamed(name, description string,
-	say func(*comObject) error) (*comObject, error) {
+	own string, say func(*comObject) error) (*comObject, error) {
 	rule, err := createObject(&classRule, &ifaceRule)
 	if err != nil {
 		return nil, fmt.Errorf("making a rule for the firewall: %w", err)
 	}
-	err = rule.set(ruleSetName, name)
-	if err == nil {
-		err = rule.set(ruleSetDescription, description)
-	}
-	if err == nil {
-		// A new rule is off, as netfw.idl says. It lets nothing in
-		// until it is on.
-		err = rule.call(ruleSetEnabled, variantOn)
-	}
-	if err == nil {
-		err = say(rule)
-	}
-	if err == nil {
-		err = rule.call(ruleSetDirection, ruleInbound)
-	}
-	if err == nil {
-		err = rule.call(ruleSetProfiles, everyProfile)
-	}
-	if err == nil {
-		err = rule.call(ruleSetAction, ruleAllow)
-	}
-	if err != nil {
-		rule.release()
-		return nil, fmt.Errorf("saying what the firewall rule is: %w", err)
+	for _, put := range []struct {
+		what string
+		do   func() error
+	}{
+		{"the name", func() error { return rule.set(ruleSetName, name) }},
+		{"the description", func() error { return rule.set(ruleSetDescription, description) }},
+		// A new rule is off, as netfw.idl says. It lets nothing in until it
+		// is on.
+		{"that it is on", func() error { return rule.call(ruleSetEnabled, variantOn) }},
+		{own, func() error { return say(rule) }},
+		{"the direction", func() error { return rule.call(ruleSetDirection, ruleInbound) }},
+		{"the profiles", func() error { return rule.call(ruleSetProfiles, everyProfile) }},
+		{"the action", func() error { return rule.call(ruleSetAction, ruleAllow) }},
+	} {
+		if err := put.do(); err != nil {
+			rule.release()
+			return nil, fmt.Errorf("saying what the firewall rule is, %s: %w",
+				put.what, err)
+		}
 	}
 	return rule, nil
 }
