@@ -24,7 +24,7 @@ security review (S), and is closed only when both pass.
 | M2 | Transport (WireGuard), two machines | closed (R2, S2 passed) |
 | M3 | Allow / deny lists | closed (R3, S3 passed) |
 | M4 | CX manager | closed (R4, S4 passed; S4-01 deferred to before S10) |
-| M5 | Web GUI | open |
+| M5 | Web GUI | open; the code is in its pull request, and R5 and S5 are not run |
 | M6 | Windows: all system traffic | open; needs the boss's confirmation |
 | M7 | macOS | open |
 | M8 | Android | open |
@@ -83,10 +83,18 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   CX still runs under the service account (`SYSTEM` on Windows, S4-01;
   deferred under the playbook and must close before S10). See
   `docs/reviews/R4.md` and `docs/reviews/S4.md`.
+- **The web GUI (M5, not yet accepted):** `tuntap-gui` embeds plain
+  HTML, CSS, JavaScript and SVG assets (`internal/webui/`, no
+  framework, no external files, `mock.js` excluded), binds only
+  `127.0.0.1` on an ephemeral port, opens the browser without a shell,
+  and protects every request with a 256-bit random token kept in an
+  `HttpOnly; SameSite=Strict` cookie after redirect, strict `Host` and
+  same-origin `Origin` checks, and `Content-Security-Policy` headers.
+  Pages show status, peers, both lists (read-only), connections, and
+  CX instances with start, stop, restart and logs; CLI-only endpoints
+  are refused at the GUI proxy.
 - On macOS and Linux the programs start and say that they do not run
   there yet (M7 and M9).
-
-`tuntap-gui` only prints its version until M5.
 
 ## Build and check
 
@@ -109,7 +117,7 @@ add a dependency or a file from others.
 
     tuntap-server   the service. It owns the adapter and runs as administrator or root.
     tuntap-cli      the command-line client. It talks to the service over the local API.
-    tuntap-gui      the web UI on localhost (M5).
+    tuntap-gui      the embedded web UI served on 127.0.0.1.
 
 On Windows, in a command prompt that runs as administrator:
 
@@ -123,6 +131,7 @@ On Windows, in a command prompt that runs as administrator:
     tuntap-cli conns                      what passed and what was dropped
     tuntap-cli cx list                    CX program instances and their state
     tuntap-cli cx run hello.cx            run a .cx program once
+    tuntap-gui                            open the web UI on 127.0.0.1
 
 ## Repository layout
 

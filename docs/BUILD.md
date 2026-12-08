@@ -201,6 +201,10 @@ the rule of Windows Firewall that lets what the filter passed come in.
 M4 brings the CX manager: the server starts, stops, restarts and logs
 CX program instances as separate child processes outside the packet
 path, with `.cx` files taken only from `C:\Program Files\tuntap\cx`.
+M5 brings the web GUI (`tuntap-gui`): embedded plain HTML, CSS and
+JavaScript served on `127.0.0.1` on an ephemeral port, forwarding only
+the read-only views and CX start/stop/restart/logs to the server's
+local socket.
 macOS (M7) and Linux (M9) do not run yet; the programs say so.
 
 ### Install
@@ -286,6 +290,9 @@ Check it:
     tuntap-cli cx logs [-lines N] [-json] <name>
     tuntap-cli version
 
+    tuntap-gui [-no-open]     serve the web UI on 127.0.0.1 and open the browser
+    tuntap-gui version
+
 A public key is 64 hex characters, or 44 of base64; `key -base64`
 prints the base64 form, as the tools of WireGuard do. `status` shows,
 for each peer, where it is reached, when the last handshake was, and
@@ -318,7 +325,8 @@ The second takes one away.
 ### The local API
 
 The CLI is the way to call the server. The API under it is HTTP with
-JSON over the local socket, and the GUI (M5) will call it too. Every
+JSON over the local socket, and `tuntap-gui` (M5) calls a read-only
+plus CX-control subset of it. Every
 path starts with `/v1`:
 
 | Method and path      | Body                    | Answer                  |
@@ -344,7 +352,9 @@ The body of `POST /v1/peers` is one peer and nothing more, with the
 fields of a peer in `config.json`: `public_key`, `address`, and
 `endpoint` when there is one. The public key in the path of `DELETE` is
 64 hex characters or 44 of base64. A body has at most 1 MiB, and a
-field that the API does not know is an error.
+field that the API does not know is an error. `GET /v1/cx/{name}/logs`
+caps its JSON answer to 2 MiB (keeping the newest lines), so even a
+control-character flood fits inside the client's 4 MiB response limit.
 
 Every error has one form, `{"error": "..."}`, with its code: 400 for
 what cannot be used, 404 for what is not there, 405 for a method that
@@ -754,6 +764,45 @@ host privileges, not a sandbox: `file` reads and writes the sandbox
 folder, `net` opens sockets, and `osproc` runs commands with the rights
 of cx, which are those of the service. The design note is in
 `docs/design/M4-cx-manager.md`.
+
+### Web GUI
+
+Start the web GUI from an administrator command prompt:
+
+    "C:\Program Files\tuntap\tuntap-gui.exe"
+
+`tuntap-gui` embeds its plain HTML, CSS, JavaScript and SVG icon
+(`internal/webui/`, without `mock.js` and with no outside scripts,
+styles or fonts), listens only on `127.0.0.1` on an ephemeral port, and
+opens the default browser directly without a shell (`ShellExecuteW` on
+Windows). Press `Ctrl+C` in the console to stop it. Pass `-no-open` to
+print the initial address instead of opening the browser.
+
+Protection:
+
+- At every start `tuntap-gui` generates a 256-bit random token and
+  passes it in the first URL (`/?token=...`). That GET sets an
+  `HttpOnly; SameSite=Strict` cookie and redirects (`303`) to `/` so
+  the token leaves the address bar immediately.
+- Every request without the cookie gets `403`.
+- The `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`;
+  any other `Host` gets `403`.
+- Every state-changing request (`POST`) must carry a matching same-origin
+  `Origin` header (and must not have a cross-site `Sec-Fetch-Site`);
+  requests from other pages, `null` origins, or missing `Origin` get
+  `403`.
+- Every response sets `Content-Security-Policy` (`'self'` only, no
+  inline styles or scripts, `frame-ancestors 'none'`),
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+  `Cache-Control: no-store`, and `X-Frame-Options: DENY`.
+
+`tuntap-gui` forwards only what the pages read and control:
+`GET /v1/status`, `GET /v1/conns`, `GET /v1/cx`,
+`GET /v1/cx/{name}/logs`, and `POST /v1/cx/{name}/start`, `stop` and
+`restart`. Filter lists, peers, adapter up/down, and CX
+add/run/remove are not forwarded and remain CLI-only. In version 1
+`tuntap-gui` runs as administrator because only administrators can open
+the server's local socket.
 
 ### Debugging in a console
 

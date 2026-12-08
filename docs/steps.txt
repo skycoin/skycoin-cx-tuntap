@@ -1,5 +1,5 @@
 TUNTAP: STEPS
-Version 5, 2026-12-08
+Version 6, 2026-12-09
 All milestones and review gates from tuntap-playbook.txt, in order.
 
 
@@ -499,6 +499,47 @@ Web GUI
   [ ] M5   tuntap-gui on 127.0.0.1 with embedded pages, token, Host
            and Origin checks, pages for status, peers, lists,
            connections and CX.
+           2026-12-09: the code is in its pull request (m5-web-gui).
+           UI/UX assets (index.html, style.css, app.js, favicon.svg) are
+           in internal/webui/ and embedded via go:embed (mock.js and
+           README.md stay next to index.html for design preview and are
+           not embedded). internal/webui serves on tcp4 127.0.0.1:0,
+           sets a 256-bit random token in an HttpOnly SameSite=Strict
+           cookie on GET /?token=... and redirects 303 to /, enforces
+           Host (127.0.0.1:<port> or localhost:<port>), same-origin
+           Origin and Sec-Fetch-Site on mutations, strict CSP/nosniff/
+           no-referrer/no-store/DENY headers on every response, and
+           forwards only GET /v1/status, /v1/conns, /v1/cx,
+           /v1/cx/{name}/logs and POST /v1/cx/{name}/start|stop|restart
+           through api.Client (lists, peers, up/down and cx
+           add/run/remove are refused). Safe shell-free OpenBrowser is
+           in internal/svc/browser*.go (rule C1: Windows ShellExecuteW,
+           macOS /usr/bin/open, Linux xdg-open) with strict loopback
+           URL validation and no token in errors. Also fixed open S4-08
+           (Owner: M5/M10) by capping GET /v1/cx/{name}/logs JSON
+           answers to 2 MiB (newest lines kept) in internal/api.
+           What ran on macOS: tools/check (gofmt, go vet and
+           staticcheck across darwin/windows/linux, all tests including
+           rule C2), go test -race on touched packages, cross-builds
+           for windows/amd64 and darwin/amd64 (CGO_ENABLED=0,
+           -trimpath, no mock.js embedded), offline build proof in a
+           fresh clone with empty GOMODCACHE/GOCACHE and sandbox-exec
+           network deny, live smoke test of compiled tuntap-gui (lsof
+           127.0.0.1 only, 403 without token / bad Host / cross-origin
+           POST, 404 on /mock.js and /v1/allow, 503 when server
+           unsupported, clean SIGINT exit 0), and live In-App Browser
+           verification against webui.Server + api.Server (token
+           stripped via 303, HttpOnly cookie invisible to JS, zero
+           external requests, zero CSP violations across all 5 views,
+           XSS/ANSI control-char escaping in logs, live CX Start/Stop).
+           Not done / open for R5 and S5:
+             - Real Windows 10 verification on the two test machines
+               (the Windows 10 host and VirtualBox guest timed out
+               during SSH banner exchange from this session; Windows
+               unit tests run in the Windows CI job on the PR, and live
+               Windows "done when" checks + netstat remain for R5/S5).
+             - R5 and S5 (full, including govulncheck and 1-hour parser
+               fuzz) have not run yet.
   [ ] R5   Tech and code review of M5.
   [ ] S5   Security review of M5 (full).
            Areas: GUI, plus every area from S0 to S4.
