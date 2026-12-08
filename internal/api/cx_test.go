@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -430,5 +432,53 @@ func TestWhatACXRequestGotWrongKeepsItsCode(t *testing.T) {
 					e.Message, tt.err.Error())
 			}
 		}
+	}
+}
+
+// TestCXLogsCapsAControlByteFloodToFitTheClient proves S4-08: 1000 lines of
+// 4096 control bytes expand 6x in JSON (~24 MiB), which used to exceed the
+// client's 4 MiB limit. The server keeps the newest lines within
+// CXMaxAnswerBytes so both the CLI and the web GUI succeed.
+func TestCXLogsCapsAControlByteFloodToFitTheClient(t *testing.T) {
+	flood := make([]string, CXMaxLines)
+	pad := strings.Repeat("\x00", 4088)
+	for i := range flood {
+		flood[i] = fmt.Sprintf("%08d%s", i, pad)
+	}
+	b := &fakeBackend{cxLog: flood}
+	s := NewServer(b, t.Logf)
+
+	rec := serve(t, s, http.MethodGet, CXNamePath+"flood/logs?lines=1000", "", false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("logs answered %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec.Body.Len() > CXMaxAnswerBytes {
+		t.Fatalf("the answer is %d bytes, want at most %d", rec.Body.Len(), CXMaxAnswerBytes)
+	}
+	var got []string
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("the answer is not JSON: %v", err)
+	}
+	if len(got) == 0 || len(got) >= CXMaxLines {
+		t.Fatalf("got %d lines, want a non-empty tail under %d", len(got), CXMaxLines)
+	}
+	if got[len(got)-1] != flood[len(flood)-1] {
+		t.Errorf("the last line was not kept")
+	}
+	if got[0] != flood[len(flood)-len(got)] {
+		t.Errorf("the kept lines are not a contiguous tail of the log")
+	}
+
+	// And through the real Client over HTTP: it fits under maxResponseBytes.
+	ts := httptest.NewServer(s)
+	defer ts.Close()
+	c := NewClient(tcpDialer(strings.TrimPrefix(ts.URL, "http://")))
+	defer c.Close()
+	clientGot, err := c.CXLogs(context.Background(), "flood", CXMaxLines)
+	if err != nil {
+		t.Fatalf("client.CXLogs failed on a control-byte flood: %v", err)
+	}
+	if !slices.Equal(clientGot, got) {
+		t.Errorf("client got %d lines, want %d", len(clientGot), len(got))
 	}
 }

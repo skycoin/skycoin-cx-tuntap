@@ -50,6 +50,12 @@ const (
 	CXMaxLines = 1000
 )
 
+// CXMaxAnswerBytes is the most that the answer of "cx logs" may hold.
+// The server keeps that many bytes of the last lines, so that lines of
+// control characters, which JSON escapes with six bytes each, cannot make
+// the answer larger than what the client reads (S4-08).
+const CXMaxAnswerBytes = 2 << 20
+
 // State is what Status.State says about the adapter.
 const (
 	StateUp   = "up"

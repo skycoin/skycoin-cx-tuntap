@@ -550,7 +550,36 @@ func (s *Server) cxLogs(w http.ResponseWriter, r *http.Request, name string) err
 	if log == nil {
 		log = []string{} // a list, and not null, when there is no line
 	}
-	return s.writeJSON(w, log)
+	return s.writeJSON(w, boundedLog(log, CXMaxAnswerBytes))
+}
+
+// boundedLog keeps the last lines of log whose JSON answer fits in maxBytes
+// (with brackets, commas and trailing newline), so a flood of control
+// characters, which JSON escapes as six bytes each, cannot make the server
+// marshal tens of megabytes or exceed the client's response limit (S4-08).
+func boundedLog(log []string, maxBytes int) []string {
+	if len(log) == 0 {
+		return log
+	}
+	total := 3 // "[]\n"
+	start := len(log)
+	for i := len(log) - 1; i >= 0; i-- {
+		encoded, err := json.Marshal(log[i])
+		if err != nil {
+			// A string always marshals to JSON.
+			break
+		}
+		need := len(encoded)
+		if start < len(log) {
+			need++ // comma before this line
+		}
+		if total+need > maxBytes {
+			break
+		}
+		total += need
+		start = i
+	}
+	return log[start:]
 }
 
 // change refuses a body, runs op, and answers with the status that
