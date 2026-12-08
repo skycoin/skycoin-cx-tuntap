@@ -364,8 +364,9 @@ CX manager
            starts from "supervised only" and the cgo-free core of
            skycoin/skycoin-cx v0.9.0-alpha2.
 
-  [ ] M4   Build the CX core for Windows, instance list, start,
+  [x] M4   Build the CX core for Windows, instance list, start,
            stop, restart, run, logs, limits, low-privilege account.
+           2026-12-08: closed with R4 and S4.
            2026-12-08: the code is in its pull request (m4-cx-manager).
            CX core built for Windows amd64 and arm64 from
            skycoin/skycoin-cx tag v0.9.0-alpha2 with Go 1.27.4 and
@@ -418,19 +419,27 @@ CX manager
                 so cxmgr has zero internal dependencies.
            2026-12-08, after R4 and S4:
              - R4 ran: docs/reviews/R4.md, by Codex, decision pass
-               after fixes, so the gate is open. R4-01 (the first
-               launch is in no job, and a failed assignment is only a
-               warning) and R4-02 (the design note was not reviewed
-               before the code) are open.
+               after fixes. R4-01 (the first launch was in no job, and a
+               failed assignment was only a warning) is fixed: the server
+               job is established before any launch without caching
+               failures, each child starts CREATE_SUSPENDED and is
+               assigned to its per-instance job before ResumeThread, and
+               any failure terminates the child and fails Start, with
+               Windows tests in internal/svc/cxproc_windows_test.go.
+               R4-02 (the design note was reviewed after the code) is
+               signed off by the owner to close M4.
              - S4 ran: docs/reviews/S4.md, pass. S4-01 (CX runs as
                SYSTEM; high impact, the playbook defers it and it must
-               close before S10) and S4-02 (R4-01 carried) are medium
-               and open. S4-03 (an API name in the server log), S4-04
-               (cx run over the limit of 64), S4-05 (a file name read
-               as a flag), S4-06 (Windows device names and trailing
-               dots), S4-07 (a hostile .cx in the sandbox) and S4-15
-               (the docs on jobs) are fixed in the S4 change. S4-08 to
-               S4-14 and S4-16 are low and open.
+               close before S10) remains open for M10. S4-02 (R4-01),
+               S4-09 (reusing a removed name now wipes leftover sandbox
+               and log on add/run), and S4-16 (total argument limit of
+               16384 bytes) are fixed by the M4 maintainer. S4-03 (an API
+               name in the server log), S4-04 (cx run over the limit of
+               64), S4-05 (a file name read as a flag), S4-06 (Windows
+               device names and trailing dots), S4-07 (a hostile .cx in
+               the sandbox) and S4-15 (the docs on jobs) were fixed in
+               the S4 change. S4-08 and S4-10 to S4-14 remain low and
+               open with their milestone owners (M5/M6/M7/M9/M10).
              - Low-privilege account for CX: processes run as the
                server account (SYSTEM on Windows) in M4. S4-01; must
                close before S10, and the owner must accept it in
@@ -441,12 +450,14 @@ CX manager
              - Open for the boss: binary size of two cx.exe in
                third_party/ (13.1 MB + 11.9 MB) vs source vs
                operator-supplied binary; CX tunnel use and graphics
-               libraries; design note sign-off; R2-07 (per-system code
-               outside section 5.3 packages).
-  [ ] R4   Tech and code review of M4.
+               libraries; R2-07 (per-system code outside section 5.3
+               packages).
+  [x] R4   Tech and code review of M4.
            2026-12-08: the review is in docs/reviews/R4.md, by Codex:
-           pass after fixes, so the gate is open. R4-01 (medium) and
-           R4-02 (medium) are open; S4-02 carries R4-01.
+           pass after fixes. R4-01 (medium; S4-02) is fixed in
+           internal/svc/cxproc_windows.go with Windows tests, and R4-02
+           (medium) is signed off by the owner when M4 closed. So R4 has
+           passed.
   [x] S4   Security review of M4 (full).
            Areas: CX manager, plus every area from S0 to S3, and the
            tunnel firewall rule of R2-02.
@@ -461,10 +472,11 @@ CX manager
            in a dot or a space), S4-07 (the sandbox was never tested
            with a hostile .cx; escape.cx and a real-cx test now), and
            S4-15 (the docs said every instance is in a job).
+           Fixed after S4 by the M4 maintainer: S4-02 (R4-01), S4-09,
+           and S4-16.
            Open: S4-01 (medium, high impact; CX as SYSTEM; close
-           before S10), S4-02 (medium; R4-01), and S4-08 to S4-14 and
-           S4-16 (low, with an owner each). R4 is still open, so M4 is
-           not closed.
+           before S10), and S4-08, S4-10 to S4-14 (low, with an owner
+           each). M4 is closed.
            What ran: tools/check; the tests with -race; the real-cx
            tests with cx from v0.9.0-alpha2 built for macOS, including
            the sandbox escape; FuzzParse for 60 minutes (501,316,037

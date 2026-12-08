@@ -740,12 +740,13 @@ administrator shell:
 
 Each instance runs as a direct child process of `tuntap-server` without
 a shell, with a clean environment and its own sandbox folder under
-`%ProgramData%\tuntap\cx\<name>\`. On Windows each instance runs in a
-job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, its memory limit,
-and `BELOW_NORMAL_PRIORITY_CLASS` so CPU-heavy CX programs do not
-starve the tunnel. A process that Windows does not put in its job keeps
-running, and `cx list` shows a warning: its memory limit is not set and
-a stop ends the process but not what it started (R4-01, S4-02). In M4,
+`%ProgramData%\tuntap\cx\<name>\`. On Windows the server places itself
+in a server-wide `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` job before
+launching any CX process, and creates each instance process suspended so
+it is assigned to its own job object (with `KILL_ON_JOB_CLOSE`, its
+commit memory limit, and `BELOW_NORMAL_PRIORITY_CLASS`) before its first
+instruction runs; if job setup or assignment fails, the process is
+terminated and `cx start` fails. In M4,
 CX processes still run under the service account (`SYSTEM` on Windows);
 moving them to a low-privilege account is an open S4 finding to be
 closed before S10 (S4-01). Until then the settings under `enable` are

@@ -23,7 +23,7 @@ security review (S), and is closed only when both pass.
 | M1 | Windows: adapter, server, CLI | closed (R1, S1 passed) |
 | M2 | Transport (WireGuard), two machines | closed (R2, S2 passed) |
 | M3 | Allow / deny lists | closed (R3, S3 passed) |
-| M4 | CX manager | open; S4 passed (2026-12-08, two medium findings open), R4 is "pass after fixes" with R4-01 and R4-02 open |
+| M4 | CX manager | closed (R4, S4 passed; S4-01 deferred to before S10) |
 | M5 | Web GUI | open |
 | M6 | Windows: all system traffic | open; needs the boss's confirmation |
 | M7 | macOS | open |
@@ -67,25 +67,22 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   review, without a crash. The "done when" list ran on two Windows
   machines, with the throughput measured, and so did the rule for the
   tunnel adapter (`docs/reviews/R3.md`, `docs/reviews/R2.md`).
-- **The CX manager (M4, not yet accepted):** the server runs CX program
+- **The CX manager (M4):** the server runs CX program
   instances (`skycoin/skycoin-cx` `v0.9.0-alpha2`) as separate child
   processes outside the packet path (rule C2 enforced by test). `.cx`
   files are accepted only from an administrator-writable `cx` folder
   next to the binaries, launched directly without a shell, with clean
   environments, per-instance sandboxes, rotating 1 MiB logs, stop
   timeouts, restart policies with backoff, and Windows job objects
-  (kill on server exit, commit memory limit, below-normal priority).
-  The CLI has `cx list`, `cx add`, `cx remove`, `cx start`, `cx stop`,
-  `cx restart`, `cx run` and `cx logs`. The security review S4 passed
-  on 2026-12-08 with no high finding under the playbook's definition;
-  it fixed the server-log injection, the unbounded runs, the file name
-  that could be read as a flag, Windows device names and trailing dots,
-  and added a real-cx sandbox escape test. Two medium findings are
-  open: CX still runs under the service account (`SYSTEM` on Windows,
-  S4-01; high impact if a hostile `.cx` runs, and it must close before
-  S10), and the first launch is not in its job yet (S4-02, R4-01). The
-  R4 gate is "pass after fixes" and is open, so M4 is not closed. See
-  `docs/reviews/S4.md` and `docs/reviews/R4.md`.
+  (server-wide job established before launch, suspended start assigned
+  to the per-instance job before resume with kill on close, commit
+  memory limit, and below-normal priority). The CLI has `cx list`,
+  `cx add`, `cx remove`, `cx start`, `cx stop`, `cx restart`, `cx run`
+  and `cx logs`. R4 and S4 passed on 2026-12-08 after closing R4-01 /
+  S4-02, S4-09, and S4-16 alongside S4's fixes (S4-03 to S4-07, S4-15).
+  CX still runs under the service account (`SYSTEM` on Windows, S4-01;
+  deferred under the playbook and must close before S10). See
+  `docs/reviews/R4.md` and `docs/reviews/S4.md`.
 - On macOS and Linux the programs start and say that they do not run
   there yet (M7 and M9).
 

@@ -2,9 +2,10 @@
 
 - Date: 2026-12-08. Author: the M4 maintainer.
 - Status: written before the code of M4, updated for what the Windows
-  runs found, and not yet reviewed: it is to be reviewed in R4. The
-  boss's answer on CX is still open (playbook, section 10: tunnel use,
-  graphics libraries, source in our repo). The note starts from
+  runs found, reviewed after the code in R4 (R4-02), and signed off by
+  the owner when M4 closed. The boss's long-term answers on CX remain
+  open for later milestones (playbook, section 10: tunnel use, graphics
+  libraries, source vs. binaries in our repo). The note starts from
   "supervised only" (proposal, section 10, use 1) and the core of the
   official release.
 
@@ -46,16 +47,20 @@ space, and symlinks escaping the folder are refused (`os.OpenRoot`).
 
 An instance has `name` (`1..32` of `[a-z0-9_-]`, starting with
 `[a-z0-9]`, not `run` and not a name Windows reads as a device),
-`file` (relative `.cx`), `args` (up to 64 of 4096 B, no empty or NUL),
-`autostart` (default false), `restart`
+`file` (relative `.cx`), `args` (up to 64 of 4096 B and at most 16384 B
+total so the command line fits Windows' 32,767-character limit, no empty
+or NUL), `autostart` (default false), `restart`
 (`never`, `on-failure`, `always`), `memory` (64 MiB..1 TiB, default
 256 MiB), and `enable` (up to 16 libraries like `file` or single
 operations like `cipher.HashStateNew`; default none).
 
-`cx run` starts a program once without saving it in `config.json`:
-named after its file without `.cx`, `autostart: false`, `restart:
-never`. Running the same file again after it ended replaces the old run
-and removes its log and sandbox folder.
+`cx remove` leaves the old log and sandbox folder on disk for inspection,
+and adding a new instance (or starting a `cx run`) with a previously used
+name wipes any leftover log and sandbox folder so the new definition
+starts fresh (S4-09). `cx run` starts a program once without saving it in
+`config.json`: named after its file without `.cx`, `autostart: false`,
+`restart: never`. Running the same file again after it ended replaces the
+old run and removes its log and sandbox folder.
 
 States: `stopped` (never started, stopped, or failed to start with
 `error`), `running` (`pid` set), `stopping` (waiting up to 5 s), and
@@ -88,9 +93,11 @@ Windows — and `signal` on Unix). An external kill moves the instance to
   Windows job object per instance with `KILL_ON_JOB_CLOSE`, commit
   memory limit (`JOB_OBJECT_LIMIT_JOB_MEMORY`), and
   `BELOW_NORMAL_PRIORITY_CLASS` (`JOB_OBJECT_LIMIT_PRIORITY_CLASS`),
-  plus a server-wide `KILL_ON_JOB_CLOSE` job so no CX process survives
-  a server crash, as long as Windows gave the process its job: one that
-  could not be put in it keeps running, with a warning (R4-01, S4-02).
+  plus a server-wide `KILL_ON_JOB_CLOSE` job established before any CX
+  child is launched so no CX process survives a server crash. Each child
+  is created suspended (`CREATE_SUSPENDED`), assigned to its per-instance
+  job before its main thread is resumed, and terminated with an error
+  from `Start` if job setup or assignment fails (R4-01, S4-02).
   Below-normal priority (and `nice +10` on Unix) lets
   CX use idle CPU without starving the tunnel under full load.
 
