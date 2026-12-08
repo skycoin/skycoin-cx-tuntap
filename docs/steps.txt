@@ -352,9 +352,75 @@ CX manager
   Before M4: design note (one page), reviewed. The boss's answer on
   CX is needed (use of the tunnel, graphics libraries, source in our
   repo).
+           2026-12-08: the design note is written in
+           docs/design/M4-cx-manager.md. It was not reviewed before the
+           code, and the boss's answers on CX are still open: the code
+           starts from "supervised only" and the cgo-free core of
+           skycoin/skycoin-cx v0.9.0-alpha2.
 
   [ ] M4   Build the CX core for Windows, instance list, start,
            stop, restart, run, logs, limits, low-privilege account.
+           2026-12-08: the code is in its pull request (m4-cx-manager).
+           CX core built for Windows amd64 and arm64 from
+           skycoin/skycoin-cx tag v0.9.0-alpha2 with Go 1.27.4 and
+           CGO_ENABLED=0 (make build-core is gone; make build is the
+           cgo-free core): both outputs are byte-identical to the
+           official release archives and are in third_party/cx/ with
+           SHA-256 hashes in third_party/MANIFEST.txt.
+           What ran on macOS: tools/check (gofmt, go vet and
+           staticcheck across darwin/windows/linux, all tests), full
+           test suite with -race, real-cx tests via TUNTAP_CX, rule C2
+           transitive import check (internal/cxmgr depends on stdlib
+           only; no direct or transitive import between cxmgr and
+           device/filter/transport), cross-builds for windows/amd64,
+           windows/arm64, darwin/amd64 and linux/amd64, and the engine
+           benchmark (12.6 to 12.7 us/packet baseline, 23.0 to 24.1
+           us/packet with 8 real CX spinners on all 8 CPUs at nice +10,
+           same 11 allocs/packet).
+           What ran on two Windows 10 machines (a host laptop and a
+           VirtualBox guest on it, both restored cleanly afterward;
+           private.key was never read): all 13 cross-compiled test
+           binaries (svc 40 passed / 4 skipped, engine 85, state 74,
+           api 65, cxmgr 30, wg 47, cli 24), all "done when" rows by
+           hand through the real service, CLI and cx.exe (three
+           instances with state and PID, endless loop stopped in 5.03
+           to 5.11 s, external kill -> exited code -1 and restarted,
+           policy never stays exited, compile error code 1, service
+           stop and hard server kill leave zero cx.exe via job object,
+           autostart on restart, per-instance log rotation under 1 MiB
+           and admin-only ACL, admin-only cx folder ACL, cx run not
+           saved), and tunnel throughput over the two machines (TCP 1
+           and 4 streams for 20 s both ways, UDP 100 Mbit/s for 10 s):
+           baseline 109.96 / 116.49 Mbit/s client->hub and 160.98 /
+           155.77 hub->client (99.87 / 99.99 UDP); under full CX CPU
+           load (4 spinners on host, 2 on guest, 100% CPU) with
+           BELOW_NORMAL_PRIORITY_CLASS: 107.19 / 113.28 Mbit/s
+           client->hub and 153.54 / 154.80 hub->client (99.30 / 98.98
+           UDP), matching M3 (108.10 / 112.45 and 133.15 / 124.99).
+           Found and fixed during the Windows runs:
+             1) os.Process.Pid is a process ID, not a HANDLE;
+                AssignProcessToJobObject failed with "The handle is
+                invalid" until switched to cmd.Process.WithHandle.
+             2) At normal priority, full CX CPU load cut tunnel
+                throughput to 39.85 to 66.94 Mbit/s TCP and 22.84 to
+                30.50 Mbit/s UDP; setting BELOW_NORMAL_PRIORITY_CLASS
+                on the child and its job object (and nice +10 on Unix)
+                restored throughput to within 0.6 to 4.6% of baseline
+                while CX still saturates idle CPU.
+             3) Rule C2 transitive test caught cxmgr -> state -> filter;
+                moved the CX instance config type into internal/cxmgr
+                so cxmgr has zero internal dependencies.
+           Not done / open for R4, S4 and the boss:
+             - Low-privilege account for CX: processes run as the
+               server account (SYSTEM on Windows) in M4. Recorded as an
+               open finding for S4; must close before S10.
+             - R4, S4 (full, including R2-02's tunnel firewall rule and
+               govulncheck against vuln.go.dev) have not run yet.
+             - Open for the boss: binary size of two cx.exe in
+               third_party/ (13.1 MB + 11.9 MB) vs source vs
+               operator-supplied binary; CX tunnel use and graphics
+               libraries; design note sign-off; R2-07 (per-system code
+               outside section 5.3 packages).
   [ ] R4   Tech and code review of M4.
   [ ] S4   Security review of M4 (full).
            Areas: CX manager, plus every area from S0 to S3.
