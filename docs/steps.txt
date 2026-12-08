@@ -348,6 +348,12 @@ CX manager
            boss. What a rule for the neighbor discovery of IPv6 should
            look like is open: the filter drops it under the default
            deny (docs/reviews/R3.md, and the pull request of M3).
+           2026-12-08: S4 did. It read the tunnel rule (no high or
+           medium in the normal path; the two lows are for M6), ran
+           govulncheck on the code of M3 and M4 with the official
+           local database (vuln.go.dev still answered 403), and ran
+           the parser's fuzz test for an hour. R2-07 stays for the
+           boss.
 
   Before M4: design note (one page), reviewed. The boss's answer on
   CX is needed (use of the tunnel, graphics libraries, source in our
@@ -410,20 +416,71 @@ CX manager
              3) Rule C2 transitive test caught cxmgr -> state -> filter;
                 moved the CX instance config type into internal/cxmgr
                 so cxmgr has zero internal dependencies.
-           Not done / open for R4, S4 and the boss:
+           2026-12-08, after R4 and S4:
+             - R4 ran: docs/reviews/R4.md, by Codex, decision pass
+               after fixes, so the gate is open. R4-01 (the first
+               launch is in no job, and a failed assignment is only a
+               warning) and R4-02 (the design note was not reviewed
+               before the code) are open.
+             - S4 ran: docs/reviews/S4.md, pass. S4-01 (CX runs as
+               SYSTEM; high impact, the playbook defers it and it must
+               close before S10) and S4-02 (R4-01 carried) are medium
+               and open. S4-03 (an API name in the server log), S4-04
+               (cx run over the limit of 64), S4-05 (a file name read
+               as a flag), S4-06 (Windows device names and trailing
+               dots), S4-07 (a hostile .cx in the sandbox) and S4-15
+               (the docs on jobs) are fixed in the S4 change. S4-08 to
+               S4-14 and S4-16 are low and open.
              - Low-privilege account for CX: processes run as the
-               server account (SYSTEM on Windows) in M4. Recorded as an
-               open finding for S4; must close before S10.
-             - R4, S4 (full, including R2-02's tunnel firewall rule and
-               govulncheck against vuln.go.dev) have not run yet.
+               server account (SYSTEM on Windows) in M4. S4-01; must
+               close before S10, and the owner must accept it in
+               writing for the release or fix it.
+             - The tunnel rule of R2-02 was read by S4: no high or
+               medium in the normal path. The repair of an unreadable
+               rule and its lifetime are lows for M6.
              - Open for the boss: binary size of two cx.exe in
                third_party/ (13.1 MB + 11.9 MB) vs source vs
                operator-supplied binary; CX tunnel use and graphics
                libraries; design note sign-off; R2-07 (per-system code
                outside section 5.3 packages).
   [ ] R4   Tech and code review of M4.
-  [ ] S4   Security review of M4 (full).
-           Areas: CX manager, plus every area from S0 to S3.
+           2026-12-08: the review is in docs/reviews/R4.md, by Codex:
+           pass after fixes, so the gate is open. R4-01 (medium) and
+           R4-02 (medium) are open; S4-02 carries R4-01.
+  [x] S4   Security review of M4 (full).
+           Areas: CX manager, plus every area from S0 to S3, and the
+           tunnel firewall rule of R2-02.
+           2026-12-08: pass, on 736469d, by DeepSeek Harness with two
+           second reviewers from fresh contexts. No high finding under
+           the playbook's definition; S4-01 is the debatable one and
+           the record argues it.
+           Fixed in the S4 change: S4-03 (an API name was logged
+           unquoted), S4-04 (cx run did not count against the 64),
+           S4-05 (a .cx file name could be read as a cx flag; now
+           after "--"), S4-06 (Windows device names and parts ending
+           in a dot or a space), S4-07 (the sandbox was never tested
+           with a hostile .cx; escape.cx and a real-cx test now), and
+           S4-15 (the docs said every instance is in a job).
+           Open: S4-01 (medium, high impact; CX as SYSTEM; close
+           before S10), S4-02 (medium; R4-01), and S4-08 to S4-14 and
+           S4-16 (low, with an owner each). R4 is still open, so M4 is
+           not closed.
+           What ran: tools/check; the tests with -race; the real-cx
+           tests with cx from v0.9.0-alpha2 built for macOS, including
+           the sandbox escape; FuzzParse for 60 minutes (501,316,037
+           inputs, no crash); govulncheck
+           v1.10.0 on darwin/windows/linux, the staticcheck tool, the
+           Windows binaries and both cx.exe, against the official
+           local database (vuln.go.dev answered 403); the offline
+           proof on a fresh clone with an empty module cache; a
+           changed cx.exe byte stops the build; the official CX
+           release archives match third_party/cx byte for byte and the
+           release's SHA256SUMS; gitleaks on the tree and the history.
+           The tunnel rule: no high or medium in the normal path. The
+           Windows job of CI is to run the new sandbox test; no
+           Windows machine was here, so S4-02's window and the
+           low-privilege attack still need one.
+           See docs/reviews/S4.md.
 
 Web GUI
 

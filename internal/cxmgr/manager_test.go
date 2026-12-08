@@ -489,7 +489,7 @@ func TestTheProcessIsGivenToCXAsCXReadsIt(t *testing.T) {
 	dir := filepath.Join(tm.files.dir, "worker")
 	wantArgs := []string{
 		"--cxpath=" + tm.programs, "--sandbox=" + dir, "-output-mode", "instant",
-		"--enable=file,cipher.HashStateNew",
+		"--enable=file,cipher.HashStateNew", "--",
 		filepath.Join(tm.programs, "jobs", "worker.cx"),
 		"++-v", "++3", "++--file=x",
 	}
@@ -524,13 +524,79 @@ func TestAnInstanceWithNothingSaidGetsNoFlagOfCX(t *testing.T) {
 	run := tm.sys.runs[0]
 	want := []string{"--cxpath=" + tm.programs,
 		"--sandbox=" + filepath.Join(tm.files.dir, "plain"),
-		"-output-mode", "instant", filepath.Join(tm.programs, "plain.cx")}
+		"-output-mode", "instant", "--", filepath.Join(tm.programs, "plain.cx")}
 	if !slices.Equal(run.Args, want) {
 		t.Errorf("the arguments are %q, want %q", run.Args, want)
 	}
 	if run.Memory != DefaultMemory {
 		t.Errorf("the memory limit is %d, want the default %d", run.Memory,
 			DefaultMemory)
+	}
+}
+
+// TestAFileThatBeginsWithADashIsTheProgramAndNotAFlag: cx reads its flags
+// up to "--", so a file named "-worker.cx" is the program.
+func TestAFileThatBeginsWithADashIsTheProgramAndNotAFlag(t *testing.T) {
+	tm := newTestManager(t)
+	tm.add(tm.instance("dash", "-worker.cx"))
+	tm.start("dash")
+
+	args := tm.sys.runs[0].Args
+	at := slices.Index(args, "--")
+	if at < 0 || at+1 >= len(args) {
+		t.Fatalf("the arguments are %q, want \"--\" before the program", args)
+	}
+	if want := filepath.Join(tm.programs, "-worker.cx"); args[at+1] != want {
+		t.Errorf("after \"--\" is %q, want the program %q", args[at+1], want)
+	}
+}
+
+// TestTheLimitOfInstancesHoldsForRunsAndAdds: a run is an instance like
+// those of config.json, so MaxInstances holds for both, and a run that is
+// replaced does not grow the number.
+func TestTheLimitOfInstancesHoldsForRunsAndAdds(t *testing.T) {
+	tm := newTestManager(t)
+	for n := 0; n < MaxInstances-1; n++ {
+		name := fmt.Sprintf("saved%02d", n)
+		tm.add(tm.instance(name, name+".cx"))
+	}
+	// The run takes the last place.
+	tm.instance("extra", "extra.cx")
+	st, err := tm.m.Run(Instance{Name: "extra", File: "extra.cx"}.Filled())
+	if err != nil {
+		t.Fatalf("the run that takes the last place: %v", err)
+	}
+	if !st.Run || st.State != StateRunning || st.PID == 0 {
+		t.Fatalf("the run is %+v, want it running", st)
+	}
+
+	before := tm.sys.started()
+	tm.instance("onemore", "onemore.cx")
+	if _, err := tm.m.Run(Instance{Name: "onemore", File: "onemore.cx"}.Filled()); !errors.Is(err, ErrTooMany) {
+		t.Errorf("a run over the limit gave %v, want ErrTooMany", err)
+	}
+	if tm.sys.started() != before {
+		t.Errorf("%d processes were started over the limit, want none",
+			tm.sys.started()-before)
+	}
+	if _, err := tm.m.Status("onemore"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the run over the limit is in the manager: %v", err)
+	}
+
+	// The run that holds the last place can begin again: it is replaced.
+	tm.sys.last().endByItself(Exit{})
+	tm.isState("extra", StateExited)
+	if _, err := tm.m.Run(Instance{Name: "extra", File: "extra.cx"}.Filled()); err != nil {
+		t.Errorf("the run of the name that holds the last place: %v", err)
+	}
+
+	// A saved instance is refused over the limit too.
+	tm.instance("added", "added.cx")
+	if err := tm.m.Add(tm.instance("added", "added.cx")); !errors.Is(err, ErrTooMany) {
+		t.Errorf("an add over the limit gave %v, want ErrTooMany", err)
+	}
+	if _, err := tm.m.Status("added"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the instance over the limit is in the manager: %v", err)
 	}
 }
 

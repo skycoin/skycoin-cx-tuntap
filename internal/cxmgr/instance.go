@@ -217,14 +217,16 @@ func (m *Manager) launch(inst *instance) (*process, error) {
 // cxArguments is how cx is given the instance: where a program finds what
 // it imports, the folder it may use, its output as it comes, the
 // libraries it may call, the program, and the arguments of the program.
-// Each argument goes with "++" in front, as cx reads them: nothing of
-// them is taken for a flag of cx.
+// The file comes after "--", so that a name which begins with "-" is the
+// program and not a flag of cx. Each argument of the program goes with
+// "++" in front, as cx reads them: nothing of them is taken for a flag of
+// cx.
 func cxArguments(def Instance, programs, file, dir string) []string {
 	args := []string{"--cxpath=" + programs, "--sandbox=" + dir, "-output-mode", "instant"}
 	if len(def.Enable) > 0 {
 		args = append(args, "--enable="+strings.Join(def.Enable, ","))
 	}
-	args = append(args, file)
+	args = append(args, "--", file)
 	for _, arg := range def.Args {
 		args = append(args, "++"+arg)
 	}
@@ -241,7 +243,12 @@ func (m *Manager) programFile(name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("opening the folder of the CX programs: %w", err)
 	}
-	defer root.Close()
+	defer func() {
+		// The error of the close is said and not dropped (rule C4).
+		if err := root.Close(); err != nil {
+			m.log.Printf("cx: closing the folder of the CX programs: %v", err)
+		}
+	}()
 	info, err := root.Stat(name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

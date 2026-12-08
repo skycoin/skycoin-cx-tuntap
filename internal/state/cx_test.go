@@ -115,6 +115,10 @@ func TestCXInstanceRefusesWhatCannotBeUsed(t *testing.T) {
 			`an instance is named "Worker": the name has letters that are not in lower case`},
 		{"a name that starts with a dash", func(i *CXInstance) { i.Name = "-worker" },
 			`an instance is named "-worker"`},
+		{"a name that Windows reads as a device", func(i *CXInstance) { i.Name = "con" },
+			`the name is "con", which Windows reads as a device`},
+		{"another device name", func(i *CXInstance) { i.Name = "lpt1" },
+			`the name is "lpt1", which Windows reads as a device`},
 		{"a name too long", func(i *CXInstance) { i.Name = strings.Repeat("a", 33) },
 			"the name is longer than 32 characters"},
 		{"the name run", func(i *CXInstance) { i.Name = "run" }, `"cx run" needs for itself`},
@@ -130,6 +134,22 @@ func TestCXInstanceRefusesWhatCannotBeUsed(t *testing.T) {
 		{"a file with a backslash", func(i *CXInstance) { i.File = `jobs\worker.cx` }, "has a backslash"},
 		{"a file with a drive", func(i *CXInstance) { i.File = `C:worker.cx` }, "has a backslash, a colon"},
 		{"a file that is not cx", func(i *CXInstance) { i.File = "worker.txt" }, `does not end with ".cx"`},
+		{"a file with a NUL", func(i *CXInstance) { i.File = "worker\x00.cx" },
+			"has a backslash, a colon or a NUL"},
+		{"a file with a control character", func(i *CXInstance) { i.File = "worker\x01.cx" },
+			"has a control character"},
+		{"a file with a part of three dots", func(i *CXInstance) { i.File = ".../worker.cx" },
+			"has a part that ends with a dot or a space"},
+		{"a file that is a device", func(i *CXInstance) { i.File = "CON.cx" },
+			"has a part that Windows reads as a device"},
+		{"a device below a folder", func(i *CXInstance) { i.File = "net/NUL.cx" },
+			"has a part that Windows reads as a device"},
+		{"a part that ends with a space", func(i *CXInstance) { i.File = ".. /worker.cx" },
+			"has a part that ends with a dot or a space"},
+		{"a part that ends with a dot", func(i *CXInstance) { i.File = "jobs./worker.cx" },
+			"has a part that ends with a dot or a space"},
+		{"a character Windows does not allow", func(i *CXInstance) { i.File = `a<b.cx` },
+			"has one of the characters"},
 		{"an empty argument", func(i *CXInstance) { i.Args = []string{""} }, "has an empty argument"},
 		{"an argument with a NUL", func(i *CXInstance) { i.Args = []string{"a\x00b"} }, "has an argument with a NUL"},
 		{"too many arguments", func(i *CXInstance) { i.Args = make([]string, MaxCXArgs+1) },
@@ -191,7 +211,7 @@ func TestCXInstanceTakesWhatCanBeUsed(t *testing.T) {
 			t.Errorf("%q is refused as a name", name)
 		}
 	}
-	for _, file := range []string{"worker.cx", "net/server.cx", "My Program.cx", "a-b_c.d.cx", "ünïcode.cx"} {
+	for _, file := range []string{"worker.cx", "net/server.cx", "My Program.cx", "a-b_c.d.cx", "ünïcode.cx", "com10.cx", "console.cx", "conifer.cx"} {
 		instance := aCXInstance()
 		instance.File = file
 		if err := instance.Validate(); err != nil {

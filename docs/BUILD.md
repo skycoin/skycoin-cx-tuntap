@@ -479,7 +479,8 @@ filter
     The rules that drop traffic, in the same form, changed by `deny
     add` and `deny remove`. They win over the allow list.
 cx
-  The CX program instances (`instances`, up to 64). Each entry has
+  The CX program instances (`instances`, up to 64, and the runs of
+  `tuntap-cli cx run` count against the same limit). Each entry has
   `name`, `file` (relative to `C:\Program Files\tuntap\cx`), `args`,
   `autostart`, `restart` (`never`, `on-failure` or `always`), `memory`
   (bytes, 64 MiB to 1 TiB, default 256 MiB), and `enable` (CX system
@@ -742,9 +743,15 @@ a shell, with a clean environment and its own sandbox folder under
 `%ProgramData%\tuntap\cx\<name>\`. On Windows each instance runs in a
 job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, its memory limit,
 and `BELOW_NORMAL_PRIORITY_CLASS` so CPU-heavy CX programs do not
-starve the tunnel. In M4, CX processes still run under the service
-account (`SYSTEM` on Windows); moving them to a low-privilege account
-is an open S4 finding to be closed before S10. The design note is in
+starve the tunnel. A process that Windows does not put in its job keeps
+running, and `cx list` shows a warning: its memory limit is not set and
+a stop ends the process but not what it started (R4-01, S4-02). In M4,
+CX processes still run under the service account (`SYSTEM` on Windows);
+moving them to a low-privilege account is an open S4 finding to be
+closed before S10 (S4-01). Until then the settings under `enable` are
+host privileges, not a sandbox: `file` reads and writes the sandbox
+folder, `net` opens sockets, and `osproc` runs commands with the rights
+of cx, which are those of the service. The design note is in
 `docs/design/M4-cx-manager.md`.
 
 ### Debugging in a console

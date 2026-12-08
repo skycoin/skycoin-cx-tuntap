@@ -695,6 +695,42 @@ func TestWhatWasEditedByHandInConfigJSONIsKeptAndReadAtTheNextStart(t *testing.T
 	}
 }
 
+// TestANameThatIsNoNameIsQuotedInTheLog: the name comes from the path of
+// the request before anything checks it. It is quoted in the log, so a
+// name with a newline cannot make a line of its own (S4-03).
+func TestANameThatIsNoNameIsQuotedInTheLog(t *testing.T) {
+	te := newTestEngineCX(t, downConfig(), mustCXSystem(t, "a.cx"))
+	const name = "worker\nfake: cx remove everything"
+	_, err := te.e.CXStart(name)
+	theError(t, err, http.StatusNotFound)
+
+	log := te.log.String()
+	if strings.Contains(log, "\nfake:") {
+		t.Errorf("the name made a line of its own in the log:\n%s", log)
+	}
+	if !strings.Contains(log, `"worker\nfake: cx remove everything"`) {
+		t.Errorf("the name is not quoted in the log:\n%s", log)
+	}
+}
+
+// TestCXRunOverTheLimitIsAConflict: a run counts against MaxInstances, and
+// the engine says that as the conflict it is (S4-04).
+func TestCXRunOverTheLimitIsAConflict(t *testing.T) {
+	te := newTestEngineCX(t, downConfig(), mustCXSystem(t, "a.cx"))
+	instances := make([]state.CXInstance, cxmgr.MaxInstances)
+	for n := range instances {
+		instances[n] = state.CXInstance{Name: fmt.Sprintf("i%02d", n), File: "a.cx"}.Filled()
+	}
+	if err := te.e.cx.SetInstances(instances); err != nil {
+		t.Fatal(err)
+	}
+	_, err := te.e.CXRun(context.Background(), api.CXRun{File: "a.cx"})
+	theError(t, err, http.StatusConflict)
+	if !strings.Contains(err.Error(), "at most 64") {
+		t.Errorf("the error is %v, want it to say the limit", err)
+	}
+}
+
 func TestTheCXCommandsWaitForNoUp(t *testing.T) {
 	// An "up" that waits for the adapter holds nothing that the CX
 	// commands need (rule C2): they are answered while it waits.

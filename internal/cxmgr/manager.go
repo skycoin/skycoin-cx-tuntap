@@ -35,6 +35,9 @@ var (
 	// ErrRunning says that the instance runs, and that what was asked
 	// for cannot be done while it does. What was asked for says the rest.
 	ErrRunning = errors.New("cannot be done, as the instance runs")
+	// ErrTooMany says that the manager has as many instances as it takes:
+	// those of config.json and the runs of "cx run" together.
+	ErrTooMany = errors.New("the manager has as many instances as it takes")
 	// ErrClosed says that the manager is closed, and that nothing is
 	// started any more.
 	ErrClosed = errors.New("the manager is closed")
@@ -177,7 +180,8 @@ func (m *Manager) SetInstances(list []Instance) error {
 }
 
 // Add registers the instance. The caller saves it in config.json first.
-// The error is ErrThere for a name that an instance has already.
+// The error is ErrThere for a name that an instance has already, and
+// ErrTooMany when the manager has as many instances as it takes.
 func (m *Manager) Add(def Instance) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -190,6 +194,9 @@ func (m *Manager) Add(def Instance) error {
 	inst, err := newInstance(def)
 	if err != nil {
 		return err
+	}
+	if len(m.instances) >= MaxInstances {
+		return errTooMany(def.Name, len(m.instances))
 	}
 	m.instances[def.Name] = inst
 	return nil
@@ -222,30 +229,36 @@ func (m *Manager) Remove(name string) error {
 // A run of the same name that ended is replaced: its log and its folder
 // go, so that the program starts as it did the first time. One that runs
 // is refused (ErrRunning), and so is a saved instance with the name
-// (ErrThere).
+// (ErrThere). A run is an instance like those of config.json, so the
+// limit of MaxInstances holds for both: a new run is refused with
+// ErrTooMany when the manager has as many as it takes.
 func (m *Manager) Run(def Instance) (Status, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.open(); err != nil {
 		return Status{}, err
 	}
-	if inst, err := m.the(def.Name); err == nil {
+	// The instance is checked before the one of a run before it goes: a
+	// definition that cannot be used leaves the manager as it was.
+	inst, err := newInstance(def)
+	if err != nil {
+		return Status{}, err
+	}
+	if old, err := m.the(def.Name); err == nil {
 		switch {
-		case !inst.run:
+		case !old.run:
 			return Status{}, errThere(def.Name)
-		case inst.proc != nil:
+		case old.proc != nil:
 			return Status{}, errRunning(def.Name)
 		}
-		m.cancelRestart(inst)
-		if err := m.takeAway(inst); err != nil {
+		m.cancelRestart(old)
+		if err := m.takeAway(old); err != nil {
 			return Status{}, err
 		}
 	} else if !errors.Is(err, ErrNotFound) {
 		return Status{}, err
-	}
-	inst, err := newInstance(def)
-	if err != nil {
-		return Status{}, err
+	} else if len(m.instances) >= MaxInstances {
+		return Status{}, errTooMany(def.Name, len(m.instances))
 	}
 	inst.run = true
 	m.instances[def.Name] = inst
@@ -456,5 +469,11 @@ func errThere(name string) error {
 }
 
 func errRunning(name string) error {
-	return fmt.Errorf("%w: %s", ErrRunning, name)
+	return fmt.Errorf("%w: %q", ErrRunning, name)
+}
+
+func errTooMany(name string, instances int) error {
+	return fmt.Errorf("%w: there are %d instances, and at most %d are allowed. "+
+		"Take one away first, and then run %q", ErrTooMany, instances,
+		MaxInstances, name)
 }

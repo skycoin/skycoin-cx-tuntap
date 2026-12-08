@@ -39,13 +39,15 @@ output matches the official Windows release byte for byte
 `.cx` files come from one folder only: `cx` next to the server
 (`C:\Program Files\tuntap\cx`), writable only by administrators. Paths
 are relative to that folder; absolute paths, `..`, backslashes, colons,
-and symlinks escaping the folder are refused (`os.OpenRoot`).
+Windows device names (as `CON` or `NUL`), names that end with a dot or a
+space, and symlinks escaping the folder are refused (`os.OpenRoot`).
 
 ## 3. Instances and states
 
 An instance has `name` (`1..32` of `[a-z0-9_-]`, starting with
-`[a-z0-9]`, not `run`), `file` (relative `.cx`), `args` (up to 64 of
-4096 B, no empty or NUL), `autostart` (default false), `restart`
+`[a-z0-9]`, not `run` and not a name Windows reads as a device),
+`file` (relative `.cx`), `args` (up to 64 of 4096 B, no empty or NUL),
+`autostart` (default false), `restart`
 (`never`, `on-failure`, `always`), `memory` (64 MiB..1 TiB, default
 256 MiB), and `enable` (up to 16 libraries like `file` or single
 operations like `cipher.HashStateNew`; default none).
@@ -75,17 +77,21 @@ Windows — and `signal` on Unix). An external kill moves the instance to
   to 1 min, resetting to 1 s after a run of at least 1 min. Manual
   `start` skips the wait.
 - **Process:** launched directly without a shell:
-  `cx --cxpath=<programs> --sandbox=<dir> -output-mode instant [--enable=...] <file.cx> ++arg ...`
-  Clean environment (`TEMP`/`TMP`/`SYSTEMROOT` on Windows; `PATH`,
-  `HOME`, `TMPDIR` on Unix), per-instance sandbox folder, only stdin /
-  stdout / stderr inherited.
-- **Limits and priority:** up to 64 instances; per-instance rotating
-  log of 1 MiB + `.1` (default 50 lines, max 1000 in `cx logs`);
+  `cx --cxpath=<programs> --sandbox=<dir> -output-mode instant [--enable=...] -- <file.cx> ++arg ...`
+  The file comes after `--`, so a name that begins with `-` is the
+  program and not a flag of cx. Clean environment (`TEMP`/`TMP`/
+  `SYSTEMROOT` on Windows; `PATH`, `HOME`, `TMPDIR` on Unix),
+  per-instance sandbox folder, only stdin / stdout / stderr inherited.
+- **Limits and priority:** up to 64 instances, the runs of `cx run`
+  included (S4-04); per-instance rotating log of 1 MiB + `.1` (default
+  50 lines, max 1000 in `cx logs`);
   Windows job object per instance with `KILL_ON_JOB_CLOSE`, commit
   memory limit (`JOB_OBJECT_LIMIT_JOB_MEMORY`), and
   `BELOW_NORMAL_PRIORITY_CLASS` (`JOB_OBJECT_LIMIT_PRIORITY_CLASS`),
   plus a server-wide `KILL_ON_JOB_CLOSE` job so no CX process survives
-  a server crash. Below-normal priority (and `nice +10` on Unix) lets
+  a server crash, as long as Windows gave the process its job: one that
+  could not be put in it keeps running, with a warning (R4-01, S4-02).
+  Below-normal priority (and `nice +10` on Unix) lets
   CX use idle CPU without starving the tunnel under full load.
 
 ## 5. Which account runs CX

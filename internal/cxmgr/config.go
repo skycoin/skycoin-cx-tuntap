@@ -45,6 +45,29 @@ const (
 // program once, and /v1/cx/run is its path in the API.
 const RunName = "run"
 
+// windowsDevices are the names that Windows keeps for its devices: a file
+// or a folder with one of them, with an extension after it or not, is the
+// device and not a file in the folder. An instance name becomes the name
+// of its folder and of its log, and each part of a .cx file's path names a
+// folder or the file, so both are checked: what the manager names must be
+// what Windows opens.
+var windowsDevices = map[string]bool{
+	"con": true, "prn": true, "aux": true, "nul": true, "clock$": true,
+	"conin$": true, "conout$": true,
+	"com1": true, "com2": true, "com3": true, "com4": true, "com5": true,
+	"com6": true, "com7": true, "com8": true, "com9": true,
+	"lpt1": true, "lpt2": true, "lpt3": true, "lpt4": true, "lpt5": true,
+	"lpt6": true, "lpt7": true, "lpt8": true, "lpt9": true,
+}
+
+// isWindowsDevice says whether name is a name that Windows reads as a
+// device, also with an extension after it, as "nul.txt". It is asked of a
+// name and of each part of a path.
+func isWindowsDevice(name string) bool {
+	device, _, _ := strings.Cut(name, ".")
+	return windowsDevices[strings.ToLower(device)]
+}
+
 // Restart is what the manager does when an instance ended by itself
 // (docs/design/M4-cx-manager.md, section 6).
 type Restart string
@@ -170,6 +193,9 @@ func ValidName(name string) bool {
 	if len(name) == 0 || len(name) > MaxName || name == RunName {
 		return false
 	}
+	if isWindowsDevice(name) {
+		return false
+	}
 	if !lowerOrDigit(name[0]) {
 		return false
 	}
@@ -190,6 +216,10 @@ func nameRule(name string) string {
 		return fmt.Sprintf("the name is longer than %d characters", MaxName)
 	case name == RunName:
 		return fmt.Sprintf("the name is %q, which \"cx run\" needs for itself", RunName)
+	case isWindowsDevice(name):
+		return fmt.Sprintf("the name is %q, which Windows reads as a device and not "+
+			"as a folder: it is one of con, prn, aux, nul, clock$, conin$, conout$, "+
+			"com1 to com9 and lpt1 to lpt9", name)
 	case name != strings.ToLower(name):
 		return "the name has letters that are not in lower case"
 	}
@@ -272,8 +302,18 @@ func checkFile(file string) error {
 		return errors.New(what + `does not end with ".cx"`)
 	}
 	for _, element := range strings.Split(file, "/") {
-		if element == ".." {
+		switch {
+		case element == "..":
 			return errors.New(what + "leads out of the folder of the CX programs")
+		case isWindowsDevice(element):
+			return errors.New(what + "has a part that Windows reads as a device, " +
+				"as con, nul or com1, and not as a folder or a file")
+		case strings.HasSuffix(element, ".") || strings.HasSuffix(element, " "):
+			return errors.New(what + "has a part that ends with a dot or a space, " +
+				"which Windows takes away from a name")
+		case strings.ContainsAny(element, `<>"|?*`):
+			return errors.New(what + `has one of the characters < > " | ? or *, ` +
+				`which Windows does not allow in a name`)
 		}
 	}
 	return nil

@@ -273,13 +273,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e = &Error{Code: http.StatusInternalServerError, Message: err.Error()}
 	}
 	if e.Code >= http.StatusInternalServerError {
-		s.logf("api: %s %s: %v", r.Method, r.URL.Path, err)
+		s.logf("api: %s %q: %v", r.Method, r.URL.Path, err)
 	}
 	// The message is the whole error, also when a backend error was
 	// wrapped on its way.
 	if werr := s.writeError(w, e.Code, err.Error()); werr != nil {
 		// The client is gone, as a rule. Said, and not dropped (rule C4).
-		s.logf("api: %s %s: sending the error answer: %v", r.Method,
+		s.logf("api: %s %q: sending the error answer: %v", r.Method,
 			r.URL.Path, werr)
 	}
 }

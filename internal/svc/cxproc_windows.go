@@ -28,8 +28,8 @@ const cxKilled = 1
 // the job of its parent, and without a moment in which it is not. The job
 // ends all of them when its last handle closes (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE).
 // That is when the server ends, also when it crashes or is ended: no CX
-// process, and nothing a CX process started, outlives the server
-// (docs/design/M4-cx-manager.md, section 10).
+// process, and nothing a CX process started, outlives the server, as long
+// as it is in this job (docs/design/M4-cx-manager.md, section 4).
 //
 // The handle is never closed on purpose. Closing it would end the server,
 // which is in the job; it closes when the process ends, which is the
@@ -54,8 +54,9 @@ var serverJob = sync.OnceValue(func() error {
 // process inherits. Its processes end when its last handle closes. With a
 // memory limit above 0, the processes in it cannot commit more memory than
 // that in all. With lowerPriority set, every process in the job runs
-// below normal priority so CX CPU load does not starve the tunnel (and
-// cannot raise its priority back to normal).
+// below normal priority so CX CPU load does not starve the tunnel. A
+// process can raise its priority back to normal only until it is in the
+// job: from then on the job's priority class holds.
 func newCXJob(memory uint64, lowerPriority bool) (windows.Handle, error) {
 	// No security attributes: the handle is not inherited. Were it, a
 	// child of the server would hold the job open, and it would not end

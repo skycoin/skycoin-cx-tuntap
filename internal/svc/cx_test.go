@@ -1,6 +1,7 @@
 package svc
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -204,6 +205,61 @@ func TestAProgramReachesOnlyWhatTheInstanceEnables(t *testing.T) {
 	if made, err := os.ReadFile(filepath.Join(folder, "made-by-cx.txt")); err != nil ||
 		string(made) != "A" {
 		t.Errorf("what the program made is %q, %v, want \"A\" in its folder", made, err)
+	}
+	noProcessLeft(t, pid)
+}
+
+// TestAProgramCannotLeaveItsSandbox: a hostile program tries the
+// folder above, an absolute path, a Windows drive, a UNC share and a
+// backslash path, and every one of them is refused. What it makes outside
+// the sandbox is not there afterwards (playbook, S4: a hostile .cx file
+// and path against the CX manager).
+func TestAProgramCannotLeaveItsSandbox(t *testing.T) {
+	ct := newRealCX(t)
+	outside := filepath.Join(ct.files.dir, "outside.txt")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(ct.files.dir, "escape")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "inside.txt"),
+		[]byte("inside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	pid := ct.start(instance("escape", "escape.cx", func(i *state.CXInstance) {
+		i.Enable = []string{"file"}
+	})).PID
+	if st := ct.isExited("escape"); st.Exit.Code != 0 {
+		t.Fatalf("the process ended %s, the log is %q", st.Exit, ct.logs("escape"))
+	}
+	want := []string{
+		"open parent -1",
+		"open grandparent -1",
+		"open absolute -1",
+		"open drive -1",
+		"open drive relative -1",
+		"open unc -1",
+		"open backslash -1",
+		"create parent -1",
+		"create absolute -1",
+		"remove parent false",
+		"read parent  false",
+		"read inside inside true",
+	}
+	got := ct.logs("escape")
+	for _, line := range want {
+		if !slices.Contains(got, line) {
+			t.Errorf("the program printed %q,\nwant a line %q", got, line)
+		}
+	}
+	if text, err := os.ReadFile(outside); err != nil || string(text) != "secret" {
+		t.Errorf("the file outside the sandbox is %q, %v, want \"secret\"", text, err)
+	}
+	if _, err := os.Stat(filepath.Join(ct.files.dir, "escaped.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the program made a file outside its sandbox: %v", err)
 	}
 	noProcessLeft(t, pid)
 }

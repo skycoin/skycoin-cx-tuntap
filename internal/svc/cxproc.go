@@ -14,7 +14,8 @@ import (
 // and each process of an instance in a job object of its own, with the
 // memory limit of the instance. A job ends its processes when its last
 // handle closes, so nothing that the server started outlives the server,
-// and a stop ends the process with all it started.
+// and a stop ends the process with all it started: as long as the job
+// could be made and the process is in it (R4-01, S4-02).
 //
 // On macOS and Linux (cxproc_other.go) a process is in a process group of
 // its own. Asking it to end is SIGTERM to the group, and killing it is

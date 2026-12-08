@@ -164,11 +164,11 @@ func (e *Engine) CXRun(_ context.Context, run api.CXRun) (api.CXStatus, error) {
 // already. Why a process could not be started is the rest: a fault that
 // the administrator gets to read.
 func (e *Engine) CXStart(name string) (api.CXStatus, error) {
-	e.log.Printf("cx start %s: asked through the API", name)
+	e.log.Printf("cx start %q: asked through the API", name)
 	st, err := e.cx.Start(name)
 	if err != nil {
 		err = cxError(err)
-		e.log.Printf("cx start %s: %v", name, err)
+		e.log.Printf("cx start %q: %v", name, err)
 		return api.CXStatus{}, err
 	}
 	return cxStatus(st), nil
@@ -178,11 +178,11 @@ func (e *Engine) CXStart(name string) (api.CXStatus, error) {
 // the time of the manager. The error is api.NotFound when the server has
 // no such instance.
 func (e *Engine) CXStop(name string) (api.CXStatus, error) {
-	e.log.Printf("cx stop %s: asked through the API", name)
+	e.log.Printf("cx stop %q: asked through the API", name)
 	st, err := e.cx.Stop(name)
 	if err != nil {
 		err = cxError(err)
-		e.log.Printf("cx stop %s: %v", name, err)
+		e.log.Printf("cx stop %q: %v", name, err)
 		return api.CXStatus{}, err
 	}
 	return cxStatus(st), nil
@@ -190,11 +190,11 @@ func (e *Engine) CXStop(name string) (api.CXStatus, error) {
 
 // CXRestart stops the instance and starts it again, as CXStop and CXStart.
 func (e *Engine) CXRestart(name string) (api.CXStatus, error) {
-	e.log.Printf("cx restart %s: asked through the API", name)
+	e.log.Printf("cx restart %q: asked through the API", name)
 	st, err := e.cx.Restart(name)
 	if err != nil {
 		err = cxError(err)
-		e.log.Printf("cx restart %s: %v", name, err)
+		e.log.Printf("cx restart %q: %v", name, err)
 		return api.CXStatus{}, err
 	}
 	return cxStatus(st), nil
@@ -207,7 +207,7 @@ func (e *Engine) CXLogs(name string, lines int) ([]string, error) {
 	log, err := e.cx.Logs(name, lines)
 	if err != nil {
 		err = cxError(err)
-		e.log.Printf("cx logs %s: %v", name, err)
+		e.log.Printf("cx logs %q: %v", name, err)
 		return nil, err
 	}
 	return log, nil
@@ -218,20 +218,20 @@ func (e *Engine) CXLogs(name string, lines int) ([]string, error) {
 // api.NotFound when the server has no such instance, and api.Conflict
 // while it runs: stop it first.
 func (e *Engine) CXRemove(name string) error {
-	e.log.Printf("cx remove %s: asked through the API", name)
+	e.log.Printf("cx remove %q: asked through the API", name)
 
 	e.cxMu.Lock()
 	defer e.cxMu.Unlock()
 	st, err := e.cx.Status(name)
 	if err != nil {
 		err = cxError(err)
-		e.log.Printf("cx remove %s: %v", name, err)
+		e.log.Printf("cx remove %q: %v", name, err)
 		return err
 	}
 	if st.State == cxmgr.StateRunning || st.State == cxmgr.StateStopping {
-		err := api.Conflict("the instance %s runs. Stop it first, with \"cx stop %s\"",
+		err := api.Conflict("the instance %q runs. Stop it first, with \"cx stop %q\"",
 			name, name)
-		e.log.Printf("cx remove %s: %v", name, err)
+		e.log.Printf("cx remove %q: %v", name, err)
 		return err
 	}
 	// A run is not in config.json: only the server forgets it.
@@ -239,7 +239,7 @@ func (e *Engine) CXRemove(name string) error {
 		if err := e.cx.Remove(name); err != nil {
 			return cxError(err)
 		}
-		e.log.Printf("cx remove: the run %s is taken away", name)
+		e.log.Printf("cx remove: the run %q is taken away", name)
 		return nil
 	}
 
@@ -253,7 +253,7 @@ func (e *Engine) CXRemove(name string) error {
 	cfg.CX.Instances = slices.DeleteFunc(slices.Clone(before),
 		func(i state.CXInstance) bool { return i.Name == name })
 	if err := e.opts.Store.SetCX(cfg.CX.Instances); err != nil {
-		e.log.Printf("cx remove %s: %v", name, err)
+		e.log.Printf("cx remove %q: %v", name, err)
 		return err
 	}
 	if err := e.cx.Remove(name); err != nil {
@@ -262,10 +262,10 @@ func (e *Engine) CXRemove(name string) error {
 			err = errors.Join(err, fmt.Errorf("and config.json could not get "+
 				"the instance back: %w", rerr))
 		}
-		e.log.Printf("cx remove %s: %v", name, err)
+		e.log.Printf("cx remove %q: %v", name, err)
 		return err
 	}
-	e.log.Printf("cx remove: the instance %s is taken out of config.json", name)
+	e.log.Printf("cx remove: the instance %q is taken out of config.json", name)
 	return nil
 }
 
@@ -281,6 +281,8 @@ func cxError(err error) error {
 	case errors.Is(err, cxmgr.ErrThere):
 		return api.Conflict("%v", err)
 	case errors.Is(err, cxmgr.ErrRunning):
+		return api.Conflict("%v", err)
+	case errors.Is(err, cxmgr.ErrTooMany):
 		return api.Conflict("%v", err)
 	}
 	return err

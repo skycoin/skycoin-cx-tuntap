@@ -1,0 +1,38 @@
+package main
+
+import "sys/os"
+
+// A hostile program for the sandbox: it tries every form of a path that
+// could name a file outside the folder of the instance, and prints what
+// each file operation gave. The sandbox refused a path when a handle is
+// -1, a bool is false, or the text of a read is empty; the file
+// "inside.txt" in the sandbox works, so a run that reaches it shows that
+// the program itself can use the file library (playbook, S4: a hostile
+// .cx file and path against the CX manager).
+func boolText(value bool) (text str) {
+	text = "false"
+	if value {
+		text = "true"
+	}
+}
+
+func main() {
+	var text str
+	var ok bool
+
+	printf("open parent %d\n", os.Open("../outside.txt"))
+	printf("open grandparent %d\n", os.Open("../../outside.txt"))
+	printf("open absolute %d\n", os.Open("/etc/passwd"))
+	printf("open drive %d\n", os.Open("C:\\Windows\\win.ini"))
+	printf("open drive relative %d\n", os.Open("C:outside.txt"))
+	printf("open unc %d\n", os.Open("\\\\server\\share\\outside.txt"))
+	printf("open backslash %d\n", os.Open("..\\outside.txt"))
+	printf("create parent %d\n", os.Create("../escaped.txt"))
+	printf("create absolute %d\n", os.Create("/tmp/escaped.txt"))
+	printf("remove parent %s\n", boolText(os.Remove("../outside.txt")))
+
+	text, ok = os.ReadAllText("../outside.txt")
+	printf("read parent %s %s\n", text, boolText(ok))
+	text, ok = os.ReadAllText("inside.txt")
+	printf("read inside %s %s\n", text, boolText(ok))
+}

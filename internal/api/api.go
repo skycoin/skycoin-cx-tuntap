@@ -327,11 +327,13 @@ type Backend interface {
 	CXList() []CXStatus
 	// CXAdd registers an instance and saves it in config.json. The error
 	// is Invalid for what cannot be used, and Conflict for a name that an
-	// instance has already.
+	// instance has already, or when the manager has as many instances as
+	// it takes.
 	CXAdd(ctx context.Context, instance CXConfig) (CXStatus, error)
 	// CXRun starts a program once, and answers with the instance. The
 	// error is Invalid for what cannot be used, and Conflict for a name
-	// that an instance has already.
+	// that an instance has already, or when the manager has as many
+	// instances as it takes (the runs count).
 	CXRun(ctx context.Context, run CXRun) (CXStatus, error)
 	// CXStart starts the process of the instance, and answers with the
 	// instance as it is after. The error is NotFound when the server has

@@ -23,7 +23,7 @@ security review (S), and is closed only when both pass.
 | M1 | Windows: adapter, server, CLI | closed (R1, S1 passed) |
 | M2 | Transport (WireGuard), two machines | closed (R2, S2 passed) |
 | M3 | Allow / deny lists | closed (R3, S3 passed) |
-| M4 | CX manager | open; the code is in its pull request, its design note is to be reviewed, and R4 and S4 are not run |
+| M4 | CX manager | open; S4 passed (2026-12-08, two medium findings open), R4 is "pass after fixes" with R4-01 and R4-02 open |
 | M5 | Web GUI | open |
 | M6 | Windows: all system traffic | open; needs the boss's confirmation |
 | M7 | macOS | open |
@@ -76,9 +76,16 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   timeouts, restart policies with backoff, and Windows job objects
   (kill on server exit, commit memory limit, below-normal priority).
   The CLI has `cx list`, `cx add`, `cx remove`, `cx start`, `cx stop`,
-  `cx restart`, `cx run` and `cx logs`. A dedicated low-privilege
-  account for CX is not ready in M4 and is recorded as an open finding
-  for S4 (must close before S10).
+  `cx restart`, `cx run` and `cx logs`. The security review S4 passed
+  on 2026-12-08 with no high finding under the playbook's definition;
+  it fixed the server-log injection, the unbounded runs, the file name
+  that could be read as a flag, Windows device names and trailing dots,
+  and added a real-cx sandbox escape test. Two medium findings are
+  open: CX still runs under the service account (`SYSTEM` on Windows,
+  S4-01; high impact if a hostile `.cx` runs, and it must close before
+  S10), and the first launch is not in its job yet (S4-02, R4-01). The
+  R4 gate is "pass after fixes" and is open, so M4 is not closed. See
+  `docs/reviews/S4.md` and `docs/reviews/R4.md`.
 - On macOS and Linux the programs start and say that they do not run
   there yet (M7 and M9).
 
