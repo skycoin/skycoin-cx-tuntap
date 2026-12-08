@@ -3,19 +3,22 @@
 // TEMPORARY, for one run on a runner of Windows (the evidence of R2-02). It
 // goes out of the branch with the workflow of the evidence.
 //
-// It asks the firewall, for a rule that is never added to it, which forms of
-// the Interfaces property it takes and when: a string or an array of strings,
-// for an adapter that is there and for one that is not, and for the adapter
-// of the tunnel right after it was made and a moment later.
+// The rule of the tunnel was refused by the firewall on the runner: "The
+// parameter is incorrect" when the adapters of the rule were said. This test
+// asks why, from the system itself: what the type information of a rule says
+// of its Interfaces property (where it is in the table, and how its value
+// goes); what PowerShell can give it; what a rule that the cmdlets made
+// holds; and what Go can give it, by the table and by IDispatch.
 
 package svc
 
 import (
-	"errors"
+	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -26,128 +29,223 @@ import (
 	"github.com/skycoin/tuntap/internal/state"
 )
 
-var (
-	diagSafeArrayCreateVector = oleaut32.NewProc("SafeArrayCreateVector")
-	diagSafeArrayPutElement   = oleaut32.NewProc("SafeArrayPutElement")
-	diagSafeArrayDestroy      = oleaut32.NewProc("SafeArrayDestroy")
-)
+// runPowerShell runs a script with the PowerShell of Windows, and gives what
+// it said, with the error it ended with, if any.
+func runPowerShell(script string) (string, error) {
+	system, err := windows.GetSystemDirectory()
+	if err != nil {
+		return "", err
+	}
+	var out bytes.Buffer
+	cmd := exec.Command(filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"),
+		"-NoProfile", "-NonInteractive", "-Command", script)
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err = cmd.Run()
+	return out.String(), err
+}
+
+// diagRule is a rule of the firewall that is never added to it, with what a
+// rule of tuntap has before its adapters are said.
+func diagRule(t *testing.T) *comObject {
+	t.Helper()
+	rule, err := createObject(&classRule, &ifaceRule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rule.set(ruleSetName, "tuntap diag, not added"); err != nil {
+		t.Fatalf("the name: %v", err)
+	}
+	if err := rule.call(ruleSetEnabled, variantOn); err != nil {
+		t.Fatalf("on: %v", err)
+	}
+	if err := rule.call(ruleSetProtocol, anyProtocol); err != nil {
+		t.Fatalf("the protocol: %v", err)
+	}
+	return rule
+}
+
+// diagTry gives the rule's adapters in the way and the form that are said,
+// reads them back, and says what the firewall answered.
+func diagTry(t *testing.T, what, way, form, name string) {
+	t.Helper()
+	err := func() error {
+		rule := diagRule(t)
+		defer rule.release()
+		var v *variant
+		switch form {
+		case "one string":
+			b, err := newBSTR(name)
+			if err != nil {
+				return err
+			}
+			v = &variant{kind: vtBSTR, value: uintptr(unsafe.Pointer(b))}
+		case "an array of one":
+			array, err := newStringArray([]string{name})
+			if err != nil {
+				return err
+			}
+			v = &variant{kind: vtArray | vtBSTR, value: array}
+		}
+		defer v.free()
+		var err error
+		switch way {
+		case "by the table, a value that goes by value":
+			err = rule.call(30, uintptr(unsafe.Pointer(v)))
+		case "by IDispatch":
+			err = rule.putVariant("Interfaces", v)
+		}
+		if err != nil {
+			return fmt.Errorf("REFUSED: %w", err)
+		}
+		got, err := rule.interfaceNames()
+		if err != nil {
+			return fmt.Errorf("TAKEN, and reading it back: %w", err)
+		}
+		return fmt.Errorf("TAKEN; it reads back %q", got)
+	}()
+	t.Logf("RESULT DIAG: %-44s %-36s %-17s %v", way, form, what, err)
+}
+
+// diagWhatTheSystemSays prints what the type information of a rule says of
+// each of its functions: the name, the slot in the table, and how the first
+// parameter goes.
+func diagWhatTheSystemSays(t *testing.T) {
+	t.Helper()
+	err := withCOM(func() error {
+		rule, err := createObject(&classRule, &ifaceRule)
+		if err != nil {
+			return err
+		}
+		defer rule.release()
+		var info *comObject
+		// IDispatch::GetTypeInfo(iTInfo, lcid, &info)
+		if err := rule.call(4, 0, 0, uintptr(unsafe.Pointer(&info))); err != nil {
+			return fmt.Errorf("GetTypeInfo: %w", err)
+		}
+		defer info.release()
+		var attr unsafe.Pointer
+		if err := info.call(3, uintptr(unsafe.Pointer(&attr))); err != nil { // GetTypeAttr
+			return fmt.Errorf("GetTypeAttr: %w", err)
+		}
+		defer info.call(19, uintptr(attr)) // ReleaseTypeAttr
+		functions := int(*(*uint16)(unsafe.Add(attr, 48)))
+		for i := 0; i < functions && i < 60; i++ {
+			var desc unsafe.Pointer
+			if err := info.call(5, uintptr(i), uintptr(unsafe.Pointer(&desc))); err != nil { // GetFuncDesc
+				return fmt.Errorf("GetFuncDesc %d: %w", i, err)
+			}
+			memid := *(*int32)(unsafe.Add(desc, 0))
+			params := *(*unsafe.Pointer)(unsafe.Add(desc, 16))
+			kind := *(*uint32)(unsafe.Add(desc, 28))
+			count := *(*int16)(unsafe.Add(desc, 36))
+			slot := *(*int16)(unsafe.Add(desc, 40)) / 8
+			var (
+				text bstr
+				n    uint32
+			)
+			if err := info.call(7, uintptr(uint32(memid)), // GetNames
+				uintptr(unsafe.Pointer(&text)), 1,
+				uintptr(unsafe.Pointer(&n))); err != nil {
+				return fmt.Errorf("GetNames: %w", err)
+			}
+			name := bstrToString(text)
+			freeBSTR(text)
+			first := ""
+			if count > 0 {
+				vt := *(*uint16)(unsafe.Add(params, 8))
+				if vt == 26 { // VT_PTR: the parameter is a pointer to its type
+					inner := *(*unsafe.Pointer)(unsafe.Add(params, 0))
+					first = fmt.Sprintf("a pointer to a value of the kind %d",
+						*(*uint16)(unsafe.Add(inner, 8)))
+				} else {
+					first = fmt.Sprintf("a value of the kind %d", vt)
+				}
+			}
+			info.call(20, uintptr(desc)) // ReleaseFuncDesc
+			if strings.HasPrefix(name, "Interface") {
+				t.Logf("RESULT DIAG: the type information says: %s (id %d, kind %d): slot %d, %d parameter(s); the first is %s",
+					name, memid, kind, slot, count, first)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Logf("RESULT DIAG: the type information of a rule could not be read: %v", err)
+	}
+}
+
+// diagPowerShell is what a script of PowerShell says. It is for the log.
+func diagPowerShell(t *testing.T, script string) {
+	t.Helper()
+	out, err := runPowerShell(script)
+	t.Logf("RESULT DIAG: PowerShell says:\n%s", strings.TrimRight(out, "\r\n"))
+	if err != nil {
+		t.Logf("RESULT DIAG: PowerShell ended with %v", err)
+	}
+}
 
 func TestDiagInterfaces(t *testing.T) {
 	if os.Getenv("TUNTAP_SERVICE_TEST") == "" || !state.IsAdmin() {
 		t.Skip("it runs only by hand, with administrator rights")
 	}
-	const there = "Loopback Pseudo-Interface 1" // an adapter that is always there
-	const notThere = "diag-no-such-adapter"
+	const there = "Ethernet 3" // an adapter that is on the runner
 
-	try := func(what, form, name string) {
-		err := withCOM(func() error {
-			rule, err := createObject(&classRule, &ifaceRule)
-			if err != nil {
-				return err
-			}
-			defer rule.release()
-			if err := rule.set(ruleSetName, "tuntap diag, not added"); err != nil {
-				return fmt.Errorf("the name: %w", err)
-			}
-			if err := rule.call(ruleSetEnabled, variantOn); err != nil {
-				return fmt.Errorf("on: %w", err)
-			}
-			if err := rule.call(ruleSetProtocol, anyProtocol); err != nil {
-				return fmt.Errorf("the protocol: %w", err)
-			}
-			switch form {
-			case "string":
-				err = rule.setInterfaces(name)
-			case "array":
-				err = rule.diagSetInterfacesArray([]string{name})
-			default:
-				t.Fatalf("no form %q", form)
-			}
-			if err != nil {
-				return fmt.Errorf("REFUSED: %w", err)
-			}
-			got, err := rule.interfaceNames()
-			if err != nil {
-				return fmt.Errorf("TAKEN, and reading it back: %w", err)
-			}
-			return fmt.Errorf("TAKEN; it reads back %q", got)
-		})
-		t.Logf("RESULT DIAG: %-58s %v", what+", "+form, err)
+	diagWhatTheSystemSays(t)
+
+	diagPowerShell(t, `
+$r = New-Object -ComObject HNetCfg.FWRule
+$r.Name = 'tuntap diag, by PowerShell, not added'
+foreach ($v in @('`+there+`', @('`+there+`'))) {
+    try { $r.Interfaces = $v; "  given [" + ($v -join ', ') + "]: TAKEN; it reads back [" + ($r.Interfaces -join ', ') + "]" }
+    catch { "  given [" + ($v -join ', ') + "]: REFUSED: " + $_.Exception.Message }
+}
+New-NetFirewallRule -DisplayName 'tuntap diag, made by PowerShell' -Direction Inbound -Action Allow -InterfaceAlias '`+there+`' | Out-Null
+"  the cmdlets made a rule for `+there+`; its interfaces are [" + ((Get-NetFirewallRule -DisplayName 'tuntap diag, made by PowerShell' | Get-NetFirewallInterfaceFilter).Interfaces -join ', ') + "]"
+`)
+
+	// What the cmdlets made, read by Go from the table.
+	err := withCOM(func() error {
+		rules, err := firewallRules()
+		if err != nil {
+			return err
+		}
+		defer rules.release()
+		name, err := newBSTR("tuntap diag, made by PowerShell")
+		if err != nil {
+			return err
+		}
+		defer freeBSTR(name)
+		rule, err := rules.item(name)
+		if err != nil {
+			return err
+		}
+		defer rule.release()
+		var v variant
+		if err := rule.call(ruleInterfaces, uintptr(unsafe.Pointer(&v))); err != nil {
+			return fmt.Errorf("reading them from slot %d: %w", ruleInterfaces, err)
+		}
+		defer v.free()
+		got, err := v.strings()
+		return fmt.Errorf("Go reads from slot %d a value of the kind %#04x: %q, %v",
+			ruleInterfaces, v.kind, got, err)
+	})
+	t.Logf("RESULT DIAG: the rule that the cmdlets made: %v", err)
+	diagPowerShell(t, `Remove-NetFirewallRule -DisplayName 'tuntap diag, made by PowerShell'`)
+
+	for _, way := range []string{"by the table, a value that goes by value",
+		"by IDispatch"} {
+		for _, form := range []string{"one string", "an array of one"} {
+			diagTry(t, "the adapter that is there", way, form, there)
+		}
 	}
-
-	names := diagAdapterNames(t)
-	t.Logf("RESULT DIAG: the adapters that are there: %q", names)
-	try("an adapter that is there", "string", there)
-	try("an adapter that is there", "array", there)
-	try("an adapter that is not there", "string", notThere)
-	try("an adapter that is not there", "array", notThere)
-	try("every adapter (*)", "string", "*")
 
 	dev, err := device.Open("tuntap", 1420)
 	if err != nil {
 		t.Fatalf("making the adapter of the tunnel: %v", err)
 	}
 	defer dev.Close()
-	for _, wait := range []time.Duration{0, 2 * time.Second, 5 * time.Second} {
-		time.Sleep(wait)
-		try(fmt.Sprintf("the adapter tuntap, %v after it was made", wait), "string", "tuntap")
-		try(fmt.Sprintf("the adapter tuntap, %v after it was made", wait), "array", "tuntap")
-		t.Logf("RESULT DIAG: the adapters that are there, %v after it was made: %q", wait,
-			diagAdapterNames(t))
-	}
-}
-
-// diagSetInterfacesArray is setInterfaces with an array of one string.
-func (r *comObject) diagSetInterfacesArray(adapters []string) error {
-	array, _, _ := syscall.SyscallN(diagSafeArrayCreateVector.Addr(),
-		uintptr(vtBSTR), 0, uintptr(len(adapters)))
-	if array == 0 {
-		return errors.New("COM gave no array")
-	}
-	defer syscall.SyscallN(diagSafeArrayDestroy.Addr(), array)
-	for i, a := range adapters {
-		b, err := newBSTR(a)
-		if err != nil {
-			return err
-		}
-		index := int32(i)
-		hr, _, _ := syscall.SyscallN(diagSafeArrayPutElement.Addr(), array,
-			uintptr(unsafe.Pointer(&index)), uintptr(unsafe.Pointer(b)))
-		freeBSTR(b)
-		if hr != 0 {
-			return comError(hr)
-		}
-	}
-	v := variant{kind: vtArray | vtBSTR, value: array}
-	return r.call(ruleSetInterfaces, variantArgs(&v)...)
-}
-
-// diagAdapterNames is the names of the adapters that are there, as the
-// folder of the network connections shows them.
-func diagAdapterNames(t *testing.T) []string {
-	t.Helper()
-	const flags = windows.GAA_FLAG_SKIP_ANYCAST | windows.GAA_FLAG_SKIP_MULTICAST |
-		windows.GAA_FLAG_SKIP_DNS_SERVER
-	var (
-		addrs *windows.IpAdapterAddresses
-		size  uint32
-	)
-	for {
-		err := windows.GetAdaptersAddresses(windows.AF_UNSPEC, flags, 0, addrs, &size)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, windows.ERROR_BUFFER_OVERFLOW) {
-			t.Fatalf("asking Windows for its adapters: %v", err)
-		}
-		buf := make([]byte, size)
-		addrs = (*windows.IpAdapterAddresses)(unsafe.Pointer(&buf[0]))
-	}
-	var names []string
-	for a := addrs; a != nil; a = a.Next {
-		if a.FriendlyName != nil {
-			names = append(names, strings.TrimRight(windows.UTF16PtrToString(a.FriendlyName), "\x00"))
-		}
-	}
-	return names
+	time.Sleep(time.Second)
+	diagTry(t, "the adapter of the tunnel", "by IDispatch", "one string", "tuntap")
+	diagTry(t, "the adapter of the tunnel", "by IDispatch", "an array of one", "tuntap")
+	diagTry(t, "an adapter that is not there", "by IDispatch", "one string", "diag-no-such-adapter")
 }
