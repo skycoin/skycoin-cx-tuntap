@@ -220,6 +220,12 @@ func TestAProgramCannotLeaveItsSandbox(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	def := instance("escape", "escape.cx", func(i *state.CXInstance) {
+		i.Enable = []string{"file"}
+	})
+	if err := ct.m.Add(def); err != nil {
+		t.Fatal(err)
+	}
 	folder := filepath.Join(ct.files.dir, "escape")
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		t.Fatal(err)
@@ -229,9 +235,7 @@ func TestAProgramCannotLeaveItsSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pid := ct.start(instance("escape", "escape.cx", func(i *state.CXInstance) {
-		i.Enable = []string{"file"}
-	})).PID
+	pid := ct.start(def).PID
 	if st := ct.isExited("escape"); st.Exit.Code != 0 {
 		t.Fatalf("the process ended %s, the log is %q", st.Exit, ct.logs("escape"))
 	}

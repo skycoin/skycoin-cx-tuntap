@@ -10,12 +10,14 @@ import (
 // them, and says how they are ended (package cxmgr). It keeps nothing:
 // what is kept is in each Tree it returns.
 //
-// On Windows (cxproc_windows.go) the server puts itself in a job object,
-// and each process of an instance in a job object of its own, with the
-// memory limit of the instance. A job ends its processes when its last
-// handle closes, so nothing that the server started outlives the server,
-// and a stop ends the process with all it started: as long as the job
-// could be made and the process is in it (R4-01, S4-02).
+// On Windows (cxproc_windows.go) the server puts itself in a job object
+// before launching any CX process, and starts each instance process
+// suspended so it is put in its own job object (with its memory limit and
+// below-normal priority) before its first instruction runs. If either job
+// cannot be set up or assigned, the process is ended and Start fails. A
+// job ends its processes when its last handle closes, so nothing that the
+// server started outlives the server, and a stop ends the process with
+// all it started.
 //
 // On macOS and Linux (cxproc_other.go) a process is in a process group of
 // its own. Asking it to end is SIGTERM to the group, and killing it is

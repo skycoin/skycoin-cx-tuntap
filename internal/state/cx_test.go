@@ -156,6 +156,15 @@ func TestCXInstanceRefusesWhatCannotBeUsed(t *testing.T) {
 			"has 65 arguments, and at most 64 are allowed"},
 		{"too long an argument", func(i *CXInstance) { i.Args = []string{strings.Repeat("a", MaxCXArg+1)} },
 			"an argument with 4097 bytes"},
+		{"arguments too large in all", func(i *CXInstance) {
+			i.Args = []string{
+				strings.Repeat("a", MaxCXArg),
+				strings.Repeat("b", MaxCXArg),
+				strings.Repeat("c", MaxCXArg),
+				strings.Repeat("d", MaxCXArg),
+				"x",
+			}
+		}, "has 16385 bytes of arguments in all, and at most 16384 are allowed"},
 		{"a restart policy that is not known", func(i *CXInstance) { i.Restart = "always!" },
 			`the restart policy "always!", and it is "never", "on-failure" or "always"`},
 		{"a memory limit that is not in bytes", func(i *CXInstance) { i.Memory = 256 },
@@ -223,6 +232,16 @@ func TestCXInstanceTakesWhatCanBeUsed(t *testing.T) {
 	instance.Args = []string{"--flag", "-v 3", "$(rm -rf /)", "a\nb", "+", "++x", strings.Repeat("a", MaxCXArg)}
 	if err := instance.Validate(); err != nil {
 		t.Errorf("an argument that follows the rules is refused: %v", err)
+	}
+	// Right at the total argument limit is allowed (S4-16).
+	instance.Args = []string{
+		strings.Repeat("a", MaxCXArg),
+		strings.Repeat("b", MaxCXArg),
+		strings.Repeat("c", MaxCXArg),
+		strings.Repeat("d", MaxCXArg),
+	}
+	if err := instance.Validate(); err != nil {
+		t.Errorf("arguments at the total limit are refused: %v", err)
 	}
 	instance.Memory = MinCXMemory
 	if err := instance.Validate(); err != nil {

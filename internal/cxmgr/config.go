@@ -21,10 +21,13 @@ const (
 	// MaxFile is how long the name of a .cx file may be, as config.json
 	// keeps it: from the folder of the CX programs.
 	MaxFile = 260
-	// MaxArgs is how many arguments a CX program may get, and MaxArg
-	// how long each one may be, in bytes.
-	MaxArgs = 64
-	MaxArg  = 4096
+	// MaxArgs is how many arguments a CX program may get, MaxArg how long
+	// each one may be, and MaxArgsTotal how many bytes all of them may take
+	// together (leaving room for flags, paths, "++" prefixes and quoting
+	// within Windows' 32,767-character command-line limit, S4-16).
+	MaxArgs      = 64
+	MaxArg       = 4096
+	MaxArgsTotal = 16384
 	// MaxLibraries is how many system libraries of cx an instance may
 	// enable.
 	MaxLibraries = 16
@@ -144,6 +147,7 @@ func (i Instance) Validate() error {
 		return fmt.Errorf("%shas %d arguments, and at most %d are allowed",
 			what, len(i.Args), MaxArgs)
 	}
+	totalArgs := 0
 	for _, arg := range i.Args {
 		switch {
 		case arg == "":
@@ -155,6 +159,11 @@ func (i Instance) Validate() error {
 		case strings.ContainsRune(arg, 0):
 			return fmt.Errorf("%shas an argument with a NUL in it", what)
 		}
+		totalArgs += len(arg)
+	}
+	if totalArgs > MaxArgsTotal {
+		return fmt.Errorf("%shas %d bytes of arguments in all, and at most %d "+
+			"are allowed", what, totalArgs, MaxArgsTotal)
 	}
 	switch i.Restart {
 	case RestartNever, RestartOnFailure, RestartAlways:

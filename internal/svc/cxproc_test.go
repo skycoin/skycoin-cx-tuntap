@@ -76,9 +76,11 @@ const (
 //	writer.cx    says whether the file of a run before is there, and
 //	             makes it
 //	flood.cx     prints lines as fast as it can, for ever
+//	jobcheck.cx  reports whether it is in a Windows job at its first
+//	             instruction, starts leaf.cx, and never ends
 var standInPrograms = []string{"hello.cx", "fail.cx", "args.cx", "reader.cx",
 	"ticker.cx", "spin.cx", "stubborn.cx", "tree.cx", "spawner.cx", "leaf.cx",
-	"env.cx", "writer.cx", "flood.cx"}
+	"env.cx", "writer.cx", "flood.cx", "jobcheck.cx"}
 
 // standIn is what the test binary does for cx: it reads its arguments as
 // cx does, and plays the program of its file (standInPrograms).
@@ -178,6 +180,16 @@ func standIn(args []string) int {
 		for i := 1; ; i++ {
 			fmt.Printf("line %d\n", i)
 		}
+	case "jobcheck.cx":
+		ignoreSIGTERM()
+		fmt.Printf("injob %v\n", currentProcessInJob())
+		child, err := leaf()
+		if err != nil {
+			fmt.Println("the child could not be started: " + err.Error())
+			return 4
+		}
+		fmt.Printf("child %d\n", child.Process.Pid)
+		neverEnd()
 	}
 	fmt.Println("the test binary knows no program " + file)
 	return 6

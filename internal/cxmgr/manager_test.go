@@ -1206,6 +1206,48 @@ func TestAddRefusesANameThatAnInstanceHasAndRemoveNeedsItStopped(t *testing.T) {
 	}
 }
 
+// TestAddingARemovedNameStartsWithAFreshSandboxAndLog verifies S4-09:
+// removing an instance leaves its log and sandbox on disk, and adding a
+// new definition with the same name cleans both so the new instance does
+// not inherit old files or logs.
+func TestAddingARemovedNameStartsWithAFreshSandboxAndLog(t *testing.T) {
+	tm := newTestManager(t)
+	tm.sys.output = "from the old instance\n"
+	tm.add(tm.instance("worker", "worker.cx"))
+	tm.start("worker")
+	dir := filepath.Join(tm.files.dir, "worker")
+	if err := os.WriteFile(filepath.Join(dir, "old.txt"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tm.m.Stop("worker"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tm.m.Remove("worker"); err != nil {
+		t.Fatal(err)
+	}
+	// After remove, the old log and file still exist on disk.
+	if _, err := os.Stat(filepath.Join(dir, "old.txt")); err != nil {
+		t.Fatalf("old sandbox file missing after remove: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tm.files.dir, "worker.log")); err != nil {
+		t.Fatalf("old log missing after remove: %v", err)
+	}
+
+	// Adding a new definition with the same name wipes both.
+	tm.sys.output = "from the new instance\n"
+	tm.add(tm.instance("worker", "other.cx"))
+	if _, err := os.Stat(filepath.Join(dir, "old.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("old sandbox file survived re-adding worker: %v", err)
+	}
+	if log, err := tm.m.Logs("worker", 10); err != nil || len(log) != 0 {
+		t.Errorf("old log survived re-adding worker: %q, %v", log, err)
+	}
+	tm.start("worker")
+	if log, err := tm.m.Logs("worker", 10); err != nil || !slices.Equal(log, []string{"from the new instance"}) {
+		t.Errorf("log after fresh start is %q, %v", log, err)
+	}
+}
+
 func TestRemoveOfAnInstanceThatWaitsToBeStartedAgainEndsItsWait(t *testing.T) {
 	tm := newTestManagerSlowRestarts(t)
 	tm.add(tm.instance("worker", "worker.cx", always))
@@ -1296,8 +1338,8 @@ func TestARunIsNamedAfterItsFileAndIsNotSaved(t *testing.T) {
 		t.Errorf("the new run is %+v, want it running, with a process of its own and "+
 			"nothing said of the one before", st)
 	}
-	if !slices.Equal(tm.files.removed, []string{"once"}) {
-		t.Errorf("the logs taken away are %q, want that of the run before", tm.files.removed)
+	if !slices.Equal(tm.files.removed, []string{"saved", "once", "once"}) {
+		t.Errorf("the logs taken away are %q, want saved and the two runs of once", tm.files.removed)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "what it made.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("what the run before made is still there: %v", err)

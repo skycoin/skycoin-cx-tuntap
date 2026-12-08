@@ -14,6 +14,9 @@ import (
 
 // What a process is on macOS and Linux, for the tests of the processes.
 
+// currentProcessInJob is only meaningful on Windows.
+func currentProcessInJob() bool { return false }
+
 // killFromOutside ends the process as another program could: with SIGKILL,
 // which nothing can hold off.
 func killFromOutside(t testing.TB, pid int) {

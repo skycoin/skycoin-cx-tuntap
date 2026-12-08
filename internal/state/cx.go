@@ -11,6 +11,7 @@ const (
 	MaxCXFile      = cxmgr.MaxFile
 	MaxCXArgs      = cxmgr.MaxArgs
 	MaxCXArg       = cxmgr.MaxArg
+	MaxCXArgsTotal = cxmgr.MaxArgsTotal
 	MaxCXLibraries = cxmgr.MaxLibraries
 
 	DefaultCXMemory = cxmgr.DefaultMemory

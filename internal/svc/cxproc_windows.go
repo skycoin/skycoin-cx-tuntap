@@ -6,8 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"strings"
+	"runtime"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -23,40 +22,51 @@ const cxProgram = "cx.exe"
 // cxKilled is the code a process ends with when a job object ends it.
 const cxKilled = 1
 
-// serverJob puts the server itself in a job object, once. Every process
-// that the server starts from then on is in that job too, as a child is in
-// the job of its parent, and without a moment in which it is not. The job
-// ends all of them when its last handle closes (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE).
-// That is when the server ends, also when it crashes or is ended: no CX
-// process, and nothing a CX process started, outlives the server, as long
-// as it is in this job (docs/design/M4-cx-manager.md, section 4).
+// assignProcessToJob puts a process in a job object. Tests replace it to
+// inject an assignment failure.
+var assignProcessToJob = windows.AssignProcessToJobObject
+
+var (
+	serverJobMu    sync.Mutex
+	serverJobReady bool
+)
+
+// ensureServerJob puts the server itself in a job object before any CX
+// process is started. Every process that the server starts from then on
+// inherits that job at creation time, without a window in which it is
+// outside it. The job ends all of them when its last handle closes
+// (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE), which happens when the server
+// exits or crashes (docs/design/M4-cx-manager.md, section 4).
 //
-// The handle is never closed on purpose. Closing it would end the server,
-// which is in the job; it closes when the process ends, which is the
-// point of it.
+// The handle is never closed on purpose: closing it would end the server.
+// A failure is never cached, so a failed attempt does not hide subsequent
+// errors or block later recovery.
 //
-// When the server is in a job object already, as under a runner of CI that
-// puts its steps in one, the new job is nested in it. Windows 8 and later
-// take that.
-var serverJob = sync.OnceValue(func() error {
+// When the server is in a job object already, as under a CI runner that
+// puts its steps in one, the new job is nested in it (Windows 8+).
+func ensureServerJob() error {
+	serverJobMu.Lock()
+	defer serverJobMu.Unlock()
+	if serverJobReady {
+		return nil
+	}
 	job, err := newCXJob(0, false)
 	if err != nil {
 		return err
 	}
-	if err := windows.AssignProcessToJobObject(job, windows.CurrentProcess()); err != nil {
+	if err := assignProcessToJob(job, windows.CurrentProcess()); err != nil {
 		err = fmt.Errorf("putting the server in a job object: %w", err)
 		return errors.Join(err, windows.CloseHandle(job))
 	}
+	serverJobReady = true
 	return nil
-})
+}
 
 // newCXJob makes a job object without a name, whose handle no other
 // process inherits. Its processes end when its last handle closes. With a
 // memory limit above 0, the processes in it cannot commit more memory than
 // that in all. With lowerPriority set, every process in the job runs
-// below normal priority so CX CPU load does not starve the tunnel. A
-// process can raise its priority back to normal only until it is in the
-// job: from then on the job's priority class holds.
+// below normal priority so CX CPU load does not starve the tunnel.
 func newCXJob(memory uint64, lowerPriority bool) (windows.Handle, error) {
 	// No security attributes: the handle is not inherited. Were it, a
 	// child of the server would hold the job open, and it would not end
@@ -87,87 +97,198 @@ func newCXJob(memory uint64, lowerPriority bool) (windows.Handle, error) {
 }
 
 // Start is cxmgr.System.Start on Windows.
+//
+// The server-wide job is established first, and the per-instance job is
+// created before launching the child. The child is created suspended
+// (CREATE_SUSPENDED) with only stdin, stdout and stderr inherited, then
+// assigned to its per-instance job before its main thread is resumed. If
+// any step fails, the child is terminated and Start returns an error so
+// no CX process ever runs outside its job (R4-01, S4-02).
 func (CXProcesses) Start(run cxmgr.Run) (cxmgr.Tree, error) {
-	output, err := newCXOutput(run)
+	if err := ensureServerJob(); err != nil {
+		return nil, err
+	}
+	job, err := newCXJob(run.Memory, true)
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(run.Program, run.Args...)
-	cmd.Dir, cmd.Env = run.Dir, cxEnvironment(run.Dir)
-	stdout, stderr := output.files()
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = run.Stdin, stdout, stderr
-	// No window: a service has no desktop to show one on, and in a console
-	// a process is not to open one of its own. Below-normal priority: CX
-	// programs still use idle CPU, while the tunnel (at normal priority)
-	// stays ahead when packets arrive. The process inherits the three
-	// handles above, and no other of the server.
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
-		CreationFlags: windows.CREATE_NO_WINDOW | windows.BELOW_NORMAL_PRIORITY_CLASS,
+	output, err := newCXOutput(run)
+	if err != nil {
+		return nil, errors.Join(err, windows.CloseHandle(job))
 	}
-	if err := cmd.Start(); err != nil {
-		return nil, errors.Join(err, output.abandon())
+	stdout, stderr := output.files()
+	pi, err := startSuspended(run, stdout, stderr)
+	if err != nil {
+		return nil, errors.Join(err, windows.CloseHandle(job), output.abandon())
+	}
+	if err := assignProcessToJob(job, pi.Process); err != nil {
+		return nil, abortSuspended(pi, job, output,
+			fmt.Errorf("putting the process in a job object: %w", err))
+	}
+	if _, err := windows.ResumeThread(pi.Thread); err != nil {
+		return nil, abortSuspended(pi, job, output,
+			fmt.Errorf("resuming the process in its job object: %w", err))
+	}
+	var startErr error
+	if err := windows.CloseHandle(pi.Thread); err != nil {
+		startErr = fmt.Errorf("closing the thread handle: %w", err)
 	}
 	output.given()
-	t := &cxTree{cmd: cmd, pid: cmd.Process.Pid, output: output,
-		done: make(chan cxmgr.Exit, 1)}
-
-	// The process runs. From here on what goes wrong is no error of Start,
-	// for the process is there and has to be looked after: the tree says
-	// what is not as it should be (Problem).
-	var problems []string
-	if err := serverJob(); err != nil {
-		problems = append(problems, "the server is in no job object ("+err.Error()+
-			"), so a CX process is in a job object only from the moment the "+
-			"manager puts it in it")
+	t := &cxTree{
+		proc:     pi.Process,
+		pid:      int(pi.ProcessId),
+		job:      job,
+		output:   output,
+		startErr: startErr,
+		done:     make(chan cxmgr.Exit, 1),
 	}
-	job, err := newCXJob(run.Memory, true)
-	if err == nil {
-		// The handle of the process belongs to os.Process, which lends it
-		// by WithHandle: it is the process's until the process is waited
-		// for, which is after this.
-		var inside error // what went wrong while the handle was lent
-		err = cmd.Process.WithHandle(func(handle uintptr) {
-			if e := windows.AssignProcessToJobObject(job, windows.Handle(handle)); e != nil {
-				inside = fmt.Errorf("putting the process in a job object: %w", e)
-				return
-			}
-			id, e := windows.GetProcessId(windows.Handle(handle))
-			switch {
-			case e != nil:
-				inside = fmt.Errorf("reading the id of the process: %w", e)
-			case int(id) != cmd.Process.Pid:
-				inside = fmt.Errorf("the process has the id %d, and os.Process says %d",
-					id, cmd.Process.Pid)
-			}
-		})
-		err = errors.Join(err, inside)
-		if err != nil {
-			err = errors.Join(err, windows.CloseHandle(job))
-		}
-	}
-	if err != nil {
-		problems = append(problems, "the process is in no job object of its own ("+
-			err.Error()+"), so its memory limit is not set, and a stop ends the "+
-			"process but not what it started")
-	} else {
-		t.job = job
-	}
-	t.problem = strings.Join(problems, "; ")
 	go t.wait()
 	return t, nil
+}
+
+// startSuspended starts run.Program suspended with a clean environment,
+// hidden window, below-normal priority, and only stdin, stdout and stderr
+// inherited via PROC_THREAD_ATTRIBUTE_HANDLE_LIST.
+func startSuspended(run cxmgr.Run, stdout, stderr *os.File) (windows.ProcessInformation, error) {
+	appName, err := windows.UTF16PtrFromString(run.Program)
+	if err != nil {
+		return windows.ProcessInformation{}, fmt.Errorf("encoding program path: %w", err)
+	}
+	argv := make([]string, 0, 1+len(run.Args))
+	argv = append(argv, run.Program)
+	argv = append(argv, run.Args...)
+	cmdLine, err := windows.UTF16FromString(windows.ComposeCommandLine(argv))
+	if err != nil {
+		return windows.ProcessInformation{}, fmt.Errorf("encoding command line: %w", err)
+	}
+	dir, err := windows.UTF16PtrFromString(run.Dir)
+	if err != nil {
+		return windows.ProcessInformation{}, fmt.Errorf("encoding working directory: %w", err)
+	}
+	env, err := utf16EnvBlock(cxEnvironment(run.Dir))
+	if err != nil {
+		return windows.ProcessInformation{}, fmt.Errorf("encoding environment: %w", err)
+	}
+
+	stdFiles := [3]*os.File{run.Stdin, stdout, stderr}
+	for n, f := range stdFiles {
+		if f == nil {
+			return windows.ProcessInformation{}, fmt.Errorf("standard handle %d is nil", n)
+		}
+	}
+
+	attrs, err := windows.NewProcThreadAttributeList(1)
+	if err != nil {
+		return windows.ProcessInformation{}, fmt.Errorf("making the attribute list of the process: %w", err)
+	}
+	defer attrs.Delete()
+
+	// Hold ForkLock while temporary inheritable duplicates exist so no
+	// concurrent process launch in the server can inherit them.
+	syscall.ForkLock.Lock()
+	defer syscall.ForkLock.Unlock()
+
+	self := windows.CurrentProcess()
+	var dup [3]windows.Handle
+	defer func() {
+		for _, h := range dup {
+			if h != 0 {
+				_ = windows.CloseHandle(h)
+			}
+		}
+	}()
+	for n, f := range stdFiles {
+		err := windows.DuplicateHandle(self, windows.Handle(f.Fd()), self, &dup[n],
+			0, true, windows.DUPLICATE_SAME_ACCESS)
+		runtime.KeepAlive(f)
+		if err != nil {
+			return windows.ProcessInformation{}, fmt.Errorf("duplicating standard handle %d: %w", n, err)
+		}
+	}
+
+	if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+		unsafe.Pointer(&dup[0]), unsafe.Sizeof(dup)); err != nil {
+		return windows.ProcessInformation{}, fmt.Errorf("saying which handles the process inherits: %w", err)
+	}
+
+	var si windows.StartupInfoEx
+	si.Cb = uint32(unsafe.Sizeof(si))
+	si.Flags = windows.STARTF_USESTDHANDLES | windows.STARTF_USESHOWWINDOW
+	si.ShowWindow = windows.SW_HIDE
+	si.StdInput = dup[0]
+	si.StdOutput = dup[1]
+	si.StdErr = dup[2]
+	si.ProcThreadAttributeList = attrs.List()
+
+	const flags = windows.CREATE_SUSPENDED |
+		windows.CREATE_NO_WINDOW |
+		windows.BELOW_NORMAL_PRIORITY_CLASS |
+		windows.CREATE_UNICODE_ENVIRONMENT |
+		windows.EXTENDED_STARTUPINFO_PRESENT
+
+	var pi windows.ProcessInformation
+	err = windows.CreateProcess(appName, &cmdLine[0], nil, nil, true, flags,
+		&env[0], dir, &si.StartupInfo, &pi)
+	runtime.KeepAlive(dup)
+	if err != nil {
+		return windows.ProcessInformation{}, err
+	}
+	return pi, nil
+}
+
+// utf16EnvBlock encodes env as a Windows Unicode environment block:
+// NUL-terminated UTF-16 entries followed by an extra NUL.
+func utf16EnvBlock(env []string) ([]uint16, error) {
+	if len(env) == 0 {
+		return []uint16{0, 0}, nil
+	}
+	var block []uint16
+	for _, entry := range env {
+		u, err := windows.UTF16FromString(entry)
+		if err != nil {
+			return nil, err
+		}
+		block = append(block, u...)
+	}
+	block = append(block, 0)
+	return block, nil
+}
+
+// abortSuspended terminates a suspended child that could not be assigned
+// to its job or resumed, waits for it to exit, closes all handles and
+// abandons its output pipes.
+func abortSuspended(pi windows.ProcessInformation, job windows.Handle, output *cxOutput, cause error) error {
+	errs := []error{cause}
+	if err := windows.TerminateProcess(pi.Process, cxKilled); err != nil {
+		errs = append(errs, fmt.Errorf("ending the process that could not be started: %w", err))
+	} else {
+		_, _ = windows.WaitForSingleObject(pi.Process, 5000)
+	}
+	if err := windows.CloseHandle(pi.Thread); err != nil {
+		errs = append(errs, fmt.Errorf("closing the thread handle: %w", err))
+	}
+	if err := windows.CloseHandle(pi.Process); err != nil {
+		errs = append(errs, fmt.Errorf("closing the process handle: %w", err))
+	}
+	if err := windows.CloseHandle(job); err != nil {
+		errs = append(errs, fmt.Errorf("closing the job object: %w", err))
+	}
+	if err := output.abandon(); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // cxTree is a process of an instance on Windows, and the job object that
 // holds it and all it started.
 type cxTree struct {
-	cmd     *exec.Cmd
-	pid     int
-	output  *cxOutput
-	done    chan cxmgr.Exit
-	problem string
+	proc     windows.Handle
+	pid      int
+	output   *cxOutput
+	startErr error
+	done     chan cxmgr.Exit
 
-	// job is the job object of the process, and 0 when it is in none. The
+	// job is the job object of the process, and 0 once wait closed it. The
 	// mutex keeps the handle for the one who ends the process.
 	mu  sync.Mutex
 	job windows.Handle
@@ -175,11 +296,11 @@ type cxTree struct {
 
 func (t *cxTree) PID() int         { return t.pid }
 func (t *cxTree) Wait() cxmgr.Exit { return <-t.done }
-func (t *cxTree) Problem() string  { return t.problem }
+func (t *cxTree) Problem() string  { return "" }
 
 // Ask does nothing: Windows has no SIGTERM. The manager closed the input,
 // which is all a process is told, and ends it when its time is over
-// (docs/design/M4-cx-manager.md, section 5).
+// (docs/design/M4-cx-manager.md, section 4).
 func (t *cxTree) Ask() error { return nil }
 
 // Kill ends the process and every process it started, with the job object.
@@ -187,8 +308,7 @@ func (t *cxTree) Kill() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.job == 0 {
-		// In no job object, only the process itself can be ended.
-		return t.cmd.Process.Kill()
+		return nil // the process ended already and wait closed its job
 	}
 	return windows.TerminateJobObject(t.job, cxKilled)
 }
@@ -198,10 +318,30 @@ func (t *cxTree) Kill() error {
 // how the process ended. It ends then (rule C3): the manager always asks
 // how (Wait).
 func (t *cxTree) wait() {
-	// Ends when the process ended: its input is a file and its output is
-	// ours, so exec.Cmd has nothing of its own to wait for. Wait closes
-	// the handle of the process, so the job object is used and not that.
-	exit := cxExit(t.cmd.Wait())
+	var exit cxmgr.Exit
+	state, err := windows.WaitForSingleObject(t.proc, windows.INFINITE)
+	switch {
+	case err != nil:
+		exit = cxmgr.Exit{Code: -1, Err: fmt.Errorf("waiting for the process: %w", err)}
+	case state != windows.WAIT_OBJECT_0:
+		exit = cxmgr.Exit{Code: -1, Err: fmt.Errorf("waiting for the process returned %d", state)}
+	default:
+		var code uint32
+		if err := windows.GetExitCodeProcess(t.proc, &code); err != nil {
+			exit = cxmgr.Exit{Code: -1, Err: fmt.Errorf("reading the exit code of the process: %w", err)}
+		} else {
+			// Signed 32-bit exit code: TerminateProcess with -1 (as
+			// Stop-Process -Force uses) otherwise shows as 4294967295 on
+			// 64-bit Windows.
+			exit = cxmgr.Exit{Code: int(int32(code))}
+		}
+	}
+	if t.startErr != nil {
+		exit.Err = errors.Join(exit.Err, t.startErr)
+	}
+	if err := windows.CloseHandle(t.proc); err != nil {
+		exit.Err = errors.Join(exit.Err, fmt.Errorf("closing the process handle: %w", err))
+	}
 	t.mu.Lock()
 	job := t.job
 	t.job = 0
@@ -221,14 +361,6 @@ func (t *cxTree) wait() {
 	}
 	t.done <- exit
 }
-
-// cxExitCode is the signed 32-bit exit code on Windows: TerminateProcess
-// with -1 (as Stop-Process -Force uses) otherwise shows as 4294967295 on
-// 64-bit Windows.
-func cxExitCode(err *exec.ExitError) int { return int(int32(err.ExitCode())) }
-
-// cxExitSignal is "": Windows says no signal.
-func cxExitSignal(*exec.ExitError) string { return "" }
 
 // cxEnvironment is the environment of a CX process on Windows: what a
 // program needs from the system, and a place for temporary files. Nothing

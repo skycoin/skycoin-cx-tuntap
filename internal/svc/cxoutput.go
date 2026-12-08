@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"sync"
 	"time"
 
@@ -190,17 +189,4 @@ func (s *cxSink) Write(p []byte) (int, error) {
 		s.err = err
 	}
 	return n, err
-}
-
-// cxExit is how a process ended, from the error of exec.Cmd.Wait. A signal
-// is said where the system has one (cxExitSignal of the system).
-func cxExit(err error) cxmgr.Exit {
-	var exitErr *exec.ExitError
-	switch {
-	case err == nil:
-		return cxmgr.Exit{}
-	case errors.As(err, &exitErr):
-		return cxmgr.Exit{Code: cxExitCode(exitErr), Signal: cxExitSignal(exitErr)}
-	}
-	return cxmgr.Exit{Code: -1, Err: err}
 }

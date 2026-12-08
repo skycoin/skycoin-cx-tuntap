@@ -180,8 +180,10 @@ func (m *Manager) SetInstances(list []Instance) error {
 }
 
 // Add registers the instance. The caller saves it in config.json first.
-// The error is ErrThere for a name that an instance has already, and
-// ErrTooMany when the manager has as many instances as it takes.
+// Any leftover log and sandbox folder from a previously removed instance
+// with the same name are removed so the new definition starts fresh
+// (S4-09). The error is ErrThere for a name that an instance has already,
+// and ErrTooMany when the manager has as many instances as it takes.
 func (m *Manager) Add(def Instance) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -197,6 +199,9 @@ func (m *Manager) Add(def Instance) error {
 	}
 	if len(m.instances) >= MaxInstances {
 		return errTooMany(def.Name, len(m.instances))
+	}
+	if err := m.takeAway(inst); err != nil {
+		return err
 	}
 	m.instances[def.Name] = inst
 	return nil
@@ -259,6 +264,8 @@ func (m *Manager) Run(def Instance) (Status, error) {
 		return Status{}, err
 	} else if len(m.instances) >= MaxInstances {
 		return Status{}, errTooMany(def.Name, len(m.instances))
+	} else if err := m.takeAway(inst); err != nil {
+		return Status{}, err
 	}
 	inst.run = true
 	m.instances[def.Name] = inst
