@@ -16,6 +16,7 @@ import (
 
 	"github.com/skycoin/tuntap/internal/device"
 	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/tuntap/internal/wintuntest"
 )
 
 // TestTheGUIDsAreThoseOfTheFirewall: they are from netfw.idl of the Windows
@@ -389,6 +390,9 @@ func TestTunnelFirewallRule(t *testing.T) {
 // log how long that took. The caller closes it with closeTheAdapter.
 func makeTheAdapter(t *testing.T, adapter string, try int) tun.Device {
 	t.Helper()
+	// A test program has no wintun.dll next to it, as tuntap-server.exe
+	// has, unless a test puts it there.
+	wintuntest.BringDLL(t)
 	began := time.Now()
 	dev, err := device.Open(adapter, 1420)
 	if err != nil {

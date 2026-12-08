@@ -216,7 +216,9 @@ function Check-TunnelRule($what) {
     $rules = @(Get-NetFirewallRule -DisplayName $tunnelRule -ErrorAction SilentlyContinue)
     if ($rules.Count -eq 0) { throw "the firewall has no rule named $tunnelRule" }
     $rule = $rules[0]
-    $ifs = @($rule | Get-NetFirewallInterfaceFilter | ForEach-Object { $_.Interfaces })
+    # InterfaceAlias is the property that names the adapters of a rule. There is no property
+    # named Interfaces: a read of it says nothing, and so does the rule look like it is for none.
+    $ifs = @($rule | Get-NetFirewallInterfaceFilter | ForEach-Object { $_.InterfaceAlias })
     $proto = ($rule | Get-NetFirewallPortFilter).Protocol
     Write-Host ("the firewall has {0} rule(s) named {1}: enabled {2}, {3}, {4}, profile {5}, protocol {6}, interfaces [{7}]" -f
         $rules.Count, $tunnelRule, $rule.Enabled, $rule.Direction, $rule.Action, $rule.Profile, $proto, ($ifs -join ', '))
