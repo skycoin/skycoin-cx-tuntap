@@ -1,0 +1,2242 @@
+/* tuntap web GUI.
+
+   The tunnel carries traffic, and the page speaks the language of traffic
+   signs: blue for what goes on (up, passes, runs), red for what is
+   refused (dropped, failed), yellow for what is temporary (busy, stops,
+   starts again), grey for what is closed (down, stopped). The colours
+   follow the RAL colours of road signs, and the lettering is DIN, the
+   typeface of German road signs: Bahnschrift on Windows, DIN Alternate on
+   macOS.
+
+   No file from outside: system fonts only (rule B4). No inline style
+   anywhere, so the page runs under a Content-Security-Policy of 'self'. */
+
+:root {
+  /* Sign colours */
+  --blue: #0e4f8b;     /* RAL 5017 traffic blue */
+  --blue-dark: #0a3c6b;
+  --red: #c1121c;      /* RAL 3020 traffic red */
+  --yellow: #f2b500;   /* RAL 1023 traffic yellow */
+  --grey: #555d61;     /* RAL 7043 traffic grey B */
+  --black: #1e1e1e;    /* RAL 9017 traffic black, lettering on yellow */
+  --white: #ffffff;
+
+  /* The page */
+  --ground: #f3f4f2;   /* RAL 9016 traffic white */
+  --ink: #343b3f;      /* RAL 7016 anthracite */
+  --ink-2: #5d6669;
+  --line: #c9cfcd;
+  --line-2: #e1e4e2;
+  --shade: #e9ecea;
+  --mark: #fdf0c2;     /* a found rule, a new entry */
+
+  --f-text: Bahnschrift, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --f-sign: Bahnschrift, "DIN Alternate", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+  --f-narrow: "Bahnschrift Condensed", Bahnschrift, "DIN Condensed", "Avenir Next Condensed", "Arial Narrow", sans-serif;
+  --f-mono: "Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
+
+  /* Type scale: 12 14 16 21 24 36 60 */
+  --t-12: 0.75rem;
+  --t-14: 0.875rem;
+  --t-15: 0.9375rem;
+  --t-16: 1rem;
+  --t-21: 1.3125rem;
+  --t-24: 1.5rem;
+  --t-36: 2.25rem;
+  --t-60: 3.75rem;
+
+  --wrap: 77rem;
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: 400 var(--t-16)/1.5 var(--f-text);
+  font-variant-numeric: tabular-nums;
+}
+
+h1,
+h2,
+h3,
+p,
+ol,
+ul,
+dl,
+dd,
+figure {
+  margin: 0;
+}
+
+h1 {
+  font: 700 var(--t-36)/1.05 var(--f-narrow);
+  font-stretch: condensed;
+  font-variation-settings: "wdth" 75;
+  letter-spacing: 0.005em;
+}
+
+h2 {
+  font: 700 var(--t-21)/1.25 var(--f-sign);
+}
+
+a {
+  color: var(--ink);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+code {
+  font-family: var(--f-mono);
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+
+main:focus {
+  outline: none;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.vh {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip {
+  position: absolute;
+  left: 1rem;
+  top: -4rem;
+  z-index: 20;
+  padding: 0.6rem 0.9rem;
+  background: var(--ink);
+  color: var(--white);
+  border-radius: 0 0 6px 6px;
+}
+
+.skip:focus {
+  top: 0;
+}
+
+.quiet {
+  color: var(--ink-2);
+}
+
+/* ------------------------------------------------------------------ */
+/* Top bar                                                              */
+/* ------------------------------------------------------------------ */
+
+.top {
+  background: var(--white);
+  border-bottom: 1px solid var(--line);
+}
+
+.top-in {
+  max-width: var(--wrap);
+  margin: 0 auto;
+  padding: 0 2rem;
+  min-height: 4.25rem;
+  display: flex;
+  align-items: center;
+  gap: 2.25rem;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  text-decoration: none;
+  flex: none;
+}
+
+/* The plate: a small sign in the colour of the state of the tunnel. */
+.plate {
+  --pb: var(--line);
+  --pf: var(--ink);
+  display: inline-block;
+  padding: 0.5rem 0.75rem 0.45rem;
+  border-radius: 7px;
+  background: var(--pb);
+  color: var(--pf);
+  box-shadow: inset 0 0 0 3px var(--pb), inset 0 0 0 4.5px var(--pf);
+  font: 700 1.0625rem/1 var(--f-sign);
+  letter-spacing: 0.01em;
+}
+
+.plate[data-tone="blue"] {
+  --pb: var(--blue);
+  --pf: var(--white);
+}
+
+.plate[data-tone="grey"] {
+  --pb: var(--grey);
+  --pf: var(--white);
+}
+
+.plate[data-tone="yellow"] {
+  --pb: var(--yellow);
+  --pf: var(--black);
+}
+
+.brand-state {
+  font: 700 var(--t-16)/1 var(--f-sign);
+  color: var(--ink);
+}
+
+.tabs {
+  display: flex;
+  align-self: stretch;
+  gap: 0.25rem;
+}
+
+.tabs a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0 0.75rem;
+  color: var(--ink-2);
+  text-decoration: none;
+  font: 700 var(--t-15)/1 var(--f-sign);
+  white-space: nowrap;
+}
+
+.tabs a:hover,
+.tabs a[aria-current="page"] {
+  color: var(--ink);
+}
+
+.tabs a[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  left: 0.75rem;
+  right: 0.75rem;
+  bottom: -1px;
+  height: 4px;
+  border-radius: 2px 2px 0 0;
+  background: var(--ink);
+}
+
+.tabs a:focus-visible {
+  outline-offset: -3px;
+}
+
+.tab-n {
+  font: 400 var(--t-14)/1 var(--f-text);
+  color: var(--ink-2);
+}
+
+.tab-n:empty {
+  display: none;
+}
+
+.contact {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--t-14);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.lamp {
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 50%;
+  background: var(--line);
+}
+
+.contact[data-ok="yes"] .lamp {
+  background: var(--blue);
+}
+
+.contact[data-ok="no"] .lamp {
+  background: var(--red);
+}
+
+/* ------------------------------------------------------------------ */
+/* Page                                                                 */
+/* ------------------------------------------------------------------ */
+
+.wrap {
+  max-width: var(--wrap);
+  margin: 0 auto;
+  padding: 2rem 2rem 5rem;
+}
+
+.view-head {
+  max-width: 46rem;
+  margin: 0.25rem 0 1.75rem;
+}
+
+.lede {
+  margin-top: 0.6rem;
+  color: var(--ink-2);
+  font-size: 1.0625rem;
+  max-width: 40em;
+}
+
+main.is-stale .view {
+  opacity: 0.5;
+}
+
+/* ------------------------------------------------------------------ */
+/* The sign: the packet path as a map-type direction sign               */
+/* ------------------------------------------------------------------ */
+
+.sign {
+  --tone: var(--blue);
+  --on: var(--white);
+  --s: 8px;        /* the stroke of a road */
+  --node: 34px;    /* the height of the row of the main road */
+  --dot: 22px;
+  --trunk: 28px;   /* where the road forks, in the column of the peers */
+  --stub: 46px;    /* a branch, from the fork to its arrow */
+  position: relative;
+  background: var(--tone);
+  color: var(--on);
+  border-radius: 18px;
+  padding: 1.75rem 2.25rem 2rem;
+  box-shadow: inset 0 0 0 7px var(--tone), inset 0 0 0 10px var(--on);
+}
+
+.sign[data-tone="grey"] {
+  --tone: var(--grey);
+}
+
+.sign[data-tone="yellow"] {
+  --tone: var(--yellow);
+  --on: var(--black);
+}
+
+.sign a {
+  color: var(--on);
+}
+
+.sign :focus-visible {
+  outline-color: var(--on);
+}
+
+.sign-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.4rem 1.5rem;
+}
+
+.sign-word {
+  font: 700 var(--t-60)/0.95 var(--f-narrow);
+  font-stretch: condensed;
+  font-variation-settings: "wdth" 75;
+}
+
+.sign-line {
+  font-size: var(--t-21);
+  line-height: 1.3;
+  max-width: 34em;
+}
+
+.sign-head .cmd {
+  align-self: center;
+}
+
+/* What every stop on the sign says */
+.m-kicker {
+  display: block;
+  font: 400 var(--t-15)/1.3 var(--f-text);
+}
+
+.m-big {
+  display: block;
+  font: 700 var(--t-24)/1.15 var(--f-sign);
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+
+.m-label {
+  display: block;
+  font: 700 var(--t-21)/1.2 var(--f-sign);
+}
+
+.m-small {
+  display: block;
+  font: 400 var(--t-15)/1.4 var(--f-text);
+}
+
+.m-small .g {
+  margin-right: 0.35rem;
+}
+
+.m-alarm {
+  font-weight: 700;
+}
+
+.m-drops {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.45rem;
+  font: 700 var(--t-15)/1.2 var(--f-sign);
+  text-decoration: none;
+  border-bottom: 2px solid currentColor;
+  padding-bottom: 0.1rem;
+}
+
+.m-drops:hover {
+  border-bottom-width: 3px;
+}
+
+/* A route: the networks that lead into the tunnel, as route shields */
+.route {
+  display: inline-block;
+  padding: 0.42rem 0.6rem 0.38rem;
+  border-radius: 6px;
+  background: var(--on);
+  color: var(--tone);
+  font: 700 var(--t-16)/1 var(--f-sign);
+  white-space: nowrap;
+}
+
+/* The map, as wide as a direction sign */
+.map {
+  display: grid;
+  grid-template-columns:
+    minmax(8.5rem, 1fr)
+    minmax(10rem, 1.15fr)
+    minmax(8.5rem, 1fr)
+    auto
+    minmax(13rem, 1.6fr);
+  grid-template-rows: 1fr var(--node) 1fr 3.25rem;
+  margin-top: 1.75rem;
+}
+
+.m-origin {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: end;
+  padding: 0 1rem 0.9rem 0;
+}
+
+.m-line {
+  grid-column: 1 / 5;
+  grid-row: 2;
+  align-self: center;
+  height: var(--s);
+  margin-left: calc(var(--dot) / 2);
+  background: var(--on);
+}
+
+/* Down or busy: the main road is broken, as a road that is closed. */
+.sign[data-tone="grey"] .m-line,
+.sign[data-tone="yellow"] .m-line {
+  background: repeating-linear-gradient(90deg, var(--on) 0 18px, transparent 18px 30px);
+}
+
+.m-dot {
+  grid-row: 2;
+  align-self: center;
+  justify-self: start;
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+  background: var(--on);
+}
+
+.m-dot-origin {
+  grid-column: 1;
+}
+
+.m-dot-transport {
+  grid-column: 3;
+  background: var(--tone);
+  box-shadow: inset 0 0 0 6px var(--on);
+}
+
+/* The filter: a gate the road goes through */
+.m-gate {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: center;
+  justify-self: start;
+  width: 4.5rem;
+  height: var(--node);
+  border: 5px solid var(--on);
+  border-radius: 8px;
+}
+
+.m-filter,
+.m-transport {
+  grid-row: 3;
+  align-self: start;
+  padding: 0.9rem 1rem 0 0;
+}
+
+.m-filter {
+  grid-column: 2;
+}
+
+.m-transport {
+  grid-column: 3;
+}
+
+.m-routes {
+  grid-column: 4;
+  grid-row: 2;
+  align-self: center;
+  display: flex;
+  gap: 0.6rem;
+  padding: 0 1.25rem;
+}
+
+/* The fork to the peers */
+.m-peers {
+  grid-column: 5;
+  grid-row: 1 / 4;
+  align-self: center;
+  position: relative;
+  list-style: none;
+  padding: 0;
+}
+
+.m-peers::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: var(--trunk);
+  height: var(--s);
+  margin-top: calc(var(--s) / -2);
+  background: var(--on);
+}
+
+.m-peer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 4.5rem;
+  padding: 0.5rem 0 0.5rem calc(var(--trunk) + var(--stub) + 1.6rem);
+}
+
+.m-peer::after {
+  content: "";
+  position: absolute;
+}
+
+/* A hub's clients, two lines each */
+.map[data-fork="many"] .m-peer {
+  min-height: 3.6rem;
+  padding-top: 0.3rem;
+  padding-bottom: 0.3rem;
+}
+
+.map[data-fork="one"] .m-peer::after {
+  left: var(--trunk);
+  top: 50%;
+  width: var(--stub);
+  height: var(--s);
+  margin-top: calc(var(--s) / -2);
+  background: var(--on);
+}
+
+.map[data-fork="many"] .m-peer::before {
+  content: "";
+  position: absolute;
+  left: var(--trunk);
+  top: 50%;
+  width: var(--stub);
+  height: var(--s);
+  margin-top: calc(var(--s) / -2);
+  background: var(--on);
+}
+
+.map[data-fork="many"] .m-peer::after {
+  left: calc(var(--trunk) - var(--s) / 2);
+  top: 0;
+  bottom: 0;
+  border-left: var(--s) solid var(--on);
+}
+
+.map[data-fork="many"] .m-peer:first-child::after {
+  top: calc(50% - var(--s) / 2);
+  width: calc(var(--stub) + var(--s) / 2);
+  border-top: var(--s) solid var(--on);
+  border-top-left-radius: 22px;
+}
+
+.map[data-fork="many"] .m-peer:last-child::after {
+  bottom: calc(50% - var(--s) / 2);
+  width: calc(var(--stub) + var(--s) / 2);
+  border-bottom: var(--s) solid var(--on);
+  border-bottom-left-radius: 22px;
+}
+
+.map[data-fork="many"] .m-peer:first-child::before,
+.map[data-fork="many"] .m-peer:last-child::before {
+  display: none;
+}
+
+.m-arrow {
+  position: absolute;
+  left: calc(var(--trunk) + var(--stub) - 2px);
+  top: 50%;
+  margin-top: -13px;
+  border-left: 19px solid var(--on);
+  border-top: 13px solid transparent;
+  border-bottom: 13px solid transparent;
+}
+
+/* No peer: the road ends, and says why. */
+.m-end {
+  position: absolute;
+  left: calc(var(--trunk) + var(--stub));
+  top: 50%;
+  width: var(--s);
+  height: 2.25rem;
+  margin-top: -1.125rem;
+  border-radius: 2px;
+  background: var(--on);
+}
+
+.m-more {
+  font: 700 var(--t-16)/1.2 var(--f-sign);
+}
+
+/* CX programs: a dead end off this machine, away from the packet path */
+.m-cx {
+  grid-column: 1 / 4;
+  grid-row: 2 / 5;
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+.m-cx::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--dot) / 2 - var(--s) / 2);
+  top: calc(var(--node) / 2);
+  bottom: calc(1.625rem - var(--s) / 2);
+  width: 3.25rem;
+  border-left: var(--s) solid var(--on);
+  border-bottom: var(--s) solid var(--on);
+  border-bottom-left-radius: 20px;
+}
+
+.m-cx::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--dot) / 2 - var(--s) / 2 + 3.25rem);
+  bottom: 0.5rem;
+  width: var(--s);
+  height: 2.25rem;
+  border-radius: 2px;
+  background: var(--on);
+}
+
+.m-cx-label {
+  pointer-events: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.85rem;
+  min-height: 3.25rem;
+  padding: 0.85rem 0 0 calc(var(--dot) / 2 + 3.25rem + 1.6rem);
+}
+
+.m-cx-link {
+  font: 700 var(--t-21)/1.2 var(--f-sign);
+  text-decoration: none;
+  border-bottom: 2px solid currentColor;
+}
+
+.m-cx-sum {
+  font: 400 var(--t-16)/1.4 var(--f-text);
+}
+
+.m-cx-note {
+  font: 400 var(--t-14)/1.4 var(--f-text);
+  padding: 0.05rem 0.45rem;
+  border: 1.5px solid var(--on);
+  border-radius: 4px;
+}
+
+/* The map in a narrow window: the road runs down. */
+.vmap {
+  list-style: none;
+  padding: 0;
+  margin-top: 1.5rem;
+}
+
+.v-stop {
+  position: relative;
+  min-height: 3rem;
+  padding: 0 0 1.4rem 3rem;
+}
+
+.v-stop::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--dot) / 2 - var(--s) / 2);
+  top: 0;
+  bottom: 0;
+  width: var(--s);
+  background: var(--on);
+}
+
+.sign[data-tone="grey"] .v-stop::before,
+.sign[data-tone="yellow"] .v-stop::before {
+  background: repeating-linear-gradient(180deg, var(--on) 0 14px, transparent 14px 24px);
+}
+
+.v-origin::before {
+  top: calc(var(--dot) / 2);
+}
+
+.v-mark {
+  position: absolute;
+  left: 0;
+  top: 0.15rem;
+}
+
+.v-dot {
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+  background: var(--on);
+}
+
+.v-ring {
+  background: var(--tone);
+  box-shadow: inset 0 0 0 6px var(--on);
+}
+
+.v-gate {
+  left: calc(var(--dot) / 2 - 1.05rem);
+  width: 2.1rem;
+  height: 3rem;
+  top: 0;
+  border: 5px solid var(--on);
+  border-radius: 8px;
+}
+
+.v-routes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-bottom: 1.6rem;
+}
+
+.v-peers {
+  list-style: none;
+  padding: 0;
+}
+
+.v-peer {
+  position: relative;
+  padding: 0 0 1.2rem calc(var(--dot) / 2 + var(--stub) + 1.6rem);
+}
+
+.v-peer::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--dot) / 2 - var(--s) / 2);
+  top: 0;
+  bottom: 0;
+  width: var(--s);
+  background: var(--on);
+}
+
+.v-peer::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--dot) / 2);
+  top: calc(1.6rem - var(--s) / 2);
+  width: var(--stub);
+  height: var(--s);
+  background: var(--on);
+}
+
+.v-peer:last-child::before {
+  bottom: auto;
+  height: calc(1.6rem + var(--s) / 2);
+  width: calc(var(--stub) + var(--s) / 2);
+  background: none;
+  border-left: var(--s) solid var(--on);
+  border-bottom: var(--s) solid var(--on);
+  border-bottom-left-radius: 18px;
+}
+
+.v-peer:last-child::after {
+  display: none;
+}
+
+.v-peer .m-arrow {
+  left: calc(var(--dot) / 2 + var(--stub) - 2px);
+  top: 1.6rem;
+}
+
+.v-peer .m-end {
+  left: calc(var(--dot) / 2 + var(--stub));
+  top: 1.6rem;
+}
+
+/* Off the road that runs down, the CX programs get a panel of their own,
+   as a sign does for a destination off the route. */
+.v-cx {
+  position: relative;
+  margin-top: 0.5rem;
+  padding: 1.1rem 0 0 calc(var(--dot) / 2 + 3.25rem + 1.6rem);
+  border-top: 3px solid var(--on);
+}
+
+.v-cx::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--dot) / 2 - var(--s) / 2);
+  top: calc(1.85rem - var(--s) / 2);
+  width: 3.25rem;
+  height: var(--s);
+  background: var(--on);
+}
+
+.v-cx::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--dot) / 2 - var(--s) / 2 + 3.25rem);
+  top: calc(1.85rem - 1.125rem);
+  width: var(--s);
+  height: 2.25rem;
+  border-radius: 2px;
+  background: var(--on);
+}
+
+.v-cx .m-cx-label {
+  padding: 0;
+  min-height: 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Glyphs: the signs a state is shown with                              */
+/* ------------------------------------------------------------------ */
+
+.g {
+  display: inline-block;
+  flex: none;
+  width: 1.25em;
+  height: 1.25em;
+  vertical-align: -0.25em;
+}
+
+.g-blue {
+  fill: var(--blue);
+}
+
+.g-red {
+  fill: var(--red);
+}
+
+.g-white {
+  fill: var(--white);
+}
+
+.g-black {
+  fill: var(--black);
+}
+
+.g-yellow {
+  fill: var(--yellow);
+  stroke: var(--black);
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+}
+
+.g-danger {
+  fill: var(--white);
+  stroke: var(--red);
+  stroke-width: 2.6;
+  stroke-linejoin: round;
+}
+
+.g-ring {
+  fill: none;
+  stroke: var(--grey);
+  stroke-width: 2.2;
+}
+
+.g-tick {
+  fill: none;
+  stroke: var(--grey);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* On a sign a red disc needs a white rim, as it has on the road. */
+.sign .g-red {
+  stroke: var(--white);
+  stroke-width: 1.6;
+}
+
+/* ------------------------------------------------------------------ */
+/* Controls                                                             */
+/* ------------------------------------------------------------------ */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.55rem 0.9rem 0.5rem;
+  border: 2px solid var(--ink);
+  border-radius: 5px;
+  background: var(--white);
+  color: var(--ink);
+  font: 700 var(--t-15)/1 var(--f-sign);
+  white-space: nowrap;
+}
+
+.btn:hover {
+  background: var(--ink);
+  color: var(--white);
+}
+
+/* A button that waits for its action: it keeps the focus, so it is not
+   disabled, and says what runs. */
+.btn[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.btn[aria-disabled="true"]:hover {
+  background: var(--white);
+  color: var(--ink);
+}
+
+.btn-go,
+.btn-go[aria-disabled="true"]:hover {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: var(--white);
+}
+
+.btn-go:hover {
+  background: var(--blue-dark);
+  border-color: var(--blue-dark);
+}
+
+.btn[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--white);
+}
+
+.btn-text {
+  padding: 0.2rem 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 400 var(--t-14)/1.3 var(--f-text);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+.btn-text:hover {
+  text-decoration-thickness: 2px;
+}
+
+.copy {
+  flex: none;
+  padding: 0.3rem 0.55rem 0.28rem;
+  border: 1.5px solid currentColor;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: 700 var(--t-12)/1 var(--f-sign);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.copy:hover {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--white);
+}
+
+.field {
+  width: 100%;
+  padding: 0.55rem 0.75rem 0.5rem;
+  border: 2px solid var(--ink-2);
+  border-radius: 5px;
+  background: var(--white);
+  font: 400 var(--t-16)/1.3 var(--f-text);
+}
+
+.field:focus {
+  border-color: var(--ink);
+}
+
+.field::placeholder {
+  color: #7f878a;
+}
+
+/* A command for the CLI: machine text, on anthracite */
+.cmd {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 100%;
+  padding: 0.35rem 0.35rem 0.35rem 0.75rem;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--white);
+}
+
+.cmd code {
+  font-size: var(--t-14);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cmd .copy {
+  color: var(--white);
+}
+
+.cmd .copy:hover {
+  background: var(--white);
+  border-color: var(--white);
+  color: var(--ink);
+}
+
+.cmd :focus-visible {
+  outline-color: var(--yellow);
+}
+
+.sign .cmd {
+  background: var(--white);
+  color: var(--ink);
+}
+
+.sign .cmd .copy {
+  color: var(--ink);
+}
+
+.sign .cmd .copy:hover {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--white);
+}
+
+.sign .cmd :focus-visible {
+  outline-color: var(--ink);
+}
+
+/* The commands that do what this page does not */
+.cli {
+  margin-top: 2.5rem;
+  padding-top: 1.25rem;
+  border-top: 2px solid var(--ink);
+  max-width: 52rem;
+}
+
+.cli-say {
+  color: var(--ink-2);
+}
+
+.cli-list {
+  list-style: none;
+  padding: 0;
+  margin-top: 0.9rem;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.cli-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1rem;
+}
+
+.cli-what {
+  min-width: 13rem;
+  color: var(--ink-2);
+  font-size: var(--t-15);
+}
+
+/* Where it can, the commands line up in one column. */
+@supports (grid-template-columns: subgrid) {
+  .cli-list {
+    grid-template-columns: max-content minmax(0, 1fr);
+    column-gap: 1.25rem;
+  }
+
+  .cli-list li {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+  }
+
+  .cli-what {
+    min-width: 0;
+  }
+
+  .cli-list .cmd {
+    justify-self: start;
+  }
+}
+
+/* A notice: what the server says went wrong */
+.notices:empty {
+  display: none;
+}
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.9rem;
+  max-width: 62rem;
+  margin-top: 1rem;
+  padding: 1rem 1.25rem 1.05rem;
+  border-radius: 10px;
+}
+
+.notice > .g {
+  width: 1.8rem;
+  height: 1.8rem;
+  margin-top: 0.05rem;
+}
+
+.notice-title {
+  font: 700 1.0625rem/1.3 var(--f-sign);
+}
+
+.notice-body {
+  margin-top: 0.2rem;
+  overflow-wrap: anywhere;
+}
+
+.notice-body + .notice-body {
+  margin-top: 0.5rem;
+}
+
+.notice[data-kind="danger"] {
+  background: var(--white);
+  box-shadow: inset 0 0 0 3px var(--red);
+}
+
+.notice[data-kind="temp"] {
+  background: var(--yellow);
+  color: var(--black);
+}
+
+.notice[data-kind="temp"] a {
+  color: var(--black);
+}
+
+.notice[data-kind="info"] {
+  background: var(--white);
+  box-shadow: inset 0 0 0 2px var(--line);
+}
+
+.notice .cmd {
+  margin-top: 0.6rem;
+}
+
+/* What a new installation still lacks: a sequence, so numbered */
+.steps {
+  margin-top: 0.75rem;
+  padding-left: 1.25rem;
+}
+
+.steps li + li {
+  margin-top: 0.85rem;
+}
+
+.steps li::marker {
+  font: 700 var(--t-16)/1 var(--f-sign);
+}
+
+.steps .cmd {
+  margin-top: 0.4rem;
+}
+
+/* No answer, with what was known before over the page */
+.notices-stale {
+  margin-bottom: 1.5rem;
+}
+
+.notices-stale .notice {
+  margin-top: 0;
+}
+
+/* The page when nothing answers */
+.outage {
+  max-width: 44rem;
+  margin: 3rem auto 0;
+}
+
+.outage .notice {
+  margin: 0;
+  padding: 1.5rem 1.75rem 1.6rem;
+}
+
+.outage .notice-title {
+  font: 700 var(--t-36)/1.05 var(--f-narrow);
+  font-stretch: condensed;
+  font-variation-settings: "wdth" 75;
+}
+
+.outage .notice-body {
+  margin-top: 0.6rem;
+  font-size: 1.0625rem;
+}
+
+.outage .notice > .g {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
+/* ------------------------------------------------------------------ */
+/* Status                                                               */
+/* ------------------------------------------------------------------ */
+
+.status-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 3.5rem;
+  margin-top: 2.75rem;
+}
+
+.status-grid h2 {
+  margin-bottom: 0.75rem;
+}
+
+.drops {
+  list-style: none;
+  padding: 0;
+  border-top: 2px solid var(--ink);
+}
+
+.drop {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(7.5rem, max-content) 1fr auto;
+  align-items: baseline;
+  column-gap: 0.9rem;
+  row-gap: 0.1rem;
+  padding: 0.7rem 0;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.drop > .g {
+  grid-row: 1 / 3;
+  align-self: start;
+  margin-top: 0.15rem;
+}
+
+.drop-addr {
+  font: 700 1.0625rem/1.3 var(--f-sign);
+  overflow-wrap: anywhere;
+}
+
+.drop-what {
+  color: var(--ink-2);
+}
+
+.drop-when {
+  color: var(--ink-2);
+  font-size: var(--t-14);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.drop-why {
+  grid-column: 2 / -1;
+  font-size: var(--t-14);
+  color: var(--ink-2);
+}
+
+.more {
+  display: inline-block;
+  margin-top: 0.9rem;
+  font: 700 var(--t-15)/1.3 var(--f-sign);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.6rem 1.25rem;
+  padding-top: 0.75rem;
+  border-top: 2px solid var(--ink);
+}
+
+.facts dt {
+  color: var(--ink-2);
+  font-size: var(--t-15);
+  line-height: 1.5;
+}
+
+.facts dd {
+  font: 700 var(--t-16)/1.5 var(--f-sign);
+  overflow-wrap: anywhere;
+}
+
+.facts dd .quiet {
+  font: 400 var(--t-15)/1.5 var(--f-text);
+}
+
+/* A public key, in groups of eight, so two can be compared by eye */
+.keybox {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.key {
+  font: 400 var(--t-14)/1.55 var(--f-mono);
+  max-width: 37ch;
+  overflow-wrap: anywhere;
+}
+
+.key span {
+  display: inline-block;
+  margin-right: 0.55ch;
+}
+
+.keybox-do {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+/* ------------------------------------------------------------------ */
+/* Tables                                                               */
+/* ------------------------------------------------------------------ */
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+.t {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--t-15);
+}
+
+.t caption {
+  caption-side: bottom;
+  padding-top: 0.75rem;
+  text-align: left;
+  color: var(--ink-2);
+  font-size: var(--t-14);
+}
+
+.t th {
+  padding: 0.55rem 0.75rem 0.6rem;
+  border-bottom: 2px solid var(--ink);
+  color: var(--ink-2);
+  font: 700 var(--t-14)/1.2 var(--f-sign);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.t td {
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--line-2);
+  vertical-align: top;
+}
+
+.t th:first-child,
+.t td:first-child {
+  padding-left: 0.25rem;
+}
+
+.t .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.t tbody tr:hover > td {
+  background: var(--shade);
+}
+
+.t .sub {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--t-14);
+}
+
+.cell-state {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+
+.cell-state > .g {
+  margin-top: 0.1rem;
+}
+
+.peer-addr {
+  font: 700 1.0625rem/1.3 var(--f-sign);
+}
+
+.key-short {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  white-space: nowrap;
+}
+
+.key-short code {
+  font-size: var(--t-14);
+}
+
+.hint {
+  margin-top: 1rem;
+  max-width: 52rem;
+  color: var(--ink-2);
+}
+
+/* The key of this machine, as the peers need it */
+.give {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.75rem 2rem;
+  margin-bottom: 2rem;
+  padding: 1.1rem 1.25rem 1.2rem;
+  border-radius: 10px;
+  background: var(--white);
+  box-shadow: inset 0 0 0 2px var(--line);
+}
+
+.give h2 {
+  font-size: var(--t-16);
+  min-width: 11rem;
+}
+
+.give .sub {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--ink-2);
+  font: 400 var(--t-14)/1.4 var(--f-text);
+}
+
+/* ------------------------------------------------------------------ */
+/* Connections                                                          */
+/* ------------------------------------------------------------------ */
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.seg {
+  display: inline-flex;
+}
+
+.seg button {
+  padding: 0.55rem 0.85rem 0.5rem;
+  border: 2px solid var(--ink);
+  background: var(--white);
+  color: var(--ink);
+  font: 700 var(--t-15)/1 var(--f-sign);
+  white-space: nowrap;
+}
+
+.seg button + button {
+  margin-left: -2px;
+}
+
+.seg button:first-child {
+  border-radius: 5px 0 0 5px;
+}
+
+.seg button:last-child {
+  border-radius: 0 5px 5px 0;
+}
+
+.seg button:hover {
+  background: var(--shade);
+}
+
+.seg button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--white);
+}
+
+.seg button:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+
+.seg-n {
+  font: 400 var(--t-14)/1 var(--f-text);
+}
+
+.seg-n:empty {
+  display: none;
+}
+
+.find {
+  flex: 1 1 14rem;
+  max-width: 22rem;
+}
+
+.paused {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.9rem;
+  margin: -0.25rem 0 1rem;
+  padding: 0.6rem 0.9rem;
+  border-radius: 8px;
+  background: var(--yellow);
+  color: var(--black);
+}
+
+.why {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 700 var(--t-15)/1.3 var(--f-sign);
+  white-space: nowrap;
+}
+
+.why::after {
+  content: "";
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-left: 0.1rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: translateY(-0.15rem) rotate(45deg);
+}
+
+.why[aria-expanded="true"]::after {
+  transform: translateY(0.1rem) rotate(-135deg);
+}
+
+.why:hover {
+  text-decoration: underline;
+}
+
+.way {
+  white-space: nowrap;
+}
+
+.ep {
+  white-space: nowrap;
+}
+
+.ep-far {
+  font-weight: 700;
+}
+
+.t tr.is-new > td {
+  animation: arrive 2s ease-out;
+}
+
+@keyframes arrive {
+  from {
+    background: var(--mark);
+  }
+  to {
+    background: transparent;
+  }
+}
+
+.t tr.detail > td {
+  padding: 0.9rem 1rem 1.15rem 2.4rem;
+  background: var(--white);
+  border-bottom: 2px solid var(--line);
+}
+
+.t tr.detail:hover > td {
+  background: var(--white);
+}
+
+.detail-say {
+  max-width: 48rem;
+}
+
+.detail-say + .detail-say {
+  margin-top: 0.35rem;
+}
+
+.detail .cmd {
+  margin-top: 0.65rem;
+}
+
+.empty {
+  padding: 1.5rem 0;
+  max-width: 46rem;
+  border-top: 2px solid var(--ink);
+}
+
+.empty-title {
+  font: 700 var(--t-21)/1.25 var(--f-sign);
+}
+
+.empty p + p,
+.empty .cmd {
+  margin-top: 0.5rem;
+}
+
+.empty .cmd {
+  display: inline-flex;
+}
+
+.show-more {
+  margin-top: 1rem;
+}
+
+/* ------------------------------------------------------------------ */
+/* Lists                                                                */
+/* ------------------------------------------------------------------ */
+
+.lists-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 3.5rem;
+}
+
+.ladder {
+  list-style: none;
+  padding: 0;
+  margin-top: 0.75rem;
+  counter-reset: step;
+  border-top: 2px solid var(--ink);
+}
+
+.ladder li {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) 8rem;
+  align-items: baseline;
+  gap: 0.9rem;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.ladder li::before {
+  content: counter(step);
+  font: 700 var(--t-21)/1 var(--f-sign);
+}
+
+.ladder-if .sub {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--t-14);
+}
+
+.ladder-then {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font: 700 var(--t-15)/1.3 var(--f-sign);
+  white-space: nowrap;
+}
+
+.check {
+  padding: 1.25rem 1.25rem 1.35rem;
+  border-radius: 10px;
+  background: var(--white);
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
+.check-label {
+  display: block;
+  margin-bottom: 0.6rem;
+  font: 700 var(--t-21)/1.25 var(--f-sign);
+}
+
+.check-out {
+  display: block;
+  margin-top: 0.85rem;
+}
+
+.check-out:empty {
+  display: none;
+}
+
+.verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+}
+
+.verdict > .g {
+  width: 1.6rem;
+  height: 1.6rem;
+}
+
+.verdict-word {
+  font: 700 var(--t-16)/1.35 var(--f-sign);
+}
+
+.verdict-word + p,
+.verdict p + p {
+  margin-top: 0.35rem;
+}
+
+.verdict .cmd {
+  margin-top: 0.6rem;
+}
+
+.lists-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3.5rem;
+  margin-top: 2.75rem;
+}
+
+.rules-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 2px solid var(--ink);
+}
+
+.rules-head .g {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.rules-n {
+  margin-left: auto;
+  color: var(--ink-2);
+  font-size: var(--t-14);
+}
+
+.rules {
+  list-style: none;
+  padding: 0;
+}
+
+.rule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.85rem;
+  padding: 0.6rem 0.5rem;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.rule-text {
+  font: 700 1.0625rem/1.3 var(--f-sign);
+  overflow-wrap: anywhere;
+}
+
+.rule-note {
+  color: var(--ink-2);
+  font-size: var(--t-14);
+}
+
+.rule .copy {
+  margin-left: auto;
+  align-self: center;
+}
+
+.rule.is-found {
+  background: var(--mark);
+  box-shadow: inset 4px 0 0 var(--ink);
+}
+
+.rules-empty {
+  padding: 0.9rem 0 0;
+  color: var(--ink-2);
+}
+
+.rules-empty .cmd {
+  margin-top: 0.6rem;
+}
+
+/* ------------------------------------------------------------------ */
+/* CX programs                                                          */
+/* ------------------------------------------------------------------ */
+
+.cx-list {
+  border-top: 2px solid var(--ink);
+}
+
+.cx-list:empty {
+  border-top: 0;
+}
+
+.cx {
+  border-bottom: 1px solid var(--line);
+}
+
+.cx-main {
+  display: grid;
+  grid-template-columns: 1.75rem minmax(9rem, 13rem) minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 1rem;
+  row-gap: 0.4rem;
+  padding: 1.1rem 0 1.15rem;
+}
+
+.cx-main > .g {
+  width: 1.6rem;
+  height: 1.6rem;
+  margin-top: 0.1rem;
+}
+
+.cx-name {
+  font: 700 var(--t-21)/1.25 var(--f-sign);
+  overflow-wrap: anywhere;
+}
+
+.cx-tag {
+  display: inline-block;
+  margin-top: 0.3rem;
+  padding: 0.1rem 0.4rem;
+  border: 1.5px solid var(--ink-2);
+  border-radius: 4px;
+  color: var(--ink-2);
+  font-size: var(--t-12);
+}
+
+.cx-state {
+  font: 700 var(--t-16)/1.35 var(--f-sign);
+}
+
+.cx-when {
+  color: var(--ink-2);
+  font-size: var(--t-15);
+}
+
+.cx-prog {
+  margin-top: 0.45rem;
+  font: 400 var(--t-14)/1.45 var(--f-mono);
+  overflow-wrap: anywhere;
+}
+
+.cx-facts {
+  margin-top: 0.2rem;
+  color: var(--ink-2);
+  font-size: var(--t-14);
+}
+
+.cx-say {
+  margin-top: 0.55rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: var(--t-15);
+}
+
+.cx-say > .g {
+  margin-top: 0.1rem;
+}
+
+.cx-say-text {
+  overflow-wrap: anywhere;
+}
+
+.cx-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+/* The log of an instance: what the program printed, on anthracite */
+.log {
+  margin: 0 0 1.25rem 2.75rem;
+  border-radius: 8px;
+  background: var(--ink);
+  color: #e9eceb;
+}
+
+.log-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.25rem;
+  padding: 0.6rem 0.9rem;
+  border-bottom: 1px solid #4b5357;
+}
+
+.log-title {
+  font: 700 var(--t-15)/1.3 var(--f-sign);
+  color: var(--white);
+}
+
+.log-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: var(--t-14);
+}
+
+.log-lines {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--t-14);
+}
+
+.log .seg button {
+  padding: 0.32rem 0.55rem 0.3rem;
+  border: 1.5px solid #8a9296;
+  background: transparent;
+  color: var(--white);
+  font: 700 var(--t-14)/1 var(--f-sign);
+}
+
+.log .seg button + button {
+  margin-left: -1.5px;
+}
+
+.log .seg button:hover {
+  background: #4b5357;
+}
+
+.log .seg button[aria-pressed="true"] {
+  border-color: var(--white);
+  background: var(--white);
+  color: var(--ink);
+}
+
+.log-bar input[type="checkbox"] {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--yellow);
+}
+
+.log-note {
+  margin-left: auto;
+  font-size: var(--t-14);
+  color: #b9c1c4;
+}
+
+.log-body {
+  margin: 0;
+  max-height: 22rem;
+  overflow: auto;
+  padding: 0.75rem 0.9rem 0.9rem;
+  font: 400 0.8125rem/1.55 var(--f-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log :focus-visible {
+  outline-color: var(--yellow);
+}
+
+/* ------------------------------------------------------------------ */
+/* The bar of the design preview, with sample data                     */
+/* ------------------------------------------------------------------ */
+
+.demo {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: calc(100vw - 2rem);
+  padding: 0.5rem 0.75rem;
+  border: 2px dashed var(--ink-2);
+  border-radius: 10px;
+  background: var(--white);
+  box-shadow: 0 8px 24px rgba(30, 30, 30, 0.14);
+  font-size: var(--t-14);
+}
+
+.demo-say {
+  color: var(--ink-2);
+}
+
+.demo details {
+  position: relative;
+}
+
+.demo summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.demo ul {
+  position: absolute;
+  right: -0.75rem;
+  bottom: calc(100% + 1rem);
+  width: max-content;
+  max-width: calc(100vw - 2rem);
+  margin: 0;
+  padding: 0.4rem 0;
+  list-style: none;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  background: var(--white);
+  box-shadow: 0 8px 24px rgba(30, 30, 30, 0.14);
+}
+
+.demo li a {
+  display: block;
+  padding: 0.4rem 1rem;
+  text-decoration: none;
+}
+
+.demo li a:hover {
+  background: var(--shade);
+}
+
+.demo li a[aria-current="true"] {
+  font-weight: 700;
+  box-shadow: inset 4px 0 0 var(--ink);
+}
+
+/* ------------------------------------------------------------------ */
+/* Narrow windows                                                       */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 64rem) {
+  .top-in {
+    gap: 1.5rem;
+  }
+
+  .tabs a {
+    padding: 0 0.55rem;
+  }
+
+  .tabs a[aria-current="page"]::after {
+    left: 0.55rem;
+    right: 0.55rem;
+  }
+}
+
+@media (max-width: 58rem) {
+  .top-in {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding: 0.6rem 1.25rem 0;
+  }
+
+  .tabs {
+    order: 3;
+    width: 100%;
+    min-height: 3rem;
+    margin: 0.4rem -0.55rem 0;
+    overflow-x: auto;
+  }
+
+  .wrap {
+    padding: 1.5rem 1.25rem 5rem;
+  }
+
+  .sign {
+    padding: 1.4rem 1.5rem 1.6rem;
+  }
+
+  .sign-word {
+    font-size: 3rem;
+  }
+
+  .sign-line {
+    font-size: var(--t-16);
+  }
+
+  .status-grid,
+  .lists-top,
+  .lists-cols {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2.25rem;
+  }
+
+  .cx-main {
+    grid-template-columns: 1.75rem minmax(0, 1fr);
+  }
+
+  .cx-main > :nth-child(3),
+  .cx-actions {
+    grid-column: 2;
+  }
+
+  .cx-actions {
+    justify-content: flex-start;
+  }
+
+  .log {
+    margin-left: 0;
+  }
+}
+
+/* A table that does not fit: each row is a block, each value with its
+   heading in front of it. */
+@media (max-width: 44rem) {
+  .t-stack thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  .t-stack,
+  .t-stack tbody,
+  .t-stack tr,
+  .t-stack caption {
+    display: block;
+  }
+
+  .t-stack tr {
+    padding: 0.7rem 0 0.8rem;
+    border-bottom: 1px solid var(--line-2);
+  }
+
+  .t-stack td,
+  .t-stack td:first-child {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    column-gap: 0.75rem;
+    padding: 0.12rem 0;
+    border: 0;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .t-stack td::before {
+    content: attr(data-label);
+    grid-column: 1;
+    color: var(--ink-2);
+    font-size: var(--t-14);
+    line-height: 1.6;
+  }
+
+  .t-stack td > * {
+    grid-column: 2;
+  }
+
+  .t-stack .num {
+    text-align: left;
+  }
+
+  .t-stack td:not([data-label]) {
+    display: block;
+    padding-bottom: 0.35rem;
+  }
+
+  .t-stack td:not([data-label])::before {
+    content: none;
+  }
+
+  .t-stack tbody tr:hover > td {
+    background: none;
+  }
+
+  .t-stack tr.detail {
+    padding: 0;
+  }
+
+  .t-stack tr.detail > td {
+    display: block;
+    padding: 0.85rem 0.9rem 1rem;
+  }
+
+  .t-stack .ep {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 36rem) {
+  .brand-state {
+    display: none;
+  }
+
+  /* Every tab stays in sight: the row wraps. */
+  .tabs {
+    flex-wrap: wrap;
+    overflow: visible;
+    min-height: 0;
+  }
+
+  .tabs a {
+    min-height: 2.75rem;
+  }
+
+  .drop {
+    grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+  }
+
+  .drop-what {
+    grid-column: 2 / -1;
+    grid-row: 2;
+  }
+
+  .drop-why {
+    grid-row: 3;
+  }
+
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.1rem;
+  }
+
+  .facts dd {
+    margin-bottom: 0.6rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
