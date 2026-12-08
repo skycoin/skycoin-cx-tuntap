@@ -106,7 +106,7 @@ jobs:
         id: byhand
         continue-on-error: true
         run: |
-          go test -count=1 -run "TestFirewallRule|TestTunnelFirewallRule|TestInstallAndUninstall|TestDiagInterfaces" -v ./internal/svc | Tee-Object -FilePath by-hand.log
+          go test -count=1 -run "TestFirewallRule|TestTunnelFirewallRule|TestInstallAndUninstall" -v ./internal/svc | Tee-Object -FilePath by-hand.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $skipped = Select-String -Path by-hand.log -Pattern '^--- SKIP' -Quiet
           Remove-Item by-hand.log

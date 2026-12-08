@@ -12,8 +12,9 @@ import (
 // A VARIANT is how COM passes a value that can be of more than one kind
 // (oaidl.h of the Windows SDK): 2 bytes that say the kind, 6 bytes that are
 // nothing, and then the value. tuntap needs it for one property of a rule of
-// the firewall, which takes one and gives one: the interfaces of the rule
-// (firewall_windows.go). It goes by pointer everywhere here.
+// the firewall: the interfaces of the rule (firewall_windows.go), which
+// takes one and gives one. It goes by pointer everywhere here but to the
+// table of the interface, where it goes by value (variantargs_*.go).
 
 // The kinds that tuntap meets, from wtypes.h.
 const (
@@ -38,28 +39,24 @@ type variant struct {
 // that give one are wrong.
 var _ [unsafe.Sizeof(variant{}) - variantSize]byte
 
-// stringVariant is a variant that holds one string, or an array of them.
+// arrayOfStrings is a variant that holds the strings as the firewall takes
+// the interfaces of a rule: an array of a variant that holds one string
+// each. Nothing else is taken: one string, and an array of strings, are
+// refused with "The parameter is incorrect" (docs/reviews/R3.md, R2-02).
 // The caller lets it go with free.
-func stringVariant(items []string) (*variant, error) {
-	if len(items) == 1 {
-		b, err := newBSTR(items[0])
-		if err != nil {
-			return nil, err
-		}
-		return &variant{kind: vtBSTR, value: uintptr(unsafe.Pointer(b))}, nil
-	}
-	array, err := newStringArray(items, vtBSTR)
+func arrayOfStrings(items []string) (*variant, error) {
+	array, err := newVariantArray(items)
 	if err != nil {
 		return nil, err
 	}
-	return &variant{kind: vtArray | vtBSTR, value: array}, nil
+	return &variant{kind: vtArray | vtVariant, value: array}, nil
 }
 
-// newStringArray is an array of strings (a SAFEARRAY of BSTR, or of a
-// variant that holds one) that COM made. It is let go by free of a variant
+// newVariantArray is an array of variants that hold one string each (a
+// SAFEARRAY of VT_VARIANT) that COM made. It is let go by free of a variant
 // that holds it.
-func newStringArray(items []string, of uint16) (uintptr, error) {
-	array, _, _ := syscall.SyscallN(safeArrayCreate.Addr(), uintptr(of), 0,
+func newVariantArray(items []string) (uintptr, error) {
+	array, _, _ := syscall.SyscallN(safeArrayCreate.Addr(), vtVariant, 0,
 		uintptr(len(items)))
 	if array == 0 {
 		return 0, errors.New("COM gave no memory for an array")
@@ -75,18 +72,12 @@ func newStringArray(items []string, of uint16) (uintptr, error) {
 		if err != nil {
 			return 0, err
 		}
-		// The array gets a copy of the string.
+		// The array gets a copy of the variant, and of the string in it.
 		index := int32(i)
-		if of == vtVariant {
-			element := variant{kind: vtBSTR, value: uintptr(unsafe.Pointer(b))}
-			err = callProc(safeArrayPutElement, array,
-				uintptr(unsafe.Pointer(&index)), uintptr(unsafe.Pointer(&element)))
-			element.free()
-		} else {
-			err = callProc(safeArrayPutElement, array,
-				uintptr(unsafe.Pointer(&index)), uintptr(unsafe.Pointer(b)))
-			freeBSTR(b)
-		}
+		element := variant{kind: vtBSTR, value: uintptr(unsafe.Pointer(b))}
+		err = callProc(safeArrayPutElement, array,
+			uintptr(unsafe.Pointer(&index)), uintptr(unsafe.Pointer(&element)))
+		element.free()
 		if err != nil {
 			return 0, fmt.Errorf("putting a string in an array: %w", err)
 		}
@@ -96,7 +87,11 @@ func newStringArray(items []string, of uint16) (uintptr, error) {
 }
 
 // strings is what the value holds when it is a string, or an array of
-// strings. Anything else is an error that says the kind.
+// strings. So the firewall gives back what tuntap set: an array of variants
+// that hold one string each. A string, and an array of strings, are read
+// too, as the documentation of the firewall says the property holds them
+// ("an array of strings"), for a rule that somebody made by hand; neither
+// was seen in a run. Anything else is an error that says the kind.
 func (v *variant) strings() ([]string, error) {
 	switch v.kind {
 	case vtBSTR:
@@ -104,8 +99,6 @@ func (v *variant) strings() ([]string, error) {
 	case vtArray | vtBSTR:
 		return stringsOfArray(pointerOf(v.value))
 	case vtArray | vtVariant:
-		// So the firewall says what adapters a rule is for: an array of a
-		// variant that holds a string each.
 		return stringsOfVariantArray(pointerOf(v.value))
 	}
 	return nil, fmt.Errorf("a value of the kind %#04x, where a string or an "+

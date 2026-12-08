@@ -9,9 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.zx2c4.com/wireguard/tun"
 
+	"github.com/skycoin/tuntap/internal/device"
 	"github.com/skycoin/tuntap/internal/state"
 )
 
@@ -237,10 +240,12 @@ func TestFirewallRule(t *testing.T) {
 }
 
 // TestTunnelFirewallRule is TestFirewallRule for the rule of the tunnel
-// (R2-02): what comes in on the adapter that is named. Made again for the
-// same adapter, the rule stays as it is. Changed by somebody, or switched
-// off, it is made anew. The adapter need not be there: the rule is there
-// for when it comes.
+// (R2-02): what comes in on the adapter that is named. The adapter is made
+// first, as the service makes it, and the rule right after it: the firewall
+// refuses the name of an adapter that is not there, so it has to know this
+// one at once. That is tried four times, and said in the log. Made again
+// for the same adapter, the rule stays as it is. Changed by somebody, or
+// switched off, it is made anew.
 func TestTunnelFirewallRule(t *testing.T) {
 	if os.Getenv("TUNTAP_SERVICE_TEST") == "" {
 		t.Skip("it runs only when TUNTAP_SERVICE_TEST is set: it changes the firewall of this machine")
@@ -259,10 +264,20 @@ func TestTunnelFirewallRule(t *testing.T) {
 			t.Errorf("taking the rule away after the test: %v", err)
 		}
 	})
+	// The adapter goes away after the test, however it ended.
+	var dev tun.Device
+	t.Cleanup(func() {
+		if dev != nil {
+			if err := dev.Close(); err != nil {
+				t.Errorf("taking the adapter %q away after the test: %v", adapter, err)
+			}
+		}
+	})
 
 	before := countOfRules(t)
+	dev = makeTheAdapter(t, adapter, 1)
 	if err := f.AllowTunnel(adapter); err != nil {
-		t.Fatalf("making the rule: %v", err)
+		t.Fatalf("making the rule right after the adapter was made: %v", err)
 	}
 	props, found := theRuleNamed(t, tunnelRuleName, true)
 	if !found || !props.enabled {
@@ -284,11 +299,8 @@ func TestTunnelFirewallRule(t *testing.T) {
 		t.Errorf("after making the rule again there are %d rules, want %d: one, and not two", got, before+1)
 	}
 
-	// Changed by somebody, for another adapter: made anew, for the tunnel
-	// only.
-	if err := setInterfacesByHand(t, tunnelRuleName, "Ethernet"); err != nil {
-		t.Fatal(err)
-	}
+	// Changed by somebody, to UDP only: made anew, for every protocol.
+	setRuleByHandNamed(t, tunnelRuleName, ruleSetProtocol, udp)
 	if props, found = theRuleNamed(t, tunnelRuleName, true); !found || props.isTunnelRuleFor(adapter) {
 		t.Fatalf("the rule was not changed by hand: %+v", props)
 	}
@@ -354,30 +366,48 @@ func TestTunnelFirewallRule(t *testing.T) {
 	if got := countOfRules(t); got != before {
 		t.Errorf("after taking both rules away there are %d rules, want %d", got, before)
 	}
+
+	// Three times more, as at every "down" and "up": the adapter is made
+	// anew, and the rule right after it.
+	for try := 2; try <= 4; try++ {
+		closeTheAdapter(t, &dev, adapter)
+		if err := f.RemoveTunnelRule(); err != nil {
+			t.Fatal(err)
+		}
+		dev = makeTheAdapter(t, adapter, try)
+		if err := f.AllowTunnel(adapter); err != nil {
+			t.Fatalf("try %d: making the rule right after the adapter was made: %v", try, err)
+		}
+		if props, found = theRuleNamed(t, tunnelRuleName, true); !found || !props.isTunnelRuleFor(adapter) {
+			t.Errorf("try %d: the rule is %+v (found: %v), want the rule of the tunnel adapter %s",
+				try, props, found, adapter)
+		}
+	}
 }
 
-// setInterfacesByHand changes the adapters of the rule of the tunnel, as an
-// administrator can in the firewall.
-func setInterfacesByHand(t *testing.T, ruleName, adapter string) error {
+// makeTheAdapter makes the adapter, as the service does, and says in the
+// log how long that took. The caller closes it with closeTheAdapter.
+func makeTheAdapter(t *testing.T, adapter string, try int) tun.Device {
 	t.Helper()
-	return withCOM(func() error {
-		rules, err := firewallRules()
-		if err != nil {
-			return err
-		}
-		defer rules.release()
-		name, err := newBSTR(ruleName)
-		if err != nil {
-			return err
-		}
-		defer freeBSTR(name)
-		rule, err := rules.item(name)
-		if err != nil {
-			return err
-		}
-		defer rule.release()
-		return rule.setInterfaces(adapter)
-	})
+	began := time.Now()
+	dev, err := device.Open(adapter, 1420)
+	if err != nil {
+		t.Fatalf("try %d: making the adapter %q: %v", try, adapter, err)
+	}
+	t.Logf("RESULT M3: try %d: the adapter %q was made in %v; the rule is made right after it",
+		try, adapter, time.Since(began).Round(time.Millisecond))
+	return dev
+}
+
+// closeTheAdapter takes the adapter away, as the service does when the
+// adapter goes down.
+func closeTheAdapter(t *testing.T, dev *tun.Device, adapter string) {
+	t.Helper()
+	old := *dev
+	*dev = nil
+	if err := old.Close(); err != nil {
+		t.Fatalf("taking the adapter %q away: %v", adapter, err)
+	}
 }
 
 // theRule is what the rule of a hub says of itself, and whether it is

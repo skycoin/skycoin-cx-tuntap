@@ -64,15 +64,15 @@ const (
 	ruleDirection      = 27
 	ruleSetDirection   = 28
 	// Interfaces says which adapters a rule is for. It is a VARIANT: it is
-	// read from the table, as here, and written through IDispatch
-	// (comObject.putVariant), since in the table it goes by value.
-	ruleInterfaces  = 29
-	ruleEnabled     = 33
-	ruleSetEnabled  = 34
-	ruleProfiles    = 37
-	ruleSetProfiles = 38
-	ruleAction      = 41
-	ruleSetAction   = 42
+	// read by pointer, and goes by value (variant_windows.go).
+	ruleInterfaces    = 29
+	ruleSetInterfaces = 30
+	ruleEnabled       = 33
+	ruleSetEnabled    = 34
+	ruleProfiles      = 37
+	ruleSetProfiles   = 38
+	ruleAction        = 41
+	ruleSetAction     = 42
 )
 
 // What the rule says, as icftypes.h of the Windows SDK numbers it.
@@ -384,7 +384,7 @@ func (r *comObject) props(interfaces bool) (ruleProps, error) {
 }
 
 // interfaceNames is the adapters the rule is for, as its Interfaces property
-// says them (INetFwRule): a string, or an array of strings.
+// says them (INetFwRule): an array of strings.
 func (r *comObject) interfaceNames() ([]string, error) {
 	var v variant
 	if err := r.call(ruleInterfaces, uintptr(unsafe.Pointer(&v))); err != nil {
@@ -394,15 +394,19 @@ func (r *comObject) interfaceNames() ([]string, error) {
 	return v.strings()
 }
 
-// setInterfaces says which adapters the rule is for: an array of their
-// names, as the documentation of the firewall says (INetFwRule).
-func (r *comObject) setInterfaces(adapters ...string) error {
-	v, err := stringVariant(adapters)
+// setInterfaces says which adapters the rule is for. The property takes a
+// VARIANT by value, in the table of the interface (variant_windows.go). Only
+// one form is taken, an array of variants (arrayOfStrings); through
+// IDispatch, where the value goes by pointer, every form is refused. The
+// firewall must know the adapter: the name of one that is not there is
+// refused with "Element not found".
+func (r *comObject) setInterfaces(adapter string) error {
+	v, err := arrayOfStrings([]string{adapter})
 	if err != nil {
 		return err
 	}
 	defer v.free() // the firewall has a copy of its own after the call
-	return r.putVariant("Interfaces", v)
+	return r.call(ruleSetInterfaces, variantArgs(v)...)
 }
 
 // newRule is a rule that lets UDP packets to port in, in every profile,
