@@ -15,69 +15,46 @@ import (
 // AddRule gives a rule to one list, the allow list or the deny list
 // (playbook, M3): to the filter while the adapter is up, and to
 // config.json, so that it is there after a restart. From the next packet
-// on, whatever list it comes in, the rule is applied.
+// on, the rule is applied.
+//
+// The filter and the file do not always say the same: an administrator
+// may have edited config.json by hand, and that applies at the next "up"
+// (docs/BUILD.md). So the rule goes to each as it is. The filter keeps the
+// default and the lists it was made with, plus the rule: a change through
+// the CLI does not apply a hand edit (S3-01).
 //
 // The error is api.Invalid for a rule that cannot be used, and api.Conflict
 // for one that the list has already.
 func (e *Engine) AddRule(ctx context.Context, list api.List, text string) error {
-	if list != api.ListAllow && list != api.ListDeny {
-		return api.Invalid("there is no list %q: it is %q or %q", list,
-			api.ListAllow, api.ListDeny)
-	}
-	e.log.Printf("%s add: asked through the API", list)
-	rule, err := filter.ParseRule(text)
-	if err != nil {
-		err = api.Invalid("%v", err)
-		e.log.Printf("%s add: %v", list, err)
-		return err
-	}
-
-	e.opMu.Lock()
-	defer e.opMu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	e.setBusy(true)
-	defer e.setBusy(false)
-
-	cfg, err := e.opts.Store.Load()
-	if err != nil {
-		return err
-	}
-	if slices.Contains(rulesOf(cfg.Filter, list), state.Rule(rule)) {
-		err = api.Conflict("the %s list has the rule %s already", list, rule)
-		e.log.Printf("%s add: %v", list, err)
-		return err
-	}
-	lists := withRule(cfg.Filter, list, state.Rule(rule), true)
-	if err := lists.Rules().Check(); err != nil {
-		err = api.Invalid("%v", err)
-		e.log.Printf("%s add: %v", list, err)
-		return err
-	}
-	if err := e.changeFilter(ctx, cfg.Filter, lists); err != nil {
-		e.log.Printf("%s add: %v", list, err)
-		return err
-	}
-	e.log.Printf("%s add: the rule %s is given to the filter and saved", list,
-		rule)
-	return nil
+	return e.changeRule(ctx, list, text, true)
 }
 
-// RemoveRule takes a rule from one list and from config.json. When the
-// adapter is down, only config.json changes. The error is api.Invalid for a
-// rule that cannot be used, and api.NotFound when the list has no such
-// rule.
+// RemoveRule takes a rule from one list and from config.json, as AddRule
+// gives one (see there). While the adapter is up, the filter loses the rule
+// from the lists it has; while it is down, only config.json changes. The
+// error is api.Invalid for a rule that cannot be used, and api.NotFound when
+// the list has no such rule.
 func (e *Engine) RemoveRule(ctx context.Context, list api.List, text string) error {
+	return e.changeRule(ctx, list, text, false)
+}
+
+// changeRule adds a rule to one list, or takes it away when add is false.
+// The caller has nothing yet: opMu is taken here.
+func (e *Engine) changeRule(ctx context.Context, list api.List, text string,
+	add bool) error {
 	if list != api.ListAllow && list != api.ListDeny {
 		return api.Invalid("there is no list %q: it is %q or %q", list,
 			api.ListAllow, api.ListDeny)
 	}
-	e.log.Printf("%s remove: asked through the API", list)
+	verb, said := "add", "added"
+	if !add {
+		verb, said = "remove", "removed"
+	}
+	e.log.Printf("%s %s: asked through the API", list, verb)
 	rule, err := filter.ParseRule(text)
 	if err != nil {
 		err = api.Invalid("%v", err)
-		e.log.Printf("%s remove: %v", list, err)
+		e.log.Printf("%s %s: %v", list, verb, err)
 		return err
 	}
 
@@ -89,22 +66,63 @@ func (e *Engine) RemoveRule(ctx context.Context, list api.List, text string) err
 	e.setBusy(true)
 	defer e.setBusy(false)
 
-	cfg, err := e.opts.Store.Load()
+	inFile, err := e.opts.Store.Load()
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(rulesOf(cfg.Filter, list), state.Rule(rule)) {
-		err = api.NotFound("the %s list has no rule %s", list, rule)
-		e.log.Printf("%s remove: %v", list, err)
+	// While the adapter is up, the filter has the lists it was made with,
+	// and those are what "allow list" says and what decides that a rule is
+	// there. While it is down there is no filter, and the file decides.
+	_, flt, cfg, tr := e.parts()
+	live := flt != nil && !stopped(tr)
+	applied := cfg.Filter
+	decides := inFile.Filter
+	if live {
+		decides = applied
+	}
+	r := state.Rule(rule)
+	if add == slices.Contains(rulesOf(decides, list), r) {
+		if add {
+			err = api.Conflict("the %s list has the rule %s already", list, rule)
+		} else {
+			err = api.NotFound("the %s list has no rule %s", list, rule)
+		}
+		e.log.Printf("%s %s: %v", list, verb, err)
 		return err
 	}
-	lists := withRule(cfg.Filter, list, state.Rule(rule), false)
-	if err := e.changeFilter(ctx, cfg.Filter, lists); err != nil {
-		e.log.Printf("%s remove: %v", list, err)
+
+	// The file gets the rule if it has not got it, and loses it if it has:
+	// as it is, with whatever an administrator edited by hand. The filter
+	// gets it on the lists it has, or nothing while the adapter is down.
+	toFile := inFile.Filter
+	if slices.Contains(rulesOf(inFile.Filter, list), r) != add {
+		toFile = withRule(inFile.Filter, list, r, add)
+	}
+	if err := toFile.Rules().Check(); err != nil {
+		err = api.Invalid("%v", err)
+		e.log.Printf("%s %s: %v", list, verb, err)
 		return err
 	}
-	e.log.Printf("%s remove: the rule %s is taken from the filter and from "+
-		"config.json", list, rule)
+	toFilter := toFile
+	if live {
+		toFilter = withRule(applied, list, r, add)
+		if err := toFilter.Rules().Check(); err != nil {
+			err = api.Invalid("%v", err)
+			e.log.Printf("%s %s: %v", list, verb, err)
+			return err
+		}
+	}
+	if err := e.setLists(flt, live, applied, toFilter, inFile.Filter, toFile); err != nil {
+		e.log.Printf("%s %s: %v", list, verb, err)
+		return err
+	}
+	if live {
+		e.log.Printf("%s %s: the rule %s is %s in the filter and in config.json",
+			list, verb, rule, said)
+	} else {
+		e.log.Printf("%s %s: the rule %s is %s in config.json; the adapter is "+
+			"down, and the filter gets it at the next \"up\"", list, verb, rule, said)
+	}
 	return nil
 }
 
@@ -144,22 +162,29 @@ func (e *Engine) Conns() []api.Conn {
 	return conns
 }
 
-// changeFilter gives lists to the filter while the adapter is up, and saves
-// them in config.json. old is what the file said: when the save fails, the
-// filter gets those back, which are still the ones it should have. The
-// caller has opMu.
-func (e *Engine) changeFilter(ctx context.Context, old, lists state.Filter) error {
-	_, flt, _, tr := e.parts()
-	live := flt != nil && !stopped(tr)
+// setLists gives toFilter to the filter while the adapter is up, and saves
+// toFile in config.json when it differs from the file. The filter and the
+// file are told apart: the file may hold a hand edit that "up" did not
+// apply yet, which goes to the filter at the next "up" and not from here
+// (S3-01).
+//
+// When the save fails, the filter gets applied back, which are the lists it
+// had, and never those of the file: a change that is not saved is not
+// applied either. flt and live say whether there is a filter, as changeRule
+// found under opMu. The caller has opMu.
+func (e *Engine) setLists(flt *filter.Device, live bool, applied, toFilter,
+	file, toFile state.Filter) error {
 	if live {
-		if err := flt.SetRules(lists.Rules()); err != nil {
+		if err := flt.SetRules(toFilter.Rules()); err != nil {
 			return fmt.Errorf("giving the lists to the filter: %w", err)
 		}
 	}
-	if err := e.opts.Store.SetFilter(lists); err != nil {
+	if sameFilter(file, toFile) {
+		// The file has the rule already, or has it not: nothing to save.
+	} else if err := e.opts.Store.SetFilter(toFile); err != nil {
 		err = fmt.Errorf("saving the lists: %w", err)
 		if live {
-			if rerr := flt.SetRules(old.Rules()); rerr != nil {
+			if rerr := flt.SetRules(applied.Rules()); rerr != nil {
 				err = errors.Join(err, fmt.Errorf("and the filter could not "+
 					"get its old lists back: %w", rerr))
 			}
@@ -167,9 +192,15 @@ func (e *Engine) changeFilter(ctx context.Context, old, lists state.Filter) erro
 		return err
 	}
 	e.mu.Lock()
-	e.cfg.Filter = lists
+	e.cfg.Filter = toFilter
 	e.mu.Unlock()
 	return nil
+}
+
+// sameFilter says whether two filters say the same.
+func sameFilter(a, b state.Filter) bool {
+	return a.Default == b.Default && slices.Equal(a.Allow, b.Allow) &&
+		slices.Equal(a.Deny, b.Deny)
 }
 
 // rulesOf is one list of the filter.

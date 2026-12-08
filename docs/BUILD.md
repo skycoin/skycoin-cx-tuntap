@@ -644,6 +644,18 @@ and `deny remove` need the rule as the server keeps it, which
 `10.10.0.1` is read as the same rule. An address of IPv6 is written as
 it is, `fd00::1` or `fd00::/64`.
 
+**A hand edit and a change through the CLI.** `status`, `allow list`
+and `deny list` show what the filter has. An edit of `config.json` by
+hand is applied at the next `up`, whenever it is made, and a change
+through the CLI does not apply it: `allow add` and `deny add` put the
+rule in the lists the filter has and in the lists of the file, each as
+it is. So, after an edit by hand, the two can differ until `up`: the
+file says what the next `up` applies, and `status` says what passes
+now. If `config.json` cannot be saved, the rule is not added either:
+the filter keeps what it had. While the adapter is down there is no
+filter: a change goes into `config.json` only, `status` shows it, and
+`up` applies it.
+
 `tuntap-cli conns` shows what the filter saw: for each connection, in
 each direction, whether its packets passed or were dropped, the
 addresses and ports, when a packet was seen first and last, and how
@@ -657,8 +669,8 @@ Windows sends packets of its own into the adapter: to resolve names
 (LLMNR, UDP 5355) and to say which multicast groups it is in (IGMP, and
 MLD of IPv6). Under the default deny `conns` shows them as dropped.
 That is the filter at work, and not a fault. What has to be allowed for
-IPv6 through the tunnel, whose neighbor discovery is among them, is
-open in the review R3.
+IPv6 through the tunnel, whose neighbor discovery is among them, is not
+decided: R3 ran IPv4 only.
 
 The design of the filter is in `docs/design/M3-allow-deny-lists.md`.
 

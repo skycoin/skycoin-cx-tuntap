@@ -406,6 +406,161 @@ func TestARuleIsNotSavedWhenConfigJSONCannotBeSaved(t *testing.T) {
 	}
 }
 
+// TestAHandEditOfTheFileWaitsForUpThoughARuleIsChanged: an administrator
+// edits config.json by hand while the adapter is up. The edit applies at the
+// next "up", as the guide says, and no change through the CLI applies it. A
+// rule that is added goes to the lists the filter has and to the lists of
+// the file, each as it is. After a save that failed, the filter has the
+// lists it had, and not those of the file (S3-01).
+func TestAHandEditOfTheFileWaitsForUpThoughARuleIsChanged(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	ctx := context.Background()
+	if err := te.e.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	dev := te.lastDev()
+	dev.packets = make(chan []byte, 8)
+	flt := filterOf(t, te)
+	toOther, toRange := ping(otherAddress, "10.10.0.2"), ping("10.20.0.5", "10.10.0.2")
+
+	// By hand, since the adapter came up: the default "allow", and a rule
+	// for another range. None of it is applied: the filter was made with
+	// the default "deny" and no rule.
+	edited := downConfig()
+	edited.Up = true
+	edited.Filter.Default = state.DefaultAllow
+	edited.Filter.Allow = []state.Rule{aRule("10.20.0.0/16")}
+	te.store.cfg = edited
+
+	// A rule is denied. The filter keeps the default it was made with: a
+	// packet to an address in neither list does not pass.
+	if err := te.e.AddRule(ctx, api.ListDeny, "10.10.0.8"); err != nil {
+		t.Fatalf("deny add gave %v", err)
+	}
+	dev.packets <- toOther
+	if got := readThrough(t, flt); got != nil {
+		t.Errorf("a change through the CLI applied a hand edit of the file: "+
+			"a packet to %s left, %x", otherAddress, got)
+	}
+	if st := te.e.Status().Filter; st.Default != "deny" ||
+		!slices.Equal(st.Allow, []string{}) ||
+		!slices.Equal(st.Deny, []string{"10.10.0.8/32"}) {
+		t.Errorf("the status says %+v, want the default deny, no allow rule "+
+			"and the one deny rule", st)
+	}
+	// The file keeps the hand edit, and has the rule.
+	if got := te.store.cfg.Filter; got.Default != state.DefaultAllow ||
+		!slices.Equal(got.Allow, []state.Rule{aRule("10.20.0.0/16")}) ||
+		!slices.Equal(got.Deny, []state.Rule{aRule("10.10.0.8")}) {
+		t.Errorf("config.json keeps %+v, want the hand edit and the deny rule", got)
+	}
+
+	// The rule of the file that is not applied is not "there already": it
+	// goes to the filter, and the file stays as it is.
+	if err := te.e.AddRule(ctx, api.ListAllow, "10.20.0.0/16"); err != nil {
+		t.Fatalf("allow add of a rule that the file has and the filter has not gave %v", err)
+	}
+	dev.packets <- toRange
+	if got := readThrough(t, flt); !bytes.Equal(got, toRange) {
+		t.Errorf("a packet to the range that was allowed did not leave: %x", got)
+	}
+	if got := te.store.cfg.Filter.Allow; !slices.Equal(got, []state.Rule{aRule("10.20.0.0/16")}) {
+		t.Errorf("config.json has the allow list %v, want the rule once", got)
+	}
+
+	// The save fails: the filter has the lists it had back, and not those
+	// of the file, which say "allow".
+	te.store.setErr = errors.New("the disk is full")
+	err := te.e.AddRule(ctx, api.ListDeny, otherAddress)
+	if err == nil || !strings.Contains(err.Error(), "saving the lists") ||
+		!strings.Contains(err.Error(), "disk is full") {
+		t.Fatalf("deny add with a file that cannot be saved gave %v", err)
+	}
+	dev.packets <- toOther
+	if got := readThrough(t, flt); got != nil {
+		t.Errorf("after a save that failed the filter has the lists of the "+
+			"file: a packet to %s left, %x", otherAddress, got)
+	}
+	if st := te.e.Status().Filter; st.Default != "deny" ||
+		!slices.Equal(st.Deny, []string{"10.10.0.8/32"}) {
+		t.Errorf("after a save that failed the status says %+v, want the lists "+
+			"the filter has", st)
+	}
+	te.store.setErr = nil
+
+	// "down" and "up" apply what the file says.
+	if err := te.e.Down(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := te.e.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	dev, flt = te.lastDev(), filterOf(t, te)
+	dev.packets = make(chan []byte, 8)
+	dev.packets <- toOther
+	if got := readThrough(t, flt); !bytes.Equal(got, toOther) {
+		t.Errorf("after down and up the hand edit is not applied: a packet to "+
+			"%s did not leave, %x", otherAddress, got)
+	}
+	// The rule whose save failed is in neither, as the file has it not.
+	if st := te.e.Status().Filter; st.Default != "allow" ||
+		!slices.Equal(st.Allow, []string{"10.20.0.0/16"}) ||
+		!slices.Equal(st.Deny, []string{"10.10.0.8/32"}) {
+		t.Errorf("after down and up the status says %+v, want the lists of the file", st)
+	}
+}
+
+// TestWhatDecidesThatARuleIsThereIsTheFilter: while the adapter is up, the
+// lists of the filter say whether a rule is there already or is not there.
+// Not the file, which may have been edited by hand since the adapter came
+// up (S3-01).
+func TestWhatDecidesThatARuleIsThereIsTheFilter(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	ctx := context.Background()
+	if err := te.e.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := te.e.AddRule(ctx, api.ListAllow, hubAddress); err != nil {
+		t.Fatal(err)
+	}
+	// By hand: the rule is out of the file, and another one is in.
+	edited := te.store.cfg
+	edited.Filter.Allow = []state.Rule{aRule(otherAddress)}
+	te.store.cfg = edited
+
+	err := te.e.AddRule(ctx, api.ListAllow, hubAddress)
+	if apiCode(err) != http.StatusConflict {
+		t.Errorf("add of a rule that the filter has and the file has not gave "+
+			"%v (code %d), want 409", err, apiCode(err))
+	}
+	err = te.e.RemoveRule(ctx, api.ListAllow, otherAddress)
+	if apiCode(err) != http.StatusNotFound {
+		t.Errorf("remove of a rule that the file has and the filter has not "+
+			"gave %v (code %d), want 404", err, apiCode(err))
+	}
+
+	// The rule the filter has goes, although the file has it not. The file
+	// is as it was.
+	dev := te.lastDev()
+	dev.packets = make(chan []byte, 4)
+	flt := filterOf(t, te)
+	if err := te.e.RemoveRule(ctx, api.ListAllow, hubAddress); err != nil {
+		t.Fatalf("remove of a rule that the filter has gave %v", err)
+	}
+	toHub := ping(hubAddress, "10.10.0.2")
+	dev.packets <- toHub
+	if got := readThrough(t, flt); got != nil {
+		t.Errorf("the rule is applied still: a packet to the hub left, %x", got)
+	}
+	if st := te.e.Status().Filter; len(st.Allow) != 0 {
+		t.Errorf("the status says %+v, want no allow rule", st)
+	}
+	if got := te.store.cfg.Filter.Allow; !slices.Equal(got, []state.Rule{aRule(otherAddress)}) {
+		t.Errorf("config.json has the allow list %v, want only the rule that was "+
+			"put there by hand", got)
+	}
+}
+
 // TestUpRemovesTheAdapterWhenTheFilterCannotBeMade: the lists are checked
 // when config.json is read, so this needs a config that was not checked.
 // Then nothing passes, rather than everything: the adapter is not made,

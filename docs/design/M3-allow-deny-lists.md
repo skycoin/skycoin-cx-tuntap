@@ -94,10 +94,18 @@ something.
 The CLI commands give the change to the filter at once and then save
 it. The whole rule set is swapped in one step, so no packet sees half
 of a change. When the save fails, the filter gets back what it had.
-The default is changed by hand in config.json, like the address, and
-applies at the next "up". When the lists cannot be read at "up", the
-adapter does not come up and "status" says why: nothing passes. A
-filter without a rule set passes nothing.
+
+The filter and the file are told apart (S3-01). The default is changed
+by hand in config.json, like the address, and so may be a list: a hand
+edit applies at the next "up", and a change through the CLI does not
+apply it. The rule goes to the lists the filter has, which keep the
+default they were made with, and to the lists of the file, each as it
+is. "status" says what the filter has. So the two can differ until
+"up".
+
+When the lists cannot be read, nothing passes: from down, the adapter
+does not come up, and while it is up it keeps the lists it has. Either
+way "status" says why. A filter without a rule set passes nothing.
 
 ## 8. The API
 
