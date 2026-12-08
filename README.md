@@ -24,7 +24,7 @@ security review (S), and is closed only when both pass.
 | M2 | Transport (WireGuard), two machines | closed (R2, S2 passed) |
 | M3 | Allow / deny lists | closed (R3, S3 passed) |
 | M4 | CX manager | closed (R4, S4 passed; S4-01 deferred to before S10) |
-| M5 | Web GUI | open; the code is in its pull request, and R5 and S5 are not run |
+| M5 | Web GUI | open; R5 is open and S5 failed on S5-05 (high) |
 | M6 | Windows: all system traffic | open; needs the boss's confirmation |
 | M7 | macOS | open |
 | M8 | Android | open |
@@ -83,16 +83,25 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   CX still runs under the service account (`SYSTEM` on Windows, S4-01;
   deferred under the playbook and must close before S10). See
   `docs/reviews/R4.md` and `docs/reviews/S4.md`.
-- **The web GUI (M5, not yet accepted):** `tuntap-gui` embeds plain
-  HTML, CSS, JavaScript and SVG assets (`internal/webui/`, no
-  framework, no external files, `mock.js` excluded), binds only
-  `127.0.0.1` on an ephemeral port, opens the browser without a shell,
-  and protects every request with a 256-bit random token kept in an
-  `HttpOnly; SameSite=Strict` cookie after redirect, strict `Host` and
-  same-origin `Origin` checks, and `Content-Security-Policy` headers.
-  Pages show status, peers, both lists (read-only), connections, and
-  CX instances with start, stop, restart and logs; CLI-only endpoints
-  are refused at the GUI proxy.
+- **The web GUI (M5, open):** `tuntap-gui` embeds plain HTML, CSS,
+  JavaScript and SVG assets (`internal/webui/`, no framework, no
+  external files, `mock.js` excluded), binds only `127.0.0.1` on an
+  ephemeral port, opens the browser without a shell, and protects every
+  request with a 256-bit random token kept in an `HttpOnly;
+  SameSite=Strict` cookie after redirect, strict `Host` and same-origin
+  `Origin` checks, and `Content-Security-Policy` headers. Pages show
+  status, peers, both lists (read-only), connections, and CX instances
+  with start, stop, restart and logs; CLI-only endpoints are refused at
+  the GUI proxy. **S5 failed on 2026-12-09** on S5-05 (high): on
+  Windows the GUI runs as administrator and opens the browser with
+  `ShellExecuteW`, so the user's `http` handler runs with the GUI's
+  administrator token, and a program in the administrator's user
+  session can run code as administrator. Until it is fixed, start it
+  with `-no-open` on Windows and open the printed address in a browser
+  that is not elevated. S5-01 (medium) is open too: the session token
+  is a cookie for host `127.0.0.1`, so any other HTTP server on
+  127.0.0.1 that the browser visits can receive it. R5-01, R5-02 and
+  R5-03 are open. See `docs/reviews/S5.md`.
 - On macOS and Linux the programs start and say that they do not run
   there yet (M7 and M9).
 

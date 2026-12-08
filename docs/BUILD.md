@@ -804,6 +804,19 @@ add/run/remove are not forwarded and remain CLI-only. In version 1
 `tuntap-gui` runs as administrator because only administrators can open
 the server's local socket.
 
+Security review (S5, 2026-12-09): **fail**. S5-05 (high) is open: on
+Windows the GUI runs as administrator and opens the browser with
+`ShellExecuteW`, which starts the user's `http` handler with the GUI's
+administrator token. A program in the administrator's user session can
+make that handler its own and run code as administrator. Until it is
+fixed, do not use the automatic browser opening on Windows: start
+`tuntap-gui -no-open`, keep the first URL (it holds the token) on a
+private console, and open the address in a browser that is not running
+as administrator. S5-01 (medium) is open too: the session token is a
+cookie for host `127.0.0.1`, so any other HTTP server on 127.0.0.1 that
+the browser visits can receive it; do not keep the GUI open while
+browsing other loopback services. See `docs/reviews/S5.md`.
+
 ### Debugging in a console
 
     net stop tuntap

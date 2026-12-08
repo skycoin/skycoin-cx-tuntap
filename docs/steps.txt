@@ -532,17 +532,61 @@ Web GUI
            stripped via 303, HttpOnly cookie invisible to JS, zero
            external requests, zero CSP violations across all 5 views,
            XSS/ANSI control-char escaping in logs, live CX Start/Stop).
-           Not done / open for R5 and S5:
-             - Real Windows 10 verification on the two test machines
-               (the Windows 10 host and VirtualBox guest timed out
-               during SSH banner exchange from this session; Windows
-               unit tests run in the Windows CI job on the PR, and live
-               Windows "done when" checks + netstat remain for R5/S5).
-             - R5 and S5 (full, including govulncheck and 1-hour parser
-               fuzz) have not run yet.
+           R5 results and remaining Windows checks are recorded in
+           docs/reviews/R5.md. S5 ran on 2026-12-09 and failed on a
+           high finding, S5-05; M5 stays open.
   [ ] R5   Tech and code review of M5.
+           2026-12-09: pass after fixes; the gate remains open.
+           R5-01 (medium), R5-02 (low) and R5-03 (medium) are open.
   [ ] S5   Security review of M5 (full).
            Areas: GUI, plus every area from S0 to S4.
+           2026-12-09: fail, on b960828, by DeepSeek Harness with two
+           second reviewers from fresh contexts (one on the GUI server
+           and browser launch, one on the frontend). S5-05 (high, open):
+           on Windows tuntap-gui runs as administrator and opens the
+           browser with ShellExecuteW; the user's http handler runs with
+           the GUI's administrator token, so a non-elevated program in
+           the administrator's user session can make that handler its
+           own and run code as administrator. The platform behavior is
+           documented (Raymond Chen; Chromium's ShellExecute comment).
+           Fix: ask Explorer to open the URL (the desktop shell's
+           IShellDispatch2::ShellExecute, or a duplicated Explorer token
+           with CreateProcessWithTokenW), or do not auto-open on Windows
+           and print the URL; then repeat S5. The two Windows machines
+           must reproduce it and prove the fix.
+           S5-01 (medium, open): the session token is a host-scoped
+           cookie, so any other 127.0.0.1 HTTP server the administrator's
+           browser visits receives it; a cross-site link to that page is
+           enough, because the page's same-origin subresource is
+           same-site with the GUI. A live Chromium test confirmed it; the
+           token then gives the GUI session (status, conns, CX logs and
+           start/stop/restart), not the key, the adapter, routes, peers
+           or the lists. Fix: a page-held secret or a one-time ticket
+           with a session secret, not a host-scoped cookie; or accept the
+           medium in writing.
+           S5-02 (low): the token is in the launcher's argv and the
+           browser history. S5-03 (low): the token is on stdout on the
+           browser-failure path. S5-04 (low): no connection cap.
+           What ran: tools/check; go test -race -count=1 ./...; builds
+           for windows/amd64, darwin/amd64, linux/amd64, darwin/arm64
+           and windows/arm64; the offline proof (fresh clone, empty
+           GOMODCACHE/GOCACHE, sandbox-exec network deny); govulncheck
+           v1.10.0 against the official local database (vuln.go.dev
+           answered 403) for darwin/windows/linux, the staticcheck tool,
+           the three Windows programs, the darwin GUI and both cx.exe;
+           gitleaks on the tree and the history (the matches are test
+           fixtures); FuzzParse for 60 minutes; the CI run 48116776298
+           on b960828 (Windows and Ubuntu checks, all seven builds).
+           Attacks by hand on macOS with the compiled tuntap-gui and a
+           live Chromium (Helium 158): 403 for a missing or wrong token,
+           a bad Host, a cross-site or same-site POST; 303 and an
+           HttpOnly SameSite=Strict cookie; framing refused by the CSP;
+           hostile CX/peer/connection/log values rendered as text, no
+           img or script element, ANSI and control bytes escaped; no
+           external request in any view; the token cookie received on a
+           second loopback port (S5-01); the real-cx sandbox escape
+           test. No Host, Origin, token, path, proxy or XSS bypass was
+           found. See docs/reviews/S5.md.
 
 Windows: all system traffic
 
