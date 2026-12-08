@@ -288,8 +288,8 @@ of its gates passed.
   Milestone                              Size    Gates
   -------------------------------------  ------  --------------------
   M0.  Repo and offline build  [x]       small   R0, S0 (light)
-  M1.  Windows: adapter, server, CLI     medium  R1, S1 (light)
-  M2.  Transport, two machines           medium  R2, S2 (light)
+  M1.  Windows: adapter, server, CLI [x] medium  R1, S1 (light)
+  M2.  Transport, two machines [x]       medium  R2, S2 (light)
   M3.  Allow / deny lists                medium  R3, S3 (full)
   M4.  CX manager                        medium  R4, S4 (full)
   M5.  Web GUI                           small   R5, S5 (full)
@@ -377,6 +377,11 @@ Done when (on clean Windows 10 and Windows 11 machines, 64-bit):
 
 Gates: R1, then S1 (light).
 
+Closed: 2026-12-06. R1 and S1 passed. The records are
+docs/reviews/R1.md and S1.md. The clean reset of section 9 before
+each install test was waived for R1, as the record of R1 says; the
+install on a clean machine is in the "done when" list of M10.
+
 Read first: Tailscale net/tstun/tun_windows.go,
 cmd/tailscaled/tailscaled_windows.go, safesocket/pipe_windows.go.
 Eddie src/App.CLI.Windows.Elevated (the helper).
@@ -413,6 +418,15 @@ Done when:
     key.
 
 Gates: R2, then S2 (light).
+
+Closed: 2026-12-08. R2 and S2 passed. The records are
+docs/reviews/R2.md and S2.md. One finding is open for M3: R2-02
+(medium). On a default Windows nothing comes in on the tunnel
+adapter that Windows Firewall has no rule for. In M2 the guide says
+what an administrator lets in; the program makes the rule in M3, with
+the filter before the adapter, and S3 looks at it. One finding is for
+the boss: R2-07 (rule C1, and the file for Windows in
+internal/transport/wg).
 
 ----------------------------------------------------------------------
 M3. Allow / deny lists

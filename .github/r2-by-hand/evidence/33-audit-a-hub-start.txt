@@ -1,8 +1,0 @@
-=== on the hub: Windows is told to write an event for every packet that the Filtering Platform blocks (WINDOWS-11-R2, 16:58:34)
-before: System audit policy |  | Category/Subcategory                      Setting | Object Access |   Filtering Platform Packet Drop          No Auditing | 
-The command was successfully executed.
-now: System audit policy |  | Category/Subcategory                      Setting | Object Access |   Filtering Platform Packet Drop          Failure | 
-WMI made the probe: return value 0, pid 7136
-the SSH session made the probe: pid 10668
-RESULT: listeners: 0.0.0.0:5299 pid 7136 | 10.10.0.1:5298 pid 7136 | 0.0.0.0:5297 pid 10668 | 10.10.0.1:5296 pid 10668
-UTC 2026-12-07 13:28:45

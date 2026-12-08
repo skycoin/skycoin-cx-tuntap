@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -82,7 +83,7 @@ func TestSaveWritesWhatAnAdministratorCanReadAndEdit(t *testing.T) {
 	}
 	text := readFile(t, filepath.Join(s.Dir(), ConfigFile))
 	want := `{
-  "version": 1,
+  "version": 2,
   "address": "10.10.0.2",
   "routes": [
     "10.10.0.0/24"
@@ -91,7 +92,12 @@ func TestSaveWritesWhatAnAdministratorCanReadAndEdit(t *testing.T) {
   "up": true,
   "role": "client",
   "port": 51820,
-  "peers": []
+  "peers": [],
+  "filter": {
+    "default": "deny",
+    "allow": [],
+    "deny": []
+  }
 }
 `
 	if text != want {
@@ -316,12 +322,16 @@ func TestRemoveTemps(t *testing.T) {
 }
 
 // sameConfig reports whether a and b have the same fields. No routes and
-// an empty list of routes are the same.
+// an empty list of routes are the same, and so for the rules.
 func sameConfig(a, b Config) bool {
 	if a.Version != b.Version || a.Address != b.Address || a.MTU != b.MTU || a.Up != b.Up {
 		return false
 	}
-	if a.Role != b.Role || a.Port != b.Port {
+	if a.Role != b.Role || a.Port != b.Port || a.Filter.Default != b.Filter.Default {
+		return false
+	}
+	if !sameRules(a.Filter.Allow, b.Filter.Allow) ||
+		!sameRules(a.Filter.Deny, b.Filter.Deny) {
 		return false
 	}
 	if len(a.Routes) != len(b.Routes) || len(a.Peers) != len(b.Peers) {
@@ -338,6 +348,68 @@ func sameConfig(a, b Config) bool {
 		}
 	}
 	return true
+}
+
+// sameRules says whether two lists of rules are the same. None and an
+// empty list are the same.
+func sameRules(a, b []Rule) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	return slices.Equal(a, b)
+}
+
+// TestSetFilterChangesOnlyTheLists: the rest of config.json keeps what it
+// says, also what an administrator edited in the file. What cannot be used
+// is refused, and the file stays as it was.
+func TestSetFilterChangesOnlyTheLists(t *testing.T) {
+	s := testStore(t)
+	edited := `{"version": 1, "address": "10.10.0.99", "routes": ["10.10.0.0/24"], "mtu": 1420, "up": false}`
+	if err := os.WriteFile(filepath.Join(s.Dir(), ConfigFile), []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := Filter{Default: DefaultDeny, Allow: []Rule{mustRule("10.10.0.1/32")}}
+	if err := s.SetFilter(f); err != nil {
+		t.Fatalf("SetFilter gave %v", err)
+	}
+	got, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Address.String() != "10.10.0.99" || got.Up || !sameConfig(got, Config{
+		Version: ConfigVersion, Address: got.Address, Routes: got.Routes,
+		MTU: got.MTU, Role: got.Role, Port: got.Port, Filter: f}) {
+		t.Errorf("after SetFilter the config is %+v", got)
+	}
+	// The file is now of version 2, and it keeps the lists.
+	text := readFile(t, filepath.Join(s.Dir(), ConfigFile))
+	for _, want := range []string{`"version": 2,`, `"address": "10.10.0.99"`,
+		`"filter": {`, `"default": "deny",`, `"allow": [`, `"10.10.0.1/32"`, `"deny": []`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("config.json has no %s:\n%s", want, text)
+		}
+	}
+
+	// What cannot be used is refused, and the file stays as it was.
+	before := readFile(t, filepath.Join(s.Dir(), ConfigFile))
+	bad := Filter{Default: DefaultDeny,
+		Deny: []Rule{Rule(netip.MustParsePrefix("10.0.0.9/24"))}}
+	if err := s.SetFilter(bad); !errors.Is(err, ErrInvalid) {
+		t.Errorf("SetFilter gave %v for a rule with bits after the network", err)
+	}
+	if err := s.SetFilter(Filter{Default: "block"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("SetFilter gave %v for a default that is not known", err)
+	}
+	if after := readFile(t, filepath.Join(s.Dir(), ConfigFile)); after != before {
+		t.Errorf("a refused SetFilter changed config.json:\n%s", after)
+	}
+	// A file that cannot be read is not written over.
+	if err := os.WriteFile(filepath.Join(s.Dir(), ConfigFile), []byte(`{"version": 1, "address": "no"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetFilter(f); !errors.Is(err, ErrInvalid) {
+		t.Errorf("SetFilter gave %v on a file that cannot be read", err)
+	}
 }
 
 func listDir(t *testing.T, dir string) []string {

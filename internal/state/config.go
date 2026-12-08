@@ -8,13 +8,22 @@ import (
 	"net/netip"
 	"slices"
 
+	"github.com/skycoin/tuntap/internal/filter"
 	"github.com/skycoin/tuntap/internal/key"
 )
 
-// ConfigVersion is the version of config.json that this program reads and
-// writes. A change of the format changes it here, together with a step that
+// ConfigVersion is the version of config.json that this program writes.
+// A change of the format changes it here, together with a step that
 // brings a file of the old version to the new one (playbook, section 5.5).
-const ConfigVersion = 1
+// That step is in ParseConfig: it reads every version from
+// firstConfigVersion on.
+const ConfigVersion = 2
+
+// firstConfigVersion is the oldest version of config.json that this
+// program reads. Version 1 is that of M1 and M2: it has no lists, so a
+// file of that version is read with empty lists and the default "deny".
+// Version 2 (M3) adds "filter".
+const firstConfigVersion = 1
 
 // The values of a new installation. The address plan of the tunnel is not in
 // the proposal or the playbook, so these are a starting point: every machine
@@ -52,9 +61,89 @@ const DefaultPort = 51820
 // ErrInvalid marks an error that says what is wrong with config.json.
 var ErrInvalid = errors.New("invalid config")
 
+// Default is what the filter does with an address that is in neither list
+// (playbook, M3).
+type Default string
+
+const (
+	// DefaultDeny drops the packet. A new installation starts with this,
+	// and empty lists: nothing passes through the tunnel until an
+	// administrator allows something.
+	DefaultDeny Default = "deny"
+	// DefaultAllow passes the packet, unless the deny list has its
+	// address.
+	DefaultAllow Default = "allow"
+)
+
+// Rule is one rule of a list, as config.json keeps it: a network.
+//
+// In the file it is written as an address alone, "10.10.0.1", which is a
+// rule for that one machine, or as a network, "10.10.0.0/24". The server
+// always writes it as the network it is, "10.10.0.1/32", so that the file
+// and "status" show one form.
+type Rule netip.Prefix
+
+// Prefix is the rule as the packet filter takes it (package filter).
+func (r Rule) Prefix() netip.Prefix { return netip.Prefix(r) }
+
+// String is the rule as the server writes it.
+func (r Rule) String() string { return netip.Prefix(r).String() }
+
+// MarshalText writes the rule as a network.
+func (r Rule) MarshalText() ([]byte, error) {
+	if !r.Prefix().IsValid() {
+		return nil, errors.New("it is not a network")
+	}
+	return []byte(r.String()), nil
+}
+
+// UnmarshalText reads a rule as an administrator writes it: what ParseRule
+// of package filter takes.
+func (r *Rule) UnmarshalText(text []byte) error {
+	prefix, err := filter.ParseRule(string(text))
+	if err != nil {
+		return fmt.Errorf("%q: %w", text, err)
+	}
+	*r = Rule(prefix)
+	return nil
+}
+
+// Filter is the allow and deny lists as config.json keeps them (playbook,
+// M3; docs/design/M3-allow-deny-lists.md).
+type Filter struct {
+	// Default is the verdict for an address that is in neither list:
+	// "deny" or "allow".
+	Default Default `json:"default"`
+	Allow   []Rule  `json:"allow"`
+	Deny    []Rule  `json:"deny"`
+}
+
+// DefaultFilter is the filter of a new installation.
+func DefaultFilter() Filter {
+	return Filter{Default: DefaultDeny, Allow: []Rule{}, Deny: []Rule{}}
+}
+
+// Rules is the filter as the packet filter takes it (package filter).
+func (f Filter) Rules() filter.Rules {
+	def := filter.Deny // and for a value that is neither
+	if f.Default == DefaultAllow {
+		def = filter.Allow
+	}
+	rules := filter.Rules{Default: def,
+		Allow: make([]netip.Prefix, 0, len(f.Allow)),
+		Deny:  make([]netip.Prefix, 0, len(f.Deny))}
+	for _, r := range f.Allow {
+		rules.Allow = append(rules.Allow, r.Prefix())
+	}
+	for _, r := range f.Deny {
+		rules.Deny = append(rules.Deny, r.Prefix())
+	}
+	return rules
+}
+
 // Config is the content of config.json: what the server must know across
-// restarts. It holds the tunnel network, the role of this machine and its
-// peers. The lists and the CX instances come with M3 and M4.
+// restarts. It holds the tunnel network, the role of this machine, its
+// peers and the lists. The CX instances come with M4.
 type Config struct {
 	Version int            `json:"version"`
 	Address netip.Addr     `json:"address"`
@@ -69,6 +158,10 @@ type Config struct {
 	// The CLI changes them. An edit by hand is used at the next "up",
 	// or at the next change of a peer (docs/BUILD.md).
 	Peers []Peer `json:"peers"`
+	// Filter is the allow and deny lists, and the default. The CLI
+	// changes the lists; the default is changed by hand in the file, and
+	// applies at the next "up", like the address.
+	Filter Filter `json:"filter"`
 }
 
 // DefaultConfig is the config of a new installation.
@@ -81,6 +174,7 @@ func DefaultConfig() Config {
 		Up:      true,
 		Role:    RoleClient,
 		Port:    DefaultPort,
+		Filter:  DefaultFilter(),
 	}
 }
 
@@ -126,6 +220,15 @@ func (c Config) Validate() error {
 		return invalid("port %d is outside %d to %d", c.Port, minPort, maxPort)
 	}
 	if err := c.ValidatePeers(c.Peers); err != nil {
+		return invalidErr(err)
+	}
+	switch c.Filter.Default {
+	case DefaultDeny, DefaultAllow:
+	default:
+		return invalid(`"filter": "default" is %q, and it is %q or %q`,
+			c.Filter.Default, DefaultDeny, DefaultAllow)
+	}
+	if err := c.Filter.Rules().Check(); err != nil {
 		return invalidErr(err)
 	}
 	return nil
@@ -182,15 +285,19 @@ func ParseConfig(data []byte) (Config, error) {
 	if head.Version == nil {
 		return Config{}, invalid(`"version" is missing`)
 	}
-	if *head.Version != ConfigVersion {
-		return Config{}, invalid(
-			"it has version %d, and this program reads version %d",
-			*head.Version, ConfigVersion)
+	if *head.Version < firstConfigVersion || *head.Version > ConfigVersion {
+		return Config{}, invalid("it has version %d, and this program reads "+
+			"versions %d to %d", *head.Version, firstConfigVersion,
+			ConfigVersion)
 	}
 	c := DefaultConfig()
 	if err := decodeStrict(data, &c); err != nil {
 		return Config{}, invalid("%v", err)
 	}
+	// The step from an older version to this one: what the file of that
+	// version cannot have keeps the value of a new installation. The file
+	// is written as this version at the next save.
+	c.Version = ConfigVersion
 	if err := c.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -208,8 +315,9 @@ func decodeStrict(data []byte, v any) error {
 
 // normalize brings the file into one form: the routes without the bits
 // after the network, sorted and no route twice; the peers by their
-// addresses, with their keys in lower case. The file and "status" then
-// always show the same form.
+// addresses, with their keys in lower case; the rules of each list in the
+// order of the filter. The file and "status" then always show the same
+// form.
 func (c *Config) normalize() {
 	var routes []netip.Prefix
 	for _, route := range c.Routes {
@@ -237,10 +345,18 @@ func (c *Config) normalize() {
 		return a.Address.Compare(b.Address)
 	})
 	c.Peers = peers
+
+	slices.SortFunc(c.Filter.Allow, compareRules)
+	slices.SortFunc(c.Filter.Deny, compareRules)
 }
 
-// MarshalJSON writes the routes and the peers as a list, also when there
-// is none.
+// compareRules is the order of the filter for two rules.
+func compareRules(a, b Rule) int {
+	return filter.Compare(a.Prefix(), b.Prefix())
+}
+
+// MarshalJSON writes the routes, the peers and the rules as a list, also
+// when there is none.
 func (c Config) MarshalJSON() ([]byte, error) {
 	type config Config
 	out := config(c)
@@ -249,6 +365,12 @@ func (c Config) MarshalJSON() ([]byte, error) {
 	}
 	if len(out.Peers) == 0 {
 		out.Peers = []Peer{}
+	}
+	if len(out.Filter.Allow) == 0 {
+		out.Filter.Allow = []Rule{}
+	}
+	if len(out.Filter.Deny) == 0 {
+		out.Filter.Deny = []Rule{}
 	}
 	return json.Marshal(out)
 }

@@ -1,5 +1,0 @@
-=== the capture of the events of the Filtering Platform stops on WINDOWS-11-R2 (16:40:01)
-No capture is in progress.
-The system cannot find the file specified.
-
-

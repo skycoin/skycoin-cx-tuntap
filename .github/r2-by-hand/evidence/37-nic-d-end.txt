@@ -1,6 +1,0 @@
-=== the end of the test on the network card (WINDOWS-11-R2, 17:19:10)
---- what the listener of WMI got
-listening on 0.0.0.0:5900 since 17:18:58.719 as windows-11-r2\administrator, pid 10900, session 0, integrity Mandatory Label\High Mandatory Level Label S-1-16-12288 
-connected: <client-public>:36345 at 17:19:06.902
-RESULT: received 100 bytes
-RESULT: the rule is gone: 0; a listener on 5900 is left: 0

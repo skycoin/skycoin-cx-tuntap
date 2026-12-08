@@ -1,6 +1,0 @@
-=== 100 pings from <the client> to 192.168.1.138 outside the tunnel (22:52:15)
-
-    Packets: Sent = 100, Received = 0, Lost = 100 (100% loss),
-RESULT: exit code 1
-
-

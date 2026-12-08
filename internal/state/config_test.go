@@ -3,9 +3,13 @@ package state
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/skycoin/tuntap/internal/filter"
 )
 
 func TestDefaultConfigIsValid(t *testing.T) {
@@ -52,7 +56,7 @@ func TestParseConfigKeepsWhatIsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{
-		Version: 1,
+		Version: ConfigVersion,
 		Address: netip.MustParseAddr("fd00::5"),
 		Routes: []netip.Prefix{
 			netip.MustParsePrefix("10.20.0.0/16"),
@@ -60,8 +64,9 @@ func TestParseConfigKeepsWhatIsWritten(t *testing.T) {
 		},
 		MTU: 1300,
 		// What the document does not name: the values of a new installation.
-		Role: RoleClient,
-		Port: DefaultPort,
+		Role:   RoleClient,
+		Port:   DefaultPort,
+		Filter: DefaultFilter(),
 	}
 	if !sameConfig(got, want) {
 		t.Fatalf(" got %+v\nwant %+v", got, want)
@@ -133,7 +138,10 @@ func TestParseConfigRefusesTheFile(t *testing.T) {
 		{"not JSON", `{`, "invalid config"},
 		{"two values", `{"version": 1} {"version": 1}`, "after top-level value"},
 		{"no version", `{"address": "10.10.0.2"}`, `"version" is missing`},
-		{"other version", `{"version": 2, "address": "10.10.0.2"}`, "it has version 2"},
+		{"a newer version", `{"version": 3, "address": "10.10.0.2"}`,
+			"it has version 3, and this program reads versions 1 to 2"},
+		{"version zero", `{"version": 0, "address": "10.10.0.2"}`,
+			"it has version 0, and this program reads versions 1 to 2"},
 		{
 			// A field of a newer version is not reported: the
 			// version is refused first.
@@ -206,4 +214,139 @@ func TestParseConfigAllowsHalfRoutes(t *testing.T) {
 	if len(got.Routes) != 2 || got.Routes[0].String() != "0.0.0.0/1" || got.Routes[1].String() != "128.0.0.0/1" {
 		t.Fatalf("got routes %v", got.Routes)
 	}
+}
+
+// TestParseConfigBringsAFileOfVersion1ToVersion2 is the step from the
+// config.json of M1 and M2 to that of M3 (playbook, section 5.5). The file
+// has no "filter": it gets the lists of a new installation, which are
+// empty, and the default "deny". Nothing of what it says is lost.
+func TestParseConfigBringsAFileOfVersion1ToVersion2(t *testing.T) {
+	got, err := ParseConfig([]byte(`{"version": 1, "address": "10.10.0.9", "role": "hub"}`))
+	if err != nil {
+		t.Fatalf("a file of version 1 was refused: %v", err)
+	}
+	want := DefaultConfig()
+	want.Address = netip.MustParseAddr("10.10.0.9")
+	want.Role = RoleHub
+	if !sameConfig(got, want) {
+		t.Fatalf(" got %+v\nwant %+v", got, want)
+	}
+	if got.Version != ConfigVersion {
+		t.Errorf("the config has version %d in memory, want %d: the next save writes that", got.Version, ConfigVersion)
+	}
+}
+
+func TestParseConfigReadsTheLists(t *testing.T) {
+	// A rule may be written as an address alone or as a network.
+	doc := `{"version": 2, "address": "10.10.0.2", "filter": {
+	  "default": "allow",
+	  "allow": ["fd00::/64", "10.20.0.0/16"],
+	  "deny": ["10.20.9.0/24", "10.20.0.1"]
+	}}`
+	got, err := ParseConfig([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Filter{Default: DefaultAllow,
+		Allow: []Rule{mustRule("10.20.0.0/16"), mustRule("fd00::/64")},
+		Deny:  []Rule{mustRule("10.20.0.1"), mustRule("10.20.9.0/24")}}
+	if got.Filter.Default != want.Default || !slices.Equal(got.Filter.Allow, want.Allow) ||
+		!slices.Equal(got.Filter.Deny, want.Deny) {
+		t.Fatalf("the filter is %+v, want %+v", got.Filter, want)
+	}
+	// What the filter makes of it.
+	rules := got.Filter.Rules()
+	if rules.Default != filter.Allow || len(rules.Allow) != 2 || len(rules.Deny) != 2 ||
+		rules.Deny[0].String() != "10.20.0.1/32" {
+		t.Errorf("the filter takes %+v", rules)
+	}
+	// What the server writes: the rule as a network, whatever the file
+	// said.
+	data, err := json.Marshal(got.Filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"default":"allow","allow":["10.20.0.0/16","fd00::/64"],` +
+		`"deny":["10.20.0.1/32","10.20.9.0/24"]}`; string(data) != want {
+		t.Errorf("the filter is written as %s, want %s", data, want)
+	}
+
+	// A file that names only the lists gets the default of a new
+	// installation.
+	got, err = ParseConfig([]byte(`{"version": 2, "filter": {"allow": ["10.20.0.1"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Filter.Default != DefaultDeny || len(got.Filter.Deny) != 0 ||
+		len(got.Filter.Allow) != 1 || got.Filter.Allow[0].String() != "10.20.0.1/32" {
+		t.Errorf("the filter is %+v", got.Filter)
+	}
+}
+
+func TestParseConfigRefusesWhatIsWrongWithTheLists(t *testing.T) {
+	many := make([]string, 0, filter.MaxRules+1)
+	for i := 0; i <= filter.MaxRules; i++ {
+		many = append(many, fmt.Sprintf("\"10.0.%d.%d/32\"", i/256, i%256))
+	}
+	tests := []struct {
+		name string
+		doc  string
+		want string // is in the error
+	}{
+		{"a default that is not known", `{"version": 2, "filter": {"default": "block"}}`,
+			`"filter": "default" is "block", and it is "deny" or "allow"`},
+		{"a rule that is no address and no network",
+			`{"version": 2, "filter": {"default": "deny", "allow": ["10.0.0.999"]}}`,
+			`"10.0.0.999": it is neither an address nor a network`},
+		{"a rule with a zone", `{"version": 2, "filter": {"default": "deny", "allow": ["fe80::1%eth0"]}}`,
+			"has a zone"},
+		{"a rule that is a name", `{"version": 2, "filter": {"default": "deny", "allow": ["example.com"]}}`,
+			`"example.com": it is neither an address nor a network`},
+		{"a rule with bits after the network", `{"version": 2, "filter": {"default": "deny", "deny": ["10.0.0.9/24"]}}`,
+			`"10.0.0.9/24": 10.0.0.9/24 has bits after the network; write it as 10.0.0.0/24`},
+		{"a rule in the IPv6 form of an IPv4 network", `{"version": 2, "filter": {"default": "deny", "allow": ["::ffff:10.0.0.0/104"]}}`,
+			"write it as 10.0.0.0/8"},
+		{"a rule twice, once as an address and once as a network",
+			`{"version": 2, "filter": {"default": "deny", "allow": ["10.0.0.1", "10.0.0.1/32"]}}`,
+			"the allow list has the rule 10.0.0.1/32 twice"},
+		{"too many rules", `{"version": 2, "filter": {"default": "deny", "allow": [` +
+			strings.Join(many, ", ") + `]}}`,
+			fmt.Sprintf("the allow list has %d rules, and one list holds at most %d",
+				filter.MaxRules+1, filter.MaxRules)},
+		{"an unknown field in the filter", `{"version": 2, "filter": {"default": "deny", "alow": []}}`,
+			"unknown field"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseConfig([]byte(tt.doc))
+			if err == nil {
+				t.Fatalf("the document was accepted:\n%s", tt.doc)
+			}
+			if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("got error %q, it must say that the config is invalid and %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestMarshalWritesEmptyRulesAsLists(t *testing.T) {
+	c := DefaultConfig()
+	c.Filter.Allow, c.Filter.Deny = nil, nil
+	data, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `"filter":{"default":"deny","allow":[],"deny":[]}`
+	if !strings.Contains(string(data), want) {
+		t.Fatalf("%s has no \"%s\"", data, want)
+	}
+}
+
+// mustRule is a rule as the server keeps it.
+func mustRule(text string) Rule {
+	r, err := filter.ParseRule(text)
+	if err != nil {
+		panic(err)
+	}
+	return Rule(r)
 }

@@ -125,9 +125,10 @@ func install(opts InstallOptions) (err error) {
 	if err != nil {
 		return err
 	}
-	// The firewall rule goes with the config: a hub needs one for its
-	// UDP port, and a client needs none. Made here, before the service
-	// is: when it cannot be made, nothing is installed.
+	// The firewall rule of a hub goes with the config: a hub needs one
+	// for its UDP port, and a client needs none. Made here, before the
+	// service is: when it cannot be made, nothing is installed. The rule
+	// of the tunnel is made by the engine when the adapter comes up.
 	if err := firewallFor(cfg); err != nil {
 		return err
 	}
@@ -284,9 +285,10 @@ func uninstall() (err error) {
 	if err := device.Remove(device.Name); err != nil {
 		return err
 	}
-	// And the firewall rule of a hub goes with the service: no port
-	// stays open for a program that is not there.
-	if err := (Firewall{}).RemoveRule(); err != nil {
+	// And the firewall rules go with the service: no port stays open for
+	// a program that is not there, and no rule lets what it let pass come
+	// in.
+	if err := (Firewall{}).RemoveRules(); err != nil {
 		return err
 	}
 	if err := eventlog.Remove(Name); err != nil &&

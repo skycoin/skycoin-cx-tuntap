@@ -1,2 +1,0 @@
-=== the rules for the public address go away (WINDOWS-11-R2)
-RESULT: rules of a moment left: r2: ping on the tunnel | r2: TCP 5201 on the tunnel | r2: UDP 5201 on the tunnel

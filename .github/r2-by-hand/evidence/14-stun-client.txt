@@ -1,8 +1,0 @@
-=== what a STUN server sees of this machine WINDOWS-10-R2: the address and port after the translation of the cloud (15:39:22)
-RESULT: local port 51821, asked stun.l.google.com:19302 : XOR-MAPPED-ADDRESS <client-public>:8516 (answer came from 74.125.250.129)
-RESULT: local port 51821, asked stun.cloudflare.com:3478 : XOR-MAPPED-ADDRESS <client-public>:8689 (answer came from 162.159.207.0)
-RESULT: local port 51821, asked stun1.l.google.com:19302 : XOR-MAPPED-ADDRESS <client-public>:8516 (answer came from 74.125.250.129)
-RESULT: local port 40000, asked stun.l.google.com:19302 : XOR-MAPPED-ADDRESS <client-public>:8655 (answer came from 74.125.250.129)
-RESULT: local port 40000, asked stun.cloudflare.com:3478 : XOR-MAPPED-ADDRESS <client-public>:8567 (answer came from 162.159.207.0)
-RESULT: local port 40000, asked stun1.l.google.com:19302 : XOR-MAPPED-ADDRESS <client-public>:8655 (answer came from 74.125.250.129)
-the rule of a moment is gone

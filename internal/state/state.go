@@ -144,6 +144,20 @@ func (s *Store) SetPeers(peers []Peer) error {
 	return s.save(c) // which checks them as it checks every field
 }
 
+// SetFilter saves the lists: the default and both of them. Like SetUp, it
+// is the one change that the server makes to a config that exists: every
+// other field keeps the value that config.json has.
+func (s *Store) SetFilter(f Filter) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.load()
+	if err != nil {
+		return err
+	}
+	c.Filter = f
+	return s.save(c) // which checks the rules as it checks every field
+}
+
 func (s *Store) OpenLog() (*Log, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

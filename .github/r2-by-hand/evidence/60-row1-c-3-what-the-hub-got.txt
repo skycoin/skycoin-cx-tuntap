@@ -1,6 +1,0 @@
-=== what the receiver on 10.10.0.1:5201 got (<the laptop>, 22:27:15)
-the receiver went by itself: True, after 1.4 seconds of waiting
-listening on 10.10.0.1:5201 since 22:26:24.591, as <the laptop>\windows10, pid 7716, started by WmiPrvSE.exe (1020)
-connected: 10.10.0.2:51268 at 22:27:11.478
-RESULT: received 20971520 bytes in 4.44 seconds after the connection (37.8 Mbit/s), sha256 7cd70acdb807523f2b97b86b68f179881aa526975b430dd08c478e92c5fc701b
-RESULT: the file that came has 20971520 bytes, sha256 7cd70acdb807523f2b97b86b68f179881aa526975b430dd08c478e92c5fc701b, found again by this session

@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -244,6 +245,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = s.route(w, r, s.peers, http.MethodGet, http.MethodPost)
 	case strings.HasPrefix(r.URL.Path, PeerPath):
 		err = s.route(w, r, s.removePeer, http.MethodDelete)
+	case r.URL.Path == AllowPath, r.URL.Path == DenyPath:
+		err = s.route(w, r, s.rules, http.MethodGet, http.MethodPost)
+	// A rule is a network, "10.10.0.0/24", so it has a "/" of its own in
+	// the path: everything after the path of the list is the rule.
+	case strings.HasPrefix(r.URL.Path, AllowPath+"/"),
+		strings.HasPrefix(r.URL.Path, DenyPath+"/"):
+		err = s.route(w, r, s.removeRule, http.MethodDelete)
+	case r.URL.Path == ConnsPath:
+		err = s.route(w, r, s.connTable, http.MethodGet)
 	default:
 		err = fail(http.StatusNotFound, "there is no API path %s", r.URL.Path)
 	}
@@ -327,7 +337,7 @@ func (s *Server) peers(w http.ResponseWriter, r *http.Request) error {
 // answers with the status that follows.
 func (s *Server) addPeer(w http.ResponseWriter, r *http.Request) error {
 	var peer PeerConfig
-	if err := decodeBody(r, &peer); err != nil {
+	if err := decodeBody(r, &peer, "a peer"); err != nil {
 		return err
 	}
 	// The body was read: it was one peer, and nothing after it.
@@ -338,21 +348,97 @@ func (s *Server) addPeer(w http.ResponseWriter, r *http.Request) error {
 
 // removePeer takes the public key from the path, as /v1/peers/<key>, and
 // gives it to the backend. It answers with the status that follows.
+//
+// The key is taken from the path as it was sent. A public key of 44
+// characters of base64, as "wg" writes one, has a slash in it about once
+// in two, and the client sends that as %2F. In the path as the server
+// decodes it, it would be a slash that makes two parts of the path, and
+// the request was refused as no path of the API (R2-09). A slash that is
+// not escaped is one.
 func (s *Server) removePeer(w http.ResponseWriter, r *http.Request) error {
-	publicKey := strings.TrimPrefix(r.URL.Path, PeerPath)
-	if publicKey == "" || strings.Contains(publicKey, "/") {
+	escaped := strings.TrimPrefix(r.URL.EscapedPath(), PeerPath)
+	if escaped == "" || strings.Contains(escaped, "/") {
 		return fail(http.StatusNotFound, "there is no API path %s", r.URL.Path)
+	}
+	publicKey, err := url.PathUnescape(escaped)
+	if err != nil {
+		return fail(http.StatusBadRequest, "the public key in the path of %s "+
+			"cannot be read: %v", PeerPath, err)
 	}
 	return s.change(w, r, func(ctx context.Context) error {
 		return s.backend.RemovePeer(ctx, publicKey)
 	})
 }
 
+// listAt is the list that a path names: the path of a list, or a rule under
+// it. ok is false for any other path.
+func listAt(path string) (list List, ok bool) {
+	for _, l := range []List{ListAllow, ListDeny} {
+		if path == l.path() || strings.HasPrefix(path, l.path()+"/") {
+			return l, true
+		}
+	}
+	return "", false
+}
+
+// rules answers with the list that the path names, or adds the rule in the
+// body to it: the method says which.
+func (s *Server) rules(w http.ResponseWriter, r *http.Request) error {
+	// ServeHTTP sends here only the path of a list.
+	list, _ := listAt(r.URL.Path)
+	if r.Method == http.MethodPost {
+		return s.addRule(w, r, list)
+	}
+	rules := s.backend.Rules(list)
+	if rules == nil {
+		rules = []string{} // a list, and not null, when there is none
+	}
+	return s.writeJSON(w, rules)
+}
+
+// addRule reads the rule of the body and gives it to the backend, for the
+// list. It answers with the status that follows.
+func (s *Server) addRule(w http.ResponseWriter, r *http.Request,
+	list List) error {
+	var rule RuleConfig
+	if err := decodeBody(r, &rule, "a rule"); err != nil {
+		return err
+	}
+	// The body was read: it was one rule, and nothing after it.
+	return s.apply(w, r, func(ctx context.Context) error {
+		return s.backend.AddRule(ctx, list, rule.Rule)
+	})
+}
+
+// removeRule takes the rule from the path, as /v1/allow/<rule>, and takes
+// it from the list of the backend. It answers with the status that follows.
+func (s *Server) removeRule(w http.ResponseWriter, r *http.Request) error {
+	list, _ := listAt(r.URL.Path)
+	// The rule is as the path says it, decoded: the client escapes the
+	// "/" of a network as %2F. What is not a rule, the backend says.
+	rule := strings.TrimPrefix(r.URL.Path, list.path()+"/")
+	if rule == "" {
+		return fail(http.StatusNotFound, "there is no API path %s", r.URL.Path)
+	}
+	return s.change(w, r, func(ctx context.Context) error {
+		return s.backend.RemoveRule(ctx, list, rule)
+	})
+}
+
+// connTable answers with the connection table of the filter.
+func (s *Server) connTable(w http.ResponseWriter, _ *http.Request) error {
+	conns := s.backend.Conns()
+	if conns == nil {
+		conns = []Conn{} // a list, and not null, when there is none
+	}
+	return s.writeJSON(w, conns)
+}
+
 // change refuses a body, runs op, and answers with the status that
-// follows. It is for the requests that take none: "up", "down" and "peer
-// remove".
-// apiOp is what a request makes the backend do: Up, Down, AddPeer or
-// RemovePeer.
+// follows. It is for the requests that take none: "up", "down", "peer
+// remove" and "allow remove" and "deny remove".
+// apiOp is what a request makes the backend do: Up, Down, RemovePeer or
+// RemoveRule.
 type apiOp func(context.Context) error
 
 func (s *Server) change(w http.ResponseWriter, r *http.Request,
@@ -406,15 +492,16 @@ func noBody(r *http.Request) error {
 
 // decodeBody reads the body of r into v. It must be one JSON value with
 // the fields of v and no other: a field that is not known is an error, so
-// that a misspelled one is seen and not passed over.
-func decodeBody(r *http.Request, v any) error {
+// that a misspelled one is seen and not passed over. what is what the body
+// must be, for the error when it is empty: "a peer" or "a rule".
+func decodeBody(r *http.Request, v any, what string) error {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	err := dec.Decode(v)
 	switch {
 	case errors.Is(err, io.EOF):
 		return fail(http.StatusBadRequest,
-			"the body of %s is empty; it must be a peer", r.URL.Path)
+			"the body of %s is empty; it must be %s", r.URL.Path, what)
 	case err != nil:
 		// The error of encoding/json names a field or a character. It
 		// quotes no value of the body.
