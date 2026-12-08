@@ -119,8 +119,13 @@ func ParseRule(text string) (netip.Prefix, error) {
 	if addr, err := netip.ParseAddr(text); err == nil {
 		switch {
 		case addr.Zone() != "":
-			return netip.Prefix{}, fmt.Errorf("%s has a zone, which an address of the tunnel cannot have", text)
+			// The text is quoted: a zone may hold any character, and the
+			// error ends up in the log of the server. A newline or an
+			// escape sequence in it must not make a line of that log.
+			return netip.Prefix{}, fmt.Errorf("%q has a zone, which an address of the tunnel cannot have", text)
 		case addr.Is4In6():
+			// No zone, so the text has no control character: it is a
+			// valid address, and it is given as it is written.
 			return netip.Prefix{}, fmt.Errorf("%s is an IPv6 form of an IPv4 address; write it as %s",
 				text, addr.Unmap())
 		}

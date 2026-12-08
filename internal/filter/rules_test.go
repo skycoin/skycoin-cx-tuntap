@@ -215,6 +215,33 @@ func TestParseRuleRefusesWhatIsNoRule(t *testing.T) {
 	}
 }
 
+// TestTheErrorOfARuleWithAZoneIsQuoted: the text of a zone may hold any
+// character, and the error of a rule ends in the log of the server and in
+// the terminal of the CLI. A newline or an escape sequence in a zone must
+// not make a line of the log or reach a terminal.
+func TestTheErrorOfARuleWithAZoneIsQuoted(t *testing.T) {
+	for _, text := range []string{
+		"fe80::1%x\nforged line",
+		"fe80::1%x\x1b[31mred",
+		"::ffff:10.0.0.1%x\ty",
+		"fe80::1%x\x00y",
+		"fe80::1%x\ry",
+	} {
+		_, err := ParseRule(text)
+		if err == nil || !strings.Contains(err.Error(), "has a zone") {
+			t.Fatalf("ParseRule(%q) gave %v, want an error about the zone", text, err)
+		}
+		if strings.ContainsAny(err.Error(), "\n\r\x1b\t\x00") {
+			t.Errorf("the error of %q holds a control character: %q", text, err)
+		}
+		// The quoted text still says the address that was refused.
+		if !strings.Contains(err.Error(), "fe80::1%x") &&
+			!strings.Contains(err.Error(), "::ffff:10.0.0.1%x") {
+			t.Errorf("the error does not say the address: %q", err)
+		}
+	}
+}
+
 func TestCheck(t *testing.T) {
 	good := Rules{Allow: rules("10.10.0.0/24", "fd00::/64"), Deny: rules("10.10.0.1")}
 	if err := good.Check(); err != nil {

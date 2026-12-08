@@ -228,8 +228,26 @@ Allow / deny lists
            Before R3: the design note of M3, reviewed; and the boss's
            answer on the default, on the address that is matched, and
            on the three numbers.
-  [ ] S3   Security review of M3 (full).
+           2026-12-08: the review is in docs/reviews/R3.md. The
+           decision is "pass after fixes": R3-01 and R3-02 are low and
+           open, and R3-03 (the design review and the owner's
+           sign-off) is medium and open. So R3 has not passed, and M3
+           stays open.
+  [x] S3   Security review of M3 (full).
            Areas: filter, plus every area from S0 to S2.
+           2026-12-08: pass, on eaf7476. No high finding. S3-01 (low,
+           open): a hand edit of the filter in config.json is applied
+           by the next allow or deny change, and by a failed save,
+           instead of at the next "up" as the guide says. S3-02 (low)
+           is fixed: a rule with a zone could put control characters
+           in the log and in the terminal.
+           The branch predates the R2 and S2 changes (01ba5aa,
+           36edae3): their fixes and their records are not here.
+           R2-02's program part, the rule for the tunnel adapter, is
+           M3's first work and is not done; the R2 record here is the
+           pre-decision one. Merge the m2 branch, and do R2-02, before
+           M3 goes to main. M3 stays open until R3 and R2-02 close.
+           See docs/reviews/S3.md.
 
 CX manager
 
