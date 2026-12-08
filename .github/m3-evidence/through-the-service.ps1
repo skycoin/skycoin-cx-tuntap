@@ -186,6 +186,7 @@ function Check-Pings($what, $want) {
     $verdict = "allow"
     if ($want -eq "answered") {
         if ($to -lt 1 -or $from.Answered -lt 1) {
+            & $cli status | Select-String "Handshake|Sent:|Received:|UDP port"
             throw "the other machine should be reached now, and was not: $text. Its lines: $($from.Text)"
         }
     } else {
@@ -339,6 +340,12 @@ try {
     Check-Pings "M3-27 (after up, the other machine is reached as the lists say)" "answered"
     Run-Program $cli deny remove fd00::1
     Write-Host "RESULT M3-28: an address of IPv6 is a rule like any other: added, shown, and removed"
+} catch {
+    Say "what went wrong"
+    Write-Host $_
+    if (Test-Path $pings) { Write-Host "--- the last lines of the other machine"; Get-Content $pings | Select-Object -Last 15 }
+    if (Test-Path $errs) { Write-Host "--- what the other machine said"; Get-Content $errs | Select-Object -Last 15 }
+    throw
 } finally {
     Say "uninstall"
     if ($machine -and -not $machine.Process.HasExited) { Stop-Process -Id $machine.Process.Id -Force -ErrorAction SilentlyContinue }
