@@ -11,7 +11,9 @@
 //   - checks every file in third_party/ against MANIFEST.txt (rule B5);
 //   - builds tuntap-server, tuntap-cli and tuntap-gui into
 //     out/<os>_<arch>/ with -trimpath;
-//   - copies wintun.dll and its licence next to them for Windows.
+//   - copies wintun.dll and its licence next to them for Windows;
+//   - copies cx.exe and its licence next to them for a Windows target
+//     that CX is built for (playbook, M4).
 //
 // It downloads nothing.
 package main
@@ -28,32 +30,38 @@ import (
 )
 
 // target is one operating system and architecture that we build for.
-// wintun is the folder of the Wintun DLL for it. It is empty when the
-// target is not Windows.
+// wintun is the folder of the Wintun DLL for it, and cx the folder of
+// the cx program. Each is empty when the target is not Windows; cx is
+// empty also for a Windows target that CX is not built for.
 type target struct {
 	osName string
 	arch   string
 	wintun string
+	cx     string
 }
 
 // targets are the targets of the playbook: Windows first, then macOS
 // and Linux. "386" is what Go calls x86. Android is built another way.
+// CX publishes no cx.exe for windows/386.
 var targets = []target{
-	{"windows", "amd64", "amd64"},
-	{"windows", "arm64", "arm64"},
-	{"windows", "386", "x86"},
-	{"darwin", "amd64", ""},
-	{"darwin", "arm64", ""},
-	{"linux", "amd64", ""},
-	{"linux", "arm64", ""},
+	{"windows", "amd64", "amd64", "amd64"},
+	{"windows", "arm64", "arm64", "arm64"},
+	{"windows", "386", "x86", ""},
+	{"darwin", "amd64", "", ""},
+	{"darwin", "arm64", "", ""},
+	{"linux", "amd64", "", ""},
+	{"linux", "arm64", "", ""},
 }
 
 // programs are the three programs of the playbook, in cmd/.
 var programs = []string{"tuntap-server", "tuntap-cli", "tuntap-gui"}
 
-// wintunVersion is the version of the Wintun DLL in third_party/. A new
-// version changes this and MANIFEST.txt together.
-const wintunVersion = "0.14.1"
+// The versions of the files from others in third_party/. A new version
+// changes these and MANIFEST.txt together.
+const (
+	wintunVersion = "0.14.1"
+	cxVersion     = "v0.9.0-alpha2"
+)
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -106,6 +114,9 @@ func run(args []string) error {
 		if err := copyWintun(root, entries, t.wintun, out); err != nil {
 			return err
 		}
+		if err := copyCX(root, entries, t.cx, out); err != nil {
+			return err
+		}
 	}
 	fmt.Println("done:", relPath(root, out))
 	return nil
@@ -152,15 +163,48 @@ func copyWintun(root string, entries []manifestEntry, arch, out string) error {
 		return err
 	}
 	base := thirdPartyDir + "/wintun/" + wintunVersion + "/"
-	for _, rel := range []string{base + arch + "/wintun.dll", base + "LICENSE.txt"} {
-		if err := copyManifestFile(root, out, rel, entries); err != nil {
+	for _, f := range []copy{{base + arch + "/wintun.dll", "wintun.dll"},
+		{base + "LICENSE.txt", "LICENSE.txt"}} {
+		if err := copyManifestFile(root, out, f.from, f.name, entries); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func copyManifestFile(root, out, rel string, entries []manifestEntry) error {
+// copy is a file of third_party/ and the name it gets next to the
+// programs.
+type copy struct {
+	from string // as in MANIFEST.txt
+	name string
+}
+
+// copyCX puts the cx program for arch and its licence next to the
+// programs, as copyWintun does. A Windows target that CX is not built
+// for gets none: the CX manager says then that cx.exe is not there.
+func copyCX(root string, entries []manifestEntry, arch, out string) error {
+	if arch == "" {
+		fmt.Println("cx.exe: CX is not built for this target, so the CX manager does not run on it")
+		return nil
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		return err
+	}
+	base := thirdPartyDir + "/cx/" + cxVersion + "/"
+	// The licence gets a name of its own: LICENSE.txt next to the
+	// programs is the one of Wintun.
+	for _, f := range []copy{{base + arch + "/cx.exe", "cx.exe"},
+		{base + "LICENSE.txt", "LICENSE-cx.txt"}} {
+		if err := copyManifestFile(root, out, f.from, f.name, entries); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// copyManifestFile copies the file rel of third_party/ into out under
+// the name, and checks the copy against its SHA-256 in MANIFEST.txt.
+func copyManifestFile(root, out, rel, name string, entries []manifestEntry) error {
 	var want string
 	for _, entry := range entries {
 		if entry.Path == rel {
@@ -176,7 +220,7 @@ func copyManifestFile(root, out, rel string, entries []manifestEntry) error {
 	if err != nil {
 		return err
 	}
-	dst := filepath.Join(out, filepath.Base(src))
+	dst := filepath.Join(out, name)
 	if err := os.WriteFile(dst, data, 0o644); err != nil {
 		return err
 	}
