@@ -118,8 +118,19 @@ func serve(ctx context.Context, console bool, ready func()) (err error) {
 
 	// The firewall rule of a hub is made by the engine after the hub
 	// came up, so that it is right whatever config.json says now, and the
-	// rule of the tunnel after the adapter came up.
-	eng, err := engine.New(engine.Options{Store: store, Firewall: svc.Firewall{}})
+	// rule of the tunnel after the adapter came up. The CX manager starts
+	// cx, which is next to this program, and takes the .cx files from the
+	// folder cx next to it (svc.CXFiles).
+	cx, err := svc.CXFiles()
+	if err != nil {
+		return err
+	}
+	eng, err := engine.New(engine.Options{
+		Store:    store,
+		Firewall: svc.Firewall{},
+		CX: engine.CXOptions{Program: cx.Program, Programs: cx.Programs,
+			System: svc.CXProcesses{}},
+	})
 	if err != nil {
 		return err
 	}
@@ -192,10 +203,16 @@ func install(stdout, stderr io.Writer) int {
 	if err != nil {
 		return failed(stderr, err)
 	}
+	cx, err := svc.CXFiles()
+	if err != nil {
+		return failed(stderr, err)
+	}
 	fmt.Fprintf(stdout, "%s\n",
 		`The service "tuntap" is installed and running. `+
 			`It starts again after a reboot.`)
 	fmt.Fprintf(stdout, "  Program:  %s\n", filepath.Dir(exe))
+	fmt.Fprintf(stdout, "  CX:       %s, and the .cx files go in %s\n",
+		filepath.Base(cx.Program), cx.Programs)
 	fmt.Fprintf(stdout, "  Config:   %s\n",
 		filepath.Join(state.DefaultDir(), state.ConfigFile))
 	fmt.Fprintf(stdout, "  Log:      %s\n",
@@ -203,6 +220,7 @@ func install(stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "%s\n",
 		`Show the adapter with "tuntap-cli status", and the public key of `+
 			`this machine with "tuntap-cli key". `+
+			`"tuntap-cli cx" runs CX programs from the folder above. `+
 			`Stop the service with "net stop tuntap".`)
 	return 0
 }

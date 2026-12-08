@@ -9,7 +9,8 @@ import (
 
 // The paths of the API (playbook, section 5.4). In M1: status, up, down.
 // In M2: peers, and a peer by its public key. In M3: the two lists, a
-// rule of a list, and the connections.
+// rule of a list, and the connections. In M4: the CX instances, one by
+// its name, and a program run once.
 const (
 	StatusPath = "/v1/status"
 	UpPath     = "/v1/up"
@@ -23,6 +24,30 @@ const (
 	DenyPath  = "/v1/deny"
 	// ConnsPath is the path of the connection table.
 	ConnsPath = "/v1/conns"
+	// CXPath is the path of the CX instances: the list, and registering
+	// one.
+	CXPath = "/v1/cx"
+	// CXRunPath is the path that runs a program once.
+	CXRunPath = CXPath + "/run"
+	// CXNamePath is the path of the instance with the name, which goes
+	// after it, and after that start, stop, restart or logs.
+	CXNamePath = CXPath + "/"
+)
+
+// What CXStatus.State says of an instance (docs/design/M4-cx-manager.md,
+// section 4).
+const (
+	CXStateStopped  = "stopped"
+	CXStateRunning  = "running"
+	CXStateStopping = "stopping"
+	CXStateExited   = "exited"
+)
+
+// CXLines is how many lines of a log "cx logs" shows when the request
+// names no number, and CXMaxLines the most that a request can ask for.
+const (
+	CXLines    = 50
+	CXMaxLines = 1000
 )
 
 // State is what Status.State says about the adapter.
@@ -187,6 +212,89 @@ type PeerConfig struct {
 	Endpoint string `json:"endpoint,omitempty"`
 }
 
+// CXStatus is one CX instance as "cx list" sends it (playbook, M4).
+type CXStatus struct {
+	// Name is the name of the instance, and File its program: the .cx
+	// file, named from the folder of the CX programs.
+	Name string `json:"name"`
+	File string `json:"file"`
+	// Args are the arguments of the program.
+	Args []string `json:"args"`
+	// Autostart says that the server starts the instance at its start.
+	Autostart bool `json:"autostart"`
+	// Restart is what the server does when the process ended by itself:
+	// "never", "on-failure" or "always".
+	Restart string `json:"restart"`
+	// Memory is the most the process may use, in bytes.
+	Memory uint64 `json:"memory"`
+	// Enable names what the program may call of the system libraries of
+	// cx: a library, as "file", or one operation of one, as
+	// "cipher.HashStateNew", as "--enable" of cx takes them.
+	Enable []string `json:"enable"`
+	// Run says that the instance is a run: started with "cx run", and not
+	// in config.json. Left out when it is not.
+	Run bool `json:"run,omitempty"`
+	// State is how the instance is: "stopped", "running", "stopping" or
+	// "exited".
+	State string `json:"state"`
+	// PID is the process id of the process while it runs, and 0 when it
+	// does not.
+	PID int `json:"pid"`
+	// Exit is how the process ended, when it ended by itself. Left out
+	// when it did not.
+	Exit *CXExit `json:"exit,omitempty"`
+	// Error is why the process could not be started the last time it was
+	// tried, or what else went wrong. "" when nothing did.
+	Error string `json:"error,omitempty"`
+	// Warning is what is not as it should be while the process runs, for
+	// example that its memory limit is not set. "" when all is as asked.
+	Warning string `json:"warning,omitempty"`
+	// StartedAt is when the process was started last, EndedAt when it
+	// ended last, and RestartAt when it is started again while that
+	// waits: in RFC 3339, and left out when there is none.
+	StartedAt string `json:"started_at,omitempty"`
+	EndedAt   string `json:"ended_at,omitempty"`
+	RestartAt string `json:"restart_at,omitempty"`
+	// Restarts is how many times the server started the process again
+	// after it ended by itself.
+	Restarts int `json:"restarts,omitempty"`
+}
+
+// CXExit is how the process of an instance ended by itself.
+type CXExit struct {
+	// Code is the code the process ended with. It is -1 when a signal
+	// ended it on macOS and Linux; on Windows it is the signed 32-bit
+	// exit code (so TerminateProcess with -1 is -1).
+	Code int `json:"code"`
+	// Signal is the signal that ended the process, as "terminated" or
+	// "killed". "" when no signal did.
+	Signal string `json:"signal,omitempty"`
+}
+
+// CXConfig is what "cx add" sends: an instance as config.json keeps it.
+// What is left out gets its value: no autostart, "never", 256 MiB, and no
+// library.
+type CXConfig struct {
+	Name string   `json:"name"`
+	File string   `json:"file"`
+	Args []string `json:"args"`
+	// Autostart, Restart, Memory and Enable can be left out.
+	Autostart bool     `json:"autostart"`
+	Restart   string   `json:"restart"`
+	Memory    uint64   `json:"memory"`
+	Enable    []string `json:"enable"`
+}
+
+// CXRun is what "cx run" sends: a program to run once, with what the
+// instance may have besides its name.
+type CXRun struct {
+	File string   `json:"file"`
+	Args []string `json:"args"`
+	// Memory and Enable can be left out, as for CXConfig.
+	Memory uint64   `json:"memory"`
+	Enable []string `json:"enable"`
+}
+
 // Backend is what the handlers call. The engine is the backend.
 type Backend interface {
 	Status() Status
@@ -214,6 +322,35 @@ type Backend interface {
 	// Conns returns the connection table, the entry seen last first. It
 	// is empty while the adapter is down.
 	Conns() []Conn
+	// CXList returns the CX instances, by name. It is a list, also when
+	// there is none.
+	CXList() []CXStatus
+	// CXAdd registers an instance and saves it in config.json. The error
+	// is Invalid for what cannot be used, and Conflict for a name that an
+	// instance has already.
+	CXAdd(ctx context.Context, instance CXConfig) (CXStatus, error)
+	// CXRun starts a program once, and answers with the instance. The
+	// error is Invalid for what cannot be used, and Conflict for a name
+	// that an instance has already.
+	CXRun(ctx context.Context, run CXRun) (CXStatus, error)
+	// CXStart starts the process of the instance, and answers with the
+	// instance as it is after. The error is NotFound when the server has
+	// no such instance, and Conflict when it runs already.
+	CXStart(name string) (CXStatus, error)
+	// CXStop asks the process of the instance to end, waits for it, and
+	// answers with the instance as it is after. The error is NotFound
+	// when the server has no such instance.
+	CXStop(name string) (CXStatus, error)
+	// CXRestart stops the instance and starts it again.
+	CXRestart(name string) (CXStatus, error)
+	// CXLogs returns the last lines of what the instance printed, the
+	// last line last, at most lines of them. The error is NotFound when
+	// the server has no such instance.
+	CXLogs(name string, lines int) ([]string, error)
+	// CXRemove takes the instance out of config.json and away from the
+	// server. The error is Conflict while it runs, and NotFound when the
+	// server has no such instance.
+	CXRemove(name string) error
 }
 
 // Error is the error of a request, in the one form of the API:

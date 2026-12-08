@@ -15,6 +15,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/skycoin/tuntap/internal/api"
+	"github.com/skycoin/tuntap/internal/cxmgr"
 	"github.com/skycoin/tuntap/internal/device"
 	"github.com/skycoin/tuntap/internal/filter"
 	"github.com/skycoin/tuntap/internal/key"
@@ -35,9 +36,25 @@ type StateStore interface {
 	SetPeers(peers []state.Peer) error
 	// SetFilter saves the lists of config.json.
 	SetFilter(f state.Filter) error
+	// SetCX saves the CX instances of config.json. Like the setters
+	// before it, it is the one change that the server makes to a config
+	// that exists.
+	SetCX(instances []state.CXInstance) error
 	// Private returns the private key of this machine, and makes it at
 	// the first start.
 	Private() (key.Private, error)
+	// CXDir is the folder of the CX instances in the state folder: the
+	// folder each of them works in, and its log.
+	CXDir() string
+	// OpenCXLog opens the log of the CX instance name, with a size limit,
+	// and makes it when there is none.
+	OpenCXLog(name string) (*state.Log, error)
+	// TailCXLog returns the last lines of the log of the CX instance
+	// name, the last line last.
+	TailCXLog(name string, lines int) ([]string, error)
+	// RemoveCXLog takes the log of the CX instance name away, with the
+	// file before it.
+	RemoveCXLog(name string) error
 }
 
 // NetworkConfigurer sets the address and the routes of the adapter.
@@ -90,6 +107,20 @@ type Options struct {
 	Logger *log.Logger
 	// AdapterName is the name of the adapter. "" is device.Name.
 	AdapterName string
+	// CX says what the engine gives the CX manager (playbook, M4). The
+	// zero value is none: the manager is there, and an instance says that
+	// it cannot be started.
+	CX CXOptions
+}
+
+// CXOptions says what the engine gives the CX manager (package cxmgr).
+type CXOptions struct {
+	// Program is the cx program, and Programs the folder that the .cx
+	// files come from: both as svc.CXFiles gives them.
+	Program, Programs string
+	// System starts the processes as the system needs it
+	// (svc.CXProcesses{}). nil is none.
+	System cxmgr.System
 }
 
 // retryPolicy is how long and how often the engine tries to bring the
@@ -170,6 +201,13 @@ type Engine struct {
 	// runCtx is the context of Run. It ends when the server stops, and
 	// with it the "up" that the engine begins on its own.
 	runCtx context.Context
+
+	// cx is the CX manager. It is outside the packet path above, and
+	// keeps a mutex of its own: cx.go.
+	cx *cxmgr.Manager
+	// cxMu has one change of the CX instances of config.json at a time,
+	// so that two of them do not lose what the other saved.
+	cxMu sync.Mutex
 }
 
 // New returns the engine of opts.
@@ -198,6 +236,16 @@ func New(opts Options) (*Engine, error) {
 		name = device.Name
 		opts.AdapterName = name
 	}
+	cx, err := cxmgr.New(cxmgr.Options{
+		Program:  opts.CX.Program,
+		Programs: opts.CX.Programs,
+		Files:    cxFiles{opts.Store},
+		System:   opts.CX.System,
+		Logger:   opts.Logger,
+	})
+	if err != nil {
+		return nil, err
+	}
 	return &Engine{
 		opts:         opts,
 		log:          opts.Logger,
@@ -206,6 +254,7 @@ func New(opts Options) (*Engine, error) {
 		apiRetry:     apiPolicy,
 		permanent:    device.Permanent,
 		restartAfter: minUpBeforeRestart,
+		cx:           cx,
 	}, nil
 }
 
@@ -271,12 +320,19 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 		e.log.Printf("the private key cannot be read, so no tunnel can come up: %v", keyErr)
 	}
 
+	// The CX instances are outside the packet path (rule C2): they need
+	// nothing of the adapter, and start while it may still wait for
+	// Windows after a boot.
+	e.giveCX(loaded.CX.Instances)
+
 	err := api.NewServer(e, e.log.Printf).Serve(ctx, ln)
 
-	// The API is closed, so no request comes any more. The adapter goes
-	// last, and the setting in config.json stays as it is.
+	// The API is closed, so no request comes any more. The CX instances
+	// stop next, while the tunnel is still there for them to end, and the
+	// adapter goes last. The setting in config.json stays as it is.
 	cancel() // also when the listener failed: it ends an "up" of the start
 	<-started
+	err = errors.Join(err, e.stopCX())
 	e.stopAdapter()
 	// The watchers of the transport end once the adapter is gone.
 	e.watchers.Wait()

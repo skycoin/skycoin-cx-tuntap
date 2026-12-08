@@ -38,6 +38,13 @@ type fakeBackend struct {
 	rulesAdded    []askedRule   // what AddRule was asked for
 	rulesRemoved  []askedRule   // what RemoveRule was asked for
 	block         chan struct{} // when not nil, Up waits until it is closed
+
+	cx        []CXStatus // what the CX paths answer
+	cxErr     error      // what every CX path answers that can fail
+	cxLog     []string   // what "cx logs" answers
+	cxAdded   []CXConfig // what CXAdd was asked for
+	cxRuns    []CXRun    // what CXRun was asked for
+	cxRemoved []string   // what CXRemove was asked for
 }
 
 // askedRule is a rule that the backend was asked for, and its list.
@@ -119,6 +126,87 @@ func (b *fakeBackend) Conns() []Conn {
 	defer b.mu.Unlock()
 	b.calls = append(b.calls, "conns")
 	return b.conns
+}
+
+// The CX manager (M4). The tests of its paths are in cx_test.go. What a
+// request makes the backend do is kept, as "cx start <name>" in calls.
+func (b *fakeBackend) CXList() []CXStatus {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, "cx list")
+	return b.cx
+}
+
+func (b *fakeBackend) CXAdd(_ context.Context, instance CXConfig) (CXStatus, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, "cx add "+instance.Name)
+	b.cxAdded = append(b.cxAdded, instance)
+	if b.cxErr != nil {
+		return CXStatus{}, b.cxErr
+	}
+	return b.cxOf(instance.Name), nil
+}
+
+func (b *fakeBackend) CXRun(_ context.Context, run CXRun) (CXStatus, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, "cx run "+run.File)
+	b.cxRuns = append(b.cxRuns, run)
+	if b.cxErr != nil {
+		return CXStatus{}, b.cxErr
+	}
+	return b.cxOf(""), nil
+}
+
+func (b *fakeBackend) CXStart(name string) (CXStatus, error) {
+	return b.cxChange("start", name)
+}
+
+func (b *fakeBackend) CXStop(name string) (CXStatus, error) {
+	return b.cxChange("stop", name)
+}
+
+func (b *fakeBackend) CXRestart(name string) (CXStatus, error) {
+	return b.cxChange("restart", name)
+}
+
+func (b *fakeBackend) cxChange(action, name string) (CXStatus, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, "cx "+action+" "+name)
+	if b.cxErr != nil {
+		return CXStatus{}, b.cxErr
+	}
+	return b.cxOf(name), nil
+}
+
+func (b *fakeBackend) CXLogs(name string, lines int) ([]string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, fmt.Sprintf("cx logs %s %d", name, lines))
+	if b.cxErr != nil {
+		return nil, b.cxErr
+	}
+	return b.cxLog, nil
+}
+
+func (b *fakeBackend) CXRemove(name string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, "cx remove "+name)
+	b.cxRemoved = append(b.cxRemoved, name)
+	return b.cxErr
+}
+
+// cxOf is the instance with the name as the test says of it.
+func (b *fakeBackend) cxOf(name string) CXStatus {
+	for _, st := range b.cx {
+		if st.Name == name || name == "" {
+			return st
+		}
+	}
+	return CXStatus{Name: name, State: CXStateStopped}
 }
 
 func (b *fakeBackend) called() []string {
