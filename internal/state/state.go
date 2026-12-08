@@ -19,6 +19,12 @@ const (
 	LogFile        = "tuntap.log"
 	OldLogFile     = "tuntap.log.1"
 	tempSuffix     = ".tmp"
+	// CXFolder is the folder of the CX instances in the state folder
+	// (package cxmgr): the folder each of them works in, and its log.
+	CXFolder = "cx"
+	// CXLogSuffix ends the name of the log of a CX instance: <name>.log,
+	// and <name>.log.1 is the one before it.
+	CXLogSuffix = ".log"
 )
 
 // ErrUnsupported says that this system has no state folder yet: it comes
@@ -156,6 +162,76 @@ func (s *Store) SetFilter(f Filter) error {
 	}
 	c.Filter = f
 	return s.save(c) // which checks the rules as it checks every field
+}
+
+// SetCX saves the CX instances. Like SetUp, it is the one change that the
+// server makes to a config that exists: every other field keeps the value
+// that config.json has.
+func (s *Store) SetCX(instances []CXInstance) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.load()
+	if err != nil {
+		return err
+	}
+	c.CX.Instances = instances
+	return s.save(c) // which checks each instance as it checks every field
+}
+
+// CXDir is the folder of the CX instances, in the state folder: each of
+// them works in a folder of its own in it, and its log is in it.
+func (s *Store) CXDir() string {
+	return filepath.Join(s.dir, CXFolder)
+}
+
+// OpenCXLog opens the log of the CX instance name, with the size limit
+// of the log of the server. What the process of the instance prints is
+// written to the file by the server, and by nothing else: the file keeps
+// the protection of the state folder. The folder of the instances is made
+// when there is none.
+func (s *Store) OpenCXLog(name string) (*Log, error) {
+	if !ValidCXName(name) {
+		return nil, fmt.Errorf("%q is not the name of an instance", name)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir := s.CXDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("making the folder %s: %w", dir, err)
+	}
+	return openLogFile(cxLogPath(dir, name), s.openAppend)
+}
+
+// TailCXLog returns the last lines of the log of the CX instance name,
+// the last line last, as "cx logs" shows them (TailLog).
+func (s *Store) TailCXLog(name string, lines int) ([]string, error) {
+	if !ValidCXName(name) {
+		return nil, fmt.Errorf("%q is not the name of an instance", name)
+	}
+	return TailLog(cxLogPath(s.CXDir(), name), lines)
+}
+
+// RemoveCXLog takes the log of the CX instance name away, with the file
+// before it. A log that is not there is no error.
+func (s *Store) RemoveCXLog(name string) error {
+	if !ValidCXName(name) {
+		return fmt.Errorf("%q is not the name of an instance", name)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	log := cxLogPath(s.CXDir(), name)
+	for _, path := range []string{log, beforeLog(log)} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("removing the log file %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
+// cxLogPath is the log file of the instance name in the folder of the
+// instances.
+func cxLogPath(dir, name string) string {
+	return filepath.Join(dir, name+CXLogSuffix)
 }
 
 func (s *Store) OpenLog() (*Log, error) {

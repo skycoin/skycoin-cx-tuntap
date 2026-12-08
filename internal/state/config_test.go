@@ -138,10 +138,10 @@ func TestParseConfigRefusesTheFile(t *testing.T) {
 		{"not JSON", `{`, "invalid config"},
 		{"two values", `{"version": 1} {"version": 1}`, "after top-level value"},
 		{"no version", `{"address": "10.10.0.2"}`, `"version" is missing`},
-		{"a newer version", `{"version": 3, "address": "10.10.0.2"}`,
-			"it has version 3, and this program reads versions 1 to 2"},
+		{"a newer version", `{"version": 4, "address": "10.10.0.2"}`,
+			"it has version 4, and this program reads versions 1 to 3"},
 		{"version zero", `{"version": 0, "address": "10.10.0.2"}`,
-			"it has version 0, and this program reads versions 1 to 2"},
+			"it has version 0, and this program reads versions 1 to 3"},
 		{
 			// A field of a newer version is not reported: the
 			// version is refused first.
