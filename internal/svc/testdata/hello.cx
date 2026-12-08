@@ -1,0 +1,8 @@
+package main
+
+import "sys/string"
+
+// Prints one line and ends well.
+func main() {
+	string.PrintLine("Hello World!")
+}

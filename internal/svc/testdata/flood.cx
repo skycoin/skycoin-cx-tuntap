@@ -1,0 +1,11 @@
+package main
+
+// Prints lines as fast as it can, for ever: more than the log of an
+// instance keeps.
+func main() {
+	var i i32
+	for true {
+		i = i + 1
+		printf("line %d\n", i)
+	}
+}

@@ -1,0 +1,17 @@
+package main
+
+import "sys/os"
+import "sys/string"
+
+// Uses the file library: prints the folder it works in, and makes a file
+// in it.
+func main() {
+	var f i32
+	var ok bool
+	var dir str
+	dir = os.GetWorkingDirectory()
+	string.PrintLine(dir)
+	f = os.Create("made-by-cx.txt")
+	ok = os.WriteUI8(f, 65UB)
+	ok = os.Close(f)
+}

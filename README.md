@@ -23,7 +23,7 @@ security review (S), and is closed only when both pass.
 | M1 | Windows: adapter, server, CLI | closed (R1, S1 passed) |
 | M2 | Transport (WireGuard), two machines | closed (R2, S2 passed) |
 | M3 | Allow / deny lists | closed (R3, S3 passed) |
-| M4 | CX manager | open |
+| M4 | CX manager | closed (R4, S4 passed; S4-01 deferred to before S10) |
 | M5 | Web GUI | open |
 | M6 | Windows: all system traffic | open; needs the boss's confirmation |
 | M7 | macOS | open |
@@ -67,6 +67,22 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   review, without a crash. The "done when" list ran on two Windows
   machines, with the throughput measured, and so did the rule for the
   tunnel adapter (`docs/reviews/R3.md`, `docs/reviews/R2.md`).
+- **The CX manager (M4):** the server runs CX program
+  instances (`skycoin/skycoin-cx` `v0.9.0-alpha2`) as separate child
+  processes outside the packet path (rule C2 enforced by test). `.cx`
+  files are accepted only from an administrator-writable `cx` folder
+  next to the binaries, launched directly without a shell, with clean
+  environments, per-instance sandboxes, rotating 1 MiB logs, stop
+  timeouts, restart policies with backoff, and Windows job objects
+  (server-wide job established before launch, suspended start assigned
+  to the per-instance job before resume with kill on close, commit
+  memory limit, and below-normal priority). The CLI has `cx list`,
+  `cx add`, `cx remove`, `cx start`, `cx stop`, `cx restart`, `cx run`
+  and `cx logs`. R4 and S4 passed on 2026-12-08 after closing R4-01 /
+  S4-02, S4-09, and S4-16 alongside S4's fixes (S4-03 to S4-07, S4-15).
+  CX still runs under the service account (`SYSTEM` on Windows, S4-01;
+  deferred under the playbook and must close before S10). See
+  `docs/reviews/R4.md` and `docs/reviews/S4.md`.
 - On macOS and Linux the programs start and say that they do not run
   there yet (M7 and M9).
 
@@ -105,6 +121,8 @@ On Windows, in a command prompt that runs as administrator:
     tuntap-cli peer list
     tuntap-cli allow add 10.10.0.0/24     let the network of the tunnel pass
     tuntap-cli conns                      what passed and what was dropped
+    tuntap-cli cx list                    CX program instances and their state
+    tuntap-cli cx run hello.cx            run a .cx program once
 
 ## Repository layout
 
@@ -112,7 +130,7 @@ On Windows, in a command prompt that runs as administrator:
     internal/       engine, device, filter, transport, key, netcfg, lock, api,
                     ipc, cxmgr, state, svc, webui
     tools/          build and check, written in Go
-    third_party/    files from others (wintun.dll), with SHA-256 and licence
+    third_party/    files from others (wintun.dll, cx.exe), with SHA-256 and licence
     vendor/         the Go dependencies
     docs/           proposal, playbook, BUILD.md, design notes, reviews/
 
@@ -126,4 +144,5 @@ The licence of the project is not decided yet (playbook, section 10).
 Until it is, no code is taken from other projects. The programs use
 the `wireguard-go` library of WireGuard (MIT) and the `x/sys` and
 `x/crypto` libraries of the Go authors (BSD-3), and they ship the
-official `wintun.dll` (WireGuard LLC) with its licence text.
+official `wintun.dll` (WireGuard LLC) and `cx.exe` (`skycoin/skycoin-cx`
+`v0.9.0-alpha2`) with their licence texts.

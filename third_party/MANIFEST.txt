@@ -35,3 +35,29 @@ third_party/wintun/0.14.1/amd64/wintun.dll | 0.14.1 | https://www.wintun.net/bui
 third_party/wintun/0.14.1/arm64/wintun.dll | 0.14.1 | https://www.wintun.net/builds/wintun-0.14.1.zip (wintun/bin/arm64/wintun.dll) | f7ba89005544be9d85231a9e0d5f23b2d15b3311667e2dad0debd344918a3f80 | Prebuilt Binaries License of WireGuard LLC, in third_party/wintun/0.14.1/LICENSE.txt
 third_party/wintun/0.14.1/x86/wintun.dll | 0.14.1 | https://www.wintun.net/builds/wintun-0.14.1.zip (wintun/bin/x86/wintun.dll) | d694fa46ab4cfebcb2632d094c7aa97278eef2f8052438621766d863ae98a931 | Prebuilt Binaries License of WireGuard LLC, in third_party/wintun/0.14.1/LICENSE.txt
 third_party/wintun/0.14.1/LICENSE.txt | 0.14.1 | https://www.wintun.net/builds/wintun-0.14.1.zip (wintun/LICENSE.txt) | 183adac21e7d96c508c8fd34d394b7b6708bc81564ad1bad61ab66143a008cd2 | Prebuilt Binaries License of WireGuard LLC: this is the licence text
+
+# CX v0.9.0-alpha2: the cx program (playbook, M4), the core without the
+# graphics libraries. It runs the CX program instances.
+#
+# The ZIPs are the archives of the release that the CX project publishes
+# on GitHub. Their SHA-256, as its SHA256SUMS publishes them:
+#
+#   a324e5444fbc65c293960d43227d927c23c9d8167be046e2f22a4d486b4a7322
+#     cx-v0.9.0-alpha2-windows-amd64.zip
+#   36d574b5808d06b7ffef0782890893b48ca9329480e6030f967e3e8ee41851b2
+#     cx-v0.9.0-alpha2-windows-arm64.zip
+#
+# The files are the official ones, unchanged. Each cx.exe is also what
+# "go build" gives from the tag v0.9.0-alpha2 of the CX repository with
+# the flags of its Makefile, with Go 1.27.4 and without cgo: built that
+# way, it has the same SHA-256 (docs/BUILD.md, "CX"). The program is
+# built by the CX project from its own code and from the modules in its
+# vendor/ folder, each under its licence; their list is in the file
+# docs/dependencies.md of the CX repository.
+#
+# CX publishes no cx.exe for windows/386, and none is here.
+
+# path | version | origin | sha256 | licence
+third_party/cx/v0.9.0-alpha2/amd64/cx.exe | v0.9.0-alpha2 | https://github.com/skycoin/skycoin-cx/releases/download/v0.9.0-alpha2/cx-v0.9.0-alpha2-windows-amd64.zip (bin/cx.exe) | 7c3af5f8221682570238e7857cac0a8fd8f0ef212ab343253b72d3dd8a8f87c4 | Licence of CX, in third_party/cx/v0.9.0-alpha2/LICENSE.txt
+third_party/cx/v0.9.0-alpha2/arm64/cx.exe | v0.9.0-alpha2 | https://github.com/skycoin/skycoin-cx/releases/download/v0.9.0-alpha2/cx-v0.9.0-alpha2-windows-arm64.zip (bin/cx.exe) | 9c810810435b529a7657e0bfa90b8955f227bfee11ebf6e12e461034cbaa9a45 | Licence of CX, in third_party/cx/v0.9.0-alpha2/LICENSE.txt
+third_party/cx/v0.9.0-alpha2/LICENSE.txt | v0.9.0-alpha2 | https://github.com/skycoin/skycoin-cx/releases/download/v0.9.0-alpha2/cx-v0.9.0-alpha2-windows-amd64.zip (LICENSE) | 1c45da506b0bc072f719fdfac8d943ccd6cf597bee2dbecc505ad4b4f71c4484 | Licence of CX: this is the licence text

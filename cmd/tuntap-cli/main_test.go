@@ -26,17 +26,25 @@ type fakeServer struct {
 	peers      []api.PeerStatus
 	rules      map[api.List][]string
 	conns      []api.Conn
+	cxList     []api.CXStatus
+	cxStatus   api.CXStatus
+	cxLogs     []string
+	cxErr      error // what a cx request answers, and with what code
+	cxCode     int
 	upErr      error
 	addErr     error // what "peer add" and "allow add" answer, and with what code
 	addCode    int
 	removeErr  error // what "peer remove" and "allow remove" answer, and with what code
 	removeCode int
-	requests   []string // what came in: the method, the path, and the body
+	requests   []string // what came in: the method, the path (with query), and the body
 	sleep      time.Duration
 }
 
 func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	got := r.Method + " " + r.URL.EscapedPath() // as it is on the wire
+	if r.URL.RawQuery != "" {
+		got += "?" + r.URL.RawQuery
+	}
 	if r.Method == http.MethodPost || r.Method == http.MethodDelete {
 		body, _ := io.ReadAll(r.Body)
 		if len(body) > 0 {
@@ -89,6 +97,38 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, api.PeerPath) && r.Method == http.MethodDelete:
 		if s.removeErr != nil {
 			writeJSONError(w, s.removeCode, s.removeErr.Error())
+			return
+		}
+		writeJSON(w, api.Status{Version: s.status.Version, State: s.status.State})
+	case r.URL.Path == api.CXPath && r.Method == http.MethodGet:
+		if s.cxErr != nil {
+			writeJSONError(w, s.cxCode, s.cxErr.Error())
+			return
+		}
+		writeJSON(w, s.cxList)
+	case (r.URL.Path == api.CXPath || r.URL.Path == api.CXRunPath) &&
+		r.Method == http.MethodPost:
+		if s.cxErr != nil {
+			writeJSONError(w, s.cxCode, s.cxErr.Error())
+			return
+		}
+		writeJSON(w, s.cxStatus)
+	case strings.HasPrefix(r.URL.Path, api.CXPath+"/") && r.Method == http.MethodGet &&
+		strings.HasSuffix(r.URL.Path, "/logs"):
+		if s.cxErr != nil {
+			writeJSONError(w, s.cxCode, s.cxErr.Error())
+			return
+		}
+		writeJSON(w, s.cxLogs)
+	case strings.HasPrefix(r.URL.Path, api.CXPath+"/") && r.Method == http.MethodPost:
+		if s.cxErr != nil {
+			writeJSONError(w, s.cxCode, s.cxErr.Error())
+			return
+		}
+		writeJSON(w, s.cxStatus)
+	case strings.HasPrefix(r.URL.Path, api.CXPath+"/") && r.Method == http.MethodDelete:
+		if s.cxErr != nil {
+			writeJSONError(w, s.cxCode, s.cxErr.Error())
 			return
 		}
 		writeJSON(w, api.Status{Version: s.status.Version, State: s.status.State})

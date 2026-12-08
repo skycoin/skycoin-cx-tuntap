@@ -43,10 +43,11 @@ For another target:
 `386` is what Go calls x86. Any target can be built on any of the
 three systems because the build uses no cgo. Without target flags,
 the default follows the installed Go toolchain's OS and architecture.
-For Windows the programs end with `.exe`, and `wintun.dll` and its
-`LICENSE.txt` are copied next to them.
+For Windows the programs end with `.exe`, `wintun.dll` and its
+`LICENSE.txt` are copied next to them, and for `amd64` and `arm64`
+`cx.exe` and its `LICENSE-cx.txt` are copied next to them too.
 
-The build script does five things, in this order:
+The build script does six things, in this order:
 
 1. It stops if the installed Go is not the version of `go.mod`.
 2. It sets the build environment (next section) for everything it
@@ -59,6 +60,9 @@ The build script does five things, in this order:
    the build machine is in them.
 5. For Windows it copies `wintun.dll` for the target's architecture
    and its licence next to the programs, and checks their SHA-256 hashes.
+6. For Windows `amd64` and `arm64` it copies `cx.exe` and its licence
+   (`LICENSE-cx.txt`) next to the programs, and checks their SHA-256
+   hashes. `windows/386` has no `cx.exe`.
 
 ## Build environment
 
@@ -194,19 +198,23 @@ transport: a tunnel between two machines, with the peers of a machine in
 M3 brings the allow and deny lists: a filter around the adapter passes
 only what the lists allow, the CLI changes them, and the program makes
 the rule of Windows Firewall that lets what the filter passed come in.
+M4 brings the CX manager: the server starts, stops, restarts and logs
+CX program instances as separate child processes outside the packet
+path, with `.cx` files taken only from `C:\Program Files\tuntap\cx`.
 macOS (M7) and Linux (M9) do not run yet; the programs say so.
 
 ### Install
 
 1. Build for Windows (see "Build"). The folder `out/windows_amd64/`
    holds `tuntap-server.exe`, `tuntap-cli.exe`, `tuntap-gui.exe`,
-   `wintun.dll` and `LICENSE.txt`.
+   `wintun.dll`, `LICENSE.txt`, `cx.exe` and `LICENSE-cx.txt`.
 2. Copy that folder to `C:\Program Files\tuntap`. It must be this one
    folder: only administrators can change what is in Program Files,
    and the service runs as SYSTEM. `install` refuses every other
-   folder. It also gives the folder a protection of its own: SYSTEM
-   and Administrators can change the files, normal users can only read
-   and run them.
+   folder. It also gives the folder (and its `cx` subfolder for `.cx`
+   programs, created if absent) a protection of its own: SYSTEM and
+   Administrators can change the files, normal users can only read and
+   run them.
 3. Open a command prompt with "Run as administrator" and run:
 
        "C:\Program Files\tuntap\tuntap-server.exe" install
@@ -269,6 +277,13 @@ Check it:
     tuntap-cli deny add <rule>
     tuntap-cli deny remove <rule>
     tuntap-cli conns [-json]
+    tuntap-cli cx list [-json]
+    tuntap-cli cx add [-autostart] [-restart never|on-failure|always]
+                      [-memory <size>] [-enable <libraries>] <name> <file.cx> [args]
+    tuntap-cli cx remove <name>
+    tuntap-cli cx start | stop | restart <name>
+    tuntap-cli cx run [-memory <size>] [-enable <libraries>] <file.cx> [args]
+    tuntap-cli cx logs [-lines N] [-json] <name>
     tuntap-cli version
 
 A public key is 64 hex characters, or 44 of base64; `key -base64`
@@ -314,6 +329,16 @@ path starts with `/v1`:
 | `GET /v1/peers`      | none                    | the list of the peers   |
 | `POST /v1/peers`     | one peer                | the status that follows |
 | `DELETE /v1/peers/{public key}` | none          | the status that follows |
+| `GET /v1/allow`, `/v1/deny` | none              | the rules of the list   |
+| `POST /v1/allow`, `/v1/deny` | `{"rule": ...}`  | the status that follows |
+| `DELETE /v1/allow/{rule}`, `/v1/deny/{rule}` | none | the status that follows |
+| `GET /v1/conns`      | none                    | the connection table    |
+| `GET /v1/cx`         | none                    | the CX instances        |
+| `POST /v1/cx`        | one CX instance         | the instance that follows |
+| `POST /v1/cx/run`    | one CX run              | the instance that follows |
+| `POST /v1/cx/{name}/start`, `/stop`, `/restart` | none | the instance that follows |
+| `GET /v1/cx/{name}/logs?lines=N` | none         | the last lines of the log |
+| `DELETE /v1/cx/{name}` | none                  | the instances that follow |
 
 The body of `POST /v1/peers` is one peer and nothing more, with the
 fields of a peer in `config.json`: `public_key`, `address`, and
@@ -335,10 +360,13 @@ sends them. There is no field for a private key.
 
 ### What is where
 
-    C:\Program Files\tuntap\                    the programs and wintun.dll
-    %ProgramData%\tuntap\config.json            the configuration, with the peers and the lists
+    C:\Program Files\tuntap\                    the programs, wintun.dll and cx.exe
+    C:\Program Files\tuntap\cx\                 the .cx programs (admin-writable only)
+    %ProgramData%\tuntap\config.json            the configuration, with peers, lists and CX instances
     %ProgramData%\tuntap\private.key            the private key of this machine
     %ProgramData%\tuntap\tuntap.log             the log: two files of 1 MiB at most
+    %ProgramData%\tuntap\cx\<name>.log          per-instance CX log: two files of 1 MiB at most
+    %ProgramData%\tuntap\cx\<name>\             per-instance CX sandbox folder
     Windows Firewall, inbound rule "tuntap"    only on a hub: its UDP port
     Windows Firewall, inbound rule "tuntap tunnel"   lets in what the filter passed, on the adapter only
     \\.\pipe\ProtectedPrefix\Administrators\tuntap    the local socket
@@ -366,7 +394,7 @@ the server) and run `install` again. Do not make the folder by hand:
 ### config.json
 
     {
-      "version": 2,
+      "version": 3,
       "address": "10.10.0.2",
       "routes": [
         "10.10.0.0/24"
@@ -388,12 +416,16 @@ the server) and run `install` again. Do not make the folder by hand:
           "10.10.0.0/24"
         ],
         "deny": []
+      },
+      "cx": {
+        "instances": []
       }
     }
 
-The file is written with empty lists as `[]`. A file of version 1, from
-M1 and M2, is read with empty lists and the default "deny", and is
-written as version 2 the next time the server saves it.
+The file is written with empty lists as `[]`. A file of version 1 or 2
+is read with empty lists for whatever is missing (default "deny" for
+version 1, no CX instances for versions 1 and 2) and is written as
+version 3 the next time the server saves it.
 
 address
   The address of this machine in the tunnel. Every machine needs
@@ -446,6 +478,15 @@ filter
   deny
     The rules that drop traffic, in the same form, changed by `deny
     add` and `deny remove`. They win over the allow list.
+cx
+  The CX program instances (`instances`, up to 64, and the runs of
+  `tuntap-cli cx run` count against the same limit). Each entry has
+  `name`, `file` (relative to `C:\Program Files\tuntap\cx`), `args`,
+  `autostart`, `restart` (`never`, `on-failure` or `always`), `memory`
+  (bytes, 64 MiB to 1 TiB, default 256 MiB), and `enable` (CX system
+  libraries or `lib.Operation` names). `tuntap-cli cx add` and
+  `cx remove` update `config.json`; hand edits apply at the next start
+  of the server.
 
 A list holds at most 1024 rules.
 
@@ -684,6 +725,36 @@ decided: R3 ran IPv4 only.
 
 The design of the filter is in `docs/design/M3-allow-deny-lists.md`.
 
+### CX programs
+
+Put `.cx` files in `C:\Program Files\tuntap\cx\` (only administrators
+can write there). Register, run and inspect instances from an
+administrator shell:
+
+    tuntap-cli cx add -autostart -restart on-failure worker worker.cx --mode fast
+    tuntap-cli cx start worker
+    tuntap-cli cx list
+    tuntap-cli cx logs -lines 100 worker
+    tuntap-cli cx stop worker
+    tuntap-cli cx run once.cx
+
+Each instance runs as a direct child process of `tuntap-server` without
+a shell, with a clean environment and its own sandbox folder under
+`%ProgramData%\tuntap\cx\<name>\`. On Windows the server places itself
+in a server-wide `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` job before
+launching any CX process, and creates each instance process suspended so
+it is assigned to its own job object (with `KILL_ON_JOB_CLOSE`, its
+commit memory limit, and `BELOW_NORMAL_PRIORITY_CLASS`) before its first
+instruction runs; if job setup or assignment fails, the process is
+terminated and `cx start` fails. In M4,
+CX processes still run under the service account (`SYSTEM` on Windows);
+moving them to a low-privilege account is an open S4 finding to be
+closed before S10 (S4-01). Until then the settings under `enable` are
+host privileges, not a sandbox: `file` reads and writes the sandbox
+folder, `net` opens sockets, and `osproc` runs commands with the rights
+of cx, which are those of the service. The design note is in
+`docs/design/M4-cx-manager.md`.
+
 ### Debugging in a console
 
     net stop tuntap
@@ -807,6 +878,36 @@ licence text next to them. For a new version: download the new ZIP,
 check its SHA-256 against wintun.net, add the files and their lines in
 `MANIFEST.txt`, remove the old version, and change `wintunVersion` in
 `tools/build/main.go`.
+
+### CX
+
+`third_party/cx/v0.9.0-alpha2/` holds `cx.exe` for Windows `amd64` and
+`arm64` and its `LICENSE.txt`. The CX repository
+(`https://github.com/skycoin/skycoin-cx`) dropped `make build-core`;
+its core binary is built without cgo by `make build` (`netgo osusergo`).
+
+To reproduce `cx.exe` from the `v0.9.0-alpha2` tag with Go 1.27.4 (the
+same command `skycoin-cx`'s `Makefile` uses for `release-archives`):
+
+    git clone --branch v0.9.0-alpha2 --depth 1 https://github.com/skycoin/skycoin-cx.git
+    cd skycoin-cx
+    GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOTOOLCHAIN=local \
+      go build -trimpath -ldflags="-s -X main.VERSION=0.9.0-alpha2" \
+      -tags="netgo osusergo" -o cx-amd64.exe ./t11-cx-command-cx
+    GOOS=windows GOARCH=arm64 CGO_ENABLED=0 GOTOOLCHAIN=local \
+      go build -trimpath -ldflags="-s -X main.VERSION=0.9.0-alpha2" \
+      -tags="netgo osusergo" -o cx-arm64.exe ./t11-cx-command-cx
+
+Both outputs are byte-identical to the official release archives and
+match the SHA-256 hashes in `third_party/MANIFEST.txt`. CX publishes no
+`windows/386` binary.
+
+To run the real-CX tests (`internal/svc`) and CX-load benchmark
+(`internal/engine`) on macOS or Linux, build `cx` for the host OS with
+the same command (setting `GOOS` and `GOARCH` to the host) and pass its
+path in `TUNTAP_CX`:
+
+    TUNTAP_CX=/path/to/cx go test ./internal/svc ./internal/engine
 
 ## When something fails
 

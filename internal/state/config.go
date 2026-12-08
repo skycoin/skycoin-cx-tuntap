@@ -17,12 +17,13 @@ import (
 // brings a file of the old version to the new one (playbook, section 5.5).
 // That step is in ParseConfig: it reads every version from
 // firstConfigVersion on.
-const ConfigVersion = 2
+const ConfigVersion = 3
 
 // firstConfigVersion is the oldest version of config.json that this
 // program reads. Version 1 is that of M1 and M2: it has no lists, so a
 // file of that version is read with empty lists and the default "deny".
-// Version 2 (M3) adds "filter".
+// Version 2 (M3) adds "filter". Version 3 (M4) adds "cx", which a file
+// of an older version cannot have: it is read with no instance.
 const firstConfigVersion = 1
 
 // The values of a new installation. The address plan of the tunnel is not in
@@ -143,7 +144,7 @@ func (f Filter) Rules() filter.Rules {
 
 // Config is the content of config.json: what the server must know across
 // restarts. It holds the tunnel network, the role of this machine, its
-// peers and the lists. The CX instances come with M4.
+// peers, the lists and the CX instances.
 type Config struct {
 	Version int            `json:"version"`
 	Address netip.Addr     `json:"address"`
@@ -162,6 +163,10 @@ type Config struct {
 	// changes the lists; the default is changed by hand in the file, and
 	// applies at the next "up", like the address.
 	Filter Filter `json:"filter"`
+	// CX is what the CX manager keeps: the instances. The CLI adds and
+	// removes them. An edit by hand is read at the next start of the
+	// server (docs/BUILD.md).
+	CX CX `json:"cx"`
 }
 
 // DefaultConfig is the config of a new installation.
@@ -231,6 +236,20 @@ func (c Config) Validate() error {
 	if err := c.Filter.Rules().Check(); err != nil {
 		return invalidErr(err)
 	}
+	if len(c.CX.Instances) > MaxCXInstances {
+		return invalid(`"cx" has %d instances, and at most %d are allowed`,
+			len(c.CX.Instances), MaxCXInstances)
+	}
+	seen := make(map[string]bool, len(c.CX.Instances))
+	for _, instance := range c.CX.Instances {
+		if err := instance.Validate(); err != nil {
+			return invalid(`"cx": %v`, err)
+		}
+		if seen[instance.Name] {
+			return invalid(`"cx" has the instance %q twice`, instance.Name)
+		}
+		seen[instance.Name] = true
+	}
 	return nil
 }
 
@@ -296,8 +315,13 @@ func ParseConfig(data []byte) (Config, error) {
 	}
 	// The step from an older version to this one: what the file of that
 	// version cannot have keeps the value of a new installation. The file
-	// is written as this version at the next save.
+	// is written as this version at the next save. An instance has fields
+	// that may be left out: they get their value now, as the validation
+	// takes every instance as it is written.
 	c.Version = ConfigVersion
+	for i := range c.CX.Instances {
+		c.CX.Instances[i] = c.CX.Instances[i].Filled()
+	}
 	if err := c.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -316,8 +340,11 @@ func decodeStrict(data []byte, v any) error {
 // normalize brings the file into one form: the routes without the bits
 // after the network, sorted and no route twice; the peers by their
 // addresses, with their keys in lower case; the rules of each list in the
-// order of the filter. The file and "status" then always show the same
-// form.
+// order of the filter; every CX instance with every field as it is
+// written. The file and "status" then always show the same form.
+//
+// The instances keep their order: it is the order in which those with
+// autostart are started.
 func (c *Config) normalize() {
 	var routes []netip.Prefix
 	for _, route := range c.Routes {
@@ -348,6 +375,12 @@ func (c *Config) normalize() {
 
 	slices.SortFunc(c.Filter.Allow, compareRules)
 	slices.SortFunc(c.Filter.Deny, compareRules)
+
+	instances := make([]CXInstance, 0, len(c.CX.Instances))
+	for _, instance := range c.CX.Instances {
+		instances = append(instances, instance.Filled())
+	}
+	c.CX.Instances = instances
 }
 
 // compareRules is the order of the filter for two rules.
@@ -355,8 +388,8 @@ func compareRules(a, b Rule) int {
 	return filter.Compare(a.Prefix(), b.Prefix())
 }
 
-// MarshalJSON writes the routes, the peers and the rules as a list, also
-// when there is none.
+// MarshalJSON writes the routes, the peers, the rules and the CX
+// instances as a list, also when there is none.
 func (c Config) MarshalJSON() ([]byte, error) {
 	type config Config
 	out := config(c)
@@ -372,5 +405,10 @@ func (c Config) MarshalJSON() ([]byte, error) {
 	if len(out.Filter.Deny) == 0 {
 		out.Filter.Deny = []Rule{}
 	}
+	instances := make([]CXInstance, 0, len(out.CX.Instances))
+	for _, instance := range out.CX.Instances {
+		instances = append(instances, instance.Filled())
+	}
+	out.CX.Instances = instances
 	return json.Marshal(out)
 }

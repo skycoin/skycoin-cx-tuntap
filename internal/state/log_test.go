@@ -23,16 +23,18 @@ func testLog(t *testing.T, max int64) *Log {
 	return l
 }
 
+// logFiles returns what the log file of l holds, and what the file
+// before it holds.
 func logFiles(t *testing.T, l *Log) (current, old string) {
 	t.Helper()
 	read := func(name string) string {
-		data, err := os.ReadFile(filepath.Join(l.dir, name))
+		data, err := os.ReadFile(name)
 		if err != nil {
 			return ""
 		}
 		return string(data)
 	}
-	return read(LogFile), read(OldLogFile)
+	return read(l.path), read(beforeLog(l.path))
 }
 
 func TestLogWritesInOrder(t *testing.T) {
@@ -102,8 +104,8 @@ func TestLogNeverGetsLargerThanTwoFiles(t *testing.T) {
 		if _, err := l.Write(p); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{LogFile, OldLogFile} {
-			info, err := os.Stat(filepath.Join(l.dir, name))
+		for _, name := range []string{l.path, beforeLog(l.path)} {
+			info, err := os.Stat(name)
 			if errors.Is(err, fs.ErrNotExist) {
 				continue // there is no old file before the first rotation
 			}
@@ -185,7 +187,7 @@ func TestLogFromManyGoroutinesLosesNoLine(t *testing.T) {
 	}
 	wg.Wait()
 
-	data, err := os.ReadFile(filepath.Join(l.dir, LogFile))
+	data, err := os.ReadFile(l.path)
 	if err != nil {
 		t.Fatal(err)
 	}

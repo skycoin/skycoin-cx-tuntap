@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -254,6 +255,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = s.route(w, r, s.removeRule, http.MethodDelete)
 	case r.URL.Path == ConnsPath:
 		err = s.route(w, r, s.connTable, http.MethodGet)
+	case r.URL.Path == CXPath:
+		err = s.route(w, r, s.cxInstances, http.MethodGet, http.MethodPost)
+	case r.URL.Path == CXRunPath:
+		err = s.route(w, r, s.cxRun, http.MethodPost)
+	case strings.HasPrefix(r.URL.Path, CXNamePath):
+		err = s.cxNamed(w, r)
 	default:
 		err = fail(http.StatusNotFound, "there is no API path %s", r.URL.Path)
 	}
@@ -266,13 +273,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e = &Error{Code: http.StatusInternalServerError, Message: err.Error()}
 	}
 	if e.Code >= http.StatusInternalServerError {
-		s.logf("api: %s %s: %v", r.Method, r.URL.Path, err)
+		s.logf("api: %s %q: %v", r.Method, r.URL.Path, err)
 	}
 	// The message is the whole error, also when a backend error was
 	// wrapped on its way.
 	if werr := s.writeError(w, e.Code, err.Error()); werr != nil {
 		// The client is gone, as a rule. Said, and not dropped (rule C4).
-		s.logf("api: %s %s: sending the error answer: %v", r.Method,
+		s.logf("api: %s %q: sending the error answer: %v", r.Method,
 			r.URL.Path, werr)
 	}
 }
@@ -432,6 +439,118 @@ func (s *Server) connTable(w http.ResponseWriter, _ *http.Request) error {
 		conns = []Conn{} // a list, and not null, when there is none
 	}
 	return s.writeJSON(w, conns)
+}
+
+// cxInstances answers with the CX instances, or registers the one in the
+// body: the method says which. The registration answers with the instance
+// as it is after.
+func (s *Server) cxInstances(w http.ResponseWriter, r *http.Request) error {
+	if r.Method == http.MethodPost {
+		var instance CXConfig
+		if err := decodeBody(r, &instance, "a CX instance"); err != nil {
+			return err
+		}
+		// The body was read: it was one instance, and nothing after it.
+		st, err := s.backend.CXAdd(r.Context(), instance)
+		if err != nil {
+			return err
+		}
+		return s.writeJSON(w, st)
+	}
+	instances := s.backend.CXList()
+	if instances == nil {
+		instances = []CXStatus{} // a list, and not null, when there is none
+	}
+	return s.writeJSON(w, instances)
+}
+
+// cxRun reads the program in the body, runs it once, and answers with the
+// instance as it is after.
+func (s *Server) cxRun(w http.ResponseWriter, r *http.Request) error {
+	var run CXRun
+	if err := decodeBody(r, &run, "a CX program to run"); err != nil {
+		return err
+	}
+	// The body was read: it was one program, and nothing after it.
+	st, err := s.backend.CXRun(r.Context(), run)
+	if err != nil {
+		return err
+	}
+	return s.writeJSON(w, st)
+}
+
+// cxNamed is the request on the instance that the path names, as
+// /v1/cx/<name>/start: start, stop and restart, the log, and with DELETE
+// and no action, taking the instance away. A change answers with the
+// instance as it is after, and taking one away with the instances that
+// follow.
+//
+// The name is taken from the path as the server decoded it. What is no
+// name of an instance, the backend says.
+func (s *Server) cxNamed(w http.ResponseWriter, r *http.Request) error {
+	name, action, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, CXNamePath), "/")
+	if name == "" {
+		return fail(http.StatusNotFound, "there is no API path %s", r.URL.Path)
+	}
+	switch action {
+	case "":
+		// A change takes no body, as "up" does.
+		return s.route(w, r, func(w http.ResponseWriter, r *http.Request) error {
+			if err := noBody(r); err != nil {
+				return err
+			}
+			if err := s.backend.CXRemove(name); err != nil {
+				return err
+			}
+			instances := s.backend.CXList()
+			if instances == nil {
+				instances = []CXStatus{}
+			}
+			return s.writeJSON(w, instances)
+		}, http.MethodDelete)
+	case "start", "stop", "restart":
+		ops := map[string]func(string) (CXStatus, error){
+			"start": s.backend.CXStart, "stop": s.backend.CXStop,
+			"restart": s.backend.CXRestart,
+		}
+		return s.route(w, r, func(w http.ResponseWriter, r *http.Request) error {
+			if err := noBody(r); err != nil {
+				return err
+			}
+			st, err := ops[action](name)
+			if err != nil {
+				return err
+			}
+			return s.writeJSON(w, st)
+		}, http.MethodPost)
+	case "logs":
+		return s.route(w, r, func(w http.ResponseWriter, r *http.Request) error {
+			return s.cxLogs(w, r, name)
+		}, http.MethodGet)
+	}
+	return fail(http.StatusNotFound, "there is no API path %s", r.URL.Path)
+}
+
+// cxLogs answers with the last lines of what the instance printed. How
+// many is "lines" in the query, 50 when it names none and 1000 at most.
+func (s *Server) cxLogs(w http.ResponseWriter, r *http.Request, name string) error {
+	lines := CXLines
+	if asked := r.URL.Query().Get("lines"); asked != "" {
+		n, err := strconv.Atoi(asked)
+		if err != nil || n < 1 || n > CXMaxLines {
+			return fail(http.StatusBadRequest, `"lines" is %q, and it is a `+
+				`number from 1 to %d`, asked, CXMaxLines)
+		}
+		lines = n
+	}
+	log, err := s.backend.CXLogs(name, lines)
+	if err != nil {
+		return err
+	}
+	if log == nil {
+		log = []string{} // a list, and not null, when there is no line
+	}
+	return s.writeJSON(w, log)
 }
 
 // change refuses a body, runs op, and answers with the status that

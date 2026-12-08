@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -159,6 +160,106 @@ func (c *Client) Conns(ctx context.Context) ([]Conn, error) {
 			"list of connections: %w", ConnsPath, err)
 	}
 	return conns, nil
+}
+
+// CXList asks for the CX instances.
+func (c *Client) CXList(ctx context.Context) ([]CXStatus, error) {
+	data, err := c.do(ctx, http.MethodGet, CXPath, nil)
+	if err != nil {
+		return nil, err
+	}
+	var instances []CXStatus
+	if err := json.Unmarshal(data, &instances); err != nil {
+		return nil, fmt.Errorf("GET %s: the answer of the server is not a "+
+			"list of CX instances: %w", CXPath, err)
+	}
+	return instances, nil
+}
+
+// CXAdd asks the server to register the instance, and returns it as it is
+// after.
+func (c *Client) CXAdd(ctx context.Context, instance CXConfig) (CXStatus, error) {
+	body, err := json.Marshal(instance)
+	if err != nil {
+		return CXStatus{}, fmt.Errorf("POST %s: making the body: %w", CXPath, err)
+	}
+	return c.cx(ctx, http.MethodPost, CXPath, body)
+}
+
+// CXRun asks the server to run the program once, and returns the instance
+// as it is after.
+func (c *Client) CXRun(ctx context.Context, run CXRun) (CXStatus, error) {
+	body, err := json.Marshal(run)
+	if err != nil {
+		return CXStatus{}, fmt.Errorf("POST %s: making the body: %w", CXRunPath, err)
+	}
+	return c.cx(ctx, http.MethodPost, CXRunPath, body)
+}
+
+// CXStart asks the server to start the instance, and returns it as it is
+// after.
+func (c *Client) CXStart(ctx context.Context, name string) (CXStatus, error) {
+	return c.cx(ctx, http.MethodPost, cxNamePath(name)+"start", nil)
+}
+
+// CXStop asks the server to stop the instance, and returns it as it is
+// after. It can take the time that the server gives a process to end.
+func (c *Client) CXStop(ctx context.Context, name string) (CXStatus, error) {
+	return c.cx(ctx, http.MethodPost, cxNamePath(name)+"stop", nil)
+}
+
+// CXRestart asks the server to stop the instance and to start it again,
+// and returns it as it is after.
+func (c *Client) CXRestart(ctx context.Context, name string) (CXStatus, error) {
+	return c.cx(ctx, http.MethodPost, cxNamePath(name)+"restart", nil)
+}
+
+// CXLogs asks for the last lines of what the instance printed, the last
+// line last.
+func (c *Client) CXLogs(ctx context.Context, name string, lines int) ([]string, error) {
+	path := cxNamePath(name) + "logs"
+	if lines > 0 {
+		path += "?lines=" + strconv.Itoa(lines)
+	}
+	data, err := c.do(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	var log []string
+	if err := json.Unmarshal(data, &log); err != nil {
+		return nil, fmt.Errorf("GET %s: the answer of the server is not a "+
+			"list of lines: %w", cxNamePath(name)+"logs", err)
+	}
+	return log, nil
+}
+
+// CXRemove asks the server to take the instance out of config.json and
+// away.
+func (c *Client) CXRemove(ctx context.Context, name string) error {
+	_, err := c.do(ctx, http.MethodDelete, CXNamePath+url.PathEscape(name), nil)
+	return err
+}
+
+// cxNamePath is the path of the instance with the name.
+func cxNamePath(name string) string {
+	return CXNamePath + url.PathEscape(name) + "/"
+}
+
+// cx sends a request, with a body or without, and reads the instance that
+// the server answers.
+func (c *Client) cx(ctx context.Context, method, path string,
+	body []byte) (CXStatus, error) {
+	data, err := c.do(ctx, method, path, body)
+	if err != nil {
+		return CXStatus{}, err
+	}
+	var st CXStatus
+	if err := json.Unmarshal(data, &st); err != nil {
+		return CXStatus{}, fmt.Errorf(
+			"%s %s: the answer of the server is not a CX instance: %w",
+			method, path, err)
+	}
+	return st, nil
 }
 
 // pathOf is the path of the list in the API. The name comes from whoever

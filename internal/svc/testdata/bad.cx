@@ -1,0 +1,6 @@
+package main
+
+// Does not compile: the function is not defined.
+func main() {
+	undefinedThing()
+}

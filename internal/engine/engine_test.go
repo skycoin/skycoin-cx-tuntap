@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -30,9 +31,12 @@ import (
 )
 
 // memStore is a state folder in memory: what state.Store does, for a test.
+// The logs of the CX instances are the only files: they are in a folder of
+// their own, made by the functions of package state that Store uses.
 type memStore struct {
 	mu      sync.Mutex
 	cfg     state.Config
+	dir     string // where the logs of the CX instances are
 	setUps  []bool // what SetUp was asked for, in order
 	loadErr error
 	setErr  error
@@ -41,12 +45,13 @@ type memStore struct {
 	private key.Private
 }
 
-func newMemStore(cfg state.Config) *memStore {
+func newMemStore(t testing.TB, cfg state.Config) *memStore {
+	t.Helper()
 	private, err := key.Generate()
 	if err != nil {
 		panic(err)
 	}
-	return &memStore{cfg: cfg, private: private}
+	return &memStore{cfg: cfg, dir: t.TempDir(), private: private}
 }
 
 func (s *memStore) Load() (state.Config, error) {
@@ -83,6 +88,36 @@ func (s *memStore) SetFilter(f state.Filter) error {
 		return s.setErr
 	}
 	s.cfg.Filter = f
+	return nil
+}
+
+func (s *memStore) SetCX(instances []state.CXInstance) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.setErr != nil {
+		return s.setErr
+	}
+	s.cfg.CX.Instances = instances
+	return nil
+}
+
+func (s *memStore) CXDir() string { return s.dir }
+
+func (s *memStore) OpenCXLog(name string) (*state.Log, error) {
+	return state.OpenLogFile(filepath.Join(s.dir, name+state.CXLogSuffix))
+}
+
+func (s *memStore) TailCXLog(name string, lines int) ([]string, error) {
+	return state.TailLog(filepath.Join(s.dir, name+state.CXLogSuffix), lines)
+}
+
+func (s *memStore) RemoveCXLog(name string) error {
+	log := filepath.Join(s.dir, name+state.CXLogSuffix)
+	for _, path := range []string{log, log + ".1"} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -506,14 +541,26 @@ var errPermanent = errors.New("permanent")
 
 func newTestEngine(t testing.TB, cfg state.Config) *testEngine {
 	t.Helper()
+	return newTestEngineCX(t, cfg, CXOptions{})
+}
+
+// newTestEngineCX is an engine with the CX manager as cx says (newCXSystem
+// of cx_test.go); newTestEngine is one that was told nothing of cx.
+func newTestEngineCX(t testing.TB, cfg state.Config, cx CXOptions) *testEngine {
+	t.Helper()
 	te := &testEngine{
 		t:     t,
-		store: newMemStore(cfg),
+		store: newMemStore(t, cfg),
 		net:   &fakeNet{},
 		log:   &syncBuffer{},
 	}
 	t.Cleanup(func() {
-		// What is up goes, and no watcher of a transport is left.
+		// What is up goes, and no watcher of a transport is left. The CX
+		// manager ends its processes first: on Windows a log that is open
+		// keeps its folder from going.
+		if err := te.e.cx.Close(); err != nil {
+			t.Errorf("closing the CX manager of the test: %v", err)
+		}
 		te.e.stopAdapter()
 		te.e.watchers.Wait()
 		if t.Failed() {
@@ -528,6 +575,7 @@ func newTestEngine(t testing.TB, cfg state.Config) *testEngine {
 		Network:   te.net,
 		Transport: te.makeTransport,
 		Logger:    log.New(te.log, "", 0),
+		CX:        cx,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -562,7 +610,12 @@ func (te *testEngine) makeTransport(private key.Private, port uint16) (
 // one.
 func newWireEngine(t testing.TB, cfg state.Config) *testEngine {
 	t.Helper()
-	te := newTestEngine(t, cfg)
+	return newWireEngineCX(t, cfg, CXOptions{})
+}
+
+func newWireEngineCX(t testing.TB, cfg state.Config, cx CXOptions) *testEngine {
+	t.Helper()
+	te := newTestEngineCX(t, cfg, cx)
 	te.mu.Lock()
 	te.wire = true
 	te.openAdapter = func(string, int) (tun.Device, error) {

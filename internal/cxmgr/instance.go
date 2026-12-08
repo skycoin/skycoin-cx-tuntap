@@ -1,0 +1,446 @@
+package cxmgr
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// State is how an instance is (docs/design/M4-cx-manager.md, section 4).
+type State string
+
+const (
+	// StateStopped: the instance does not run, because it was stopped,
+	// or never started, or could not be started. Error says why then.
+	StateStopped State = "stopped"
+	// StateRunning: its process runs.
+	StateRunning State = "running"
+	// StateStopping: a stop was asked for, and the process is given its
+	// time to end by itself.
+	StateStopping State = "stopping"
+	// StateExited: the process ended by itself. Exit says how.
+	StateExited State = "exited"
+)
+
+// Status is what the manager says of an instance.
+type Status struct {
+	// Instance is what the instance is, as config.json keeps it.
+	Instance Instance
+	// Run says that the instance is a run: started with Run, and not in
+	// config.json.
+	Run     bool
+	State   State
+	PID     int // of the process while it runs; 0 when it does not
+	Warning string
+	// Exit is how the process ended when it ended by itself.
+	Exit Exit
+	// Error is why the process could not be started the last time it was
+	// tried, or what else went wrong. nil when nothing did.
+	Error error
+	// StartedAt is when the process was started last, and EndedAt when
+	// it ended last. Zero when never.
+	StartedAt, EndedAt time.Time
+	// Restarts is how many times the manager started the process again
+	// after it ended by itself.
+	Restarts int
+	// RestartAt is when the process is started again, while that waits.
+	// Zero when nothing waits.
+	RestartAt time.Time
+}
+
+// instance is one CX instance as the manager has it: what it is, and how
+// it is now. What says how it is is kept by the mutex of the manager.
+type instance struct {
+	def Instance
+	run bool // a run: not in config.json
+
+	state     State
+	pid       int
+	exit      Exit
+	err       error
+	warning   string
+	startedAt time.Time
+	endedAt   time.Time
+	restarts  int
+	restartAt time.Time
+
+	// proc is the process while it runs or is stopped, and nil then.
+	proc *process
+	// waiting says that the process ended by itself, and that its runner
+	// waits to start it again. wake is closed when that wait should end:
+	// a start by hand came, or a stop.
+	waiting bool
+	wake    chan struct{}
+	// gen counts the runners of the instance. A runner that wakes and
+	// finds another count than its own is not needed any more: the
+	// instance was started or stopped by hand meanwhile.
+	gen uint64
+}
+
+// process is a process of an instance, and what the manager opened for it.
+type process struct {
+	tree Tree
+	// stdin is the end of the pipe that the process reads from. The
+	// manager closes it to say that there is no more input.
+	stdin     *os.File
+	inputOnce sync.Once
+	inputErr  error
+	log       io.WriteCloser
+	// stop says that the process was asked to end: no restart follows.
+	stop bool
+	// done is closed when how the process ended is recorded.
+	done chan struct{}
+}
+
+// closeInput closes the end of the pipe that the process reads from. It is
+// closed once, however many ask for it, and the error is the same for
+// each.
+func (p *process) closeInput() error {
+	p.inputOnce.Do(func() { p.inputErr = p.stdin.Close() })
+	return p.inputErr
+}
+
+// newInstance is the instance of a definition as it is written, with
+// every field set (Instance.Filled). What cannot be used is refused, as
+// config.json refuses it.
+func newInstance(def Instance) (*instance, error) {
+	if err := def.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	return &instance{def: def, state: StateStopped}, nil
+}
+
+// status is what the manager says of the instance. The mutex is held.
+func (inst *instance) status() Status {
+	return Status{
+		Instance:  inst.def,
+		Run:       inst.run,
+		State:     inst.state,
+		PID:       inst.pid,
+		Exit:      inst.exit,
+		Error:     inst.err,
+		Warning:   inst.warning,
+		StartedAt: inst.startedAt,
+		EndedAt:   inst.endedAt,
+		Restarts:  inst.restarts,
+		RestartAt: inst.restartAt,
+	}
+}
+
+// start launches the process of the instance and gives it to a runner. A
+// process that could not be started leaves the instance "stopped", with
+// the error. The mutex is held.
+func (m *Manager) start(inst *instance) (Status, error) {
+	proc, err := m.launch(inst)
+	if err != nil {
+		inst.state, inst.proc, inst.pid, inst.err = StateStopped, nil, 0, err
+		m.log.Printf("cx %s: it could not be started: %v", inst.def.Name, err)
+		return Status{}, err
+	}
+	m.running(inst, proc)
+	m.runners.Add(1)
+	go m.lookAfter(inst, proc, inst.gen)
+	return inst.status(), nil
+}
+
+// running says that the process of the instance runs. The mutex is held.
+func (m *Manager) running(inst *instance, proc *process) {
+	inst.state, inst.proc, inst.pid = StateRunning, proc, proc.tree.PID()
+	inst.exit, inst.err, inst.endedAt = Exit{}, nil, time.Time{}
+	inst.startedAt = time.Now()
+	inst.warning = proc.tree.Problem()
+	m.log.Printf("cx %s: the process is started, with pid %d", inst.def.Name, inst.pid)
+	if inst.warning != "" {
+		m.log.Printf("cx %s: %s", inst.def.Name, inst.warning)
+	}
+}
+
+// launch starts the process of the instance, and keeps what it started
+// with. The mutex is held: starting takes a moment, and nothing may see
+// an instance half started.
+//
+// When it fails, nothing of what it made stays open.
+func (m *Manager) launch(inst *instance) (*process, error) {
+	if m.opts.Program == "" || m.opts.System == nil {
+		return nil, errors.New("this server has no cx program to start an " +
+			"instance with: it was not told where cx is")
+	}
+	if _, err := os.Stat(m.opts.Program); err != nil {
+		return nil, fmt.Errorf("the cx program is not next to the program of "+
+			"the server, where the build puts it: %w", err)
+	}
+	file, err := m.programFile(inst.def.File)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(m.opts.Files.Dir(), inst.def.Name)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("making the folder of the instance: %w", err)
+	}
+	log, err := m.opts.Files.OpenLog(inst.def.Name)
+	if err != nil {
+		return nil, fmt.Errorf("opening the log of the instance: %w", err)
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		if cerr := log.Close(); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
+		return nil, errors.Join(fmt.Errorf("making the input of the process: %w", err))
+	}
+	tree, err := m.opts.System.Start(Run{
+		Program: m.opts.Program,
+		Args:    cxArguments(inst.def, m.opts.Programs, file, dir),
+		Dir:     dir,
+		Stdin:   reader,
+		Stdout:  log,
+		Stderr:  log,
+		Memory:  inst.def.Memory,
+	})
+	// The read end is the process's now.
+	err = errors.Join(err, reader.Close())
+	if err != nil {
+		for _, c := range []io.Closer{log, writer} {
+			err = errors.Join(err, c.Close())
+		}
+		return nil, errors.Join(fmt.Errorf("starting cx: %w", err))
+	}
+	return &process{tree: tree, stdin: writer, log: log, done: make(chan struct{})}, nil
+}
+
+// cxArguments is how cx is given the instance: where a program finds what
+// it imports, the folder it may use, its output as it comes, the
+// libraries it may call, the program, and the arguments of the program.
+// The file comes after "--", so that a name which begins with "-" is the
+// program and not a flag of cx. Each argument of the program goes with
+// "++" in front, as cx reads them: nothing of them is taken for a flag of
+// cx.
+func cxArguments(def Instance, programs, file, dir string) []string {
+	args := []string{"--cxpath=" + programs, "--sandbox=" + dir, "-output-mode", "instant"}
+	if len(def.Enable) > 0 {
+		args = append(args, "--enable="+strings.Join(def.Enable, ","))
+	}
+	args = append(args, "--", file)
+	for _, arg := range def.Args {
+		args = append(args, "++"+arg)
+	}
+	return args
+}
+
+// programFile is where the program of an instance is: the .cx file in the
+// folder of the CX programs, and nowhere else (docs/design/M4-cx-manager.md,
+// section 2). The name was checked when the instance was given to the
+// manager. This looks at the disk: a link in the folder that leads out of
+// it is refused.
+func (m *Manager) programFile(name string) (string, error) {
+	root, err := os.OpenRoot(m.opts.Programs)
+	if err != nil {
+		return "", fmt.Errorf("opening the folder of the CX programs: %w", err)
+	}
+	defer func() {
+		// The error of the close is said and not dropped (rule C4).
+		if err := root.Close(); err != nil {
+			m.log.Printf("cx: closing the folder of the CX programs: %v", err)
+		}
+	}()
+	info, err := root.Stat(name)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", fmt.Errorf("%s is not in the folder of the CX programs", name)
+	case err != nil:
+		return "", fmt.Errorf("%s cannot be taken from the folder of the CX "+
+			"programs: %w", name, err)
+	case !info.Mode().IsRegular():
+		return "", fmt.Errorf("%s in the folder of the CX programs is not a file", name)
+	}
+	return filepath.Join(m.opts.Programs, filepath.FromSlash(name)), nil
+}
+
+// takeAway takes what a run left, its log and its folder, before the next
+// run of the same name starts. The mutex is held. The name is that of an
+// instance, which can only have letters in lower case, digits, "-" and
+// "_": its folder is in the folder of the instances, and nowhere else.
+func (m *Manager) takeAway(inst *instance) error {
+	if err := m.opts.Files.RemoveLog(inst.def.Name); err != nil {
+		return fmt.Errorf("taking the log of the run before away: %w", err)
+	}
+	dir := filepath.Join(m.opts.Files.Dir(), inst.def.Name)
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("taking the folder of the run before away: %w", err)
+	}
+	return nil
+}
+
+// lookAfter looks after the process of an instance: it records how the
+// process ended, follows the restart policy, and starts the process again
+// after the wait. It is the one goroutine of an instance that runs, or
+// waits to run, and it ends when nothing is started again. gen is the
+// count of the instance when the goroutine began (instance.gen).
+func (m *Manager) lookAfter(inst *instance, proc *process, gen uint64) {
+	defer m.runners.Done()
+	for {
+		wait, wake, again := m.ended(inst, proc, proc.tree.Wait())
+		if !again {
+			return
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+		case <-wake: // a start or a stop by hand
+		}
+		timer.Stop()
+
+		m.mu.Lock()
+		if m.closed || !inst.waiting || inst.gen != gen {
+			// Started by hand meanwhile: that process has its own
+			// runner. Or stopped. Or the manager is closed.
+			m.mu.Unlock()
+			return
+		}
+		inst.waiting, inst.wake, inst.restartAt = false, nil, time.Time{}
+		next, err := m.launch(inst)
+		if err == nil {
+			m.running(inst, next)
+			m.mu.Unlock()
+			proc = next
+			continue
+		}
+		// A process that cannot be started any more is not tried again:
+		// an administrator has to look, and the instance says why.
+		inst.state, inst.proc, inst.pid, inst.err = StateStopped, nil, 0, err
+		m.mu.Unlock()
+		m.log.Printf("cx %s: it could not be started again: %v", inst.def.Name, err)
+		return
+	}
+}
+
+// ended records how the process of the instance ended, and says whether
+// it is started again and after how long. It takes the mutex. When it
+// returns, what the manager opened for the process is closed, and the stop
+// of the process is over (proc.done).
+func (m *Manager) ended(inst *instance, proc *process, exit Exit) (
+	wait time.Duration, wake <-chan struct{}, again bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	name := inst.def.Name
+	for _, c := range []struct {
+		what string
+		file io.Closer
+	}{{"the input of the process", closerFunc(proc.closeInput)},
+		{"the log of the instance", proc.log}} {
+		// The error is said, and not dropped (rule C4).
+		if err := c.file.Close(); err != nil {
+			m.log.Printf("cx %s: after the process ended, closing %s: %v",
+				name, c.what, err)
+		}
+	}
+	inst.proc, inst.pid, inst.endedAt = nil, 0, time.Now()
+	if proc.stop {
+		inst.state = StateStopped
+		close(proc.done)
+		return 0, nil, false
+	}
+	inst.state, inst.exit = StateExited, exit
+	if !policyRestarts(inst.def, exit) {
+		m.log.Printf("cx %s: the process ended by itself %s", name, exit)
+		close(proc.done)
+		return 0, nil, false
+	}
+	wait = m.backoff(inst)
+	inst.restartAt = time.Now().Add(wait)
+	inst.waiting, inst.wake = true, make(chan struct{})
+	m.log.Printf("cx %s: the process ended by itself %s. It is started again "+
+		"in %v, as its policy says", name, exit, wait.Round(time.Millisecond))
+	close(proc.done)
+	return wait, inst.wake, true
+}
+
+// closerFunc makes a function an io.Closer.
+type closerFunc func() error
+
+func (f closerFunc) Close() error { return f() }
+
+// policyRestarts says whether the restart policy of an instance wants its
+// process started again after it ended like this (docs/design/M4-cx-manager.md,
+// section 6).
+func policyRestarts(def Instance, exit Exit) bool {
+	switch def.Restart {
+	case RestartAlways:
+		return true
+	case RestartOnFailure:
+		return exit.failure()
+	}
+	return false
+}
+
+// backoff is how long to wait before the instance is started again: the
+// first time restartMin, and each time twice as long, up to restartMax. An
+// instance that ran for restartRan or longer begins with restartMin again,
+// so one that runs well is not punished for ending. It counts the restart.
+// The mutex is held.
+func (m *Manager) backoff(inst *instance) time.Duration {
+	if inst.restarts > 0 && time.Since(inst.startedAt) >= m.restartRan {
+		inst.restarts = 0
+	}
+	wait := m.restartMin
+	for n := 0; n < inst.restarts && wait < m.restartMax; n++ {
+		wait *= 2
+	}
+	inst.restarts++
+	return min(wait, m.restartMax)
+}
+
+// cancelRestart says that a restart that waits does not come. The mutex is
+// held.
+func (m *Manager) cancelRestart(inst *instance) {
+	if !inst.waiting {
+		return
+	}
+	inst.waiting, inst.restartAt = false, time.Time{}
+	inst.gen++
+	close(inst.wake)
+	inst.wake = nil
+}
+
+// endProcess asks the process to end, waits for it up to the stop
+// timeout, and kills it then (docs/design/M4-cx-manager.md, section 5).
+//
+// It returns when how the process ended is recorded (proc.done), or with
+// an error when the process could not be ended: it runs on then, and the
+// runner that looks after it ends when it does.
+func (m *Manager) endProcess(proc *process) error {
+	var errs []error
+	// The input goes first: a program that reads it sees that there is
+	// no more, and can end by itself.
+	if err := proc.closeInput(); err != nil {
+		errs = append(errs, fmt.Errorf("closing the input of the process: %w", err))
+	}
+	if err := proc.tree.Ask(); err != nil {
+		errs = append(errs, fmt.Errorf("asking the process to end: %w", err))
+	}
+	select {
+	case <-proc.done:
+		return errors.Join(errs...)
+	case <-time.After(m.stopTimeout):
+	}
+	// Its time is over.
+	if err := proc.tree.Kill(); err != nil {
+		return errors.Join(append(errs,
+			fmt.Errorf("ending the process after %v: %w", m.stopTimeout, err))...)
+	}
+	select {
+	case <-proc.done:
+		return errors.Join(errs...)
+	case <-time.After(m.stopTimeout):
+		// Killed, and it did not end. Nothing more can be done from
+		// here; the error says it.
+		return errors.Join(append(errs, fmt.Errorf("the process did not end "+
+			"in %v after it was killed", m.stopTimeout))...)
+	}
+}

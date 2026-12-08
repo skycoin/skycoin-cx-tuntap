@@ -83,7 +83,7 @@ func TestSaveWritesWhatAnAdministratorCanReadAndEdit(t *testing.T) {
 	}
 	text := readFile(t, filepath.Join(s.Dir(), ConfigFile))
 	want := `{
-  "version": 2,
+  "version": 3,
   "address": "10.10.0.2",
   "routes": [
     "10.10.0.0/24"
@@ -97,6 +97,9 @@ func TestSaveWritesWhatAnAdministratorCanReadAndEdit(t *testing.T) {
     "default": "deny",
     "allow": [],
     "deny": []
+  },
+  "cx": {
+    "instances": []
   }
 }
 `
@@ -347,6 +350,23 @@ func sameConfig(a, b Config) bool {
 			return false
 		}
 	}
+	return sameInstances(a.CX.Instances, b.CX.Instances)
+}
+
+// sameInstances says whether two lists of CX instances say the same, in
+// the same order.
+func sameInstances(a, b []CXInstance) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		x, y := a[i], b[i]
+		if x.Name != y.Name || x.File != y.File || x.Autostart != y.Autostart ||
+			x.Restart != y.Restart || x.Memory != y.Memory ||
+			!slices.Equal(x.Args, y.Args) || !slices.Equal(x.Enable, y.Enable) {
+			return false
+		}
+	}
 	return true
 }
 
@@ -381,9 +401,9 @@ func TestSetFilterChangesOnlyTheLists(t *testing.T) {
 		MTU: got.MTU, Role: got.Role, Port: got.Port, Filter: f}) {
 		t.Errorf("after SetFilter the config is %+v", got)
 	}
-	// The file is now of version 2, and it keeps the lists.
+	// The file is now of version 3, and it keeps the lists.
 	text := readFile(t, filepath.Join(s.Dir(), ConfigFile))
-	for _, want := range []string{`"version": 2,`, `"address": "10.10.0.99"`,
+	for _, want := range []string{`"version": 3,`, `"address": "10.10.0.99"`,
 		`"filter": {`, `"default": "deny",`, `"allow": [`, `"10.10.0.1/32"`, `"deny": []`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("config.json has no %s:\n%s", want, text)

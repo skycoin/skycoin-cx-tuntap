@@ -15,6 +15,13 @@
 //	tuntap-cli deny add <rule>
 //	tuntap-cli deny remove <rule>
 //	tuntap-cli conns [-json]         show what passed and what was dropped
+//	tuntap-cli cx list [-json]       list the CX instances and their state
+//	tuntap-cli cx add [-autostart] [-restart <policy>] [-memory <size>]
+//	                 [-enable <libraries>] <name> <file.cx> [arguments]
+//	tuntap-cli cx start | stop | restart <name>
+//	tuntap-cli cx logs [-lines N] [-json] <name>
+//	tuntap-cli cx run [-memory <size>] [-enable <libraries>] <file.cx> [arguments]
+//	tuntap-cli cx remove <name>
 //	tuntap-cli version               print the version
 //
 // It needs administrator rights: only administrators can open the local
@@ -51,7 +58,8 @@ var dial = ipc.DialContext
 var timeout = time.Minute
 
 // answer is what the server said to a request: a status, the list of the
-// peers, the rules of a list, or the connection table.
+// peers, the rules of a list, the connection table, the CX instances, or
+// what one of them printed.
 type answer any
 
 func main() {
@@ -130,6 +138,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "allow", "deny":
 		var ok bool
 		call, asJSON, rest, ok = listCommand(api.List(command), rest, flags, stderr)
+		if !ok {
+			return 2
+		}
+	case "cx":
+		var ok bool
+		call, asJSON, rest, ok = cxCommand(rest, flags, stderr)
 		if !ok {
 			return 2
 		}
@@ -338,8 +352,9 @@ func explain(err error) string {
 
 // printAnswer prints what the server said as text: a status as "status"
 // does, the list of the peers as "peer list" does, the rules of a list as
-// "allow list" and "deny list" do, and the connection table as "conns"
-// does.
+// "allow list" and "deny list" do, the connection table as "conns" does,
+// the CX instances as "cx list" does, one of them as "cx start" does, and
+// what one of them printed as "cx logs" does.
 func printAnswer(w io.Writer, what answer) error {
 	switch said := what.(type) {
 	case api.Status:
@@ -353,6 +368,15 @@ func printAnswer(w io.Writer, what answer) error {
 		return nil
 	case []api.Conn:
 		return printConns(w, said)
+	case []api.CXStatus:
+		printCXList(w, said)
+		return nil
+	case api.CXStatus:
+		printCXStatus(w, said)
+		return nil
+	case logLines:
+		printCXLogs(w, said)
+		return nil
 	}
 	return fmt.Errorf("the server answered something that is not known: %T", what)
 }
@@ -591,6 +615,26 @@ func usage(w io.Writer) {
   deny remove <rule>    take a rule away
   conns [-json]         show what passed and what was dropped: the
                         addresses, the ports, when it was seen
+  cx list [-json]       list the CX instances: their state, the process
+                        that runs each, and whether it starts with the
+                        server
+  cx add [-autostart] [-restart never|on-failure|always]
+         [-memory <size>] [-enable <libraries>] <name> <file.cx> [arguments]
+                        register a CX program as an instance, and save it
+                        in config.json. The file is in the folder of the
+                        CX programs. What comes after it is the program's.
+                        It starts with "cx start", or with the server
+  cx start <name>       start the process of an instance
+  cx stop <name>        ask the process to end, and end it after five
+                        seconds
+  cx restart <name>     stop the instance and start it again
+  cx logs [-lines N] [-json] <name>
+                        show the last lines the program printed
+  cx run [-memory <size>] [-enable <libraries>] <file.cx> [arguments]
+                        start a CX program once. It is not saved in
+                        config.json, and it is named after its file
+  cx remove <name>      take an instance out of config.json. Its log
+                        and its folder stay
   version               print the version
 
 An address in neither list gets the default, which is "deny": nothing
