@@ -1,5 +1,5 @@
 TUNTAP: STEPS
-Version 4, 2026-12-08
+Version 5, 2026-12-08
 All milestones and review gates from tuntap-playbook.txt, in order.
 
 
@@ -167,11 +167,11 @@ Allow / deny lists
   From S2: the filter of M3 wraps the adapter and is the only device the
            transport sees; deny wins over allow; a list that cannot be
            loaded passes no traffic and says so in "status"; S3 is a full
-           review, with the fuzz test for an hour. Until M3 makes the rule
-           below, the Windows Firewall still blocks inbound on the tunnel
-           adapter unless an administrator adds a rule (R2-02), so the M3
-           tests need the rules of the moment that R2 used. See
-           docs/reviews/S2.md, "Notes for S3".
+           review, with the fuzz test for an hour. Until M3 made its rule,
+           the Windows Firewall blocked inbound on the tunnel adapter
+           unless an administrator added a rule (R2-02), so the tests
+           of M3 before that needed the rules of the moment that R2
+           used. See docs/reviews/S2.md, "Notes for S3".
 
   From R2: R2-02 is the first work of M3, and its design note says how.
            The reviewer proposes one inbound rule for the interface
@@ -180,10 +180,13 @@ Allow / deny lists
            S3 looks at the rule (docs/reviews/R2.md, R2-02).
            M3 compares its throughput with the number of M2 on the two
            machines of the second run of R2, with the same scripts,
-           which are in the history of the branch at 0cb5b17.
+           which are in the history of the branch at 0cb5b17. R3 did,
+           on the same two machines.
            The first run on two machines in M3 looks that a client
            which was a hub has no rule named tuntap after a start: no
-           machine has shown the fix of S2-02 yet.
+           machine had shown the fix of S2-02 yet. 2026-12-08: shown on
+           the laptop (docs/reviews/R2.md, "Follow-up by the M3
+           maintainer").
            R2-07 is for the boss: rule C1, and
            internal/transport/wg/port_windows.go.
 
@@ -197,8 +200,12 @@ Allow / deny lists
            end), and takes the three numbers of the note as a starting
            point: 1024 rules in a list, 4096 entries, 10 minutes. What
            the review and the boss change is changed before R3.
+           The same day: the note was reviewed in R3, after the code
+           (R3-03), and the owner signed the design off when M3 was
+           closed, with the default, the address and the three numbers
+           as they stand.
 
-  [ ] M3   Packet parser, filter around the adapter, rules (deny
+  [x] M3   Packet parser, filter around the adapter, rules (deny
            wins), connection table, allow, deny and conns commands.
            2026-12-08: the code is in its pull request.
            What ran on macOS: tools/check, and the tests with the race
@@ -263,15 +270,56 @@ Allow / deny lists
            the throughput over a tunnel between two machines. No
            Windows machine was reachable while M3 was coded. Both are
            for R3.
-  [ ] R3   Tech and code review of M3.
+           2026-12-08, after the reviews: closed with R3 and S3.
+           R3, by Codex, on eaf7476: the "done when" list on the two
+           machines with Windows 10 (a laptop, and one in VirtualBox),
+           with rules of a moment in the firewall; the throughput over
+           the tunnel with the filter, 108 to 133 Mbit/s over TCP
+           against 116 to 138 in R2, and 100 Mbit/s of UDP without
+           loss. R3-01: the two ways of one connection were one entry
+           of the table (fixed, c19f805). R3-02: the design note said
+           that an address in the form of IPv6 is taken in a rule,
+           which the code refuses (fixed, f94d368). R3-03: the note was
+           reviewed after the code, and the owner had not signed the
+           design off. The owner did so when M3 was closed.
+           S3, by DeepSeek Harness with a second reviewer, on eaf7476:
+           a full review, with fuzzing for 60, 30 and 10 minutes, and
+           no high finding. S3-01: an edit of config.json by hand was
+           applied by the next change through the CLI (fixed,
+           2097006). S3-02: a rule with a zone could put control
+           characters in the log (fixed by the review, 082889a).
+           The branch of M2 is merged (e7607a5), with the fixes and the
+           records of R2 and S2.
+           R2-02, the first work of M3: the program makes one inbound
+           rule, "tuntap tunnel", for the adapter tuntap only, when
+           the adapter comes up, and uninstall takes it away (3e94caf,
+           62876d2). Windows takes the adapters of a rule in one form
+           only, an array of variants by value, and finding it took
+           several runs on the runner. Shown with no rule made by hand:
+           on two machines with Windows 10, the laptop and its machine
+           in VirtualBox (docs/reviews/R2.md, follow-up), and on the
+           runner with one machine and a stand-in for the second (run
+           47995188205, at 8d58e82). Nothing passes by default; 5 of 5
+           each way with the network of the tunnel allowed; the rule
+           switched off by hand lets nothing in, and "down" and "up"
+           make it anew; a restart of the service on either side while
+           the other sends is answered again, after 15.9 s and after
+           6.1 s, which R2 and R3 left open; a hub made a client has no
+           rule tuntap after its start; uninstall leaves nothing.
+           Still open: govulncheck against vuln.go.dev for the code of
+           M3; the rule of the tunnel was coded after S3, and no
+           security review has read it, so S4 reads it first; the call
+           by value of the VARIANT ran on amd64 only; R2-07, for the
+           boss.
+  [x] R3   Tech and code review of M3.
            Before R3: the design note of M3, reviewed; and the boss's
            answer on the default, on the address that is matched, and
            on the three numbers.
-           2026-12-08: the review is in docs/reviews/R3.md. The
-           decision is "pass after fixes": R3-01 and R3-02 are low and
-           open, and R3-03 (the design review and the owner's
-           sign-off) is medium and open. So R3 has not passed, and M3
-           stays open.
+           2026-12-08: the review is in docs/reviews/R3.md, by Codex:
+           pass after fixes. R3-01 and R3-02 (low) are fixed, in
+           c19f805 and in f94d368. R3-03 (medium): the design note was
+           reviewed after the code and not before, and the owner signed
+           the design off when M3 was closed. So R3 has passed.
   [x] S3   Security review of M3 (full).
            Areas: filter, plus every area from S0 to S2.
            2026-12-08: pass, on eaf7476. No high finding. S3-01 (low,
@@ -281,14 +329,25 @@ Allow / deny lists
            is fixed: a rule with a zone could put control characters
            in the log and in the terminal.
            The branch predates the R2 and S2 changes (01ba5aa,
-           36edae3): their fixes and their records are not here.
-           R2-02's program part, the rule for the tunnel adapter, is
-           M3's first work and is not done; the R2 record here is the
-           pre-decision one. Merge the m2 branch, and do R2-02, before
-           M3 goes to main. M3 stays open until R3 and R2-02 close.
-           See docs/reviews/S3.md.
+           36edae3), so the review asked that the m2 branch be merged,
+           and that R2-02's program part be done, before M3 goes to
+           main. Both are done: the merge is e7607a5, and the rule of
+           the tunnel is 3e94caf and 62876d2, after this record. No
+           security review has read that rule: S4 reads it first.
+           M3 is closed.
+           See docs/reviews/S3.md, whose end says what changed after
+           it.
 
 CX manager
+
+  From S3: S4 reads the rule of the tunnel first (R2-02, in
+           internal/svc and in the engine): it was coded after S3, and
+           no security review has seen it. govulncheck against
+           vuln.go.dev is to run on the code of M3, which was scanned
+           with the official local database only. R2-07 is for the
+           boss. What a rule for the neighbor discovery of IPv6 should
+           look like is open: the filter drops it under the default
+           deny (docs/reviews/R3.md, and the pull request of M3).
 
   Before M4: design note (one page), reviewed. The boss's answer on
   CX is needed (use of the tunnel, graphics libraries, source in our

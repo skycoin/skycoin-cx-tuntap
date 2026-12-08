@@ -145,4 +145,8 @@ The rule is for that adapter only, and for every protocol: on another
 network of the machine the firewall stays as it is, and no filter of
 tuntap stands there. A block rule of the administrator wins over it.
 When the rule cannot be made, the adapter is up all the same and
-"status" carries a warning, as for the rule of a hub.
+"status" carries a warning, as for the rule of a hub. The firewall has
+to know the adapter when the rule is made, and it does as soon as the
+adapter is made: the rule was made right after the adapter on two
+machines with Windows 10 and on a runner, eight times out of eight
+(docs/reviews/R2.md, "Follow-up by the M3 maintainer: R2-02").

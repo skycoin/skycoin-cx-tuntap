@@ -162,7 +162,9 @@ every push to the main branch. The workflow is
   `TUNTAP_SERVICE_TEST=1`: `TestInstallAndUninstall`,
   `TestFirewallRule` and `TestTunnelFirewallRule` in `internal/svc`,
   and `TestAddressOfAnotherAdapter` in `internal/netcfg`. The comment
-  of each test says what it needs.
+  of each test says what it needs. `TestTunnelFirewallRule` makes the
+  adapter `tuntap` and takes it away again: run it while the service
+  is not up.
 
   The transport is tested with the real WireGuard device on both
   systems: two transports in one process talk to each other over UDP on

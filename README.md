@@ -22,7 +22,7 @@ security review (S), and is closed only when both pass.
 | M0 | Repository and offline build | closed (R0, S0 passed) |
 | M1 | Windows: adapter, server, CLI | closed (R1, S1 passed) |
 | M2 | Transport (WireGuard), two machines | closed (R2, S2 passed) |
-| M3 | Allow / deny lists | open; the code is in its pull request, its design note is to be reviewed, and R3 and S3 are not run |
+| M3 | Allow / deny lists | closed (R3, S3 passed) |
 | M4 | CX manager | open |
 | M5 | Web GUI | open |
 | M6 | Windows: all system traffic | open; needs the boss's confirmation |
@@ -50,12 +50,12 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   last handshake and its counters. `install` makes the firewall rule of
   a hub, and the server keeps it right, also when a hub is made a
   client. Windows Firewall lets nothing come in on the tunnel that has
-  no rule: the program makes the rule for the tunnel adapter, and the
-  lists say what passes (`docs/BUILD.md`, "Two machines"). The code is tested with the real WireGuard device, over
+  no rule: the program makes the rule for the tunnel adapter (M3), and
+  the lists say what passes (`docs/BUILD.md`, "Two machines"). The code is tested with the real WireGuard device, over
   UDP on one machine, and the "done when" list ran on two pairs of
   Windows machines. The record of R2 has the runs and the number of the
   throughput (`docs/reviews/R2.md`).
-- **The lists (M3, not yet accepted):** a filter sits around the
+- **The lists (M3):** a filter sits around the
   adapter and the transport sees only what it passes. An address in the
   deny list is dropped, one in the allow list passes, and any other
   gets the default, which is `deny`: a new installation passes nothing
@@ -63,9 +63,10 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   is the other end's. The CLI has `allow list`, `allow add`, `allow
   remove`, the same three for `deny`, and `conns`, which shows what
   passed and what was dropped. A change applies at once and is saved in
-  `config.json`. The packet parser was fuzzed for ten minutes without a
-  crash. The run on two Windows machines and the throughput with the
-  filter on are still to do (review R3).
+  `config.json`. The parser was fuzzed for an hour in the security
+  review, without a crash. The "done when" list ran on two Windows
+  machines, with the throughput measured, and so did the rule for the
+  tunnel adapter (`docs/reviews/R3.md`, `docs/reviews/R2.md`).
 - On macOS and Linux the programs start and say that they do not run
   there yet (M7 and M9).
 

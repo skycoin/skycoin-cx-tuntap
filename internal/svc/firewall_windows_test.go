@@ -246,7 +246,8 @@ func TestFirewallRule(t *testing.T) {
 // refuses the name of an adapter that is not there, so it has to know this
 // one at once. That is tried four times, and said in the log. Made again
 // for the same adapter, the rule stays as it is. Changed by somebody, or
-// switched off, it is made anew.
+// switched off, it is made anew. It makes the adapter and takes it away
+// again, so the service must not be up while it runs.
 func TestTunnelFirewallRule(t *testing.T) {
 	if os.Getenv("TUNTAP_SERVICE_TEST") == "" {
 		t.Skip("it runs only when TUNTAP_SERVICE_TEST is set: it changes the firewall of this machine")
