@@ -1,0 +1,12 @@
+package main
+
+import "sys/string"
+
+// An endless loop that uses the processor, and never reads its input.
+func main() {
+	var i i32
+	string.PrintLine("spinning")
+	for true {
+		i = i + 1
+	}
+}

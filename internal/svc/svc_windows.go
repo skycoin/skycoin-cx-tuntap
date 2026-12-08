@@ -230,6 +230,14 @@ func protectProgramFolder(exe string) error {
 			return fmt.Errorf("%s is not in %s: %w", name, folder, err)
 		}
 	}
+	// The folder of the .cx files is made now, so that an administrator
+	// finds it (playbook, M4). It is made before the folder around it
+	// gets its protection, and gets the same: only administrators can
+	// change what is in it.
+	cx := filepath.Join(folder, cxPrograms)
+	if err := os.MkdirAll(cx, 0o755); err != nil {
+		return fmt.Errorf("making the folder %s of the CX programs: %w", cx, err)
+	}
 	if err := state.SecureTree(folder, programDirSDDL,
 		programFileSDDL); err != nil {
 		return fmt.Errorf("giving %s its protection: %w", folder, err)

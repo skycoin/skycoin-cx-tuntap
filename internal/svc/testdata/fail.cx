@@ -1,0 +1,10 @@
+package main
+
+import "sys/os"
+import "sys/string"
+
+// Prints one line and ends with the code 3.
+func main() {
+	string.PrintLine("it fails")
+	os.Exit(3)
+}

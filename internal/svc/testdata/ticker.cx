@@ -1,0 +1,13 @@
+package main
+
+import "sys/string"
+import "sys/time"
+
+// Prints a line every 200 milliseconds, for ever.
+func main() {
+	var n i32
+	for true {
+		string.PrintLine("tick")
+		time.Sleep(200)
+	}
+}

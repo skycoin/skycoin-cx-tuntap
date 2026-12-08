@@ -1,0 +1,17 @@
+package main
+
+import "sys/os"
+import "sys/string"
+
+// Reads lines until its input ends, and ends well then.
+func main() {
+	var buffer [64]ui8
+	var length i32
+	string.PrintLine("reading")
+	length = os.InputLineRead(buffer)
+	for length >= 0 {
+		string.PrintLine("got a line")
+		length = os.InputLineRead(buffer)
+	}
+	string.PrintLine("input ended")
+}

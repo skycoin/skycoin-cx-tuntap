@@ -1,0 +1,26 @@
+package main
+
+import "sys/os"
+import "sys/string"
+
+// Prints how many arguments the program was given, and each of them.
+func main() {
+	var buffer [64]ui8
+	var bytes []ui8
+	var count i32
+	var i i32
+	var j i32
+	var length i32
+	var text str
+	count = os.ArgCount()
+	printf("args %d\n", count)
+	for i = 0; i < count; i++ {
+		length = os.ArgRead(i, buffer)
+		bytes = []ui8{}
+		for j = 0; j < length; j++ {
+			bytes = append(bytes, buffer[j])
+		}
+		text = string.StringOfBytes(bytes)
+		string.PrintLine(text)
+	}
+}
