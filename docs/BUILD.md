@@ -120,9 +120,17 @@ Three checks need more than the offline build and are not part of it:
 The race detector needs cgo, and a C compiler except on macOS. Run it
 as a test only. The shipped programs stay cgo-free.
 
-    go test -fuzz=<name> -fuzztime=10m ./internal/filter
+    go test -run '^$' -fuzz='^FuzzParse$' -fuzztime=10m ./internal/filter
 
-Fuzzing of the packet parser, from M3 on.
+Fuzzing of the packet parser, from M3 on: ten minutes without a crash
+(playbook, M3). `-run '^$'` leaves the other tests out. The `^` and the
+`$` make the name match `FuzzParse` alone, and not `FuzzParseRule`. Two
+more targets are in the package: `FuzzFilter` gives whatever comes
+through the whole path of a packet, out of the adapter and into it, and
+`FuzzParseRule` whatever comes as a rule. Run them for as long.
+
+A failing input is written to `testdata/fuzz/<name>/`. Keep it there:
+every run of the tests goes through it, with the seeds.
 
     govulncheck ./...
 
@@ -181,7 +189,9 @@ working tree was clean).
 M1 brings the Windows service, the adapter and the CLI. M2 brings the
 transport: a tunnel between two machines, with the peers of a machine in
 `config.json` and the private key of the machine in the state folder.
-macOS (M7) and Linux (M9) do not run yet; the programs say so.
+M3 brings the allow and deny lists: a filter around the adapter passes
+only what the lists allow, and the CLI changes them. macOS (M7) and
+Linux (M9) do not run yet; the programs say so.
 
 ### Install
 
@@ -237,12 +247,26 @@ Check it:
     tuntap-cli peer list [-json]
     tuntap-cli peer add <public-key> <address> [<endpoint>]
     tuntap-cli peer remove <public-key>
+    tuntap-cli allow list [-json]
+    tuntap-cli allow add <rule>
+    tuntap-cli allow remove <rule>
+    tuntap-cli deny list [-json]
+    tuntap-cli deny add <rule>
+    tuntap-cli deny remove <rule>
+    tuntap-cli conns [-json]
     tuntap-cli version
 
 A public key is 64 hex characters, or 44 of base64; `key -base64`
 prints the base64 form, as the tools of WireGuard do. `status` shows,
 for each peer, where it is reached, when the last handshake was, and
-how much went over the tunnel to it and came from it.
+how much went over the tunnel to it and came from it. After the peers
+it says what the filter does: the default, and both lists.
+
+A rule is an address, `10.10.0.1`, or a network, `10.10.0.0/24`.
+`allow add` and `deny add` give it to the filter at once and save it
+in `config.json`; `allow remove` and `deny remove` take it away in the
+same way. `conns` shows what passed and what the filter dropped. See
+"The lists".
 
 Both programs need administrator rights. A normal user gets "Access is
 denied" from the CLI: the local socket is a named pipe that only SYSTEM
@@ -255,7 +279,7 @@ drivers of Windows (docs/reviews/R2.md, R2-04).
 ### What is where
 
     C:\Program Files\tuntap\                    the programs and wintun.dll
-    %ProgramData%\tuntap\config.json            the configuration, with the peers
+    %ProgramData%\tuntap\config.json            the configuration, with the peers and the lists
     %ProgramData%\tuntap\private.key            the private key of this machine
     %ProgramData%\tuntap\tuntap.log             the log: two files of 1 MiB at most
     Windows Firewall, inbound rule "tuntap"    only on a hub: its UDP port
@@ -279,7 +303,7 @@ the server) and run `install` again. Do not make the folder by hand:
 ### config.json
 
     {
-      "version": 1,
+      "version": 2,
       "address": "10.10.0.2",
       "routes": [
         "10.10.0.0/24"
@@ -294,8 +318,19 @@ the server) and run `install` again. Do not make the folder by hand:
           "address": "10.10.0.1",
           "endpoint": "203.0.113.7:51820"
         }
-      ]
+      ],
+      "filter": {
+        "default": "deny",
+        "allow": [
+          "10.10.0.0/24"
+        ],
+        "deny": []
+      }
     }
+
+The file is written with empty lists as `[]`. A file of version 1, from
+M1 and M2, is read with empty lists and the default "deny", and is
+written as version 2 the next time the server saves it.
 
 address
   The address of this machine in the tunnel. Every machine needs
@@ -333,6 +368,23 @@ peers
     client names its hub here. A hub leaves it out for its clients: a
     client reaches the hub first, and the hub learns where the client
     is from that packet.
+filter
+  What passes through the tunnel (see "The lists"). Of it:
+  default
+    "deny" or "allow", for an address that is in neither list. It is
+    "deny" in a new installation. It is changed by hand here, and the
+    change applies at the next `up`, like the address.
+  allow
+    The rules that let traffic pass: each an address, `10.10.0.1`, or
+    a network, `10.10.0.0/24`. `tuntap-cli allow add` and `allow
+    remove` change the list and apply it at once; an edit by hand is
+    read at the next `up`. The server writes an address as the one
+    address it is, `10.10.0.1/32`.
+  deny
+    The rules that drop traffic, in the same form, changed by `deny
+    add` and `deny remove`. They win over the allow list.
+
+A list holds at most 1024 rules.
 
 The file is UTF-8. A byte order mark in front of it is passed over, since
 Windows PowerShell puts one there when it saves as UTF-8. A file in UTF-16
@@ -404,10 +456,12 @@ peer, the hub, and reaches it at its endpoint.
    says `(none)` until a client sends.
 
    A ping from one machine to the other does not go through by default,
-   and neither does a TCP connection. Windows Firewall counts the
-   adapter `tuntap` as a network of the Public profile, and lets nothing
-   come in on it that has no rule. Allow on each machine what the tunnel
-   should let in, in PowerShell as administrator. For ping:
+   and neither does a TCP connection. Two things stop it: Windows
+   Firewall, here, and the lists of the filter, in step 7. Windows
+   Firewall counts the adapter `tuntap` as a network of the Public
+   profile, and lets nothing come in on it that has no rule. Allow on
+   each machine what the tunnel should let in, in PowerShell as
+   administrator. For ping:
 
        New-NetFirewallRule -DisplayName "ping on the tunnel" -Direction Inbound -Action Allow -Protocol ICMPv4 -IcmpType 8 -InterfaceAlias tuntap
 
@@ -421,6 +475,17 @@ peer, the hub, and reaches it at its endpoint.
    its UDP port must be open there too. A ping to the public address of
    the hub says nothing about that: the cloud may let TCP in and stop
    UDP.
+
+7. Say what may pass through the tunnel. A new installation passes
+   nothing: the filter drops every packet whose address is in neither
+   list, since the default is "deny". On each machine, allow what it
+   should reach, one machine or the network of the tunnel:
+
+       tuntap-cli allow add 10.10.0.0/24
+
+   It goes to the filter at once and into `config.json`, and it is
+   still there after a restart. Until then, `tuntap-cli conns` shows
+   each ping as dropped. See "The lists".
 
 **After a restart.** The service starts by itself and brings the
 adapter up as `config.json` says. The tunnel comes back without a step
@@ -474,7 +539,10 @@ in VirtualBox on it, the tunnel gave 114 to 140 Mbit/s over TCP and
 
 M2 is not accepted until these are run on two Windows machines and the
 throughput is written down (playbook, section 6). That run is the
-review R2. The runs so far are in docs/reviews/R2.md.
+review R2. The runs so far are in docs/reviews/R2.md. For M3 the same
+machines run the lists (the "done when" list of M3, playbook, section
+6), and measure the throughput with the filter on; that is the review
+R3.
 
 To change the address or the routes, edit the file in an editor that
 runs as administrator. The server reads the file at every `up`, so
@@ -489,6 +557,57 @@ applied settings. `tuntap-cli status` reports the error in both cases.
 
 If Windows reports an address conflict, choose a different address in
 `config.json`. The server leaves the other adapter's address in place.
+
+### The lists
+
+The filter sits around the adapter. Every packet that leaves the
+machine and every packet that arrives passes it, and it decides by the
+address of the other end: the destination of a packet that leaves, the
+source of a packet that arrives. The first line that applies is the
+verdict:
+
+1. The packet is not IP, or its header cannot be parsed: it is dropped.
+2. The address is in the deny list: dropped.
+3. The address is in the allow list: passed.
+4. Otherwise the default, "deny" or "allow" in `config.json`.
+
+So the deny list makes exceptions inside an allowed network, and a new
+installation, with empty lists and the default "deny", passes nothing
+until an administrator allows something. A rule is for every port and
+every protocol: ports are not matched.
+
+    tuntap-cli allow add 10.10.0.0/24     the network of the tunnel may pass
+    tuntap-cli deny add 10.10.0.9         but this machine may not
+    tuntap-cli allow list
+    tuntap-cli deny remove 10.10.0.9
+    tuntap-cli status                     the default, and both lists
+
+A change is applied at once, without a restart, and saved in
+`config.json`. A rule that cannot be used is refused, for example one
+with bits after its network (`10.10.0.9/24`): write the network
+(`10.10.0.0/24`) or the address alone (`10.10.0.9`). `allow remove`
+and `deny remove` need the rule as the server keeps it, which
+`allow list` and `status` show: `10.10.0.1/32` for one machine, and
+`10.10.0.1` is read as the same rule. An address of IPv6 is written as
+it is, `fd00::1` or `fd00::/64`.
+
+`tuntap-cli conns` shows what the filter saw: for each connection, in
+each direction, whether its packets passed or were dropped, the
+addresses and ports, when a packet was seen first and last, and how
+many there were. The entry seen last comes first. The table holds at
+most 4096 entries, and an entry goes when nothing was seen of it for
+ten minutes. It is empty after every `up`. It holds addresses, ports
+and counts, never the contents of a packet, and none of it is in the
+log.
+
+Windows sends packets of its own into the adapter: to resolve names
+(LLMNR, UDP 5355) and to say which multicast groups it is in (IGMP, and
+MLD of IPv6). Under the default deny `conns` shows them as dropped.
+That is the filter at work, and not a fault. What has to be allowed for
+IPv6 through the tunnel, whose neighbor discovery is among them, is
+open in the review R3.
+
+The design of the filter is in `docs/design/M3-allow-deny-lists.md`.
 
 ### Debugging in a console
 
@@ -707,8 +826,15 @@ machine's public address says nothing about UDP.
 
 **"Request timed out." from a ping through the tunnel, or a connection
 through the tunnel that gets no answer**, while `status` shows a
-handshake on both machines. Windows Firewall lets nothing come in on
-the adapter `tuntap` that has no rule. Step 6 of "Two machines" has the
+handshake on both machines. Two things drop a packet without a word:
+the lists of the filter and Windows Firewall. `tuntap-cli conns` on the
+machine that sends says which. An entry with `deny`: the filter drops
+the address, since it is in the deny list, or in neither list while the
+default is "deny". `tuntap-cli status` shows the lists, and
+`tuntap-cli allow add <rule>` lets the address pass (step 7 of "Two
+machines"). An entry with `allow` and no answer: the packet went
+through the tunnel, and Windows Firewall lets nothing come in on the
+adapter `tuntap` that has no rule. Step 6 of "Two machines" has the
 rules. To see what the firewall drops, switch its log on
 (`Set-NetFirewallProfile -LogBlocked True`): it is
 `C:\Windows\System32\LogFiles\Firewall\pfirewall.log`, and a dropped
@@ -735,3 +861,34 @@ replace it. See "private.key".
 **"there is a peer with the public key ... already"**, **"there is a
 peer at the address ... already"** or **"a client has one peer"** (from
 `peer add`). Take that peer away first with `peer remove`.
+
+**'it is neither an address nor a network, like "10.10.0.1" or
+"10.10.0.0/24"'**, **"10.10.0.9/24 has bits after the network; write it
+as 10.10.0.0/24"**, **"::ffff:10.10.0.1 is an IPv6 form of an IPv4
+address; write it as 10.10.0.1"** or **"... has a zone, which an
+address of the tunnel cannot have"** (from `allow add`, `deny add`,
+`allow remove` and `deny remove`). The rule is written as the message
+says it must be: an address alone, `10.10.0.9`, or its network,
+`10.10.0.0/24`, and an address of IPv4 not in the form of IPv6.
+Nothing was changed.
+
+**"the allow list has the rule ... already"** (from `allow add`). The
+list has it. `tuntap-cli allow list` shows the rules of the list; take
+one away with `allow remove`.
+
+**"the deny list has no rule ..."** (from `deny remove`). The list has
+no such rule. `tuntap-cli deny list` shows the rules it has, in the
+form that `remove` takes.
+
+**'config.json: invalid config: "filter": "default" is "block", and it
+is "deny" or "allow"'**, **'config.json: invalid config: "10.10.0.9/24":
+10.10.0.9/24 has bits after the network; write it as 10.10.0.0/24'**
+or **'config.json: invalid config: the allow list has the rule
+10.10.0.0/24 twice'** (from `tuntap-cli up`, or in `status`). The lists
+in `config.json` cannot be read. The adapter does not come up, so
+nothing passes. Correct the file as the message says.
+
+**"config.json: invalid config: it has version 3, and this program reads
+versions 1 to 2"** (from `tuntap-cli up`, or in `status`). The file was
+written by a program that is newer than this one. Put back a file this
+program reads: a file of version 1 or 2.
