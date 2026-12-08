@@ -29,9 +29,12 @@ var (
 	sysStringLen      = oleaut32.NewProc("SysStringLen")
 	sysFreeString     = oleaut32.NewProc("SysFreeString")
 
-	// For a VARIANT (variant_windows.go): what it holds is let go, and an
-	// array is read.
+	// For a VARIANT (variant_windows.go): what it holds is let go, an
+	// array is made, and an array is read.
 	variantClear        = oleaut32.NewProc("VariantClear")
+	safeArrayCreate     = oleaut32.NewProc("SafeArrayCreateVector")
+	safeArrayPutElement = oleaut32.NewProc("SafeArrayPutElement")
+	safeArrayDestroy    = oleaut32.NewProc("SafeArrayDestroy")
 	safeArrayGetLBound  = oleaut32.NewProc("SafeArrayGetLBound")
 	safeArrayGetUBound  = oleaut32.NewProc("SafeArrayGetUBound")
 	safeArrayGetElement = oleaut32.NewProc("SafeArrayGetElement")
@@ -84,6 +87,60 @@ func callProc(proc *windows.LazyProc, args ...uintptr) error {
 		return nil
 	}
 	return comError(hr)
+}
+
+// The functions of IDispatch, after the three of IUnknown.
+const (
+	getIDsOfNames = 5 // IDispatch::GetIDsOfNames
+	invoke        = 6 // IDispatch::Invoke
+
+	// dispatchPropertyPut is INVOKE_PROPERTYPUT: a property is given its
+	// value. A value that goes to the property itself is named
+	// dispidPropertyPut (oaidl.h).
+	dispatchPropertyPut = 4
+	dispidPropertyPut   = -4
+)
+
+// dispParams is DISPPARAMS of IDispatch::Invoke: the arguments, and which
+// parameter each of the last ones is.
+type dispParams struct {
+	args   *variant // the last argument first
+	named  *int32   // the DISPIDs of the parameters that args are named by
+	nArgs  uint32
+	nNamed uint32
+}
+
+// putVariant gives the property with the name the value, which is a VARIANT,
+// through IDispatch::Invoke. The interfaces of a rule of the firewall are
+// the one property of tuntap that is one (INetFwRule::put_Interfaces). In
+// the table of that interface the value goes by value, and every system
+// passes that in its own way; through IDispatch it goes by pointer, the
+// same on every system.
+func (o *comObject) putVariant(name string, v *variant) error {
+	text, err := newBSTR(name)
+	if err != nil {
+		return err
+	}
+	defer freeBSTR(text)
+	var (
+		iid    windows.GUID // IID_NULL
+		names  = [...]bstr{text}
+		id     int32
+		named  = [...]int32{dispidPropertyPut}
+		badArg uint32
+	)
+	if err := o.call(getIDsOfNames, uintptr(unsafe.Pointer(&iid)),
+		uintptr(unsafe.Pointer(&names[0])), 1, 0,
+		uintptr(unsafe.Pointer(&id))); err != nil {
+		return fmt.Errorf("asking the firewall for the property %q: %w", name, err)
+	}
+	params := dispParams{args: v, named: &named[0], nArgs: 1, nNamed: 1}
+	if err := o.call(invoke, uintptr(uint32(id)), uintptr(unsafe.Pointer(&iid)),
+		0, dispatchPropertyPut, uintptr(unsafe.Pointer(&params)), 0, 0,
+		uintptr(unsafe.Pointer(&badArg))); err != nil {
+		return err
+	}
+	return nil
 }
 
 // set gives the property at, which is a string, its value.

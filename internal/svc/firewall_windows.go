@@ -63,16 +63,16 @@ const (
 	ruleSetPorts       = 18
 	ruleDirection      = 27
 	ruleSetDirection   = 28
-	// Interfaces says which adapters a rule is for. It is a VARIANT, which
-	// goes by value (variant_windows.go).
-	ruleInterfaces    = 29
-	ruleSetInterfaces = 30
-	ruleEnabled       = 33
-	ruleSetEnabled    = 34
-	ruleProfiles      = 37
-	ruleSetProfiles   = 38
-	ruleAction        = 41
-	ruleSetAction     = 42
+	// Interfaces says which adapters a rule is for. It is a VARIANT: it is
+	// read from the table, as here, and written through IDispatch
+	// (comObject.putVariant), since in the table it goes by value.
+	ruleInterfaces  = 29
+	ruleEnabled     = 33
+	ruleSetEnabled  = 34
+	ruleProfiles    = 37
+	ruleSetProfiles = 38
+	ruleAction      = 41
+	ruleSetAction   = 42
 )
 
 // What the rule says, as icftypes.h of the Windows SDK numbers it.
@@ -394,16 +394,15 @@ func (r *comObject) interfaceNames() ([]string, error) {
 	return v.strings()
 }
 
-// setInterfaces says which adapters the rule is for. The property takes a
-// VARIANT, which goes by value (variant_windows.go).
-func (r *comObject) setInterfaces(adapter string) error {
-	b, err := newBSTR(adapter)
+// setInterfaces says which adapters the rule is for: an array of their
+// names, as the documentation of the firewall says (INetFwRule).
+func (r *comObject) setInterfaces(adapters ...string) error {
+	v, err := stringVariant(adapters)
 	if err != nil {
 		return err
 	}
-	defer freeBSTR(b) // the firewall has a copy of its own after the call
-	v := variant{kind: vtBSTR, value: uintptr(unsafe.Pointer(b))}
-	return r.call(ruleSetInterfaces, variantArgs(&v)...)
+	defer v.free() // the firewall has a copy of its own after the call
+	return r.putVariant("Interfaces", v)
 }
 
 // newRule is a rule that lets UDP packets to port in, in every profile,

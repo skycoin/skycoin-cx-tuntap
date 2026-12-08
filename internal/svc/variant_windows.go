@@ -3,6 +3,7 @@
 package svc
 
 import (
+	"errors"
 	"fmt"
 	"syscall"
 	"unsafe"
@@ -12,7 +13,7 @@ import (
 // (oaidl.h of the Windows SDK): 2 bytes that say the kind, 6 bytes that are
 // nothing, and then the value. tuntap needs it for one property of a rule of
 // the firewall, which takes one and gives one: the interfaces of the rule
-// (firewall_windows.go).
+// (firewall_windows.go). It goes by pointer everywhere here.
 
 // The kinds that tuntap meets, from wtypes.h.
 const (
@@ -23,19 +24,67 @@ const (
 // variantSize is the size of a VARIANT: 8 bytes, and then twice a pointer.
 const variantSize = 8 + 2*unsafe.Sizeof(uintptr(0))
 
-// variant is a VARIANT. Only the value that tuntap uses is named: the
-// space of the value is 16 bytes on a system of 64 bits, and a string or
-// an array is a pointer in it.
+// variant is a VARIANT. Only the value that tuntap uses is named: a string,
+// or an array, is a pointer in the space of the value.
 type variant struct {
-	kind  uint16
-	_     [3]uint16
-	value uintptr
-	rest  uintptr // the rest of the space of the value: nothing for a pointer
+	kind uint16
+	_    [3]uint16
+	// value is the value when it is a pointer: a BSTR, or a SAFEARRAY.
+	value, rest uintptr
 }
 
 // A VARIANT is as large as variantSize says, or the calls of the firewall
 // that give one are wrong.
 var _ [unsafe.Sizeof(variant{}) - variantSize]byte
+
+// stringVariant is a variant that holds one string, or an array of them.
+// The caller lets it go with free.
+func stringVariant(items []string) (*variant, error) {
+	if len(items) == 1 {
+		b, err := newBSTR(items[0])
+		if err != nil {
+			return nil, err
+		}
+		return &variant{kind: vtBSTR, value: uintptr(unsafe.Pointer(b))}, nil
+	}
+	array, err := newStringArray(items)
+	if err != nil {
+		return nil, err
+	}
+	return &variant{kind: vtArray | vtBSTR, value: array}, nil
+}
+
+// newStringArray is an array of strings (a SAFEARRAY of BSTR) that COM
+// made. It is let go by free of a variant that holds it.
+func newStringArray(items []string) (uintptr, error) {
+	array, _, _ := syscall.SyscallN(safeArrayCreate.Addr(), uintptr(vtBSTR), 0,
+		uintptr(len(items)))
+	if array == 0 {
+		return 0, errors.New("COM gave no memory for an array")
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			callProc(safeArrayDestroy, array)
+		}
+	}()
+	for i, item := range items {
+		b, err := newBSTR(item)
+		if err != nil {
+			return 0, err
+		}
+		// The array gets a copy of the string.
+		index := int32(i)
+		err = callProc(safeArrayPutElement, array,
+			uintptr(unsafe.Pointer(&index)), uintptr(unsafe.Pointer(b)))
+		freeBSTR(b)
+		if err != nil {
+			return 0, fmt.Errorf("putting a string in an array: %w", err)
+		}
+	}
+	keep = true
+	return array, nil
+}
 
 // strings is what the value holds when it is a string, or an array of
 // strings. Anything else is an error that says the kind.
@@ -76,7 +125,7 @@ func stringsOfArray(array unsafe.Pointer) ([]string, error) {
 }
 
 // free lets what the value holds go, and makes the variant empty. It is
-// VariantClear, for a variant that COM filled.
+// VariantClear, for a variant that COM filled or that tuntap made.
 func (v *variant) free() {
 	syscall.SyscallN(variantClear.Addr(), uintptr(unsafe.Pointer(v)))
 }
