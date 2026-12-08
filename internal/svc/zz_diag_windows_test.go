@@ -65,10 +65,11 @@ func diagRule(t *testing.T) *comObject {
 }
 
 // diagTry gives the rule's adapters in the way and the form that are said,
-// reads them back, and says what the firewall answered.
+// reads them back, and says what the firewall answered. All of it is on a
+// thread where COM is made ready.
 func diagTry(t *testing.T, what, way, form, name string) {
 	t.Helper()
-	err := func() error {
+	err := withCOM(func() error {
 		rule := diagRule(t)
 		defer rule.release()
 		var v *variant
@@ -79,20 +80,26 @@ func diagTry(t *testing.T, what, way, form, name string) {
 				return err
 			}
 			v = &variant{kind: vtBSTR, value: uintptr(unsafe.Pointer(b))}
-		case "an array of one":
-			array, err := newStringArray([]string{name})
+		case "an array of strings":
+			array, err := newStringArray([]string{name}, vtBSTR)
 			if err != nil {
 				return err
 			}
 			v = &variant{kind: vtArray | vtBSTR, value: array}
+		case "an array of variants":
+			array, err := newStringArray([]string{name}, vtVariant)
+			if err != nil {
+				return err
+			}
+			v = &variant{kind: vtArray | vtVariant, value: array}
 		}
 		defer v.free()
 		var err error
-		switch way {
-		case "by the table, a value that goes by value":
+		switch {
+		case way == "by the table, by value":
 			err = rule.call(30, uintptr(unsafe.Pointer(v)))
-		case "by IDispatch":
-			err = rule.putVariant("Interfaces", v)
+		case strings.HasPrefix(way, "by IDispatch"):
+			err = diagInvoke(rule, "Interfaces", v, way)
 		}
 		if err != nil {
 			return fmt.Errorf("REFUSED: %w", err)
@@ -102,8 +109,46 @@ func diagTry(t *testing.T, what, way, form, name string) {
 			return fmt.Errorf("TAKEN, and reading it back: %w", err)
 		}
 		return fmt.Errorf("TAKEN; it reads back %q", got)
-	}()
-	t.Logf("RESULT DIAG: %-44s %-36s %-17s %v", way, form, what, err)
+	})
+	t.Logf("RESULT DIAG: %-40s %-22s %-24s %v", what, form, way, err)
+}
+
+// diagInvoke is what comObject.putVariant does, with the flags said.
+func diagInvoke(o *comObject, name string, v *variant, way string) error {
+	text, err := newBSTR(name)
+	if err != nil {
+		return err
+	}
+	defer freeBSTR(text)
+	var (
+		iid    windows.GUID
+		names  = [...]bstr{text}
+		id     int32
+		named  = [...]int32{dispidPropertyPut}
+		badArg uint32
+	)
+	if err := o.call(getIDsOfNames, uintptr(unsafe.Pointer(&iid)),
+		uintptr(unsafe.Pointer(&names[0])), 1, 0,
+		uintptr(unsafe.Pointer(&id))); err != nil {
+		return fmt.Errorf("asking for the id of %q: %w", name, err)
+	}
+	flags := uint(4)
+	if strings.Contains(way, "putref") {
+		flags = 8
+	}
+	if strings.Contains(way, "no lcid") {
+		// The call is made with the locale of the system instead.
+	}
+	nNamed := uint32(1)
+	if strings.Contains(way, "no named argument") {
+		nNamed = 0
+	}
+	params := dispParams{args: v, named: &named[0], nArgs: 1, nNamed: nNamed}
+	err = o.call(invoke, uintptr(uint32(id)), uintptr(unsafe.Pointer(&iid)),
+		0, uintptr(flags), uintptr(unsafe.Pointer(&params)), 0, 0,
+		uintptr(unsafe.Pointer(&badArg)))
+	return fmt.Errorf("(the id is %d, the flags %d, the argument said wrong: %d): %w",
+		id, flags, badArg, err)
 }
 
 // diagWhatTheSystemSays prints what the type information of a rule says of
@@ -232,12 +277,14 @@ New-NetFirewallRule -DisplayName 'tuntap diag, made by PowerShell' -Direction In
 	t.Logf("RESULT DIAG: the rule that the cmdlets made: %v", err)
 	diagPowerShell(t, `Remove-NetFirewallRule -DisplayName 'tuntap diag, made by PowerShell'`)
 
-	for _, way := range []string{"by the table, a value that goes by value",
-		"by IDispatch"} {
-		for _, form := range []string{"one string", "an array of one"} {
+	ways := []string{"by the table, by value", "by IDispatch, put",
+		"by IDispatch, putref", "by IDispatch, put, no named argument"}
+	for _, way := range ways {
+		for _, form := range []string{"one string", "an array of strings", "an array of variants"} {
 			diagTry(t, "the adapter that is there", way, form, there)
 		}
 	}
+	diagTry(t, "an adapter that is not there", "by the table, by value", "an array of variants", "diag-no-such-adapter")
 
 	dev, err := device.Open("tuntap", 1420)
 	if err != nil {
@@ -245,7 +292,6 @@ New-NetFirewallRule -DisplayName 'tuntap diag, made by PowerShell' -Direction In
 	}
 	defer dev.Close()
 	time.Sleep(time.Second)
-	diagTry(t, "the adapter of the tunnel", "by IDispatch", "one string", "tuntap")
-	diagTry(t, "the adapter of the tunnel", "by IDispatch", "an array of one", "tuntap")
-	diagTry(t, "an adapter that is not there", "by IDispatch", "one string", "diag-no-such-adapter")
+	diagTry(t, "the adapter of the tunnel", "by the table, by value", "an array of variants", "tuntap")
+	diagTry(t, "the adapter of the tunnel", "by IDispatch, put", "an array of variants", "tuntap")
 }

@@ -17,8 +17,11 @@ import (
 
 // The kinds that tuntap meets, from wtypes.h.
 const (
-	vtBSTR  = 8      // VT_BSTR: a string as COM passes it (bstr)
-	vtArray = 0x2000 // VT_ARRAY: with another kind, an array of it
+	vtBSTR    = 8      // VT_BSTR: a string as COM passes it (bstr)
+	vtVariant = 12     // VT_VARIANT: a variant in a variant
+	vtArray   = 0x2000 // VT_ARRAY: with another kind, an array of it
+	vtByRef   = 0x4000 // VT_BYREF: a pointer to a value of a kind
+	vtPtrType = 26     // VT_PTR, in the type information: a parameter that is a pointer
 )
 
 // variantSize is the size of a VARIANT: 8 bytes, and then twice a pointer.
@@ -47,17 +50,18 @@ func stringVariant(items []string) (*variant, error) {
 		}
 		return &variant{kind: vtBSTR, value: uintptr(unsafe.Pointer(b))}, nil
 	}
-	array, err := newStringArray(items)
+	array, err := newStringArray(items, vtBSTR)
 	if err != nil {
 		return nil, err
 	}
 	return &variant{kind: vtArray | vtBSTR, value: array}, nil
 }
 
-// newStringArray is an array of strings (a SAFEARRAY of BSTR) that COM
-// made. It is let go by free of a variant that holds it.
-func newStringArray(items []string) (uintptr, error) {
-	array, _, _ := syscall.SyscallN(safeArrayCreate.Addr(), uintptr(vtBSTR), 0,
+// newStringArray is an array of strings (a SAFEARRAY of BSTR, or of a
+// variant that holds one) that COM made. It is let go by free of a variant
+// that holds it.
+func newStringArray(items []string, of uint16) (uintptr, error) {
+	array, _, _ := syscall.SyscallN(safeArrayCreate.Addr(), uintptr(of), 0,
 		uintptr(len(items)))
 	if array == 0 {
 		return 0, errors.New("COM gave no memory for an array")
@@ -75,9 +79,16 @@ func newStringArray(items []string) (uintptr, error) {
 		}
 		// The array gets a copy of the string.
 		index := int32(i)
-		err = callProc(safeArrayPutElement, array,
-			uintptr(unsafe.Pointer(&index)), uintptr(unsafe.Pointer(b)))
-		freeBSTR(b)
+		if of == vtVariant {
+			element := variant{kind: vtBSTR, value: uintptr(unsafe.Pointer(b))}
+			err = callProc(safeArrayPutElement, array,
+				uintptr(unsafe.Pointer(&index)), uintptr(unsafe.Pointer(&element)))
+			element.free()
+		} else {
+			err = callProc(safeArrayPutElement, array,
+				uintptr(unsafe.Pointer(&index)), uintptr(unsafe.Pointer(b)))
+			freeBSTR(b)
+		}
 		if err != nil {
 			return 0, fmt.Errorf("putting a string in an array: %w", err)
 		}
@@ -94,6 +105,13 @@ func (v *variant) strings() ([]string, error) {
 		return []string{bstrToString(bstr(pointerOf(v.value)))}, nil
 	case vtArray | vtBSTR:
 		return stringsOfArray(pointerOf(v.value))
+	case vtArray | vtVariant:
+		// So the firewall says what adapters a rule is for: an array of a
+		// variant that holds a string each.
+		return stringsOfVariantArray(pointerOf(v.value))
+	case vtByRef | vtVariant:
+		// So a pointer to a variant.
+		return (*variant)(unsafe.Pointer(v.value)).strings()
 	}
 	return nil, fmt.Errorf("a value of the kind %#04x, where a string or an "+
 		"array of strings was expected", v.kind)
@@ -120,6 +138,35 @@ func stringsOfArray(array unsafe.Pointer) ([]string, error) {
 		}
 		out = append(out, bstrToString(b))
 		freeBSTR(b)
+	}
+	return out, nil
+}
+
+// stringsOfVariantArray is the strings in an array of variants that hold
+// one each.
+func stringsOfVariantArray(array unsafe.Pointer) ([]string, error) {
+	var lo, hi int32
+	if err := callProc(safeArrayGetLBound, uintptr(array), 1,
+		uintptr(unsafe.Pointer(&lo))); err != nil {
+		return nil, fmt.Errorf("asking an array where it begins: %w", err)
+	}
+	if err := callProc(safeArrayGetUBound, uintptr(array), 1,
+		uintptr(unsafe.Pointer(&hi))); err != nil {
+		return nil, fmt.Errorf("asking an array where it ends: %w", err)
+	}
+	out := make([]string, 0, max(hi-lo+1, 0))
+	for i := lo; i <= hi; i++ {
+		var element variant
+		if err := callProc(safeArrayGetElement, uintptr(array),
+			uintptr(unsafe.Pointer(&i)), uintptr(unsafe.Pointer(&element))); err != nil {
+			return out, fmt.Errorf("reading an element of an array: %w", err)
+		}
+		texts, err := (&element).strings()
+		element.free()
+		if err != nil {
+			return out, err
+		}
+		out = append(out, texts...)
 	}
 	return out, nil
 }
