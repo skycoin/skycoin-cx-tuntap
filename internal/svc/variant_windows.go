@@ -20,8 +20,6 @@ const (
 	vtBSTR    = 8      // VT_BSTR: a string as COM passes it (bstr)
 	vtVariant = 12     // VT_VARIANT: a variant in a variant
 	vtArray   = 0x2000 // VT_ARRAY: with another kind, an array of it
-	vtByRef   = 0x4000 // VT_BYREF: a pointer to a value of a kind
-	vtPtrType = 26     // VT_PTR, in the type information: a parameter that is a pointer
 )
 
 // variantSize is the size of a VARIANT: 8 bytes, and then twice a pointer.
@@ -109,9 +107,6 @@ func (v *variant) strings() ([]string, error) {
 		// So the firewall says what adapters a rule is for: an array of a
 		// variant that holds a string each.
 		return stringsOfVariantArray(pointerOf(v.value))
-	case vtByRef | vtVariant:
-		// So a pointer to a variant.
-		return (*variant)(unsafe.Pointer(v.value)).strings()
 	}
 	return nil, fmt.Errorf("a value of the kind %#04x, where a string or an "+
 		"array of strings was expected", v.kind)
