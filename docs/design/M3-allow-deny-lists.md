@@ -1,9 +1,11 @@
 # M3 — Allow / deny lists: design note
 
 - Date: 2026-12-08. Author: the M3 maintainer.
-- Status: written before the code of M3, as the playbook asks, and to
-  be reviewed first (section 7, "Design note"). What the reviewer
-  changes is changed in the code before R3.
+- Status: written before the code of M3, but reviewed after it, in R3
+  (R3-03): not in the order in which the playbook asks (section 7,
+  "Design note"). The design stands as reviewed, with the sign-off of
+  the owner when M3 was closed. What R3 and S3 changed is in the text,
+  with the number of the finding.
 
 ## 1. Where the filter sits
 
@@ -34,9 +36,11 @@ range.
 
 The remote one: the destination of a packet that leaves, the source of
 a packet that arrives. Ports and protocols are never matched. An IPv4
-rule matches IPv4 packets only, an IPv6 rule IPv6 packets. An address
-in the IPv6 form of an IPv4 one (`::ffff:10.0.0.1`) counts as the IPv4
-address, in a packet and in a rule: one rule covers both spellings.
+rule matches IPv4 packets only, an IPv6 rule IPv6 packets. In a packet,
+an address in the IPv6 form of an IPv4 one (`::ffff:10.0.0.1`) is read
+as the IPv4 address, so the rule `10.0.0.1` covers it. In a rule, that
+form is refused and the message gives the IPv4 spelling: a rule is
+written in one way only (R3-02).
 
 ## 4. A rule
 
