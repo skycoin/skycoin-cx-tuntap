@@ -1,0 +1,76 @@
+
+=== install  (08:45:06)
+  The service "tuntap" is installed and running. It starts again after a reboot.
+    Program:  C:\Program Files\tuntap
+    Config:   C:\ProgramData\tuntap\config.json
+    Log:      C:\ProgramData\tuntap\tuntap.log
+  Show the adapter with "tuntap-cli status", and the public key of this machine with "tuntap-cli key". Stop the service with "net stop tuntap".
+RESULT INSTALL: exit code 0
+
+=== wait for up  (08:45:07)
+State:    up
+Adapter:  tuntap
+Role:     client
+Address:  10.10.0.2
+Routes:   10.10.0.0/24
+MTU:      1420
+Key:      <public key>
+UDP port: 61500
+Peers:    1
+Peer 10.10.0.1:
+  Key:        <public key>
+  Endpoint:   <address-of-a-network-at-home>:51820
+  Handshake:  2s ago
+  Sent:       180 B
+  Received:   92 B
+Filter:   default deny
+Allow:    (none)
+Deny:     (none)
+Version:  0.0.0
+
+RESULT RULES after install, with no rule made by hand : [tuntap tunnel] enabled True, Inbound, Allow, profile Any, protocol Any, local port [Any], for the adapters [tuntap]
+RESULT ADAPTER: [tuntap] Up, Tuntap Tunnel
+RESULT ROUTES: of 10.10.0.* : 3
+RESULT SERVICE: Running
+
+=== config.json  (08:45:26)
+  {
+    "version": 1,
+    "address": "10.10.0.2",
+    "routes": [
+      "10.10.0.0/24"
+    ],
+    "mtu": 1420,
+    "up": true,
+    "role": "client",
+    "port": 51820,
+    "peers": [
+      {
+        "public_key": "<public key>",
+        "address": "10.10.0.1",
+        "endpoint": "<address-of-a-network-at-home>:51820"
+      }
+    ]
+  }
+
+=== the last lines of the log  (08:45:26)
+  log: 2026/12/07 18:42:05 tuntap-server: bringing the adapter "tuntap" up, as config.json says (address 10.10.0.2, routes [10.10.0.0/24], mtu 1420)
+  log: 2026/12/07 18:42:06 tuntap-server: Installing driver 0.14
+  log: 2026/12/07 18:42:06 tuntap-server: Extracting driver
+  log: 2026/12/07 18:42:06 tuntap-server: Installing driver
+  log: 2026/12/07 18:42:07 tuntap-server: Creating adapter
+  log: 2026/12/07 18:44:34 tuntap-server: peer add: asked through the API
+  log: 2026/12/07 18:44:34 tuntap-server: peer add: the peer <public key> at 10.10.0.1 is given to the transport and saved
+  log: 2026/12/07 19:10:15 tuntap-server: tuntap-server stopped
+  log: 2026/12/07 19:12:26 tuntap-server: tuntap-server 0.0.0 starts (windows/amd64)
+  log: 2026/12/07 19:12:27 tuntap-server: tuntap-server is ready: the local socket listens
+  log: 2026/12/07 19:12:32 tuntap-server: bringing the adapter "tuntap" up, as config.json says (address 10.10.0.2, routes [10.10.0.0/24], mtu 1420)
+  log: 2026/12/07 19:12:39 tuntap-server: Using existing driver 0.14
+  log: 2026/12/07 19:12:39 tuntap-server: Creating adapter
+  log: 2026/12/07 20:15:39 tuntap-server: tuntap-server stopped
+  log: 2026/12/08 05:15:06 tuntap-server: tuntap-server 0.0.0 starts (windows/amd64)
+  log: 2026/12/08 05:15:06 tuntap-server: tuntap-server is ready: the local socket listens
+  log: 2026/12/08 05:15:06 tuntap-server: bringing the adapter "tuntap" up, as config.json says (address 10.10.0.2, routes [10.10.0.0/24], mtu 1420)
+  log: 2026/12/08 05:15:07 tuntap-server: Using existing driver 0.14
+  log: 2026/12/08 05:15:07 tuntap-server: Creating adapter
+  log: 2026/12/08 05:15:08 tuntap-server: the adapter "tuntap" is up (address 10.10.0.2, routes [10.10.0.0/24], mtu 1420)

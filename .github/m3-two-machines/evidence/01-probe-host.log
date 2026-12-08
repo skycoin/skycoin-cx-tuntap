@@ -1,0 +1,140 @@
+the adapter that is up: [Wi-Fi]  [<network card>
+netsh says of the rule the cmdlets made:
+
+Rule Name:                            tm-probe
+----------------------------------------------------------------------
+Enabled:                              Yes
+Direction:                            In
+Profiles:                             Domain,Private,Public
+Grouping:                             
+LocalIP:                              Any
+RemoteIP:                             Any
+Protocol:                             Any
+Edge traversal:                       No
+Action:                               Allow
+Ok.
+
+
+the type of the object: Microsoft.Management.Infrastructure.CimInstance
+every property of its interface filter:
+
+
+InterfaceAlias          : Wi-Fi
+Caption                 : 
+Description             : 
+ElementName             : 
+InstanceID              : <id>
+CommunicationStatus     : 
+DetailedStatus          : 
+HealthState             : 
+InstallDate             : 
+Name                    : 
+OperatingStatus         : 
+OperationalStatus       : 
+PrimaryStatus           : 
+Status                  : 
+StatusDescriptions      : 
+CreationClassName       : <id>
+IsNegated               : 
+SystemCreationClassName : 
+SystemName              : 
+PSComputerName          : 
+CimClass                : root/standardcimv2:MSFT_NetInterfaceFilter
+CimInstanceProperties   : {Caption, Description, ElementName, InstanceID...}
+CimSystemProperties     : Microsoft.Management.Infrastructure.CimSystemProperties
+
+
+
+
+RESULT PROBE: InterfaceAlias [Wi-Fi]; Interfaces []; InterfaceType []
+--- a rule made with netsh, for the same adapter
+
+The specified interface type is not valid.
+
+Usage: add rule name=<string>
+      dir=in|out
+      action=allow|block|bypass
+      [program=<program path>]
+      [service=<service short name>|any]
+      [description=<string>]
+      [enable=yes|no (default=yes)]
+      [profile=public|private|domain|any[,...]]
+      [localip=any|<IPv4 address>|<IPv6 address>|<subnet>|<range>|<list>]
+      [remoteip=any|localsubnet|dns|dhcp|wins|defaultgateway|
+         <IPv4 address>|<IPv6 address>|<subnet>|<range>|<list>]
+      [localport=0-65535|<port range>[,...]|RPC|RPC-EPMap|IPHTTPS|any (default=any)]
+      [remoteport=0-65535|<port range>[,...]|any (default=any)]
+      [protocol=0-255|icmpv4|icmpv6|icmpv4:type,code|icmpv6:type,code|
+         tcp|udp|any (default=any)]
+      [interfacetype=wireless|lan|ras|any]
+      [rmtcomputergrp=<SDDL string>]
+      [rmtusrgrp=<SDDL string>]
+      [edge=yes|deferapp|deferuser|no (default=no)]
+      [security=authenticate|authenc|authdynenc|authnoencap|notrequired 
+         (default=notrequired)]
+
+Remarks:
+
+      - Add a new inbound or outbound rule to the firewall policy.
+      - Rule name should be unique and cannot be "all".
+      - If a remote computer or user group is specified, security must be
+        authenticate, authenc, authdynenc, or authnoencap.
+      - Setting security to authdynenc allows systems to dynamically
+        negotiate the use of encryption for traffic that matches
+        a given Windows Defender Firewall rule. Encryption is negotiated based on
+        existing connection security rule properties. This option
+        enables the ability of a machine to accept the first TCP
+        or UDP packet of an inbound IPsec connection as long as
+        it is secured, but not encrypted, using IPsec.
+        Once the first packet is processed, the server will
+        re-negotiate the connection and upgrade it so that
+        all subsequent communications are fully encrypted.
+      - If action=bypass, the remote computer group must be specified when dir=in.
+      - If service=any, the rule applies only to services.
+      - ICMP type or code can be "any".
+      - Edge can only be specified for inbound rules.
+      - AuthEnc and authnoencap cannot be used together.
+      - Authdynenc is valid only when dir=in.
+      - When authnoencap is set, the security=authenticate option becomes an
+        optional parameter.
+
+Examples:
+
+      Add an inbound rule with no encapsulation security for browser.exe:
+      netsh advfirewall firewall add rule name="allow browser"
+      dir=in program="c:\programfiles\browser\browser.exe"
+      security=authnoencap action=allow
+
+      Add an outbound rule for port 80:
+      netsh advfirewall firewall add rule name="allow80"
+      protocol=TCP dir=out localport=80 action=block
+
+      Add an inbound rule requiring security and encryption
+      for TCP port 80 traffic:
+      netsh advfirewall firewall add rule
+      name="Require Encryption for Inbound TCP/80"
+      protocol=TCP dir=in localport=80 security=authdynenc
+      action=allow
+
+      Add an inbound rule for browser.exe and require security
+      netsh advfirewall firewall add rule name="allow browser"
+      dir=in program="c:\program files\browser\browser.exe"
+      security=authenticate action=allow
+
+      Add an authenticated firewall bypass rule for group
+      acmedomain\scanners identified by a SDDL string:
+      netsh advfirewall firewall add rule name="allow scanners"
+      dir=in rmtcomputergrp=<SDDL string> action=bypass
+      security=authenticate
+
+      Add an outbound allow rule for local ports 5000-5010 for udp-
+      Add rule name="Allow port range" dir=out protocol=udp localport=5000-5010 action=allow
+left: 0 rules named tm-probe
+Get-NetFirewallRule : No MSFT_NetFirewallRule objects found with property 'DisplayName' equal to 'tm-probe-netsh'.  
+Verify the value of the property and retry.
+At C:\ProgramData\tm\run-01-probe-interface-filter_.ps1:19 char:10
++     $g = Get-NetFirewallRule -DisplayName 'tm-probe-netsh' | Get-NetF ...
++          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (tm-probe-netsh:String) [Get-NetFirewallRule], CimJobException
+    + FullyQualifiedErrorId : CmdletizationQuery_NotFound_DisplayName,Get-NetFirewallRule
+ 

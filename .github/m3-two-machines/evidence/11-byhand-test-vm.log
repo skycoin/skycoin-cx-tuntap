@@ -1,0 +1,58 @@
+
+=== the tests by hand  (08:42:44)
+=== RUN   TestFirewallRule
+    firewall_windows_test.go:174: RESULT M2: the firewall has the rule "tuntap": {enabled:true protocol:17 direction:1 action:1 profiles:2147483647 ports:51820 interfaces:[]}
+    firewall_windows_test.go:176: netsh says:
+        
+        Rule Name:                            tuntap
+        ----------------------------------------------------------------------
+        Enabled:                              Yes
+        Direction:                            In
+        Profiles:                             Domain,Private,Public
+        Grouping:                             
+        LocalIP:                              Any
+        RemoteIP:                             Any
+        Protocol:                             UDP
+        LocalPort:                            51820
+        RemotePort:                           Any
+        Edge traversal:                       No
+        Action:                               Allow
+        Ok.
+        
+--- PASS: TestFirewallRule (2.47s)
+=== RUN   TestTunnelFirewallRule
+2026/12/08 08:42:48 Using existing driver 0.14
+2026/12/08 08:42:48 Creating adapter
+    firewall_windows_test.go:279: RESULT M3: try 1: the adapter "tuntap" was made in 1.351s; the rule is made right after it
+    firewall_windows_test.go:290: RESULT M3: the firewall has the rule "tuntap tunnel": {enabled:true protocol:256 direction:1 action:1 profiles:2147483647 ports: interfaces:[tuntap]}
+    firewall_windows_test.go:292: netsh says:
+        
+        Rule Name:                            tuntap tunnel
+        ----------------------------------------------------------------------
+        Enabled:                              Yes
+        Direction:                            In
+        Profiles:                             Domain,Private,Public
+        Grouping:                             
+        LocalIP:                              Any
+        RemoteIP:                             Any
+        Protocol:                             Any
+        Edge traversal:                       No
+        Action:                               Allow
+        Ok.
+        
+2026/12/08 08:42:53 Using existing driver 0.14
+2026/12/08 08:42:53 Creating adapter
+    firewall_windows_test.go:378: RESULT M3: try 2: the adapter "tuntap" was made in 1.454s; the rule is made right after it
+2026/12/08 08:42:56 Using existing driver 0.14
+2026/12/08 08:42:56 Creating adapter
+    firewall_windows_test.go:378: RESULT M3: try 3: the adapter "tuntap" was made in 1.686s; the rule is made right after it
+2026/12/08 08:43:01 Using existing driver 0.14
+2026/12/08 08:43:01 Creating adapter
+    firewall_windows_test.go:378: RESULT M3: try 4: the adapter "tuntap" was made in 2.163s; the rule is made right after it
+--- PASS: TestTunnelFirewallRule (18.56s)
+PASS
+RESULT BY-HAND: the test program gave exit code 0
+RESULT RULES after the tests by hand : the firewall has no rule named tuntap or tuntap tunnel
+RESULT ADAPTER: none named tuntap
+RESULT ROUTES: of 10.10.0.* : 0
+RESULT SERVICE: none

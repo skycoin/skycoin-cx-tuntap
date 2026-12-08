@@ -1,0 +1,56 @@
+
+=== net stop tuntap  (08:56:22)
+.
+The tuntap service was stopped successfully.
+
+
+=== config.json: the role hub -> client  (08:56:25)
+The tuntap service is starting.
+The tuntap service was started successfully.
+
+RESULT: the adapter did not come up: the adapter is not up after 90 s
+State:    down
+Adapter:  (none)
+Role:     (none)
+Address:  (none)
+Routes:   (none)
+MTU:      (none)
+Key:      <public key>
+UDP port: (none)
+Peers:    (none)
+Filter:   (none)
+Allow:    (none)
+Deny:     (none)
+Error:    config.json: invalid config: a client reaches its hub at an endpoint, and peer 1 (10.10.0.2) has none
+Version:  0.0.0
+
+  log: 2026/12/07 18:44:19 tuntap-server: peer add: the peer <public key> at 10.10.0.2 is given to the transport and saved
+  log: 2026/12/07 20:15:23 tuntap-server: tuntap-server stopped
+  log: 2026/12/08 05:14:45 tuntap-server: tuntap-server 0.0.0 starts (windows/amd64)
+  log: 2026/12/08 05:14:45 tuntap-server: tuntap-server is ready: the local socket listens
+  log: 2026/12/08 05:14:45 tuntap-server: bringing the adapter "tuntap" up, as config.json says (address 10.10.0.1, routes [10.10.0.0/24], mtu 1420)
+  log: 2026/12/08 05:14:45 tuntap-server: Using existing driver 0.14
+  log: 2026/12/08 05:14:45 tuntap-server: Creating adapter
+  log: 2026/12/08 05:14:46 tuntap-server: the adapter "tuntap" is up (address 10.10.0.1, routes [10.10.0.0/24], mtu 1420)
+  log: 2026/12/08 05:17:27 tuntap-server: allow add: asked through the API
+  log: 2026/12/08 05:17:27 tuntap-server: allow add: the rule 10.10.0.0/24 is added in the filter and in config.json
+  log: 2026/12/08 05:18:49 tuntap-server: down: asked through the API
+  log: 2026/12/08 05:18:56 tuntap-server: up: asked through the API
+  log: 2026/12/08 05:18:56 tuntap-server: Using existing driver 0.14
+  log: 2026/12/08 05:18:56 tuntap-server: Creating adapter
+  log: 2026/12/08 05:18:57 tuntap-server: up: the adapter "tuntap" is up (address 10.10.0.1, routes [10.10.0.0/24], mtu 1420)
+  log: 2026/12/08 05:20:43 tuntap-server: deny add: asked through the API
+  log: 2026/12/08 05:20:43 tuntap-server: deny add: the rule 10.10.0.2/32 is added in the filter and in config.json
+  log: 2026/12/08 05:21:20 tuntap-server: deny remove: asked through the API
+  log: 2026/12/08 05:21:20 tuntap-server: deny remove: the rule 10.10.0.2/32 is removed in the filter and in config.json
+  log: 2026/12/08 05:22:17 tuntap-server: tuntap-server stopped
+  log: 2026/12/08 05:22:20 tuntap-server: tuntap-server 0.0.0 starts (windows/amd64)
+  log: 2026/12/08 05:22:20 tuntap-server: tuntap-server is ready: the local socket listens
+  log: 2026/12/08 05:22:20 tuntap-server: bringing the adapter "tuntap" up, as config.json says (address 10.10.0.1, routes [10.10.0.0/24], mtu 1420)
+  log: 2026/12/08 05:22:20 tuntap-server: Using existing driver 0.14
+  log: 2026/12/08 05:22:20 tuntap-server: Creating adapter
+  log: 2026/12/08 05:22:21 tuntap-server: the adapter "tuntap" is up (address 10.10.0.1, routes [10.10.0.0/24], mtu 1420)
+  log: 2026/12/08 05:26:22 tuntap-server: tuntap-server stopped
+  log: 2026/12/08 05:26:25 tuntap-server: tuntap-server 0.0.0 starts (windows/amd64)
+  log: 2026/12/08 05:26:25 tuntap-server: tuntap-server is ready: the local socket listens
+  log: 2026/12/08 05:26:25 tuntap-server: config.json cannot be used, so the adapter stays down: config.json: invalid config: a client reaches its hub at an endpoint, and peer 1 (10.10.0.2) has none

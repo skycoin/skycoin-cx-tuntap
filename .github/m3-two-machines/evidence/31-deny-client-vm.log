@@ -1,0 +1,16 @@
+RESULT PING: client -> 10.10.0.1 : 5 sent, 0 lost
+  Connections: 12
+  Verdict  Dir  Protocol                 Source                            Destination           First seen  Last seen  Packets  Bytes
+  allow    in   icmp echo reply          10.10.0.1                         10.10.0.2             4s ago      0s ago     5        300 B
+  allow    out  icmp echo request        10.10.0.2                         10.10.0.1             4s ago      0s ago     5        300 B
+  allow    out  icmp echo reply          10.10.0.2                         10.10.0.1             4m ago      4m ago     182      10.7 kB
+  allow    in   icmp echo request        10.10.0.1                         10.10.0.2             4m ago      4m ago     183      10.7 kB
+  deny     out  udp                      10.10.0.2:52861                   239.255.255.250:1900  4m ago      4m ago     4        660 B
+  deny     out  icmpv6 type 133, code 0  <link-local-address>         ff02::2               4m ago      4m ago     3        148 B
+  deny     out  icmpv6 type 143, code 0  <link-local-address>         ff02::16              4m ago      4m ago     9        784 B
+  deny     out  2                        10.10.0.2                         224.0.0.22            4m ago      4m ago     9        384 B
+  deny     out  udp                      10.10.0.2:5353                    224.0.0.251:5353      4m ago      4m ago     4        344 B
+  deny     out  udp                      [<link-local-address>]:5353  [ff02::fb]:5353       4m ago      4m ago     4        424 B
+  deny     out  icmpv6 type 136, code 0  <link-local-address>         ff02::1               4m ago      4m ago     1        66 B
+  deny     out  icmpv6 type 135, code 0  ::                                ff02::1:ff3a:1607     4m ago      4m ago     1        64 B
+  [exit code 0]

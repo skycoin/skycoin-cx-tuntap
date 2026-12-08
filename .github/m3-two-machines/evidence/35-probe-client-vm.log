@@ -1,0 +1,272 @@
+
+=== client sends one ping to 10.10.0.1 at a time for 70 seconds  (08:52:11)
+RESULT PING: client -> 10.10.0.1 : 3 sent, 0 lost
+  08:52:13.649 reply
+  08:52:14.012 reply
+  08:52:14.246 reply
+  08:52:14.501 reply
+  08:52:14.787 reply
+  08:52:15.072 reply
+  08:52:15.347 reply
+  08:52:15.591 reply
+  08:52:15.840 reply
+  08:52:16.114 TIMEOUT
+  08:52:17.156 TIMEOUT
+  08:52:18.156 TIMEOUT
+  08:52:19.156 TIMEOUT
+  08:52:20.169 TIMEOUT
+  08:52:21.201 TIMEOUT
+  08:52:22.659 TIMEOUT
+  08:52:23.671 TIMEOUT
+  08:52:24.657 TIMEOUT
+  08:52:25.677 TIMEOUT
+  08:52:26.684 TIMEOUT
+  08:52:27.679 TIMEOUT
+  08:52:28.669 TIMEOUT
+  08:52:29.673 TIMEOUT
+  08:52:30.704 TIMEOUT
+  08:52:31.718 reply
+  08:52:32.000 reply
+  08:52:32.255 reply
+  08:52:32.522 reply
+  08:52:32.783 reply
+  08:52:33.046 reply
+  08:52:33.329 reply
+  08:52:33.563 reply
+  08:52:33.798 reply
+  08:52:34.048 reply
+  08:52:34.354 reply
+  08:52:34.589 reply
+  08:52:34.835 reply
+  08:52:35.124 reply
+  08:52:35.387 reply
+  08:52:35.627 reply
+  08:52:35.862 reply
+  08:52:36.109 reply
+  08:52:36.353 reply
+  08:52:36.594 reply
+  08:52:36.885 reply
+  08:52:37.138 reply
+  08:52:37.365 reply
+  08:52:37.656 reply
+  08:52:37.919 reply
+  08:52:38.153 reply
+  08:52:38.393 reply
+  08:52:38.666 reply
+  08:52:38.898 reply
+  08:52:39.169 reply
+  08:52:39.458 reply
+  08:52:39.723 reply
+  08:52:39.989 reply
+  08:52:40.239 reply
+  08:52:40.500 reply
+  08:52:40.732 reply
+  08:52:40.974 reply
+  08:52:41.238 reply
+  08:52:41.474 reply
+  08:52:41.709 reply
+  08:52:41.977 reply
+  08:52:42.210 reply
+  08:52:42.446 reply
+  08:52:42.710 reply
+  08:52:42.954 reply
+  08:52:43.193 reply
+  08:52:43.449 reply
+  08:52:43.701 reply
+  08:52:43.972 reply
+  08:52:44.227 reply
+  08:52:44.658 reply
+  08:52:44.887 reply
+  08:52:45.138 reply
+  08:52:45.402 reply
+  08:52:45.638 reply
+  08:52:45.880 reply
+  08:52:46.109 reply
+  08:52:46.357 reply
+  08:52:46.609 reply
+  08:52:46.881 reply
+  08:52:47.137 reply
+  08:52:47.402 reply
+  08:52:47.659 reply
+  08:52:47.909 reply
+  08:52:48.183 reply
+  08:52:48.420 reply
+  08:52:48.662 reply
+  08:52:48.907 reply
+  08:52:49.143 reply
+  08:52:49.401 reply
+  08:52:49.645 reply
+  08:52:49.952 reply
+  08:52:50.190 reply
+  08:52:50.431 reply
+  08:52:50.691 reply
+  08:52:50.931 reply
+  08:52:51.166 reply
+  08:52:51.400 reply
+  08:52:51.634 reply
+  08:52:51.865 reply
+  08:52:52.099 reply
+  08:52:52.334 reply
+  08:52:52.595 reply
+  08:52:52.861 reply
+  08:52:53.124 reply
+  08:52:53.385 reply
+  08:52:53.621 reply
+  08:52:53.869 reply
+  08:52:54.146 reply
+  08:52:54.384 reply
+  08:52:54.672 reply
+  08:52:54.909 reply
+  08:52:55.170 reply
+  08:52:55.445 reply
+  08:52:55.716 reply
+  08:52:55.980 reply
+  08:52:56.220 reply
+  08:52:56.457 reply
+  08:52:56.736 reply
+  08:52:56.981 reply
+  08:52:57.216 reply
+  08:52:57.457 reply
+  08:52:57.722 reply
+  08:52:57.961 reply
+  08:52:58.192 reply
+  08:52:58.465 reply
+  08:52:58.707 reply
+  08:52:58.972 reply
+  08:52:59.213 reply
+  08:52:59.495 reply
+  08:52:59.747 reply
+  08:52:59.983 reply
+  08:53:00.256 reply
+  08:53:00.523 reply
+  08:53:00.761 reply
+  08:53:00.998 reply
+  08:53:01.256 reply
+  08:53:01.515 reply
+  08:53:01.808 reply
+  08:53:02.062 reply
+  08:53:02.325 reply
+  08:53:02.576 reply
+  08:53:02.861 reply
+  08:53:03.111 reply
+  08:53:03.350 reply
+  08:53:03.584 reply
+  08:53:03.849 reply
+  08:53:04.099 reply
+  08:53:04.336 reply
+  08:53:04.598 reply
+  08:53:04.848 reply
+  08:53:05.109 reply
+  08:53:05.354 reply
+  08:53:05.584 reply
+  08:53:05.874 reply
+  08:53:06.108 reply
+  08:53:06.341 reply
+  08:53:06.608 reply
+  08:53:06.843 reply
+  08:53:07.092 reply
+  08:53:07.339 reply
+  08:53:07.608 reply
+  08:53:07.885 reply
+  08:53:08.141 reply
+  08:53:08.405 reply
+  08:53:08.663 reply
+  08:53:08.900 reply
+  08:53:09.135 reply
+  08:53:09.365 reply
+  08:53:09.630 reply
+  08:53:09.866 reply
+  08:53:10.137 reply
+  08:53:10.372 reply
+  08:53:10.601 reply
+  08:53:10.837 reply
+  08:53:11.099 reply
+  08:53:11.373 reply
+  08:53:11.651 reply
+  08:53:11.886 reply
+  08:53:12.139 reply
+  08:53:12.374 reply
+  08:53:12.607 reply
+  08:53:12.841 reply
+  08:53:13.123 reply
+  08:53:13.410 reply
+  08:53:13.661 reply
+  08:53:13.951 reply
+  08:53:14.186 reply
+  08:53:14.480 reply
+  08:53:14.748 reply
+  08:53:14.983 reply
+  08:53:15.280 reply
+  08:53:15.561 reply
+  08:53:15.819 reply
+  08:53:16.059 reply
+  08:53:16.305 reply
+  08:53:16.571 reply
+  08:53:16.868 reply
+  08:53:17.104 reply
+  08:53:17.375 reply
+  08:53:17.614 reply
+  08:53:17.885 reply
+  08:53:18.135 reply
+  08:53:18.400 reply
+  08:53:18.646 reply
+  08:53:18.884 reply
+  08:53:19.175 reply
+  08:53:19.437 reply
+  08:53:19.675 reply
+  08:53:19.948 reply
+  08:53:20.185 reply
+  08:53:20.419 reply
+  08:53:20.700 reply
+  08:53:20.991 reply
+  08:53:21.253 reply
+  08:53:21.491 reply
+  08:53:21.727 reply
+  08:53:21.982 reply
+  08:53:22.211 reply
+  08:53:22.468 reply
+  08:53:22.729 reply
+  08:53:23.022 reply
+  08:53:23.299 reply
+RESULT PROBE client -> 10.10.0.1 : 227 pings in 71 s, 15 timeouts; the longest time without a reply: 15.9 s, from 08:52:15 to 08:52:31; of the last 10 pings, 10 were answered
+
+=== status, after the other machine's restart  (08:53:24)
+  State:    up
+  Adapter:  tuntap
+  Role:     client
+  Address:  10.10.0.2
+  Routes:   10.10.0.0/24
+  MTU:      1420
+  Key:      <public key>
+  UDP port: 61500
+  Peers:    1
+  Peer 10.10.0.1:
+    Key:        <public key>
+    Endpoint:   <address-of-a-network-at-home>:51820
+    Handshake:  53s ago
+    Sent:       26.5 kB
+    Received:   22.9 kB
+  Filter:   default deny
+  Allow:    1
+    10.10.0.0/24
+  Deny:     (none)
+  Version:  0.0.0
+  [exit code 0]
+  Connections: 15
+  Verdict  Dir  Protocol                 Source                             Destination           First seen  Last seen  Packets  Bytes
+  allow    in   icmp echo reply          10.10.0.1                          10.10.0.2             5m ago      1s ago     228      13.4 kB
+  allow    out  icmp echo request        10.10.0.2                          10.10.0.1             6m ago      1s ago     260      15.2 kB
+  allow    out  icmp echo reply          10.10.0.2                          10.10.0.1             5m ago      2m ago     10       600 B
+  allow    in   icmp echo request        10.10.0.1                          10.10.0.2             5m ago      2m ago     10       600 B
+  deny     out  icmp echo request        10.10.0.2                          10.10.0.1             7m ago      6m ago     8        480 B
+  deny     out  udp                      10.10.0.2:60906                    239.255.255.250:1900  8m ago      8m ago     4        660 B
+  deny     out  icmpv6 type 133, code 0  <link-local-address>          ff02::2               8m ago      8m ago     3        148 B
+  deny     out  icmpv6 type 143, code 0  <link-local-address>          ff02::16              8m ago      8m ago     9        784 B
+  deny     out  2                        10.10.0.2                          224.0.0.22            8m ago      8m ago     9        384 B
+  deny     out  udp                      [<link-local-address>]:5353   [ff02::fb]:5353       8m ago      8m ago     8        848 B
+  deny     out  udp                      10.10.0.2:5353                     224.0.0.251:5353      8m ago      8m ago     8        688 B
+  deny     out  icmpv6 type 136, code 0  <link-local-address>          ff02::1               8m ago      8m ago     1        66 B
+  deny     out  udp                      10.10.0.2:52456                    224.0.0.252:5355      8m ago      8m ago     1        61 B
+  deny     out  udp                      [<link-local-address>]:52456  [ff02::1:3]:5355      8m ago      8m ago     1        81 B
+  deny     out  icmpv6 type 135, code 0  ::                                 ff02::1:ff3a:1607     8m ago      8m ago     1        64 B
+  [exit code 0]

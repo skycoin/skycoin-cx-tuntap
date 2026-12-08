@@ -1,0 +1,110 @@
+
+=== net stop tuntap; config.json: the role hub -> client, and the peer gets an endpoint  (08:58:48)
+.
+The tuntap service was stopped successfully.
+
+  {
+      "version":  2,
+      "address":  "10.10.0.1",
+      "routes":  [
+                     "10.10.0.0/24"
+                 ],
+      "mtu":  1420,
+      "up":  true,
+      "role":  "client",
+      "port":  51820,
+      "peers":  [
+                    {
+                        "public_key":  "<public key>",
+                        "address":  "10.10.0.2",
+                        "endpoint":  "<address-of-a-network-at-home>:51820"
+                    }
+                ],
+      "filter":  {
+                     "default":  "deny",
+                     "allow":  [
+                                   "10.10.0.0/24"
+                               ],
+                     "deny":  [
+  
+                              ]
+                 }
+  }
+The tuntap service is starting.
+The tuntap service was started successfully.
+
+State:    up
+Adapter:  tuntap
+Role:     client
+Address:  10.10.0.1
+Routes:   10.10.0.0/24
+MTU:      1420
+Key:      <public key>
+UDP port: 63146
+Peers:    1
+Peer 10.10.0.2:
+  Key:        <public key>
+  Endpoint:   <address-of-a-network-at-home>:51820
+  Handshake:  (none)
+  Sent:       148 B
+  Received:   0 B
+Filter:   default deny
+Allow:    1
+  10.10.0.0/24
+Deny:     (none)
+Version:  0.0.0
+
+RESULT RULES a hub made a client: after the start : [tuntap tunnel] enabled True, Inbound, Allow, profile Any, protocol Any, local port [Any], for the adapters [tuntap]
+RESULT ADAPTER: [tuntap] Up, Tuntap Tunnel
+RESULT ROUTES: of 10.10.0.* : 3
+RESULT SERVICE: Running
+
+=== net stop tuntap; config.json: the role client -> hub, and the peer loses its endpoint  (08:58:58)
+.
+The tuntap service was stopped successfully.
+
+The tuntap service is starting.
+The tuntap service was started successfully.
+
+State:    up
+Adapter:  tuntap
+Role:     hub
+Address:  10.10.0.1
+Routes:   10.10.0.0/24
+MTU:      1420
+Key:      <public key>
+UDP port: 51820
+Peers:    1
+Peer 10.10.0.2:
+  Key:        <public key>
+  Endpoint:   (none)
+  Handshake:  (none)
+  Sent:       0 B
+  Received:   0 B
+Filter:   default deny
+Allow:    1
+  10.10.0.0/24
+Deny:     (none)
+Version:  0.0.0
+
+RESULT RULES made a hub again: after the start : [tuntap tunnel] enabled True, Inbound, Allow, profile Any, protocol Any, local port [Any], for the adapters [tuntap]
+RESULT RULES made a hub again: after the start : [tuntap] enabled True, Inbound, Allow, profile Any, protocol UDP, local port [51820], for the adapters [Any]
+RESULT ADAPTER: [tuntap] Up, Tuntap Tunnel
+RESULT ROUTES: of 10.10.0.* : 3
+RESULT SERVICE: Running
+
+=== the last lines of the log  (08:59:03)
+  log: 2026/12/08 05:28:48 tuntap-server: tuntap-server stopped
+  log: 2026/12/08 05:28:51 tuntap-server: tuntap-server 0.0.0 starts (windows/amd64)
+  log: 2026/12/08 05:28:51 tuntap-server: tuntap-server is ready: the local socket listens
+  log: 2026/12/08 05:28:51 tuntap-server: bringing the adapter "tuntap" up, as config.json says (address 10.10.0.1, routes [10.10.0.0/24], mtu 1420)
+  log: 2026/12/08 05:28:51 tuntap-server: Using existing driver 0.14
+  log: 2026/12/08 05:28:51 tuntap-server: Creating adapter
+  log: 2026/12/08 05:28:51 tuntap-server: the adapter "tuntap" is up (address 10.10.0.1, routes [10.10.0.0/24], mtu 1420)
+  log: 2026/12/08 05:28:58 tuntap-server: tuntap-server stopped
+  log: 2026/12/08 05:29:00 tuntap-server: tuntap-server 0.0.0 starts (windows/amd64)
+  log: 2026/12/08 05:29:00 tuntap-server: tuntap-server is ready: the local socket listens
+  log: 2026/12/08 05:29:00 tuntap-server: bringing the adapter "tuntap" up, as config.json says (address 10.10.0.1, routes [10.10.0.0/24], mtu 1420)
+  log: 2026/12/08 05:29:00 tuntap-server: Using existing driver 0.14
+  log: 2026/12/08 05:29:00 tuntap-server: Creating adapter
+  log: 2026/12/08 05:29:01 tuntap-server: the adapter "tuntap" is up (address 10.10.0.1, routes [10.10.0.0/24], mtu 1420)

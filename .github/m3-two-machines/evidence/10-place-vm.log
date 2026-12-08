@@ -1,0 +1,20 @@
+
+=== the original program  (08:41:03)
+RESULT: the original program is moved to C:\ProgramData\tm\backup\program
+  original: LICENSE.txt                5431  2026-12-07 22:08  sha256 183ADAC21E7D
+  original: tuntap-cli.exe         10360832  2026-12-07 22:08  sha256 2AE90A26AB51
+  original: tuntap-gui.exe          2492416  2026-12-07 22:08  sha256 A1A8C8BEB538
+  original: tuntap-server.exe      11659776  2026-12-07 22:08  sha256 E8FC48958F60
+  original: wintun.dll               427552  2026-12-07 22:08  sha256 E5DA8447DC2C
+
+=== the state folder: config.json and the log are copied; the private key is not read, and stays  (08:41:05)
+  copy: config.json                 337  sha256 9E8ACC71C482
+  copy: tuntap.log                 1287  sha256 8032C55899E3
+
+=== the new program  (08:41:05)
+  new: LICENSE.txt                5431  sha256 183ADAC21E7D
+  new: tuntap-cli.exe         10408960  sha256 9DD8EBA2EC2D
+  new: tuntap-gui.exe          2492416  sha256 421FC3DFD57B
+  new: tuntap-server.exe      11886592  sha256 CB10C76F87FB
+  new: wintun.dll               427552  sha256 E5DA8447DC2C
+RESULT: the new program says: tuntap-server 0.0.0

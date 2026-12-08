@@ -1,0 +1,19 @@
+RESULT RULES now : [tuntap tunnel] enabled True, Inbound, Allow, profile Any, protocol Any, local port [Any], for the adapters [2e8035a9-6dfd-46c0-9064-d3a656c9f7dd]
+RESULT ADAPTER: none named tuntap
+RESULT ROUTES: of 10.10.0.* : 0
+RESULT SERVICE: Running
+  State:    down
+  Adapter:  (none)
+  Role:     (none)
+  Address:  (none)
+  Routes:   (none)
+  MTU:      (none)
+  Key:      <public key>
+  UDP port: (none)
+  Peers:    (none)
+  Filter:   (none)
+  Allow:    (none)
+  Deny:     (none)
+  Error:    config.json: invalid config: a client reaches its hub at an endpoint, and peer 1 (10.10.0.2) has none
+  Version:  0.0.0
+  [exit code 0]
