@@ -35,6 +35,7 @@ Starting decisions (from the proposal):
     can be added.
   - "All system traffic" (full tunnel and network lock) is the second
     part of milestone M6. Confirm it with the boss before starting it.
+    Confirmed by the owner on 2026-12-10.
 
 
 ======================================================================
@@ -598,6 +599,12 @@ M6 has two parts. Part 1 is the one program: the owner decided it on
 two programs it has. Part 2 is all system traffic. The confirmation of
 the boss is for part 2 only.
 
+Changed on 2026-12-10, by the owner: part 2 is confirmed, and it comes
+right after part 1. Every desktop system can be a hub: Windows in M6,
+macOS in M7 and Linux in M9. Only Android is a client. What happens
+when the tunnel goes down is the kill switch, a setting that the user
+chooses. R6 and S6 run once, after both parts.
+
 Part 1. One program: tuntap
 
 Goal: one program named tuntap starts by a double-click into the tray,
@@ -651,8 +658,8 @@ Done when:
 
 Part 2. All system traffic
 
-Confirm with the boss before starting (proposal, section 14,
-question 3).
+Confirmed by the owner on 2026-12-10 (proposal, section 14, question
+3).
 
 Goal: in full-tunnel mode all traffic of the machine goes through
 the filter, and nothing can go around the tunnel.
@@ -671,15 +678,21 @@ Work:
     Allow: loopback, traffic on the tuntap adapter, the server's own
     connection to the hub, DHCP. Block everything else, IPv4 and
     IPv6, including DNS outside the tunnel.
-  - Behaviour after a crash is a setting:
-      "open"    the rules disappear when the server dies. Use this
-                during development, so that a bug cannot cut the
-                machine off.
-      "closed"  the rules stay until the server is back. Nothing
-                leaks, but the machine has no network until then.
-  - For the tests the hub can be a normal WireGuard server on Linux
-    with NAT, because our transport is standard WireGuard. Our own
-    Linux hub comes in M9.
+  - Behaviour after a crash is the kill switch, a setting that the
+    user chooses ("tuntap kill-switch off" or "on"):
+      off       the rules disappear when the server dies, and they go
+                when the tunnel goes down: the machine switches back to
+                the internet. Use this during development, so that a
+                bug cannot cut the machine off.
+      on        the rules stay until the server is back and the tunnel
+                is up. Nothing leaks, but the machine has no network
+                until then.
+  - The hub forwards what its lists let through to the internet.
+    Changed on 2026-12-10, by the owner: the Windows hub does that in
+    M6, by forwarding on the adapter of the tunnel and on the way to
+    the internet, and by a translation of addresses (NAT) for the
+    addresses of the tunnel. The hub on macOS comes with M7 and the
+    one on Linux with M9.
 
 Done when:
   - In full-tunnel mode a test server on the internet side sees the
@@ -710,6 +723,8 @@ Work:
   - svc: a launchd service running as root, install and uninstall.
   - ipc: Unix socket that only root can open.
   - lock: pf rules in our own anchor.
+  - The hub on macOS forwards to the internet too, with forwarding
+    and NAT (the owner, 2026-12-10).
   - cxmgr: CX runs under a low-privilege user.
   - Builds for Intel and Apple Silicon.
   - Note for M10: programs for other Macs must be signed and
@@ -733,6 +748,7 @@ M8. Android
 ----------------------------------------------------------------------
 
 Goal: an Android app that connects to the hub and enforces the lists.
+Android is a client only, and never a hub (the owner, 2026-12-10).
 
 Before coding: a design note of at most one page (how Go is loaded,
 what the app stores, minimum Android version), reviewed first.
@@ -1088,9 +1104,10 @@ S<n> is the security review gate of milestone M<n>.
              Windows 10 and one Windows 11, 64-bit. Take a snapshot
              of the clean state and go back to it before each
              install test.
-  From M6    One Linux machine with a normal WireGuard server and
-             NAT as the test hub. A way to capture packets outside
-             the Windows machine (on the host or on the hub).
+  From M6    A Windows machine as the hub, with a way to the
+             internet. A way to capture packets outside the client
+             machine (on the host of a virtual machine, or on the
+             hub).
   From M7    One Mac. Intel and Apple Silicon if both are available.
   From M8    One Android phone and the emulator.
   From M9    Two Linux machines.
@@ -1142,8 +1159,8 @@ Risks:
     antivirus programs react to new network drivers. Test on a
     machine with a common antivirus before the release.
   - A wrong lock rule can cut a machine off from the network. Use
-    virtual machines with snapshots, and the "open" crash setting,
-    while developing M6.
+    virtual machines with snapshots, and the kill switch off, while
+    developing M6.
   - The GUI of version 1 runs as administrator (added with M5), but
     its web engine does not: WebView2 starts its browser process below
     the administrator. The page reaches the elevated program only

@@ -826,13 +826,21 @@ Windows: one program, and all system traffic
   M6 has two parts (playbook, M6). Part 1 is the one program tuntap,
   moved here from M5 on 2026-12-09. Part 2 needs the confirmation of
   the boss, and a design note (one page), reviewed.
+  2026-12-10: the owner confirmed part 2, right after part 1. Every
+  desktop system can be a hub (Windows here, macOS in M7, Linux in
+  M9) and only Android is a client. What happens after a crash is the
+  kill switch, which the user chooses. R6 and S6 run once, after
+  both parts. The owner said to go on without asking: the design
+  note of part 2 is written and used, not reviewed by a second
+  person first.
 
   [ ] M6   Part 1, the one program: cmd/tuntap is the window program and
            runs every command in a terminal (tuntap-cli and tuntap-gui
            become one program); "service start" and "sign-in [on|off]";
            install puts the program folder in the PATH of the machine.
            Part 2, full-tunnel routes, DNS, network lock with the
-           Windows Filtering Platform, crash setting, test hub.
+           Windows Filtering Platform, the kill switch, and the hub
+           on Windows that forwards to the internet.
   [ ] R6   Tech and code review of M6.
   [ ] S6   Security review of M6 (full).
            Areas: the one program and the network lock, plus every
