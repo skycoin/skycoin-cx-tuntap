@@ -168,16 +168,29 @@ func (e *Engine) changePeers(ctx context.Context, cfg state.Config,
 	peers []state.Peer) error {
 	_, _, applied, tr := e.parts()
 	live := tr != nil && !stopped(tr)
+	given := peers
 	if live {
-		if err := tr.SetPeers(ctx, transportPeers(applied, peers)); err != nil {
+		// In a full tunnel the transport has the address that was found
+		// for the hub, and not its name (M6).
+		if pin := e.pinned(); pin.valid() {
+			var moved bool
+			if given, moved = asPinned(peers, pin); moved {
+				return errHubMoved
+			}
+		}
+		if err := tr.SetPeers(ctx, transportPeers(applied, given)); err != nil {
 			return fmt.Errorf("giving the peers to the transport: %w", err)
 		}
 	}
 	if err := e.opts.Store.SetPeers(peers); err != nil {
 		err = fmt.Errorf("saving the peers: %w", err)
 		if live {
+			back := cfg.Peers
+			if pin := e.pinned(); pin.valid() {
+				back, _ = asPinned(cfg.Peers, pin)
+			}
 			if rerr := tr.SetPeers(ctx,
-				transportPeers(applied, cfg.Peers)); rerr != nil {
+				transportPeers(applied, back)); rerr != nil {
 				err = errors.Join(err, fmt.Errorf("and the transport could "+
 					"not get its old peers back: %w", rerr))
 			}
@@ -188,6 +201,14 @@ func (e *Engine) changePeers(ctx context.Context, cfg state.Config,
 	e.cfg.Peers = peers
 	e.mu.Unlock()
 	return nil
+}
+
+// pinned is the endpoint of the hub as it was found for the adapter that
+// is up (M6).
+func (e *Engine) pinned() pinned {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.pin
 }
 
 // peerStatuses says of each peer of the config what the transport knows

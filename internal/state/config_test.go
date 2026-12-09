@@ -138,10 +138,10 @@ func TestParseConfigRefusesTheFile(t *testing.T) {
 		{"not JSON", `{`, "invalid config"},
 		{"two values", `{"version": 1} {"version": 1}`, "after top-level value"},
 		{"no version", `{"address": "10.10.0.2"}`, `"version" is missing`},
-		{"a newer version", `{"version": 4, "address": "10.10.0.2"}`,
-			"it has version 4, and this program reads versions 1 to 3"},
+		{"a newer version", `{"version": 5, "address": "10.10.0.2"}`,
+			"it has version 5, and this program reads versions 1 to 4"},
 		{"version zero", `{"version": 0, "address": "10.10.0.2"}`,
-			"it has version 0, and this program reads versions 1 to 3"},
+			"it has version 0, and this program reads versions 1 to 4"},
 		{
 			// A field of a newer version is not reported: the
 			// version is refused first.
@@ -164,8 +164,10 @@ func TestParseConfigRefusesTheFile(t *testing.T) {
 		{"address is link local v6", `{"version": 1, "address": "fe80::1"}`, "link-local"},
 		{"address is broadcast", `{"version": 1, "address": "255.255.255.255"}`, "broadcast"},
 		{"route is not a network", `{"version": 1, "address": "10.10.0.2", "routes": ["10.0.0.0"]}`, `10.0.0.0`},
-		{"route is a default route", `{"version": 1, "address": "10.10.0.2", "routes": ["10.0.0.0/8", "0.0.0.0/0"]}`, "route 0.0.0.0/0 is a default route"},
-		{"route is a default route v6", `{"version": 1, "address": "fd00::2", "routes": ["::/0"]}`, "route ::/0 is a default route"},
+		// A default route is full-tunnel mode (M6): for a client. A hub
+		// would send its own traffic into the tunnel.
+		{"route is a default route of a hub", `{"version": 1, "address": "10.10.0.1", "role": "hub", "routes": ["0.0.0.0/0"]}`, "route 0.0.0.0/0 is a default route"},
+		{"route is a default route of a hub v6", `{"version": 1, "address": "fd00::1", "role": "hub", "routes": ["::/0"]}`, "route ::/0 is a default route"},
 		{"route is loopback", `{"version": 1, "address": "10.10.0.2", "routes": ["127.0.0.0/8"]}`, "route 127.0.0.0/8 is a loopback network"},
 		{"route is loopback v6", `{"version": 1, "address": "fd00::2", "routes": ["::1/128"]}`, "route ::1/128 is a loopback network"},
 		{"route is multicast", `{"version": 1, "address": "10.10.0.2", "routes": ["224.0.0.0/24"]}`, "multicast"},

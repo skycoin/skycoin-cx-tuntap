@@ -15,7 +15,10 @@ const (
 	StatusPath = "/v1/status"
 	UpPath     = "/v1/up"
 	DownPath   = "/v1/down"
-	PeersPath  = "/v1/peers"
+	// KillSwitchPath is where the kill switch is turned (M6): PUT with
+	// {"on": true} or {"on": false}.
+	KillSwitchPath = "/v1/kill-switch"
+	PeersPath      = "/v1/peers"
 	// PeerPath is the path of the peer with the public key, which goes
 	// after it.
 	PeerPath = PeersPath + "/"
@@ -134,6 +137,25 @@ type Status struct {
 	// up, for example a firewall rule that could not be made. "" when there
 	// is none.
 	Warning string `json:"warning"`
+	// FullTunnel says whether all traffic goes through the tunnel (M6):
+	// the routes have a default route.
+	FullTunnel bool `json:"full_tunnel"`
+	// KillSwitch is on when the network lock stays as it is when the
+	// tunnel goes down by itself, or the server dies (M6): nothing leaves
+	// the machine until the tunnel is up again.
+	KillSwitch bool `json:"kill_switch"`
+	// DNS are the DNS servers that the adapter uses while the tunnel is
+	// up. They are reached through the tunnel.
+	DNS []string `json:"dns"`
+	// Lock says whether the network lock is on (M6), and LockError what
+	// went wrong with it: "" when nothing did.
+	Lock      bool   `json:"lock"`
+	LockError string `json:"lock_error,omitempty"`
+}
+
+// Switch is what turns a setting on or off in the body of a request.
+type Switch struct {
+	On bool `json:"on"`
 }
 
 // PeerStatus is one peer as "status" and "peers" say it.
@@ -310,6 +332,8 @@ type Backend interface {
 	Status() Status
 	Up(ctx context.Context) error
 	Down(ctx context.Context) error
+	// SetKillSwitch turns the kill switch on or off (M6).
+	SetKillSwitch(ctx context.Context, on bool) error
 	// AddPeer adds a peer while the adapter is up, and saves it in
 	// config.json. The error is Invalid, Conflict or NotFound for what the
 	// request got wrong; any other error is a fault of the server.

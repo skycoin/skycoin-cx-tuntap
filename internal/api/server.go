@@ -242,6 +242,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = s.route(w, r, s.up, http.MethodPost)
 	case r.URL.Path == DownPath:
 		err = s.route(w, r, s.down, http.MethodPost)
+	case r.URL.Path == KillSwitchPath:
+		err = s.route(w, r, s.killSwitch, http.MethodPut)
 	case r.URL.Path == PeersPath:
 		err = s.route(w, r, s.peers, http.MethodGet, http.MethodPost)
 	case strings.HasPrefix(r.URL.Path, PeerPath):
@@ -323,6 +325,18 @@ func (s *Server) status(w http.ResponseWriter, _ *http.Request) error {
 
 func (s *Server) up(w http.ResponseWriter, r *http.Request) error {
 	return s.change(w, r, s.backend.Up)
+}
+
+// killSwitch turns the kill switch as the body says, and answers with the
+// status of after.
+func (s *Server) killSwitch(w http.ResponseWriter, r *http.Request) error {
+	var sw Switch
+	if err := decodeBody(r, &sw, "the kill switch"); err != nil {
+		return err
+	}
+	return s.change(w, r, func(ctx context.Context) error {
+		return s.backend.SetKillSwitch(ctx, sw.On)
+	})
 }
 
 func (s *Server) down(w http.ResponseWriter, r *http.Request) error {

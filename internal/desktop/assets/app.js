@@ -754,7 +754,9 @@
         <div class="me-h"><h3>This machine</h3><button class="btn small ghost" data-act="sheet" data-arg="machine">Details</button></div>
         <dl class="me-facts">
           <dt>Address</dt><dd class="sign">${esc(s.address)}</dd>
-          <dt>Network</dt><dd class="sign">${esc(s.routes.join(', '))}</dd>
+          <dt>Network</dt><dd class="sign">${esc(s.routes.join(', '))}</dd>${s.dns && s.dns.length ? `
+          <dt>DNS</dt><dd class="sign">${esc(s.dns.join(', '))}</dd>` : ''}${s.full_tunnel ? `
+          <dt>Kill switch</dt><dd class="with-btn"><span id="kill-switch">${s.kill_switch ? 'on' : 'off'}</span><button class="btn small" data-act="killSwitch" data-id="kill switch">${s.kill_switch ? 'Turn off' : 'Turn on'}</button></dd>` : ''}
           <dt>Public key</dt><dd class="with-btn"><code>${esc(shortKey(s.public_key))}</code><button class="btn small" data-act="copy" data-arg="${esc(s.public_key)}" data-id="your public key">${icon('copy', 14)} Copy</button></dd>
         </dl>
       </section>`;
@@ -1563,6 +1565,14 @@
         case 'minimize':
           live.call('minimize', {});
           break;
+        case 'killSwitch': {
+          ui.menu = null;
+          const on = !st().kill_switch;
+          doing(change(['kill-switch', on ? 'on' : 'off'], on
+            ? 'The kill switch is on: when the tunnel goes down by itself, nothing leaves this machine until it is up again.'
+            : 'The kill switch is off: when the tunnel goes down by itself, this machine uses the internet as before the tunnel.'));
+          break;
+        }
         case 'signIn': {
           ui.menu = null;
           const on = !ui.signIn;

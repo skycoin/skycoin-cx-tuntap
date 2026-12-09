@@ -71,6 +71,16 @@ func (s *memStore) SetUp(up bool) error {
 	return nil
 }
 
+func (s *memStore) SetKillSwitch(on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.setErr != nil {
+		return s.setErr
+	}
+	s.cfg.KillSwitch = on
+	return nil
+}
+
 func (s *memStore) SetPeers(peers []state.Peer) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

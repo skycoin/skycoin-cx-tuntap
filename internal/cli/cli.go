@@ -28,6 +28,8 @@
 //	service start         start the service, when it does not run
 //	sign-in [on|off]      say whether tuntap opens at sign-in, or turn that
 //	                      on or off
+//	kill-switch [on|off]  say whether the kill switch is on, or turn it on
+//	                      or off
 //
 // It needs administrator rights: only administrators can open the local
 // socket of the server (playbook, section 5.4).
@@ -229,6 +231,12 @@ func prepare(args []string, stdout, stderr io.Writer) (*plan, int) {
 			usage(stderr)
 			return nil, 2
 		}
+	case "kill-switch":
+		if call = killSwitchCommand(rest, stderr); call == nil {
+			usage(stderr)
+			return nil, 2
+		}
+		rest = nil
 	case "conns":
 		call = connsOf
 		f := flags("conns")
@@ -311,6 +319,66 @@ func downOf(c *api.Client, ctx context.Context) (answer, error) {
 
 // sentence is what a local command answers: one sentence, printed as it is.
 type sentence string
+
+// What "kill-switch" says (M6).
+const (
+	killIsOff = "The kill switch is off."
+	killIsOn  = "The kill switch is on: when the tunnel goes down by itself, " +
+		"nothing leaves this machine until it is up again."
+	killIsIdle = "The kill switch is on, and does nothing until the tunnel is in " +
+		"full-tunnel mode: put 0.0.0.0/0 in \"routes\" in config.json, and " +
+		"\"tuntap up\"."
+	killFreed = "The kill switch is off, and the rules of the network lock are " +
+		"taken off. The service does not run."
+)
+
+// turnOffWithoutService is what "kill-switch off" does when the service
+// does not run: the rules of the lock would keep the machine without a
+// network until it does.
+var turnOffWithoutService = svc.TurnKillSwitchOff
+
+// killSwitchCommand is the command "kill-switch", with the words after it.
+// Without them it says whether the kill switch is on; "on" and "off" turn
+// that. It returns what the command asks of the server, and nil when the
+// words after it do not work (they are said on stderr).
+func killSwitchCommand(rest []string, stderr io.Writer) func(*api.Client, context.Context) (answer, error) {
+	switch {
+	case len(rest) == 0:
+		return func(c *api.Client, ctx context.Context) (answer, error) {
+			st, err := c.Status(ctx)
+			if err != nil {
+				return nil, err
+			}
+			switch {
+			case !st.KillSwitch:
+				return sentence(killIsOff), nil
+			case !st.FullTunnel:
+				return sentence(killIsIdle), nil
+			}
+			return sentence(killIsOn), nil
+		}
+	case len(rest) == 1 && (rest[0] == "on" || rest[0] == "off"):
+		on := rest[0] == "on"
+		return func(c *api.Client, ctx context.Context) (answer, error) {
+			if _, err := c.SetKillSwitch(ctx, on); err != nil {
+				if on || !errors.Is(err, ipc.ErrNotRunning) {
+					return nil, err
+				}
+				if err := turnOffWithoutService(); err != nil {
+					return nil, err
+				}
+				return sentence(killFreed), nil
+			}
+			if on {
+				return sentence(killIsOn), nil
+			}
+			return sentence(killIsOff), nil
+		}
+	}
+	fmt.Fprintf(stderr, "%s: kill-switch takes \"on\" or \"off\", or nothing to "+
+		"say whether it is on\n", name)
+	return nil
+}
 
 // serviceStart is the local command "service start": what the window does
 // when the service is not running.
@@ -580,6 +648,17 @@ func printStatus(w io.Writer, st api.Status) {
 	}
 	printRuleList(w, "Allow:    ", st.Filter.Allow)
 	printRuleList(w, "Deny:     ", st.Filter.Deny)
+	// What full-tunnel mode adds (M6): said when any of it is set.
+	if st.FullTunnel || st.KillSwitch || len(st.DNS) > 0 || st.LockError != "" {
+		fmt.Fprintf(w, "Full tunnel: %s\n", onOrOff(st.FullTunnel))
+		fmt.Fprintf(w, "Kill switch: %s\n", onOrOff(st.KillSwitch))
+		lock := onOrOff(st.Lock)
+		if st.LockError != "" {
+			lock += ", but: " + st.LockError
+		}
+		fmt.Fprintf(w, "Lock:        %s\n", lock)
+		fmt.Fprintf(w, "DNS:         %s\n", text(strings.Join(st.DNS, ", ")))
+	}
 	if st.Warning != "" {
 		fmt.Fprintf(w, "Warning:  %s\n", st.Warning)
 	}
@@ -587,6 +666,14 @@ func printStatus(w io.Writer, st api.Status) {
 		fmt.Fprintf(w, "Error:    %s\n", st.Error)
 	}
 	fmt.Fprintf(w, "Version:  %s\n", st.Version)
+}
+
+// onOrOff says a setting of the status as "on" or "off".
+func onOrOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
 }
 
 // printPeers prints each peer with what the server knows of it.
@@ -812,9 +899,17 @@ func Usage(w io.Writer) {
   service start         start the service, when it does not run
   sign-in [on|off]      say whether tuntap opens at sign-in, or turn that
                         on or off
+  kill-switch [on|off]  say whether the kill switch is on, or turn it on
+                        or off. On, nothing leaves this machine when the
+                        tunnel goes down by itself, until it is up again
 
 An address in neither list gets the default, which is "deny": nothing
 passes through the tunnel until "allow add" says what may.
+
+Full-tunnel mode (M6) is a default route in "routes" in config.json, as
+0.0.0.0/0: then all traffic goes through the tunnel, the network lock stops
+what would go around it, and the DNS servers of the adapter are "dns" there
+(docs/BUILD.md).
 
 Every command needs administrator rights, like everything that opens the
 local socket of the service.`)

@@ -114,16 +114,50 @@ func resolveEndpoint(ctx context.Context, endpoint string,
 	if host == "" {
 		return netip.AddrPort{}, errors.New("it has no host")
 	}
-	addrs, err := lookup(ctx, host)
+	found, err := lookup(ctx, host)
 	if err != nil {
 		return netip.AddrPort{}, fmt.Errorf("looking up %s, the host of "+
 			"%q: %w", host, endpoint, err)
 	}
-	if len(addrs) == 0 {
+	if len(found) == 0 {
 		return netip.AddrPort{}, fmt.Errorf("%s, the host of %q, has no "+
 			"address", host, endpoint)
 	}
-	return addrPort(addrs[0], port)
+	return addrPort(found[0], port)
+}
+
+// FindEndpoint gives an endpoint as WireGuard takes it (the first address
+// of the host, and the port), and every address that the host has. The
+// engine asks before a full tunnel has its routes (M6): each address is
+// kept outside the tunnel then, and the transport gets the first.
+func FindEndpoint(ctx context.Context, endpoint string) (
+	netip.AddrPort, []netip.Addr, error) {
+	return findEndpoint(ctx, endpoint, lookupHost)
+}
+
+// findEndpoint is FindEndpoint with the lookup given.
+func findEndpoint(ctx context.Context, endpoint string,
+	lookup func(context.Context, string) ([]netip.Addr, error),
+) (netip.AddrPort, []netip.Addr, error) {
+	host, port, err := net.SplitHostPort(endpoint)
+	if err != nil {
+		return netip.AddrPort{}, nil, fmt.Errorf("%q is not a host and a port "+
+			"(%v)", endpoint, err)
+	}
+	if addr, aerr := netip.ParseAddr(host); aerr == nil {
+		addr = addr.Unmap()
+		at, err := addrPort(addr, port)
+		return at, []netip.Addr{addr}, err
+	}
+	found, err := resolveEndpoint(ctx, endpoint, lookup)
+	if err != nil {
+		return netip.AddrPort{}, nil, err
+	}
+	all, err := lookup(ctx, host)
+	if err != nil || len(all) == 0 {
+		return found, []netip.Addr{found.Addr()}, nil // one address is known: it is enough
+	}
+	return found, all, nil
 }
 
 // addrPort joins an address and a port as WireGuard writes an endpoint.

@@ -378,6 +378,8 @@ func changes(argv []string) bool {
 		return false
 	case "peer", "allow", "deny":
 		return len(argv) < 2 || argv[1] != "list"
+	case "kill-switch":
+		return len(argv) > 1 // alone it only says whether it is on
 	case "cx":
 		return len(argv) < 2 ||
 			(argv[1] != "list" && argv[1] != "files" && argv[1] != "logs")
@@ -502,6 +504,12 @@ type status struct {
 	Peers     []peer   `json:"peers"`
 	Filter    filter   `json:"filter"`
 	Warning   string   `json:"warning"`
+	// What full-tunnel mode adds (M6).
+	FullTunnel bool     `json:"full_tunnel"`
+	KillSwitch bool     `json:"kill_switch"`
+	DNS        []string `json:"dns"`
+	Lock       bool     `json:"lock"`
+	LockError  string   `json:"lock_error,omitempty"`
 }
 
 type peer struct {
@@ -640,7 +648,10 @@ func statusOf(st api.Status) *status {
 		PublicKey: st.PublicKey, UDPPort: st.UDPPort, Warning: st.Warning,
 		Peers: []peer{}, Filter: filter{Default: st.Filter.Default},
 	}
+	out.FullTunnel, out.KillSwitch, out.Lock = st.FullTunnel, st.KillSwitch, st.Lock
+	out.LockError = st.LockError
 	out.Routes = listOrEmpty(st.Routes)
+	out.DNS = listOrEmpty(st.DNS)
 	out.Filter.Allow = listOrEmpty(st.Filter.Allow)
 	out.Filter.Deny = listOrEmpty(st.Filter.Deny)
 	for _, p := range st.Peers {

@@ -124,7 +124,8 @@ func TestHelpSaysTheWindowTheServiceAndEveryCommand(t *testing.T) {
 		"Usage: tuntap", "tuntap hidden", "the window of tuntap, in the tray",
 		"service", "run", "install", "uninstall",
 		"status [-json]", "up", "peer add", "allow add", "deny add", "conns",
-		"cx start", "cx run", "service start", "sign-in [on|off]", "version",
+		"cx start", "cx run", "service start", "sign-in [on|off]",
+		"kill-switch [on|off]", "version",
 		"administrator rights", "start /wait tuntap",
 	} {
 		if !strings.Contains(said, want) {

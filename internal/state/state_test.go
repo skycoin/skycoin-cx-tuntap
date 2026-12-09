@@ -83,7 +83,7 @@ func TestSaveWritesWhatAnAdministratorCanReadAndEdit(t *testing.T) {
 	}
 	text := readFile(t, filepath.Join(s.Dir(), ConfigFile))
 	want := `{
-  "version": 3,
+  "version": 4,
   "address": "10.10.0.2",
   "routes": [
     "10.10.0.0/24"
@@ -401,9 +401,9 @@ func TestSetFilterChangesOnlyTheLists(t *testing.T) {
 		MTU: got.MTU, Role: got.Role, Port: got.Port, Filter: f}) {
 		t.Errorf("after SetFilter the config is %+v", got)
 	}
-	// The file is now of version 3, and it keeps the lists.
+	// The file is now of the version of this program, and it keeps the lists.
 	text := readFile(t, filepath.Join(s.Dir(), ConfigFile))
-	for _, want := range []string{`"version": 3,`, `"address": "10.10.0.99"`,
+	for _, want := range []string{`"version": 4,`, `"address": "10.10.0.99"`,
 		`"filter": {`, `"default": "deny",`, `"allow": [`, `"10.10.0.1/32"`, `"deny": []`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("config.json has no %s:\n%s", want, text)
@@ -447,8 +447,8 @@ func listDir(t *testing.T, dir string) []string {
 
 func TestErrorTexts(t *testing.T) {
 	// The text is what an administrator reads in the log and in "status".
-	_, err := ParseConfig([]byte(`{"version": 1, "address": "10.10.0.2", "routes": ["0.0.0.0/0"]}`))
-	want := `invalid config: route 0.0.0.0/0 is a default route. All traffic goes through the tunnel only in full-tunnel mode, which is milestone M6`
+	_, err := ParseConfig([]byte(`{"version": 1, "address": "10.10.0.1", "role": "hub", "routes": ["0.0.0.0/0"]}`))
+	want := `invalid config: route 0.0.0.0/0 is a default route, which makes every other machine send all its traffic through the tunnel. A hub is where that traffic ends: it would send its own into the tunnel, where no machine waits for it`
 	if err == nil || err.Error() != want {
 		t.Fatalf("got %v\nwant %s", err, want)
 	}

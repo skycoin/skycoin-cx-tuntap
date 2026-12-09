@@ -17,13 +17,15 @@ import (
 // brings a file of the old version to the new one (playbook, section 5.5).
 // That step is in ParseConfig: it reads every version from
 // firstConfigVersion on.
-const ConfigVersion = 3
+const ConfigVersion = 4
 
 // firstConfigVersion is the oldest version of config.json that this
 // program reads. Version 1 is that of M1 and M2: it has no lists, so a
 // file of that version is read with empty lists and the default "deny".
 // Version 2 (M3) adds "filter". Version 3 (M4) adds "cx", which a file
-// of an older version cannot have: it is read with no instance.
+// of an older version cannot have: it is read with no instance. Version 4
+// (M6) adds "dns" and "kill_switch": a file of an older version is read
+// with no DNS server and with the kill switch off.
 const firstConfigVersion = 1
 
 // The values of a new installation. The address plan of the tunnel is not in
@@ -167,6 +169,16 @@ type Config struct {
 	// removes them. An edit by hand is read at the next start of the
 	// server (docs/BUILD.md).
 	CX CX `json:"cx"`
+	// DNS are the DNS servers that the adapter of the tunnel uses while
+	// the tunnel is up (M6). Each must be reached through the tunnel: a
+	// route has it. In full-tunnel mode, with none, the defaults are
+	// used (DefaultDNS). Changed by hand in the file, like the routes.
+	DNS []netip.Addr `json:"dns,omitempty"`
+	// KillSwitch is what the machine does in full-tunnel mode when the
+	// tunnel goes down by itself, or the service dies (M6): off, it uses
+	// the internet as before the tunnel; on, nothing leaves the machine
+	// until the tunnel is up again. The CLI changes it.
+	KillSwitch bool `json:"kill_switch,omitempty"`
 }
 
 // DefaultConfig is the config of a new installation.
@@ -204,15 +216,19 @@ func (c Config) Validate() error {
 		}
 		route = route.Masked()
 		switch {
-		case route.Bits() == 0:
-			return invalid("route %s is a default route. All traffic goes "+
-				"through the tunnel only in full-tunnel mode, which is "+
-				"milestone M6", route)
+		case route.Bits() == 0 && c.Role == RoleHub:
+			return invalid("route %s is a default route, which makes every "+
+				"other machine send all its traffic through the tunnel. A "+
+				"hub is where that traffic ends: it would send its own "+
+				"into the tunnel, where no machine waits for it", route)
 		case route.Addr().IsLoopback():
 			return invalid("route %s is a loopback network", route)
 		case route.Addr().IsMulticast():
 			return invalid("route %s is a multicast network", route)
 		}
+	}
+	if err := c.validateDNS(); err != nil {
+		return err
 	}
 	if c.MTU < minMTU || c.MTU > MaxMTU {
 		return invalid("mtu %d is outside %d to %d", c.MTU, minMTU, MaxMTU)
@@ -375,6 +391,16 @@ func (c *Config) normalize() {
 
 	slices.SortFunc(c.Filter.Allow, compareRules)
 	slices.SortFunc(c.Filter.Deny, compareRules)
+
+	dns := make([]netip.Addr, 0, len(c.DNS))
+	for _, server := range c.DNS {
+		server = server.WithZone("")
+		if !slices.Contains(dns, server) {
+			dns = append(dns, server)
+		}
+	}
+	slices.SortFunc(dns, func(a, b netip.Addr) int { return a.Compare(b) })
+	c.DNS = dns
 
 	instances := make([]CXInstance, 0, len(c.CX.Instances))
 	for _, instance := range c.CX.Instances {

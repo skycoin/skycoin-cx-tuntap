@@ -19,6 +19,16 @@ type Config struct {
 	Routes []netip.Prefix
 	// MTU is the largest packet of the adapter.
 	MTU uint32
+	// DNS are the DNS servers that the adapter uses (M6). Each is
+	// reached through the tunnel: a route has it. With none, the adapter
+	// has none, whatever it had before.
+	DNS []netip.Addr
+	// Outside are addresses that stay outside the tunnel although a
+	// route to everything in Routes would send them into it (M6): the
+	// hub, which the tunnel itself is made to. Each gets a route of one
+	// address, on the way it had without the tunnel, when that way was
+	// the default route.
+	Outside []netip.Addr
 }
 
 // ErrUnsupported says that this system sets no addresses and routes yet:
@@ -30,7 +40,8 @@ var ErrUnsupported = errors.New(
 // (playbook, section 5.3). The zero value is ready.
 type Configurer struct{}
 
-// Apply sets the address, the routes and the MTU of cfg on the adapter dev.
+// Apply sets the address, the routes, the DNS servers and the MTU of cfg on
+// the adapter dev.
 // Right after a boot, Windows needs a few seconds before the new adapter
 // takes them: Apply tries again until then (see bootRetry), and ends at
 // once when ctx ends.
@@ -67,7 +78,9 @@ func bootRetry(ctx context.Context, tries int, wait time.Duration,
 	}
 }
 
-// Reset takes the address and the routes of cfg off the adapter dev.
+// Reset takes the address, the routes and the DNS servers of cfg off the
+// adapter dev, and the routes that kept the addresses of Outside where they
+// were.
 func (Configurer) Reset(dev tun.Device, cfg Config) error {
 	return reset(dev, cfg)
 }

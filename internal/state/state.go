@@ -136,6 +136,23 @@ func (s *Store) SetUp(up bool) error {
 	return s.save(c)
 }
 
+// SetKillSwitch saves the kill switch. Like SetUp, it is the one change
+// that the server makes to a config that exists: every other field keeps
+// the value that config.json has.
+func (s *Store) SetKillSwitch(on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.load()
+	if err != nil {
+		return err
+	}
+	if c.KillSwitch == on {
+		return nil
+	}
+	c.KillSwitch = on
+	return s.save(c)
+}
+
 // SetPeers saves the peers. Like SetUp, it is the one change that the
 // server makes to a config that exists: every other field keeps the value
 // that config.json has.

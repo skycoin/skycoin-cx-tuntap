@@ -23,6 +23,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/skycoin/tuntap/internal/device"
+	"github.com/skycoin/tuntap/internal/lock"
 	"github.com/skycoin/tuntap/internal/state"
 )
 
@@ -351,6 +352,12 @@ func uninstall() (err error) {
 	if err := eventlog.Remove(Name); err != nil &&
 		!errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
 		return fmt.Errorf("removing %s as a source of the event log: %w", Name, err)
+	}
+	// And the rules of the network lock that stay (the kill switch on) go
+	// with it (M6): no rule of ours is left in the system.
+	if err := (lock.Locker{}).Disable(); err != nil {
+		return fmt.Errorf("the service is gone, but the rules of the network "+
+			"lock could not all be taken off: %w", err)
 	}
 	// And the task that starts tuntap at sign-in goes with the service:
 	// there is nothing left for it to control.

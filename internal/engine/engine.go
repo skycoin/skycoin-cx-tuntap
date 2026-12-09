@@ -18,7 +18,9 @@ import (
 	"github.com/skycoin/tuntap/internal/cxmgr"
 	"github.com/skycoin/tuntap/internal/device"
 	"github.com/skycoin/tuntap/internal/filter"
+	"github.com/skycoin/tuntap/internal/forward"
 	"github.com/skycoin/tuntap/internal/key"
+	"github.com/skycoin/tuntap/internal/lock"
 	"github.com/skycoin/tuntap/internal/netcfg"
 	"github.com/skycoin/tuntap/internal/state"
 	"github.com/skycoin/tuntap/internal/transport"
@@ -34,6 +36,8 @@ type StateStore interface {
 	SetUp(up bool) error
 	// SetPeers saves the peers of config.json.
 	SetPeers(peers []state.Peer) error
+	// SetKillSwitch saves the kill switch of config.json (M6).
+	SetKillSwitch(on bool) error
 	// SetFilter saves the lists of config.json.
 	SetFilter(f state.Filter) error
 	// SetCX saves the CX instances of config.json. Like the setters
@@ -103,6 +107,12 @@ type Options struct {
 	// and taken away when this machine is a client), and makes the rule of
 	// the tunnel when the adapter came up. nil is none.
 	Firewall HubFirewall
+	// Lock puts the network lock on and off in full-tunnel mode (M6).
+	// nil is lock.Locker{}.
+	Lock LockController
+	// Find finds where the endpoint of the hub is, before the routes of a
+	// full tunnel are set (M6). nil is wg.FindEndpoint.
+	Find Finder
 	// Logger is where the engine logs. nil is log.Default().
 	Logger *log.Logger
 	// AdapterName is the name of the adapter. "" is device.Name.
@@ -186,6 +196,16 @@ type Engine struct {
 	dev tun.Device
 	flt *filter.Device
 	tr  transport.Transport
+	// fwd is the way to the internet that a hub gives its clients (M6),
+	// above the filter; nil on a client.
+	fwd *forward.Device
+	// pin is the endpoint of the hub as it was found before the routes of
+	// a full tunnel were set (M6); not valid when none is.
+	pin pinned
+	// locked says whether the network lock is on, and lockErr what went
+	// wrong with it: "" when nothing did.
+	locked  bool
+	lockErr string
 	// public is the public key of this machine. Zero when the private
 	// key could not be read.
 	public  key.Key
@@ -224,6 +244,12 @@ func New(opts Options) (*Engine, error) {
 	}
 	if opts.Network == nil {
 		opts.Network = netcfg.Configurer{}
+	}
+	if opts.Lock == nil {
+		opts.Lock = lock.Locker{}
+	}
+	if opts.Find == nil {
+		opts.Find = wg.FindEndpoint
 	}
 	if opts.Logger == nil {
 		opts.Logger = log.Default()
@@ -382,11 +408,17 @@ func (e *Engine) start(ctx context.Context, cfg state.Config) {
 func (e *Engine) cameUp(dev tun.Device, flt *filter.Device,
 	tr transport.Transport, cfg state.Config) {
 	e.mu.Lock()
-	e.cfg, e.dev, e.flt, e.tr, e.lastErr, e.upAt = cfg, dev, flt, tr, nil, time.Now()
+	e.cfg, e.dev, e.flt, e.tr = cfg, dev, flt, tr
+	e.lastErr, e.upAt = nil, time.Now()
 	e.watchers.Add(1)
 	e.mu.Unlock()
 	go e.watch(dev, tr)
 	e.warnOf(e.tunnelRule(), e.hubRule(cfg))
+	// In full-tunnel mode all traffic goes through the tunnel by the
+	// routes: the lock sees to it that nothing goes around it.
+	if cfg.FullTunnel() {
+		e.lockOn(cfg, dev)
+	}
 }
 
 // watch waits until the transport of the adapter stops. When it stopped by
@@ -421,7 +453,7 @@ func (e *Engine) stoppedByItself(dev tun.Device, tr transport.Transport) {
 		reason = errors.New("without saying why")
 	}
 	e.log.Printf("the transport stopped by itself, and the adapter with it: %v", reason)
-	if err := e.takeDown(); err != nil {
+	if err := e.takeDown(false); err != nil {
 		e.log.Printf("taking the rest of the adapter down after that: %v", err)
 	}
 	e.setResult(cfg, nil, nil, nil,
@@ -511,15 +543,23 @@ func (e *Engine) Status() api.Status {
 	e.mu.Lock()
 	cfg, dev, tr := e.cfg, e.dev, e.tr
 	st := api.Status{
-		Version: version.Version,
-		State:   api.StateDown,
-		Busy:    e.busy,
-		Routes:  []string{},
-		Peers:   []api.PeerStatus{},
-		Filter:  filterStatus(cfg.Filter),
-		MTU:     cfg.MTU,
-		Role:    string(cfg.Role),
-		Warning: e.warning,
+		Version:    version.Version,
+		State:      api.StateDown,
+		Busy:       e.busy,
+		Routes:     []string{},
+		Peers:      []api.PeerStatus{},
+		Filter:     filterStatus(cfg.Filter),
+		MTU:        cfg.MTU,
+		Role:       string(cfg.Role),
+		Warning:    e.warning,
+		FullTunnel: cfg.FullTunnel(),
+		KillSwitch: cfg.KillSwitch,
+		DNS:        []string{},
+		Lock:       e.locked,
+		LockError:  e.lockErr,
+	}
+	for _, server := range cfg.Servers() {
+		st.DNS = append(st.DNS, server.String())
 	}
 	if e.public.IsZero() {
 		st.PublicKey = ""
@@ -581,7 +621,7 @@ func (e *Engine) Down(ctx context.Context) error {
 	e.setBusy(true)
 	defer e.setBusy(false)
 
-	err := e.takeDown()
+	err := e.takeDown(true)
 	if serr := e.opts.Store.SetUp(false); serr != nil {
 		err = errors.Join(err,
 			fmt.Errorf("saving that the adapter should be down: %w", serr))
@@ -616,7 +656,7 @@ func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 	// A transport that stopped by itself took the adapter with it. What
 	// the engine keeps of it goes, and the adapter is made again below.
 	if tr := e.transport(); tr != nil && stopped(tr) {
-		if err := e.takeDown(); err != nil {
+		if err := e.takeDown(false); err != nil {
 			e.log.Printf("up: taking the rest of an adapter whose "+
 				"transport stopped by itself: %v", err)
 		}
@@ -811,10 +851,63 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 		}
 		return nil, nil, nil, err
 	}
-	if err := e.opts.Network.Apply(ctx, dev, networkOf(cfg)); err != nil {
+	network, given := networkOf(cfg), transportPeers(cfg, cfg.Peers)
+	// The DNS servers of the adapter are those of the file, and in
+	// full-tunnel mode with none there, the defaults.
+	network.DNS = cfg.Servers()
+	var toWireGuard tun.Device = flt
+	var fwd *forward.Device
+	pin := pinned{}
+	switch {
+	case cfg.Role == state.RoleHub:
+		// A hub gives its clients the way to the internet (M6): what is
+		// not for the hub itself, or for another machine of the tunnel,
+		// goes on from here. The device sits above the lists, which say
+		// of a forwarded packet what they say of one of the hub itself.
+		fwd, err = forward.New(flt, forward.Options{
+			Local: []netip.Addr{cfg.Address}, MTU: uint32(cfg.MTU),
+			Logf: e.log.Printf})
+		if err != nil {
+			err = fmt.Errorf("making the way to the internet for the "+
+				"clients: %w", err)
+			if cerr := dev.Close(); cerr != nil { // removes the adapter
+				err = errors.Join(err,
+					fmt.Errorf("closing the adapter after that: %w", cerr))
+			}
+			if terr := tr.Close(); terr != nil {
+				err = errors.Join(err,
+					fmt.Errorf("closing the transport after that: %w", terr))
+			}
+			return nil, nil, nil, err
+		}
+		toWireGuard = fwd
+	case cfg.FullTunnel():
+		// The way to the hub is found now, and kept outside the tunnel:
+		// after the routes, the name of the hub would be looked up through
+		// a tunnel that is not made yet.
+		var outside []netip.Addr
+		pin, outside, err = e.wayTo(ctx, cfg)
+		if err != nil {
+			err = fmt.Errorf("%w: the tunnel cannot be made to the hub "+
+				"with a route to everything", err)
+			if cerr := dev.Close(); cerr != nil { // removes the adapter
+				err = errors.Join(err,
+					fmt.Errorf("closing the adapter after that: %w", cerr))
+			}
+			if terr := tr.Close(); terr != nil {
+				err = errors.Join(err,
+					fmt.Errorf("closing the transport after that: %w", terr))
+			}
+			return nil, nil, nil, err
+		}
+		network.Outside = outside
+		given = transportPeers(cfg, mustNotMove(cfg.Peers, pin))
+	}
+	if err := e.opts.Network.Apply(ctx, dev, network); err != nil {
 		// The transport did not start, so the adapter is still the one
 		// of the engine to close.
-		err = fmt.Errorf("setting the address and the routes: %w", err)
+		err = fmt.Errorf("setting the address, the routes and the DNS "+
+			"servers: %w", err)
 		if cerr := dev.Close(); cerr != nil { // removes the adapter
 			err = errors.Join(err,
 				fmt.Errorf("closing the adapter after that: %w", cerr))
@@ -825,10 +918,10 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 		}
 		return nil, nil, nil, err
 	}
-	if err := tr.Start(flt); err != nil {
-		// However Start ended, the transport closes the adapter, with the
-		// filter (see the Transport interface). Close gives back its copy
-		// of the private key too.
+	if err := tr.Start(toWireGuard); err != nil {
+		// However Start ended, the transport closes the adapter, with
+		// what is above it (see the Transport interface). Close gives
+		// back its copy of the private key too.
 		err = fmt.Errorf("starting the transport: %w", err)
 		if cerr := tr.Close(); cerr != nil {
 			err = errors.Join(err,
@@ -836,11 +929,14 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 		}
 		return nil, nil, nil, err
 	}
-	if err := tr.SetPeers(ctx, transportPeers(cfg, cfg.Peers)); err != nil {
+	if err := tr.SetPeers(ctx, given); err != nil {
 		err = fmt.Errorf("giving the peers to the transport: %w", err)
 		return nil, nil, nil, errors.Join(err,
-			takeAway(dev, cfg, tr, e.opts.Network, true))
+			takeAway(dev, cfg, tr, e.opts.Network, true, fwd))
 	}
+	e.mu.Lock()
+	e.fwd, e.pin = fwd, pin
+	e.mu.Unlock()
 	return dev, flt, tr, nil
 }
 
@@ -851,13 +947,15 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 // The transport closes the adapter when it closes, however it stopped (see
 // the Transport interface), so the adapter is not closed here again: the
 // channel adapter of WireGuard's own tests does not survive that. It is
-// closed only when the transport failed to.
+// closed only when the transport failed to. The forwarder of a hub (fwd)
+// is closed by the transport too, and again here when it was not: its
+// closing can be asked for twice.
 //
 // reset says whether the address and the routes are taken off first. They
 // are not when the adapter is gone already: the transport stopped by
 // itself, and WireGuard closed it with it.
 func takeAway(dev tun.Device, cfg state.Config, tr transport.Transport,
-	network NetworkConfigurer, reset bool) error {
+	network NetworkConfigurer, reset bool, fwd *forward.Device) error {
 	var errs []error
 	if reset {
 		if err := network.Reset(dev, networkOf(cfg)); err != nil {
@@ -875,20 +973,57 @@ func takeAway(dev tun.Device, cfg state.Config, tr transport.Transport,
 		}
 		errs = append(errs, err)
 	}
+	if fwd != nil {
+		if err := fwd.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("ending the way to the internet: %w", err))
+		}
+	}
 	return errors.Join(errs...)
 }
 
 // takeDown takes the adapter away without changing the setting in
-// config.json. The caller has opMu.
-func (e *Engine) takeDown() error {
+// config.json, and ends the network lock as the kill switch says.
+//
+// leaving says that the user asked to leave the tunnel ("down"): then the
+// lock goes whatever the kill switch says. Otherwise the lock goes only
+// with the kill switch off: on, it stays until the tunnel is up again, and
+// nothing leaves the machine in between.
+//
+// The caller has opMu.
+func (e *Engine) takeDown(leaving bool) error {
 	e.mu.Lock()
-	dev, cfg, tr := e.dev, e.cfg, e.tr
-	e.dev, e.flt, e.tr, e.warning = nil, nil, nil, ""
+	dev, cfg, tr, fwd := e.dev, e.cfg, e.tr, e.fwd
+	locked := e.locked
+	e.dev, e.flt, e.fwd, e.tr, e.warning, e.pin = nil, nil, nil, nil, "", pinned{}
 	e.mu.Unlock()
+	// The lock goes after the routes: nothing goes around the tunnel
+	// while they are still on the adapter. Without an adapter there are
+	// no routes, and the lock is still as the kill switch left it.
+	keep := locked && !leaving && cfg.KillSwitch
 	if dev == nil {
+		if locked && !keep {
+			return e.release()
+		}
 		return nil
 	}
-	return takeAway(dev, cfg, tr, e.opts.Network, !stopped(tr))
+	err := takeAway(dev, cfg, tr, e.opts.Network, !stopped(tr), fwd)
+	if locked && !keep {
+		err = errors.Join(err, e.release())
+	}
+	return err
+}
+
+// release takes the network lock off and gives what went wrong with it.
+//
+// The caller has opMu.
+func (e *Engine) release() error {
+	e.lockOff()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.lockErr != "" {
+		return errors.New(e.lockErr)
+	}
+	return nil
 }
 
 // stopAdapter takes the adapter away when the server stops.
@@ -896,12 +1031,14 @@ func (e *Engine) stopAdapter() {
 	e.stopUp()
 	e.opMu.Lock()
 	defer e.opMu.Unlock()
-	if err := e.takeDown(); err != nil {
+	// The kill switch on keeps the lock: nothing leaves the machine until
+	// the server is back and the tunnel is up.
+	if err := e.takeDown(false); err != nil {
 		e.log.Printf("taking the adapter down when the server stopped: %v", err)
 	}
 	e.mu.Lock()
 	e.cfg, e.dev, e.flt, e.lastErr, e.tr = state.Config{}, nil, nil, nil, nil
-	e.public, e.warning = key.Key{}, ""
+	e.fwd, e.pin, e.public, e.warning = nil, pinned{}, key.Key{}, ""
 	e.mu.Unlock()
 }
 
@@ -1042,6 +1179,9 @@ func (e *Engine) setResult(cfg state.Config, dev tun.Device,
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.cfg, e.dev, e.flt, e.tr, e.lastErr = cfg, dev, flt, tr, err
+	if dev == nil {
+		e.fwd, e.pin = nil, pinned{}
+	}
 }
 
 // keepResult keeps the config and the adapter that "status" shows, and
@@ -1069,6 +1209,15 @@ func stopped(tr transport.Transport) bool {
 func sameNetwork(a, b state.Config) bool {
 	return a.Address == b.Address && a.MTU == b.MTU &&
 		slices.Equal(a.Routes, b.Routes)
+}
+
+// mustNotMove gives the peers as the transport gets them in a full tunnel:
+// with the endpoint of the hub as it was found. There is one peer, and it
+// is the hub (state.ValidatePeers), so none can have moved; if one did,
+// it is not given an endpoint it could be looked up for.
+func mustNotMove(peers []state.Peer, pin pinned) []state.Peer {
+	given, _ := asPinned(peers, pin)
+	return given
 }
 
 // networkOf is the part of the config that goes on the adapter.

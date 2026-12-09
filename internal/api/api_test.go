@@ -38,6 +38,8 @@ type fakeBackend struct {
 	rulesAdded    []askedRule   // what AddRule was asked for
 	rulesRemoved  []askedRule   // what RemoveRule was asked for
 	block         chan struct{} // when not nil, Up waits until it is closed
+	killAsked     []bool        // what SetKillSwitch was asked for
+	killErr       error
 
 	cx        []CXStatus // what the CX paths answer
 	cxErr     error      // what every CX path answers that can fail
@@ -78,6 +80,15 @@ func (b *fakeBackend) Down(context.Context) error {
 	defer b.mu.Unlock()
 	b.calls = append(b.calls, "down")
 	return b.downErr
+}
+
+func (b *fakeBackend) SetKillSwitch(_ context.Context, on bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, "kill-switch")
+	b.killAsked = append(b.killAsked, on)
+	b.status.KillSwitch = on
+	return b.killErr
 }
 
 func (b *fakeBackend) AddPeer(_ context.Context, peer PeerConfig) error {
@@ -265,6 +276,7 @@ var upStatus = Status{
 	PublicKey: ownKey,
 	Peers:     []PeerStatus{hubPeer},
 	Filter:    upFilter,
+	DNS:       []string{},
 }
 
 // sameStatus reports whether a and b say the same.
@@ -272,8 +284,11 @@ func sameStatus(a, b Status) bool {
 	same := a.Version == b.Version && a.State == b.State && a.Busy == b.Busy && a.Adapter == b.Adapter &&
 		a.Address == b.Address && a.MTU == b.MTU && a.Error == b.Error &&
 		a.Role == b.Role && a.PublicKey == b.PublicKey && a.UDPPort == b.UDPPort &&
-		a.Warning == b.Warning && a.Filter.Default == b.Filter.Default
+		a.Warning == b.Warning && a.Filter.Default == b.Filter.Default &&
+		a.FullTunnel == b.FullTunnel && a.KillSwitch == b.KillSwitch &&
+		a.Lock == b.Lock && a.LockError == b.LockError
 	return same && strings.Join(a.Routes, " ") == strings.Join(b.Routes, " ") &&
+		strings.Join(a.DNS, " ") == strings.Join(b.DNS, " ") &&
 		slices.Equal(a.Peers, b.Peers) &&
 		strings.Join(a.Filter.Allow, " ") == strings.Join(b.Filter.Allow, " ") &&
 		strings.Join(a.Filter.Deny, " ") == strings.Join(b.Filter.Deny, " ")
@@ -340,7 +355,9 @@ func TestStatusJSONIsWhatTheDocumentSays(t *testing.T) {
 		`"role":"client","public_key":"` + ownKey + `","udp_port":0,` +
 		`"peers":[{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"192.0.2.1:51820","last_handshake":"2026-12-07T10:00:00Z","tx_bytes":1000,"rx_bytes":2500}],` +
 		`"filter":{"default":"deny","allow":["10.10.0.0/24"],"deny":["10.20.0.1/32","fd00::/8"]},` +
-		`"warning":""}`
+		`"warning":"",` +
+		// Full-tunnel mode (M6).
+		`"full_tunnel":false,"kill_switch":false,"dns":[],"lock":false}`
 	if string(data) != want {
 		t.Fatalf("the status is sent as:\n%s\nwant:\n%s", data, want)
 	}
