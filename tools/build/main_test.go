@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
+	"debug/pe"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,15 +23,15 @@ func TestParseTarget(t *testing.T) {
 	}{
 		{
 			args: []string{"-os", "windows", "-arch", "amd64"},
-			want: target{"windows", "amd64", "amd64", "amd64"},
+			want: target{"windows", "amd64", "amd64", "amd64", true},
 		},
 		{
 			args: []string{"-os", "windows", "-arch", "386"},
-			want: target{"windows", "386", "x86", ""}, // CX has no build for 386
+			want: target{"windows", "386", "x86", "", false}, // CX and the GUI have no build for 386
 		},
 		{
 			args: []string{"-os", "darwin", "-arch", "arm64"},
-			want: target{"darwin", "arm64", "", ""},
+			want: target{"darwin", "arm64", "", "", false},
 		},
 		{
 			args:      []string{"-os", "windows", "-arch", "riscv64"},
@@ -102,6 +106,10 @@ func TestParseTargetNamesEveryTargetOnce(t *testing.T) {
 		}
 		if tg.osName != "windows" && tg.cx != "" {
 			t.Errorf("the target %s/%s is not Windows but names the CX folder %q", tg.osName, tg.arch, tg.cx)
+		}
+		if tg.gui != (tg.osName == "windows" && tg.arch != "386") {
+			t.Errorf("the target %s/%s has gui = %v; the GUI runs on 64-bit Windows only",
+				tg.osName, tg.arch, tg.gui)
 		}
 	}
 }
@@ -213,5 +221,256 @@ func TestCopyCX(t *testing.T) {
 	// An architecture without a cx.exe in MANIFEST.txt is an error.
 	if err := copyCX(root, entries, "x86", out); err == nil || !strings.Contains(err.Error(), "is not in MANIFEST.txt") {
 		t.Errorf("copyCX for x86 gave %v, want an error that says that cx.exe is not in MANIFEST.txt", err)
+	}
+}
+
+// TestBuildArgsGivesTheGUIWhatItsTargetNeeds: where the GUI runs,
+// tuntap-gui is built as a program of Windows and as a production build;
+// anywhere else it is built like the programs of the console, and nothing
+// else is built with the tag.
+func TestBuildArgsGivesTheGUIWhatItsTargetNeeds(t *testing.T) {
+	const out = "out/"
+	for _, tt := range targets {
+		console, window := buildArgs(tt, out)
+		for _, args := range [][]string{console, window} {
+			if args[0] != "build" || !contains(args, "-trimpath") {
+				t.Errorf("%s/%s: %q is not a build with -trimpath", tt.osName, tt.arch, args)
+			}
+		}
+		if !contains(console, "./cmd/tuntap-server") || !contains(console, "./cmd/tuntap-cli") ||
+			contains(console, "./cmd/tuntap-gui") || contains(console, "-tags") ||
+			contains(console, "-H=windowsgui") {
+			t.Errorf("%s/%s: the console is built with %q", tt.osName, tt.arch, console)
+		}
+		if !contains(window, "./cmd/tuntap-gui") || contains(window, "./cmd/tuntap-cli") {
+			t.Errorf("%s/%s: tuntap-gui is built with %q", tt.osName, tt.arch, window)
+		}
+		tag, flags := indexOf(window, "-tags"), indexOf(window, "-ldflags")
+		if tt.gui {
+			if tag < 0 || window[tag+1] != "production" {
+				t.Errorf("%s/%s: tuntap-gui is built with %q, want a production build", tt.osName, tt.arch, window)
+			}
+			if flags < 0 || window[flags+1] != "-H=windowsgui" {
+				t.Errorf("%s/%s: tuntap-gui is built with %q, want a program of Windows", tt.osName, tt.arch, window)
+			}
+		} else if tag >= 0 || flags >= 0 {
+			t.Errorf("%s/%s: tuntap-gui is built with %q, want the program that says it does not run there",
+				tt.osName, tt.arch, window)
+		}
+	}
+}
+
+func contains(args []string, want string) bool { return indexOf(args, want) >= 0 }
+
+func indexOf(args []string, want string) int {
+	for i, arg := range args {
+		if arg == want {
+			return i
+		}
+	}
+	return -1
+}
+
+// TestTheResourceFilesAreWhatTheToolMakes: the object files in the
+// folder of tuntap-gui are the ones tools/build makes from the manifest
+// and the sign, for both architectures, and nothing more is there. This
+// needs the real repository.
+func TestTheResourceFilesAreWhatTheToolMakes(t *testing.T) {
+	root, err := gobuild.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkResources(root); err != nil {
+		t.Fatal(err)
+	}
+	for _, arch := range guiArches {
+		path := filepath.Join(root, guiDir, resourceName(arch))
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() > 512*1024 {
+			t.Errorf("%s is %d bytes; the icon has an image that is too large", relPath(root, path), info.Size())
+		}
+	}
+
+	// A file that is not what the tool makes is said, with the way to
+	// make it right.
+	files, err := os.ReadDir(filepath.Join(root, guiDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		name := f.Name()
+		if strings.HasSuffix(name, ".syso") && !slices.Contains(guiArches,
+			strings.TrimSuffix(strings.TrimPrefix(name, "rsrc_windows_"), ".syso")) {
+			t.Errorf("%s is a resource file of an architecture that the GUI is not built for", name)
+		}
+	}
+}
+
+// TestWritingTheResourcesMakesWhatCheckingWants: in a repository of the
+// test, writeResources makes the files, says that it changed them, and
+// checkResources is content; made again, nothing changes; and a file
+// that is changed by hand is said.
+func TestWritingTheResourcesMakesWhatCheckingWants(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, guiDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	real, err := gobuild.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(real, guiDir, "tuntap-gui.manifest"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, guiDir, "tuntap-gui.manifest"), manifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without the files the check says so.
+	if err := checkResources(repo); err == nil || !strings.Contains(err.Error(), "cannot be read") {
+		t.Errorf("without the resource files the check gave %v, want an error", err)
+	}
+	changed, err := writeResources(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arch := range guiArches {
+		if !changed[arch] {
+			t.Errorf("the resource file for %s was not said as changed", arch)
+		}
+	}
+	if err := checkResources(repo); err != nil {
+		t.Fatalf("after they were made, the check gave %v", err)
+	}
+	changed, err = writeResources(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arch := range guiArches {
+		if changed[arch] {
+			t.Errorf("the resource file for %s was written again, though nothing changed", arch)
+		}
+	}
+
+	// A manifest that was changed, and files that were not made again.
+	path := filepath.Join(repo, guiDir, resourceName(guiArches[0]))
+	stale, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale[len(stale)/2]++
+	if err := os.WriteFile(path, stale, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkResources(repo); err == nil ||
+		!strings.Contains(err.Error(), "rsrc_windows_"+guiArches[0]) ||
+		!strings.Contains(err.Error(), "-resources") {
+		t.Errorf("a file that was changed by hand gave %v, want an error that names it and the way to make it", err)
+	}
+}
+
+// TestTheManifestAsksForTheRightsOfAnAdministrator: the manifest of
+// tuntap-gui is what makes Windows ask for the rights of an
+// administrator, draw the window for the screen, and nothing may take
+// that away. This needs the real repository.
+func TestTheManifestAsksForTheRightsOfAnAdministrator(t *testing.T) {
+	root, err := gobuild.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(root, guiDir, "tuntap-gui.manifest"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(manifest)
+	for _, want := range []string{
+		`<requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>`,
+		`<dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>`,
+		`<supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>`,
+		"Microsoft.Windows.Common-Controls",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("tuntap-gui.manifest has no %s", want)
+		}
+	}
+	if strings.Count(text, "<requestedExecutionLevel ") != 1 {
+		t.Errorf("tuntap-gui.manifest says %d times how the program is started, want once",
+			strings.Count(text, "<requestedExecutionLevel "))
+	}
+}
+
+// TestTheResourceFileOfTheGUIIsAProgramOfWindows: linked into a program
+// with the arguments that tools/build gives tuntap-gui, the committed
+// resource file makes a program with no console whose manifest asks for
+// the rights of an administrator. The program of the test is empty: it
+// is about the resources and the arguments, not about the GUI.
+func TestTheResourceFileOfTheGUIIsAProgramOfWindows(t *testing.T) {
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("the go command is not installed")
+	}
+	root, err := gobuild.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg := t.TempDir()
+	write := func(name string, content []byte) {
+		if err := os.WriteFile(filepath.Join(pkg, name), content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", []byte("module res\n\ngo 1.27\n"))
+	write("main.go", []byte("package main\n\nfunc main() {}\n"))
+	for _, arch := range guiArches {
+		obj, err := os.ReadFile(filepath.Join(root, guiDir, resourceName(arch)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(resourceName(arch), obj)
+	}
+	// What tools/build gives for tuntap-gui of windows/amd64, for the
+	// empty program of this test instead of the package in cmd/.
+	_, window := buildArgs(target{"windows", "amd64", "amd64", "amd64", true}, "")
+	out := filepath.Join(pkg, "program.exe")
+	args := append(window[:len(window)-1:len(window)-1], "-o", out, ".")
+	cmd := exec.Command(goBin, args...)
+	cmd.Dir = pkg
+	cmd.Env = append(os.Environ(), "GOOS=windows", "GOARCH=amd64", "CGO_ENABLED=0",
+		"GOFLAGS=", "GOWORK=off", "GOTOOLCHAIN=local", "GOPROXY=off")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, b)
+	}
+	f, err := pe.Open(out)
+	if err != nil {
+		t.Fatalf("the program cannot be read: %v", err)
+	}
+	defer f.Close()
+	oh, ok := f.OptionalHeader.(*pe.OptionalHeader64)
+	if !ok {
+		t.Fatalf("the optional header is %T", f.OptionalHeader)
+	}
+	if oh.Subsystem != pe.IMAGE_SUBSYSTEM_WINDOWS_GUI {
+		t.Errorf("the subsystem of the program is %d, want %d (a program of Windows, with no console)",
+			oh.Subsystem, pe.IMAGE_SUBSYSTEM_WINDOWS_GUI)
+	}
+	var rsrc *pe.Section
+	for _, s := range f.Sections {
+		if s.Name == ".rsrc" {
+			rsrc = s
+		}
+	}
+	if rsrc == nil {
+		t.Fatal("the program has no section .rsrc: the resource file was not linked into it")
+	}
+	data, err := rsrc.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte("requireAdministrator")) {
+		t.Errorf("the manifest in the program does not ask for the rights of an administrator")
 	}
 }

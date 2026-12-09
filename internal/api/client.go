@@ -176,6 +176,20 @@ func (c *Client) CXList(ctx context.Context) ([]CXStatus, error) {
 	return instances, nil
 }
 
+// CXFiles asks for the .cx files that an instance can run.
+func (c *Client) CXFiles(ctx context.Context) ([]string, error) {
+	data, err := c.do(ctx, http.MethodGet, CXFilesPath, nil)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	if err := json.Unmarshal(data, &files); err != nil {
+		return nil, fmt.Errorf("GET %s: the answer of the server is not a "+
+			"list of files: %w", CXFilesPath, err)
+	}
+	return files, nil
+}
+
 // CXAdd asks the server to register the instance, and returns it as it is
 // after.
 func (c *Client) CXAdd(ctx context.Context, instance CXConfig) (CXStatus, error) {

@@ -303,6 +303,12 @@ func uninstall() (err error) {
 		!errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
 		return fmt.Errorf("removing %s as a source of the event log: %w", Name, err)
 	}
+	// And the task that starts tuntap-gui at sign-in goes with the service:
+	// there is nothing left for it to control.
+	if err := removeSignInWithService(); err != nil {
+		return fmt.Errorf("the service is gone, but the task that starts "+
+			"tuntap-gui at sign-in could not be taken away: %w", err)
+	}
 	return nil
 }
 

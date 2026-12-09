@@ -191,6 +191,10 @@ type Engine struct {
 	public  key.Key
 	busy    bool
 	lastErr error
+	// unread says that config.json or the private key could not be read
+	// at the start, so that Status reads them again (reread), until one
+	// can: an administrator corrects config.json while the server runs.
+	unread bool
 	// warning is what went wrong without keeping the adapter from coming
 	// up: "" when there is nothing.
 	warning string
@@ -283,6 +287,7 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 	private, keyErr := e.opts.Store.Private()
 	e.mu.Lock()
 	e.cfg, e.lastErr = loaded, errors.Join(loadErr, keyErr)
+	e.unread = loadErr != nil || keyErr != nil
 	if keyErr == nil {
 		e.public = private.Public()
 		private.Clear() // the engine keeps only the public key
@@ -445,8 +450,64 @@ func (e *Engine) runContext() context.Context {
 	return e.runCtx
 }
 
+// reread reads config.json and the private key again when one could not
+// be read at the start, so that what an administrator corrected is used
+// without a new start of the server: "Read it again" of the GUI is a
+// status, and so is every poll of it. While the file still cannot be read,
+// the status goes on saying why, with what is wrong now.
+//
+// When it can: the status shows what the file holds, and the CX instances
+// of config.json are given to the manager, with those of autostart
+// started, as at the start of the server. The adapter stays down also when
+// the file says it should be up: "up" is what brings it up.
+//
+// Nothing is read again while the adapter is up (it has the config it was
+// made with), or while a change runs: an "up" reads the file itself. A
+// status never waits for either.
+func (e *Engine) reread() {
+	e.mu.Lock()
+	unread := e.unread
+	e.mu.Unlock()
+	if !unread || !e.opMu.TryLock() {
+		return
+	}
+	defer e.opMu.Unlock()
+	e.mu.Lock()
+	unread = e.unread && e.dev == nil
+	e.mu.Unlock()
+	if !unread {
+		return
+	}
+
+	// cxMu is held from the read to giveCX, as "cx add" and "cx remove"
+	// hold it: the instances that are given to the manager are those of
+	// the file as it was read, with no change in between.
+	e.cxMu.Lock()
+	defer e.cxMu.Unlock()
+	loaded, loadErr := e.opts.Store.Load()
+	if loadErr != nil {
+		loaded = state.Config{} // what Load gave with the error is not used
+	}
+	private, keyErr := e.opts.Store.Private()
+	e.mu.Lock()
+	e.cfg, e.lastErr = loaded, errors.Join(loadErr, keyErr)
+	if keyErr == nil {
+		e.public = private.Public()
+		private.Clear() // the engine keeps only the public key
+	}
+	e.unread = loadErr != nil || keyErr != nil
+	e.mu.Unlock()
+	if e.unread {
+		return // the status says what is wrong with it now
+	}
+	e.log.Printf("config.json and the private key are read again, and can be used now.")
+	e.log.Printf("the adapter is down: \"up\" brings it up")
+	e.giveCX(loaded.CX.Instances)
+}
+
 // Status returns what "status" says.
 func (e *Engine) Status() api.Status {
+	e.reread()
 	e.mu.Lock()
 	cfg, dev, tr := e.cfg, e.dev, e.tr
 	st := api.Status{
@@ -571,6 +632,11 @@ func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 		e.setResult(applied, running, e.filter(), e.transport(), err)
 		return nil, err
 	}
+	// The file is read: from here the status shows what it holds, also
+	// when the adapter does not come up.
+	e.mu.Lock()
+	e.unread = false
+	e.mu.Unlock()
 	// The setting is saved first: when the adapter comes up and the save
 	// would fail after it, nobody would know that it should be up after
 	// a reboot.

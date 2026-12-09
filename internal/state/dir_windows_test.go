@@ -283,3 +283,101 @@ func TestCheckStateSecurity(t *testing.T) {
 		})
 	}
 }
+
+// TestMakePrivateDir: the folder is made with the protection of the state
+// folder, and taken as it is the next time. One that another account made
+// is refused, and one that another account owns, as the state folder is.
+// What is below it is left to what keeps its files there.
+func TestMakePrivateDir(t *testing.T) {
+	requireAdminForTest(t)
+	dir := filepath.Join(t.TempDir(), "gui")
+	if err := MakePrivateDir(dir); err != nil {
+		t.Fatalf("the first MakePrivateDir gave %v", err)
+	}
+	if err := checkDir(dir, checkPrivateSecurity); err != nil {
+		t.Errorf("the folder that was made is not accepted: %v", err)
+	}
+	// What is made below it gets the protection of the folder.
+	inside := filepath.Join(dir, "webview")
+	if err := os.Mkdir(inside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := MakePrivateDir(dir); err != nil {
+		t.Fatalf("the second MakePrivateDir gave %v", err)
+	}
+	sd, err := windows.GetNamedSecurityInfo(inside, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other, err := hasOtherAccess(sd, descriptor(dirSDDL)()); err != nil || other {
+		t.Errorf("the folder below has another protection (%v)", err)
+	}
+
+	if err := MakePrivateDir("relative\\gui"); err == nil || !strings.Contains(err.Error(), "absolute") {
+		t.Errorf("a relative path gave %v", err)
+	}
+
+	made := filepath.Join(t.TempDir(), "gui")
+	if err := os.Mkdir(made, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := MakePrivateDir(made); err == nil ||
+		!strings.Contains(err.Error(), "protection of the state folder") {
+		t.Errorf("a folder made by hand gave %v; want it refused", err)
+	}
+
+	owned := filepath.Join(t.TempDir(), "gui")
+	if err := MakePrivateDir(owned); err != nil {
+		t.Fatal(err)
+	}
+	users, err := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(owned, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION, users, nil, nil, nil); err != nil {
+		t.Skipf("this system does not let the test give the folder another owner: %v", err)
+	}
+	if err := MakePrivateDir(owned); err == nil || !strings.Contains(err.Error(), "owned by") {
+		t.Errorf("a folder that another account owns gave %v; want it refused", err)
+	}
+}
+
+// TestCheckPrivateSecurity covers the answers without a folder, as
+// TestCheckStateSecurity does for the state folder.
+func TestCheckPrivateSecurity(t *testing.T) {
+	const dir = "C:\\ProgramData\\tuntap-gui"
+	for _, tt := range []struct {
+		name string
+		sddl string
+		want string // "" for no error
+	}{
+		{name: "the protection of the state folder", sddl: dirSDDL},
+		{name: "SYSTEM owns it",
+			sddl: `O:SYG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`},
+		{name: "another account owns it",
+			sddl: `O:BUG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`,
+			want: "owned by"},
+		{name: "another access list",
+			sddl: `O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;GRGX;;;BU)`,
+			want: "protection"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			found, err := windows.SecurityDescriptorFromString(tt.sddl)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = checkPrivateSecurity(found, dir)
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("checkPrivateSecurity gave %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("checkPrivateSecurity gave %v, want an error with %q", err, tt.want)
+			}
+		})
+	}
+}

@@ -257,6 +257,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = s.route(w, r, s.connTable, http.MethodGet)
 	case r.URL.Path == CXPath:
 		err = s.route(w, r, s.cxInstances, http.MethodGet, http.MethodPost)
+	case r.URL.Path == CXFilesPath:
+		err = s.route(w, r, s.cxFiles, http.MethodGet)
 	case r.URL.Path == CXRunPath:
 		err = s.route(w, r, s.cxRun, http.MethodPost)
 	case strings.HasPrefix(r.URL.Path, CXNamePath):
@@ -462,6 +464,18 @@ func (s *Server) cxInstances(w http.ResponseWriter, r *http.Request) error {
 		instances = []CXStatus{} // a list, and not null, when there is none
 	}
 	return s.writeJSON(w, instances)
+}
+
+// cxFiles answers with the .cx files that an instance can run.
+func (s *Server) cxFiles(w http.ResponseWriter, _ *http.Request) error {
+	files, err := s.backend.CXFiles()
+	if err != nil {
+		return err
+	}
+	if files == nil {
+		files = []string{} // a list, and not null, when there is none
+	}
+	return s.writeJSON(w, files)
 }
 
 // cxRun reads the program in the body, runs it once, and answers with the

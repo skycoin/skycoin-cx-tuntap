@@ -30,4 +30,6 @@ func appendPrivateFile(string) (*os.File, int64, error) {
 
 func SecureTree(dir, dirSDDL, fileSDDL string) error { return ErrUnsupported }
 
+func MakePrivateDir(string) error { return ErrUnsupported }
+
 func IsAdmin() bool { return false }

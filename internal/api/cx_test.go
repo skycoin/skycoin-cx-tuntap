@@ -22,6 +22,10 @@ import (
 //	POST   /v1/cx/<name>/restart   stop the instance and start it again
 //	GET    /v1/cx/<name>/logs      the last lines of what it printed
 //	DELETE /v1/cx/<name>           take the instance away
+//
+// and, since M5, the files that an instance can run:
+//
+//	GET    /v1/cx-files            the .cx files in the folder of the CX programs
 
 // sameCXConfig says whether two instances as "cx add" sends them are the
 // same, field for field; sameCXRun for two programs as "cx run" sends them.
@@ -480,5 +484,102 @@ func TestCXLogsCapsAControlByteFloodToFitTheClient(t *testing.T) {
 	}
 	if !slices.Equal(clientGot, got) {
 		t.Errorf("client got %d lines, want %d", len(clientGot), len(got))
+	}
+}
+
+func TestCXFilesAnswersWithTheFiles(t *testing.T) {
+	b := &fakeBackend{cxFiles: []string{"hello.cx", "net/server.cx"}}
+	s := NewServer(b, t.Logf)
+
+	rec := serve(t, s, http.MethodGet, CXFilesPath, "", false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the files answered %d: %s", rec.Code, rec.Body.String())
+	}
+	var files []string
+	if err := json.Unmarshal(rec.Body.Bytes(), &files); err != nil || len(files) != 2 ||
+		files[0] != "hello.cx" || files[1] != "net/server.cx" {
+		t.Errorf("the answer is %q, not the two files (%v)", rec.Body.String(), err)
+	}
+	if calls := b.called(); strings.Join(calls, " ") != "cx files" {
+		t.Errorf("the backend got %v", calls)
+	}
+}
+
+func TestNoCXFilesAreAnEmptyList(t *testing.T) {
+	s := NewServer(&fakeBackend{}, t.Logf)
+	rec := serve(t, s, http.MethodGet, CXFilesPath, "", false)
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Errorf("the files answered %d: %q, want 200 and []", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCXFilesAreOnlyRead(t *testing.T) {
+	b := &fakeBackend{cxFiles: []string{"hello.cx"}}
+	s := NewServer(b, t.Logf)
+	for _, method := range []string{http.MethodPost, http.MethodDelete, http.MethodPut} {
+		rec := serve(t, s, method, CXFilesPath, "", false)
+		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodGet {
+			t.Errorf("%s answered %d with Allow %q, want 405 and GET", method, rec.Code,
+				rec.Header().Get("Allow"))
+		}
+	}
+	if calls := b.called(); len(calls) != 0 {
+		t.Errorf("the backend was asked %v", calls)
+	}
+	rec := serve(t, s, http.MethodGet, CXFilesPath, "", false)
+	if rec.Code != http.StatusOK {
+		t.Errorf("GET answered %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestTheErrorOfTheFilesIsTheOneForm(t *testing.T) {
+	s := NewServer(&fakeBackend{cxErr: &Error{Code: http.StatusServiceUnavailable,
+		Message: "reading the folder: the disk is not there"}}, t.Logf)
+	rec := serve(t, s, http.MethodGet, CXFilesPath, "", false)
+	if rec.Code != http.StatusServiceUnavailable ||
+		strings.TrimSpace(rec.Body.String()) != `{"error":"reading the folder: the disk is not there"}` {
+		t.Errorf("the files answered %d: %q", rec.Code, rec.Body.String())
+	}
+}
+
+// The list of the files is not under /v1/cx, where every name is an
+// instance: an instance can be named "files".
+func TestAnInstanceNamedFilesIsNotTheListOfFiles(t *testing.T) {
+	b := &fakeBackend{cxFiles: []string{"hello.cx"}}
+	s := NewServer(b, t.Logf)
+	rec := serve(t, s, http.MethodDelete, CXPath+"/files", "", false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DELETE /v1/cx/files answered %d: %s", rec.Code, rec.Body.String())
+	}
+	if calls := b.called(); strings.Join(calls, " ") != "cx remove files cx list" {
+		t.Errorf("the backend got %v", calls)
+	}
+	rec = serve(t, s, http.MethodGet, CXPath+"/files", "", false)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET /v1/cx/files answered %d, want 405", rec.Code)
+	}
+}
+
+// The files go through the real Client over a connection, and an error of
+// the service comes back as an *Error with its code.
+func TestCXFilesThroughTheAPI(t *testing.T) {
+	b := &fakeBackend{cxFiles: []string{"ticker.cx", "worker.cx"}}
+	c := clientServer(t, b)
+
+	files, err := c.CXFiles(context.Background())
+	if err != nil || !slices.Equal(files, []string{"ticker.cx", "worker.cx"}) {
+		t.Errorf("CXFiles gave %q and %v", files, err)
+	}
+	if calls := b.called(); strings.Join(calls, " ") != "cx files" {
+		t.Errorf("the backend got %v", calls)
+	}
+
+	b.cxErr = &Error{Code: http.StatusServiceUnavailable,
+		Message: "reading the folder: the disk is not there"}
+	_, err = c.CXFiles(context.Background())
+	var apiErr *Error
+	if !errors.As(err, &apiErr) || apiErr.Code != http.StatusServiceUnavailable ||
+		apiErr.Message != "reading the folder: the disk is not there" {
+		t.Errorf("the error came back as %v, want the *Error of the service", err)
 	}
 }
