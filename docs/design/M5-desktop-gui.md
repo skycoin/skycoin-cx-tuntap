@@ -164,13 +164,17 @@ administrator, and it reaches the elevated program only through the
 bridge, which asks for the word of the run.
 
 - **The files of the web engine.** They are in
-  `%ProgramData%\tuntap-gui\webview`, a folder that only SYSTEM and
-  Administrators can reach (section 9), not in the profile of the user,
-  where the user could change them under the program. Whether the
-  browser process, below the administrator, can write there is the open
-  question of S5-07: it is to be tried on a Windows machine. Microsoft's
-  guidance for an elevated host is a separate, de-elevated helper for
-  the web content, which is for the owner after M5.
+  `%LOCALAPPDATA%\tuntap-gui\webview`, the local data of the user the
+  program runs as, and not in the folder of the program (section 9).
+  The browser process runs below the administrator, with the rights of
+  that user. In a folder that only SYSTEM and Administrators reach it
+  cannot make its own, and the window has no page (S5-07, seen on
+  Windows on 2026-12-09). That a program of the user can change what is
+  kept there is accepted by the owner (2026-12-09): the engine has the
+  rights of that user, so nothing is gained that such a program does not
+  have (S5-17). Microsoft's guidance for an elevated host is a
+  separate, de-elevated helper for the web content; the owner did not
+  choose it.
 - **The page is the only surface.** It is ours, it loads nothing else
   (section 3), and it reaches Go through one method with a word of this
   run (section 4).
@@ -180,8 +184,9 @@ bridge, which asks for the word of the run.
   with `-tags production` only: the tool has no way to build it without
   the tag. `tools/check` vets that build too. A development build (by
   hand, with `go build`) writes in its log that it is one.
-- **No way in from outside.** No port, no cookie, no address. The only
-  way to reach the page is the window itself.
+- **No way in from outside.** No port, no cookie, no address: nothing
+  from another machine or from a browser reaches the page. A program of
+  the same user can reach the processes of the engine; that is S5-17.
 - **What the window starts.** The folder of the CX programs is opened by
   Explorer with the token of the desktop's user (the code that closed
   S5-05). `config.json` is opened in Notepad from System32, with our
@@ -280,7 +285,8 @@ ours that starts another program is an error: it is not ours to change.
 **This changes a setting of the machine.** The owner agreed to the
 design of it; making the task on a machine is to be done only with the
 owner's go-ahead for that machine. It was not made anywhere while this
-was written.
+was written. It was made on the hub on 2026-12-09, read and started by
+the real Task Scheduler, and taken away after (S5.md).
 
 The folder of the program is `%ProgramData%\tuntap-gui`, next to the
 state folder and not below it (the server gives everything below the
@@ -289,8 +295,10 @@ makes it with the protection of the state folder: only SYSTEM and
 Administrators reach it. In it:
 
     tuntap-gui.log      the log of the program (two files of 1 MiB, as the log of the service)
-    webview\            what the web engine keeps
     sign-in.xml         only while the task is made or made again
+
+The files of the web engine are not in it: they are in the local data
+of the user (section 6).
 
 A folder of that name that another account made makes the program refuse
 to start, as it does for the state folder.
@@ -351,8 +359,10 @@ The page was driven in a browser against a stand-in for the bridge:
 every sheet, every menu, the command line, the window that stays, and
 every state of the plate.
 
-**Not run yet:** everything that needs a Windows desktop. The two
-Windows machines were off while this was written. Still to run there:
+**Not run when this was written:** everything that needs a Windows
+desktop; the two Windows machines were off. It ran on 2026-12-09 and
+2026-12-10 on the two Windows machines, and what is still not run is in
+the last section of S5.md. The list as it was:
 the Windows-only tests above; the program itself, started by a
 double-click and by the task; the flyout and the window that stays; the
 icon and the menu of the tray; the folder opened as the desktop's user;

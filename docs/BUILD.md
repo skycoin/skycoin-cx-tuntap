@@ -96,7 +96,6 @@ files with the change. A build stops when the files are not what the
 tool makes, and `tools/build` has a test for it.
 
 ## Build environment
-## Build environment
 
 Every build runs with these variables (rule B3, and `GOWORK`):
 
@@ -180,6 +179,11 @@ files of the system it runs on, so run it once with `GOOS` set for
 every other target system, as in step 3 of the check:
 
     GOOS=windows govulncheck ./...
+
+`vuln.go.dev` answers 403 to a `HEAD` request and 200 to `GET`. A 403
+to a request by hand does not mean that the database cannot be reached:
+on 2026-12-10 govulncheck v1.10.0 ran against it from a machine with
+internet.
 
 govulncheck must be built with the Go version of `go.mod`: one built
 with an older Go cannot read this module and stops with "package
@@ -433,7 +437,8 @@ sends them. There is no field for a private key.
     %ProgramData%\tuntap\tuntap.log             the log: two files of 1 MiB at most
     %ProgramData%\tuntap\cx\<name>.log          per-instance CX log: two files of 1 MiB at most
     %ProgramData%\tuntap\cx\<name>\             per-instance CX sandbox folder
-    %ProgramData%\tuntap-gui\                   what tuntap-gui keeps: its log and the files of its web engine
+    %ProgramData%\tuntap-gui\                   the log of tuntap-gui
+    %LOCALAPPDATA%\tuntap-gui\webview\           what the web engine of tuntap-gui keeps, in the local data of the user
     Task Scheduler, task "\tuntap sign-in"      only when "Start at sign-in" was chosen
     Windows Firewall, inbound rule "tuntap"    only on a hub: its UDP port
     Windows Firewall, inbound rule "tuntap tunnel"   lets in what the filter passed, on the adapter only
@@ -461,12 +466,15 @@ the server) and run `install` again. Do not make the folder by hand:
 
 `%ProgramData%\tuntap-gui` has the same protection, and `tuntap-gui`
 makes it at its first start. It is next to the state folder and not in
-it: the program runs as administrator, and the files of its window must
-not be where another user can change them. In it are `tuntap-gui.log`
-(two files of 1 MiB at most) and `webview\`. The browser process of
-WebView2 runs below the administrator (Microsoft's design), so whether
-it can use `webview\` is the open question S5-07 of the security
-review; it is to be tried on a Windows machine.
+it: the program runs as administrator, and its log must not be where
+another user can change it. In it is `tuntap-gui.log` (two files of 1
+MiB at most). The files of the web engine are not there. The browser
+process of WebView2 runs below the administrator, with the rights of
+the user, and cannot write in a folder that only SYSTEM and
+Administrators reach (S5-07). They are in
+`%LOCALAPPDATA%\tuntap-gui\webview`. A program of the same user can
+change them: the owner accepted that on 2026-12-09, because the engine
+has the rights of that user and nothing more (S5-17).
 
 ### config.json
 

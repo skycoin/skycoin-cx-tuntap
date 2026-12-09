@@ -294,9 +294,9 @@ of its gates passed.
   M0.  Repo and offline build  [x]       small   R0, S0 (light)
   M1.  Windows: adapter, server, CLI [x] medium  R1, S1 (light)
   M2.  Transport, two machines [x]       medium  R2, S2 (light)
-  M3.  Allow / deny lists                medium  R3, S3 (full)
-  M4.  CX manager                        medium  R4, S4 (full)
-  M5.  The program of the tray           medium  R5, S5 (full)
+  M3.  Allow / deny lists [x]            medium  R3, S3 (full)
+  M4.  CX manager [x]                    medium  R4, S4 (full)
+  M5.  The program of the tray [x]       medium  R5, S5 (full)
   M6.  One program, all system traffic  large   R6, S6 (full)
   M7.  macOS                             medium  R7, S7 (light)
   M8.  Android                           large   R8, S8 (full)
@@ -472,6 +472,10 @@ Done when:
 
 Gates: R3, then S3 (full).
 
+Closed: 2026-12-08. R3 and S3 passed. The records are
+docs/reviews/R3.md and S3.md. (The line was added here on 2026-12-10;
+docs/steps.txt and the README said it on that day.)
+
 ----------------------------------------------------------------------
 M4. CX manager
 ----------------------------------------------------------------------
@@ -519,6 +523,12 @@ Done when:
   - "cx logs" works and the log files stay under their size limit.
 
 Gates: R4, then S4 (full).
+
+Closed: 2026-12-08. R4 and S4 passed. The records are
+docs/reviews/R4.md and S4.md. S4-01 is open: it must close before S10,
+by a fix or by the owner accepting it in writing for the release. (The
+line was added here on 2026-12-10; docs/steps.txt and the README said
+it on that day.)
 
 ----------------------------------------------------------------------
 M5. The program of the tray
@@ -569,6 +579,15 @@ Done when:
   - The production build has no developer tools and no context menu.
 
 Gates: R5, then S5 (full), both again for the program.
+
+Closed: 2026-12-10. R5 and S5 passed on the two Windows 10 machines.
+The records are docs/reviews/R5.md and S5.md, the last section of each.
+For M10: the reading of the Wails packages that ship (R5-D05). For the
+owner: S5-17 (medium), to be fixed or accepted in writing before the
+release. The owner decided S5-07 on 2026-12-09: the files of the web
+engine are in the local data of the user and not in a folder that only
+administrators reach; the checklist of the GUI below says so since
+2026-12-10.
 
 ----------------------------------------------------------------------
 M6. Windows: one program, and all system traffic
@@ -984,9 +1003,13 @@ S<n> is the security review gate of milestone M<n>.
         to navigate.
     [ ] The build is a production build: the web engine has neither
         its developer tools nor its context menu.
-    [ ] What the web engine keeps is in a folder that only SYSTEM and
-        Administrators reach. (WebView2's browser process runs below the
-        administrator, so this is under review in S5-07.)
+    [ ] What the web engine keeps is in the local data of the user the
+        program runs as, and nothing of the page is kept there.
+        (Changed on 2026-12-10, after the decision of the owner on
+        S5-07: the browser process of WebView2 runs below the
+        administrator and cannot write in a folder that only SYSTEM and
+        Administrators reach. That a program of the user can change the
+        files there is S5-17, which the owner decides.)
     [ ] Values shown in the page are escaped (names, log lines,
         addresses).
     [ ] Explorer is started with the token of the desktop's user,

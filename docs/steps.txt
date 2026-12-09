@@ -503,7 +503,7 @@ CX manager
 
 The program of the tray (a web GUI first)
 
-  [ ] M5   tuntap-gui as a desktop program for 64-bit Windows: an icon
+  [x] M5   tuntap-gui as a desktop program for 64-bit Windows: an icon
            in the tray and one window with the sign of the tunnel, the
            peers, the lists, the traffic, the CX programs and the
            commands of the CLI; no port. Until 2026-12-09 it was a web
@@ -633,7 +633,11 @@ The program of the tray (a web GUI first)
            file open, and Windows does not take away a file that is
            open. What the runner cannot do is unchanged: everything
            that needs a Windows desktop is still to run.
-  [ ] R5   Tech and code review of M5.
+           2026-12-10: M5 is closed. R5 and S5 passed on the two
+           Windows machines (docs/reviews/R5.md and S5.md, the last
+           section of each). For M10: the reading of the Wails
+           packages that ship (R5-D05). For the owner: S5-17.
+  [x] R5   Tech and code review of M5.
             2026-12-09, later: what is written above as "did not run"
             ran on the hub laptop itself, at its desktop: the Windows
             test binaries as administrator (plain, with
@@ -681,7 +685,14 @@ The program of the tray (a web GUI first)
            window kept open, and its two title-bar buttons. R5-D03,
            R5-D05 and the throughput of R5-03 stay open. The throughput
            was not run: the client machine was off. M5 is not closed.
-  [ ] S5   Security review of M5 (full).
+           2026-12-10: R5 passed (docs/reviews/R5.md, "M5 closed").
+           R5-D03 and R5-D04 are closed, and the throughput of R5-03
+           is measured with a controlled baseline: no difference that
+           can be told from the noise. Two defects of the picture of
+           the tray were found and fixed (R5-D06, R5-D07). Half of
+           R5-D05 is open for M10: the reading of the Wails packages
+           that ship.
+  [x] S5   Security review of M5 (full).
            Areas: GUI, plus every area from S0 to S4.
            2026-12-09: fail, on b960828, by DeepSeek Harness with two
            second reviewers from fresh contexts (one on the GUI server
@@ -803,6 +814,12 @@ The program of the tray (a web GUI first)
            plain, with TUNTAP_SERVICE_TEST, and in the desktop
            session with TUNTAP_DESKTOP_TEST. The task of the sign-in
            was made by the program and is out again.
+           2026-12-10: S5 passed (docs/reviews/S5.md, "S5 closed").
+           S5-07 is fixed as the owner decided: the files of the web
+           engine are in the local data of the user. S5-21 is fixed.
+           govulncheck ran against vuln.go.dev itself: no
+           vulnerability. Open for M10: S5-17 (medium, the owner's),
+           S5-11 and S5-13 to S5-16 (low).
 
 Windows: one program, and all system traffic
 

@@ -24,7 +24,7 @@ security review (S), and is closed only when both pass.
 | M2 | Transport (WireGuard), two machines | closed (R2, S2 passed) |
 | M3 | Allow / deny lists | closed (R3, S3 passed) |
 | M4 | CX manager | closed (R4, S4 passed; S4-01 deferred to before S10) |
-| M5 | The program of the tray (a desktop program; it was a web GUI first) | open; the code is in, its checks on a Windows desktop are still to run, then R5 and S5 again |
+| M5 | The program of the tray (a desktop program; it was a web GUI first) | closed (R5, S5 passed on the two Windows machines; R5-D05's reading of the Wails packages and S5-17 are for M10 and the owner) |
 | M6 | Windows: one program (`tuntap`), and all system traffic | open; the network part needs the boss's confirmation |
 | M7 | macOS | open |
 | M8 | Android | open |
@@ -83,7 +83,7 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   CX still runs under the service account (`SYSTEM` on Windows, S4-01;
   deferred under the playbook and must close before S10). See
   `docs/reviews/R4.md` and `docs/reviews/S4.md`.
-- **The program of the tray (M5, open):** `tuntap-gui` is a desktop
+- **The program of the tray (M5, closed):** `tuntap-gui` is a desktop
   program for 64-bit Windows. A double-click starts it; Windows asks
   once for the rights of an administrator, and the sign of the tunnel is
   in the tray. Its window shows the sign of the tunnel, the peers, the
@@ -98,8 +98,10 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   go-ahead. **It was a web GUI in the browser first**, and that failed
   its security review on 2026-12-09 (S5-05, high); the owner then
   decided on the desktop program, and the web GUI is taken out. The
-  code passes its tests on macOS; what needs a Windows desktop (the
-  window itself, the tray, the task) is written and not run yet. See
+  program ran on the two Windows 10 machines (2026-12-09 and
+  2026-12-10): the window, the tray, the sign-in task, a start without
+  the rights of an administrator, the link taken away, and the
+  throughput. See
   `docs/design/M5-desktop-gui.md`, `docs/reviews/R5.md` and
   `docs/reviews/S5.md`.
 - On macOS and Linux the programs start and say that they do not run
