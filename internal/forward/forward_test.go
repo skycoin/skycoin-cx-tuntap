@@ -541,6 +541,23 @@ func TestWhatTheListsRefuseIsNotForwarded(t *testing.T) {
 	}
 }
 
+// TestWhatIsForNowhereIsNotAskedOfTheLists: a packet for nobody in
+// particular, or for nowhere, is not asked of the lists, so that the table
+// does not show it as passed.
+func TestWhatIsForNowhereIsNotAskedOfTheLists(t *testing.T) {
+	r := makeRig(t, nil)
+	for _, dst := range []string{"224.0.0.251", "239.255.255.250",
+		"255.255.255.255", "127.0.0.1", "0.0.0.0"} {
+		r.from(udpSeg(client, netip.MustParseAddr(dst), 5353, 5353, nil))
+	}
+	if asked := r.lists.askedBy(); asked != "" {
+		t.Errorf("the lists were asked %q; want not", asked)
+	}
+	if len(r.dialed()) != 0 {
+		t.Errorf("the internet was dialed for %v; want not", r.dialed())
+	}
+}
+
 // TestAClientDoesNotReachTheHubByThisWay: neither its loopback, nor the
 // other addresses of its machine.
 func TestAClientDoesNotReachTheHubByThisWay(t *testing.T) {

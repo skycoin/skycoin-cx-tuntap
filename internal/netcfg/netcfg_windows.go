@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -63,6 +64,7 @@ func configure(luid winipcfg.LUID, cfg Config) error {
 			return fmt.Errorf("keeping %s outside the tunnel: %w", host.route.Destination.Addr(), err)
 		}
 	}
+	rememberKept(kept)
 	var routes4, routes6 []*winipcfg.RouteData
 	for _, route := range cfg.Routes {
 		entry := &winipcfg.RouteData{Destination: route.Masked(), Metric: 0}
@@ -117,10 +119,20 @@ type hostRoute struct {
 	route winipcfg.RouteData
 }
 
+// keptOutside is what configure made, or found there and right, to keep
+// the hub outside the tunnel. It is remembered, and reset takes exactly
+// these off: asked again when the tunnel goes down, the table of routes
+// gives one of these as the way (a route of one address is the longest
+// network), and nothing would be taken off.
+var keptOutside struct {
+	sync.Mutex
+	routes []hostRoute
+}
+
 // waysOutside is, for each address of outside that a route to everything
 // of its family would send into the tunnel, the route of one address that
-// keeps it where it was. Without a route to everything of the family there
-// is nothing to keep.
+// keeps it where it was (see hostToKeep). Without a route to everything
+// of the family there is nothing to keep.
 func waysOutside(luid winipcfg.LUID, outside []netip.Addr, all4, all6 bool) ([]hostRoute, error) {
 	var kept []hostRoute
 	for _, ipv4 := range []bool{true, false} {
@@ -142,34 +154,37 @@ func waysOutside(luid winipcfg.LUID, outside []netip.Addr, all4, all6 bool) ([]h
 				iface: uint64(table[i].InterfaceLUID), metric: table[i].Metric})
 		}
 		for _, addr := range ofFamily(outside, ipv4) {
-			best, byDefault, ok := wayOutside(forwardings, uint64(luid), addr)
-			if !ok {
-				return nil, fmt.Errorf("the machine has no way to %s, so the tunnel "+
-					"cannot be made to it", addr)
+			host, needed, err := hostToKeep(forwardings, uint64(luid), addr)
+			if err != nil {
+				return nil, fmt.Errorf("keeping %s outside the tunnel: %w", addr, err)
 			}
-			if !byDefault {
-				continue // a longer network keeps it outside by itself
-			}
-			next := best.next.Unmap()
-			if next.IsUnspecified() {
-				next = addr // on the network of the interface itself
+			if !needed {
+				continue
 			}
 			kept = append(kept, hostRoute{
-				iface: winipcfg.LUID(best.iface),
-				route: winipcfg.RouteData{Destination: oneAddress(addr), NextHop: next},
+				iface: winipcfg.LUID(host.iface),
+				route: winipcfg.RouteData{Destination: host.to, NextHop: host.next},
 			})
 		}
 	}
 	return kept, nil
 }
 
-// takeWaysOutside takes the routes off that kept the addresses of outside
-// where they were. One that is gone already is no failure.
-func takeWaysOutside(luid winipcfg.LUID, outside []netip.Addr) error {
-	kept, err := waysOutside(luid, outside, true, true)
-	if err != nil {
-		return fmt.Errorf("finding the routes that kept %v outside the tunnel: %w", outside, err)
-	}
+// rememberKept makes routes what the next reset takes off. It is called
+// once they are made, and only then: what was not made is not there.
+func rememberKept(routes []hostRoute) {
+	keptOutside.Lock()
+	keptOutside.routes = routes
+	keptOutside.Unlock()
+}
+
+// takeKept takes off what was made to keep the hub outside the tunnel, and
+// forgets it. One that is gone already is no failure.
+func takeKept() error {
+	keptOutside.Lock()
+	kept := keptOutside.routes
+	keptOutside.routes = nil
+	keptOutside.Unlock()
 	var errs []error
 	for _, host := range kept {
 		err := host.iface.DeleteRoute(host.route.Destination, host.route.NextHop)
@@ -278,7 +293,7 @@ func reset(dev tun.Device, cfg Config) error {
 		named("taking the DNS servers of IPv6 off",
 			luid.FlushDNS(windows.AF_INET6)),
 		named("taking the routes off that kept the hub outside the tunnel",
-			takeWaysOutside(luid, cfg.Outside)),
+			takeKept()),
 	)
 }
 

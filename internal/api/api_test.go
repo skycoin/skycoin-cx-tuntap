@@ -638,6 +638,60 @@ func TestUpAndDownAnswerWithTheStatusThatFollows(t *testing.T) {
 	}
 }
 
+// TestKillSwitchIsTurnedAsTheBodySays goes through the server, and not
+// only through a stand-in for it.
+func TestKillSwitchIsTurnedAsTheBodySays(t *testing.T) {
+	b := &fakeBackend{status: upStatus}
+	s := NewServer(b, t.Logf)
+
+	rec := serve(t, s, http.MethodPut, KillSwitchPath, `{"on":true}`, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("kill-switch on answered %d: %s", rec.Code, rec.Body.String())
+	}
+	var st Status
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.KillSwitch {
+		t.Errorf("after kill-switch on the status says the kill switch is off: %+v", st)
+	}
+
+	rec = serve(t, s, http.MethodPut, KillSwitchPath, `{"on":false}`, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("kill-switch off answered %d: %s", rec.Code, rec.Body.String())
+	}
+	if asked := b.killAsked; len(asked) != 2 || asked[0] != true || asked[1] != false {
+		t.Errorf("the backend was asked for %v, and not for on and then off", asked)
+	}
+}
+
+// TestKillSwitchRefusesWhatIsNoSwitch goes through the server too: the
+// first test of the kill switch had a stand-in for it, and so did not see
+// that the request was refused.
+func TestKillSwitchRefusesWhatIsNoSwitch(t *testing.T) {
+	b := &fakeBackend{status: upStatus}
+	s := NewServer(b, t.Logf)
+
+	for _, tc := range []struct {
+		name, method, body string
+		code               int
+	}{
+		{"another method", http.MethodPost, "", http.StatusMethodNotAllowed},
+		{"no body", http.MethodPut, "", http.StatusBadRequest},
+		{"a field that is not known", http.MethodPut, `{"kill":true}`,
+			http.StatusBadRequest},
+	} {
+		rec := serve(t, s, tc.method, KillSwitchPath, tc.body, false)
+		if rec.Code != tc.code {
+			t.Errorf("%s: answered %d, and not %d: %s", tc.name, rec.Code,
+				tc.code, rec.Body.String())
+		}
+	}
+	if asked := b.killAsked; len(asked) != 0 {
+		t.Errorf("the backend was asked for %v", asked)
+	}
+}
+
 func TestErrorOfTheBackendIsSentInOneForm(t *testing.T) {
 	b := &fakeBackend{}
 	b.setUp(errors.New("creating the adapter: the driver is missing"), nil)

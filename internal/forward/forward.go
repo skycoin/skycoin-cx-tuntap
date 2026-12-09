@@ -410,11 +410,16 @@ func (d *Device) toInternet(packet []byte) {
 	if !ok {
 		return
 	}
-	if !d.lists.Forwarded(packet, filter.Out) {
+	if !dst.IsGlobalUnicast() {
+		// For nobody in particular, or for nowhere (a broadcast, the
+		// loopback, a link-local address): nothing is asked of the
+		// internet, and the lists do not count it as passed. On a machine
+		// of the test of M6 the table of the hub showed the discovery
+		// packets of a client as passed.
 		return
 	}
-	if dst.IsMulticast() || dst.IsUnspecified() {
-		return // for nobody in particular: nothing is asked of the internet
+	if !d.lists.Forwarded(packet, filter.Out) {
+		return
 	}
 	pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{
 		Payload: buffer.MakeWithData(slices.Clone(packet)),

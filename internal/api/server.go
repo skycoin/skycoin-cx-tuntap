@@ -334,7 +334,9 @@ func (s *Server) killSwitch(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeBody(r, &sw, "the kill switch"); err != nil {
 		return err
 	}
-	return s.change(w, r, func(ctx context.Context) error {
+	// The body is read: it is apply, and not change, which would refuse
+	// a body that is still counted by the request.
+	return s.apply(w, r, func(ctx context.Context) error {
 		return s.backend.SetKillSwitch(ctx, sw.On)
 	})
 }
@@ -612,9 +614,10 @@ func boundedLog(log []string, maxBytes int) []string {
 
 // change refuses a body, runs op, and answers with the status that
 // follows. It is for the requests that take none: "up", "down", "peer
-// remove" and "allow remove" and "deny remove".
-// apiOp is what a request makes the backend do: Up, Down, RemovePeer or
-// RemoveRule.
+// remove" and "allow remove" and "deny remove". A request that takes a
+// body reads it first, and calls apply.
+// apiOp is what a request makes the backend do: Up, Down, SetKillSwitch,
+// RemovePeer or RemoveRule.
 type apiOp func(context.Context) error
 
 func (s *Server) change(w http.ResponseWriter, r *http.Request,
