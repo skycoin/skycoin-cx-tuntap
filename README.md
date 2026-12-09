@@ -25,7 +25,7 @@ security review (S), and is closed only when both pass.
 | M3 | Allow / deny lists | closed (R3, S3 passed) |
 | M4 | CX manager | closed (R4, S4 passed; S4-01 deferred to before S10) |
 | M5 | The program of the tray (a desktop program; it was a web GUI first) | open; the code is in, its checks on a Windows desktop are still to run, then R5 and S5 again |
-| M6 | Windows: all system traffic | open; needs the boss's confirmation |
+| M6 | Windows: one program (`tuntap`), and all system traffic | open; the network part needs the boss's confirmation |
 | M7 | macOS | open |
 | M8 | Android | open |
 | M9 | Linux | open |

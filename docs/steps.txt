@@ -612,6 +612,11 @@ The program of the tray (a web GUI first)
            by a double-click and looked at; the task of the sign-in was
            not made on any machine (a setting of the machine: it needs
            the owner's go-ahead).
+           2026-12-09, later: one program named tuntap, for the window
+           and for every command in a terminal, was planned under M5
+           and is moved to M6 (part 1), so that M5 closes with
+           tuntap-gui and tuntap-cli. The code is as pushed (e31f081);
+           nothing of the one program is in the tree.
            2026-12-09, later: the push made CI run the Windows-only
            tests for the first time (run 48236354038). Four were wrong
            in the test, not in the code, and are fixed; they are to be
@@ -737,16 +742,22 @@ The program of the tray (a web GUI first)
            take the name of the single instance first. The checklist
            of the playbook (8.2, GUI) was rewritten for it.
 
-Windows: all system traffic
+Windows: one program, and all system traffic
 
-  Before M6: confirmation from the boss that full tunnel and network
-  lock are wanted. Design note (one page), reviewed.
+  M6 has two parts (playbook, M6). Part 1 is the one program tuntap,
+  moved here from M5 on 2026-12-09. Part 2 needs the confirmation of
+  the boss, and a design note (one page), reviewed.
 
-  [ ] M6   Full-tunnel routes, DNS, network lock with the Windows
-           Filtering Platform, crash setting, test hub.
+  [ ] M6   Part 1, the one program: cmd/tuntap is the window program and
+           runs every command in a terminal (tuntap-cli and tuntap-gui
+           become one program); "service start" and "sign-in [on|off]";
+           install puts the program folder in the PATH of the machine.
+           Part 2, full-tunnel routes, DNS, network lock with the
+           Windows Filtering Platform, crash setting, test hub.
   [ ] R6   Tech and code review of M6.
   [ ] S6   Security review of M6 (full).
-           Areas: network lock, plus every area from S0 to S5.
+           Areas: the one program and the network lock, plus every
+           area from S0 to S5.
 
 macOS
 
