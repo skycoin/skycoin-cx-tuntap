@@ -32,7 +32,7 @@ user, never with ours (section 8).
 
     the page (app.js, main.js, app.css; in the program)
         |  one method, through the bridge of Wails
-    internal/desktop.Bridge.Call
+    internal/desktop.pageBridge.Call
         |  the client of the API, as tuntap-cli uses it
     internal/api.Client  <->  the named pipe  <->  tuntap-server
 
@@ -83,12 +83,20 @@ address of another origin in any file, no script that is not one of the
 four, no `fetch`, no storage, no script made at run time. The page was
 also driven in a browser under this policy: nothing was refused.
 
-Wails has no filter for navigation: the policy is what keeps the page
-from loading anything else. The page has no link and opens no window.
+Wails has no filter for navigation, and a content security policy does
+not stop the top-level page from being navigated. What keeps the page
+where it is is the page itself: it has no link, no form that acts, no
+window to open and no script that goes to an address. A page that was
+navigated away would be outside the page of this program, and the bridge
+would still ask for the word of the run. The review records the missing
+filter as a low finding (S5-11).
 
 ## 4. The bridge
 
-`Bridge.Call(token, name, args)` answers a JSON object. The token is
+`pageBridge.Call(token, name, args)` answers a JSON object. Wails binds
+every exported method of the type it is given, so the page is given
+`pageBridge`, which has this one method; `Bridge` itself is not bound.
+The token is
 256 random bits, new at every start, written into `index.html` when it is
 served, and compared in constant time: nothing that is not the page this
 program opened can ask. The arguments must be exactly one JSON object
@@ -147,14 +155,22 @@ the window is always what the service says.
 Only administrators can open the socket of the service. A program of the
 tray cannot ask for the rights in the middle: so the manifest of
 `tuntap-gui` says `requireAdministrator`, and Windows asks before it
-starts. Everything in the process runs with those rights, the web engine
-too. That is where the security of M5 is:
+starts. That is where the security of M5 is. The Go process runs with
+those rights; the web engine of Windows does not. Microsoft's WebView2
+starts its browser process at medium integrity (and its renderers lower)
+even when the host is elevated, and Microsoft recommends that a WebView2
+host not be elevated at all. So the page runs in a process below the
+administrator, and it reaches the elevated program only through the
+bridge, which asks for the word of the run.
 
-- **The web engine is in an elevated process.** The files it keeps
-  (cache, storage) are in `%ProgramData%\tuntap-gui\webview`, a folder
-  that only SYSTEM and Administrators can reach (section 9), not in the
-  profile of the user, where the user could change them under the
-  program.
+- **The files of the web engine.** They are in
+  `%ProgramData%\tuntap-gui\webview`, a folder that only SYSTEM and
+  Administrators can reach (section 9), not in the profile of the user,
+  where the user could change them under the program. Whether the
+  browser process, below the administrator, can write there is the open
+  question of S5-07: it is to be tried on a Windows machine. Microsoft's
+  guidance for an elevated host is a separate, de-elevated helper for
+  the web content, which is for the owner after M5.
 - **The page is the only surface.** It is ours, it loads nothing else
   (section 3), and it reaches Go through one method with a word of this
   run (section 4).

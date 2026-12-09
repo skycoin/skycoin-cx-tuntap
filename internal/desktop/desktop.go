@@ -3,8 +3,9 @@
 //
 // It holds one window that shows the page of assets (the design of
 // new-app-ui), an icon in the tray, and the bridge between the page and
-// the service. The page reaches Go through one method (Bridge.Call), and
-// Go reaches the service through its local socket, as tuntap-cli does:
+// the service. The page reaches Go through one method (pageBridge.Call,
+// which is Bridge.Call), and Go reaches the service through its local
+// socket, as tuntap-cli does:
 // every change the window makes is a command of the CLI, with its answer.
 //
 // The program listens on no port. The web engine serves the page in the

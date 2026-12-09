@@ -657,6 +657,13 @@ The program of the tray (a web GUI first)
            what carries over from the web GUI (the start of Explorer
            with the token of the desktop's user), and the three
            changes in the service.
+           2026-12-09, later: R5 was repeated on the desktop program (it
+           is the "R5 repeated" section of docs/reviews/R5.md). Decision:
+           pass after fixes; R5 remains open. R5-D01 (medium), R5-D02
+           (low), R5-D03 (low), R5-D04 (medium) and R5-D05 (low) are
+           open. The desktop checks that need a Windows desktop are
+           R5-D04; the throughput comparison with a controlled baseline
+           is in the record. M5 is not closed.
   [ ] S5   Security review of M5 (full).
            Areas: GUI, plus every area from S0 to S4.
            2026-12-09: fail, on b960828, by DeepSeek Harness with two
@@ -741,6 +748,24 @@ The program of the tray (a web GUI first)
            the folder of the programs; and that another program can
            take the name of the single instance first. The checklist
            of the playbook (8.2, GUI) was rewritten for it.
+           2026-12-09, later: S5 was repeated on the desktop program by
+           DeepSeek Harness with two second reviewers. Decision: pass,
+           with no high finding open. S5-06 (high, fixed): a WebView2
+           Runtime for one user was accepted from HKCU and loaded into
+           the elevated process; only the machine-wide runtime is used
+           now, and its folder is given to Wails as WebviewBrowserPath.
+           S5-08 (medium, fixed): Wails' built-in runtime was a second
+           page -> Go interface (Browser.OpenURL with the admin token);
+           only Call/CancelCall reach the transport now. S5-09 (medium,
+           fixed): a check-then-create race in the private folders;
+           the folder is checked again when it appeared in between.
+           S5-07 (medium, open, owner/M6): WebView2 runs below the
+           administrator, so the admin-only webview folder cannot work
+           as the design said; the engine's files need a medium helper
+           or a written acceptance. S5-13 to S5-16 are low and open.
+           Not run: the Windows desktop checks (the two machines were
+           not reachable from this host); they are R5-D04's list. See
+           docs/reviews/S5.md, "S5 repeated".
 
 Windows: one program, and all system traffic
 

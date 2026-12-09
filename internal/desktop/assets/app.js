@@ -59,7 +59,7 @@
     for: (t) => dur(Date.now() - t),
     in: (t) => (t > Date.now() ? `in ${dur(t - Date.now())}` : 'now'),
   };
-  const ago = (t, fmt = 'ago') => `<span data-ago="${t}" data-fmt="${fmt}">${esc(AGO[fmt](t))}</span>`;
+  const ago = (t, fmt = 'ago') => `<span data-ago="${esc(t)}" data-fmt="${esc(fmt)}">${esc(AGO[fmt](t))}</span>`;
 
   const shortKey = (k) => `${k.slice(0, 6)}…${k.slice(-4)}`;
 
@@ -714,7 +714,7 @@
 
     function rowAttrs(act, arg, id, menuType, extra = '') {
       const open = app.ui.menu && app.ui.menu.type === menuType && app.ui.menu.id === keyOf(id);
-      return `class="row${open || extra ? ' is-open' : ''}" ${act ? `data-act="${act}" data-arg="${arg}" role="button" tabindex="0"` : ''} data-id="${esc(id)}" data-menu="${menuType}" data-fk="row-${menuType}-${esc(id)}"`;
+      return `class="row${open || extra ? ' is-open' : ''}" ${act ? `data-act="${esc(act)}" data-arg="${esc(arg)}" role="button" tabindex="0"` : ''} data-id="${esc(id)}" data-menu="${esc(menuType)}" data-fk="row-${esc(menuType)}-${esc(id)}"`;
     }
 
     // Peers

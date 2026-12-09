@@ -97,7 +97,7 @@ func ensurePrivateDir(dir string) error {
 	if err := checkStateDir(dir); err != nil {
 		return fmt.Errorf("the state folder: %w", err)
 	}
-	if err := SecureTree(dir, dirSDDL, fileSDDL); err != nil {
+	if err := secureTree(dir, dirSDDL, fileSDDL, func() error { return checkStateDir(dir) }); err != nil {
 		return fmt.Errorf("the state folder: %w", err)
 	}
 	return nil
@@ -117,7 +117,7 @@ func checkStateDir(dir string) error {
 func checkDir(dir string, check func(*windows.SECURITY_DESCRIPTOR, string) error) error {
 	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil // SecureTree makes it with dirSDDL
+		return nil // makeDir makes it with dirSDDL
 	}
 	if err != nil {
 		return err
@@ -190,8 +190,20 @@ func checkStateSecurity(found *windows.SECURITY_DESCRIPTOR, dir string) error {
 // The server uses it for the state folder only after checkStateDir has
 // said that the folder is absent or already has the protection of install.
 // "install" uses it for the program folder (playbook, section 8.2:
-// "Program files are in a folder only administrators can write").
+// "Program files are in a folder only administrators can write"), which is
+// in Program Files, where a normal user cannot make a folder.
 func SecureTree(dir, dirSDDL, fileSDDL string) error {
+	return secureTree(dir, dirSDDL, fileSDDL, nil)
+}
+
+// secureTree is SecureTree, with a check that is made again when the
+// folder was made before this call although the caller first saw it
+// absent. A normal user can make a folder in %ProgramData%: if the folder
+// appears between the caller's check and this call, the check is made
+// again, and the folder that another account made is refused instead of
+// taken over (S5). existing is nil where no account but an administrator
+// can make the folder (Program Files).
+func secureTree(dir, dirSDDL, fileSDDL string, existing func() error) error {
 	dirSD, err := windows.SecurityDescriptorFromString(dirSDDL)
 	if err != nil {
 		return fmt.Errorf("%s is not a security descriptor: %w", dirSDDL, err)
@@ -200,8 +212,14 @@ func SecureTree(dir, dirSDDL, fileSDDL string) error {
 	if err != nil {
 		return fmt.Errorf("%s is not a security descriptor: %w", fileSDDL, err)
 	}
-	if err := makeDir(dir, dirSD); err != nil {
+	created, err := makeDir(dir, dirSD)
+	if err != nil {
 		return err
+	}
+	if !created && existing != nil {
+		if err := existing(); err != nil {
+			return err
+		}
 	}
 	return secureDir(dir, dirSD, fileSD)
 }
@@ -226,31 +244,51 @@ func MakePrivateDir(dir string) error {
 		return err
 	}
 	dirSD := descriptor(dirSDDL)()
-	if err := makeDir(dir, dirSD); err != nil {
+	created, err := makeDir(dir, dirSD)
+	if err != nil {
 		return err
+	}
+	if !created {
+		// The folder was there, and the check above accepted it, or it
+		// appeared between the check and here. A normal user can make a
+		// folder in %ProgramData%: it is checked again, so that a folder
+		// of another account is refused instead of taken over (S5).
+		if err := checkDir(dir, checkPrivateSecurity); err != nil {
+			return err
+		}
 	}
 	return secureDirTop(dir, dirSD)
 }
 
+// beforeMakeDir is called in makeDir, after the caller's check and before
+// the folder is made. A test uses it to put a folder there in between, as
+// another account could (S5). It does nothing in the program.
+var beforeMakeDir = func(string) {}
+
 // makeDir makes dir with the protection of dirSD, which is set at
 // creation: there is no moment at which the folder can be reached by a
-// normal user. A folder that is there is kept.
-func makeDir(dir string, dirSD *windows.SECURITY_DESCRIPTOR) error {
+// normal user. It says whether it made the folder: a folder that is there
+// is kept, and the caller checks it again when it was not the one that
+// made it.
+func makeDir(dir string, dirSD *windows.SECURITY_DESCRIPTOR) (created bool, err error) {
+	beforeMakeDir(dir)
 	path16, err := windows.UTF16PtrFromString(dir)
 	if err != nil {
-		return err
+		return false, err
 	}
 	err = windows.CreateDirectory(path16, &windows.SecurityAttributes{
 		Length:             uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
 		SecurityDescriptor: dirSD,
 	})
-	if err != nil && err != windows.ERROR_ALREADY_EXISTS {
-		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-			return fmt.Errorf("%s cannot be made, or reached: %w", dir, err)
-		}
-		return err
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, windows.ERROR_ALREADY_EXISTS):
+		return false, nil
+	case errors.Is(err, windows.ERROR_ACCESS_DENIED):
+		return false, fmt.Errorf("%s cannot be made, or reached: %w", dir, err)
 	}
-	return nil
+	return false, err
 }
 
 // secureDirTop gives dir itself, and not what is below it, the protection

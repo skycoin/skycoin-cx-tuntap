@@ -45,9 +45,11 @@ const cliTimeout = 2 * time.Minute
 // logLines is how many lines of the log of a program the window is given.
 const logLines = 1000
 
-// BridgeName is the name under which the page calls the bridge (Wails
-// binds Call under the name of the type).
-const BridgeName = "github.com/skycoin/tuntap/internal/desktop.Bridge.Call"
+// BridgeName is the name under which the page calls the bridge. It is the
+// Call of pageBridge, and not of Bridge: Wails binds every exported method
+// of the type it is given, so the page is given pageBridge, which has that
+// one method.
+const BridgeName = "github.com/skycoin/tuntap/internal/desktop.pageBridge.Call"
 
 // Hooks is what the program does outside the service. The app gives the
 // real ones (app_windows.go); a test gives fakes.
@@ -140,6 +142,18 @@ func NewBridge(client *api.Client, hooks Hooks) (*Bridge, error) {
 
 // Token is the word of this run. The app writes it into the page.
 func (b *Bridge) Token() string { return b.token }
+
+// pageBridge is what the page reaches: Call, and nothing else. Wails binds
+// every exported method of the service it is given, so the page is given
+// this type and not Bridge: Token, AskSignIn, PushNow and Poll are the
+// program's own, and a page cannot call them.
+type pageBridge struct{ bridge *Bridge }
+
+// Call is the one method the page reaches. The rest of the page's way in is
+// Bridge.Call, which asks for the word of the run.
+func (p *pageBridge) Call(token, name, args string) (string, error) {
+	return p.bridge.Call(token, name, args)
+}
 
 // Call is the one method the page reaches. token is the word of this run,
 // name one of the table below, and args a JSON object. The answer is a

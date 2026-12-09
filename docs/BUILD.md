@@ -255,7 +255,10 @@ macOS (M7) and Linux (M9) do not run yet; the programs say so.
    holds `tuntap-server.exe`, `tuntap-cli.exe`, `tuntap-gui.exe`,
    `wintun.dll`, `LICENSE.txt`, `cx.exe` and `LICENSE-cx.txt`. The
    machine needs the WebView2 Runtime of Microsoft Edge for the window
-   of `tuntap-gui`; Windows 10 and Windows 11 have it.
+   of `tuntap-gui`, installed for all users; Windows 10 and Windows 11
+   have it. A copy that one user installed is refused: the program runs
+   as administrator, and it must not load the runtime from a folder that
+   user can change (S5-06).
 2. Copy that folder to `C:\Program Files\tuntap`. It must be this one
    folder: only administrators can change what is in Program Files,
    and the service runs as SYSTEM. `install` refuses every other
@@ -458,10 +461,12 @@ the server) and run `install` again. Do not make the folder by hand:
 
 `%ProgramData%\tuntap-gui` has the same protection, and `tuntap-gui`
 makes it at its first start. It is next to the state folder and not in
-it: the web engine of the window runs with the rights of the
-administrator, and keeps files that must not be where the user can
-change them. In it are `tuntap-gui.log` (two files of 1 MiB at most)
-and `webview\`.
+it: the program runs as administrator, and the files of its window must
+not be where another user can change them. In it are `tuntap-gui.log`
+(two files of 1 MiB at most) and `webview\`. The browser process of
+WebView2 runs below the administrator (Microsoft's design), so whether
+it can use `webview\` is the open question S5-07 of the security
+review; it is to be tried on a Windows machine.
 
 ### config.json
 
@@ -877,9 +882,9 @@ What to know:
   line, and has "Open config.json" and "Read it again". The service
   reads the file again then; when it is right, the lists, the peers and
   the CX programs are back, and "Bring up" brings the adapter up.
-- The window needs the WebView2 Runtime of Microsoft Edge. Windows 10
-  and Windows 11 have it. Without it `tuntap-gui` says so before it
-  opens anything.
+- The window needs the WebView2 Runtime of Microsoft Edge for all
+  users. Windows 10 and Windows 11 have it. Without it `tuntap-gui`
+  says so before it opens anything; a copy for one user is not used.
 - Started while it runs already, the second program only opens the
   window of the first.
 - The log of the program is `%ProgramData%\tuntap-gui\tuntap-gui.log`.

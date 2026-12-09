@@ -172,6 +172,8 @@ func TestThePageHasNothingFromElsewhere(t *testing.T) {
 			"://", "//cdn", "eval(", "new Function", "Function(", "fetch(",
 			"XMLHttpRequest", "WebSocket", "localStorage", "sessionStorage",
 			"document.cookie", "indexedDB", "window.open", "location.href",
+			"window.location", "location.replace", "location.assign",
+			"http-equiv", "<a ", "history.pushState", "history.replaceState",
 			"createElement('script')", "createElement(\"script\")", "@import",
 		} {
 			if strings.Contains(text, refused) {

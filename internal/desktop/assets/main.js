@@ -4,7 +4,7 @@
 // In the program the bridge is that of Wails, and the word of this run is
 // in index.html. A test gives another bridge as window.tuntapBridge.
 
-const BRIDGE = 'github.com/skycoin/tuntap/internal/desktop.Bridge.Call';
+const BRIDGE = 'github.com/skycoin/tuntap/internal/desktop.pageBridge.Call';
 
 let wails = null;
 if (!window.tuntapBridge) {

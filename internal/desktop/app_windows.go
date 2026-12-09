@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -83,8 +82,11 @@ func start(opts Options) (err error) {
 	}
 	logger := guiLogger(folder)
 	// Without the web engine there is no window, and Wails would end the
-	// program without a word: it is looked for first, and it is said.
-	if err := webview2Ready(); err != nil {
+	// program without a word: it is looked for first, and it is said. Only
+	// the runtime for the whole machine is used, and Wails is given its
+	// folder, so that it cannot fall back to one of a user (S5).
+	browser, err := webview2BrowserFolder()
+	if err != nil {
 		logger.Print(err)
 		return said(err)
 	}
@@ -110,7 +112,7 @@ func start(opts Options) (err error) {
 	app := application.New(application.Options{
 		Name:        "tuntap",
 		Description: "The window of tuntap, in the tray",
-		Services:    []application.Service{application.NewService(bridge)},
+		Services:    []application.Service{application.NewService(&pageBridge{bridge})},
 		Windows: application.WindowsOptions{
 			WndClass:                      windowClass,
 			DisableQuitOnLastWindowClosed: true,
@@ -119,6 +121,10 @@ func start(opts Options) (err error) {
 			// keeps them by default, the user could change them under
 			// a program that runs as administrator.
 			WebviewUserDataPath: filepath.Join(folder, "webview"),
+			// The runtime of the machine, and not one of a user: Wails
+			// loads a DLL of it into this process, which runs as an
+			// administrator.
+			WebviewBrowserPath: browser,
 		},
 		Assets: application.AssetOptions{
 			Handler:        page(&assets, bridge.Token()),
@@ -246,15 +252,6 @@ func (g *gui) hooks() Hooks {
 // production says whether this is a production build, in which the web
 // engine has no developer tools and no context menu.
 const production = productionBuild
-
-// policy puts the content security policy on every answer of the asset
-// server of Wails, before what the page itself serves (page).
-func policy(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
-		next.ServeHTTP(w, r)
-	})
-}
 
 // trayIcons draws the icon of the tray for every state of the tunnel, as
 // an icon of Windows with every size of traySizes.

@@ -923,7 +923,7 @@ S<n> is the security review gate of milestone M<n>.
     - network             ->  server, through the transport
     - CX program          ->  server and operating system
     - the page of the GUI  ->  the program, through the one bridge
-    - the web engine (it runs as administrator)  ->  its files
+    - the web engine (it runs below the administrator)  ->  its files
     - files from others   ->  our build
 
 8.2 Checklist by area
@@ -985,7 +985,8 @@ S<n> is the security review gate of milestone M<n>.
     [ ] The build is a production build: the web engine has neither
         its developer tools nor its context menu.
     [ ] What the web engine keeps is in a folder that only SYSTEM and
-        Administrators reach.
+        Administrators reach. (WebView2's browser process runs below the
+        administrator, so this is under review in S5-07.)
     [ ] Values shown in the page are escaped (names, log lines,
         addresses).
     [ ] Explorer is started with the token of the desktop's user,
@@ -1120,11 +1121,12 @@ Risks:
   - A wrong lock rule can cut a machine off from the network. Use
     virtual machines with snapshots, and the "open" crash setting,
     while developing M6.
-  - The web engine of the GUI runs as administrator (added with M5).
-    It is the design of a program with a window that needs the rights
-    of an administrator; the page is ours, loads nothing else, and a
-    production build has no developer tools. A new version of Wails is
-    to be read for what it changes there.
+  - The GUI of version 1 runs as administrator (added with M5), but
+    its web engine does not: WebView2 starts its browser process below
+    the administrator. The page reaches the elevated program only
+    through the bridge, and a production build has no developer tools.
+    A new version of Wails is to be read for what it changes there.
+    S5-07 is the open question of the engine's own files.
 
 
 ======================================================================

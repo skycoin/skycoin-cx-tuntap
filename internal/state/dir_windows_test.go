@@ -428,3 +428,39 @@ func TestCheckPrivateSecurity(t *testing.T) {
 		})
 	}
 }
+
+// TestAFolderThatAppearsDuringTheStartIsRefused (S5): a normal user can
+// make a folder in %ProgramData%. If one appears between the check and the
+// creation, the folder is not taken over: it is checked again, and the
+// folder of that account is refused.
+func TestAFolderThatAppearsDuringTheStartIsRefused(t *testing.T) {
+	requireAdminForTest(t)
+	previous := beforeMakeDir
+	t.Cleanup(func() { beforeMakeDir = previous })
+
+	gui := filepath.Join(t.TempDir(), "gui")
+	beforeMakeDir = func(dir string) {
+		if !strings.EqualFold(dir, gui) {
+			return
+		}
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatalf("making the folder in between: %v", err)
+		}
+	}
+	if err := MakePrivateDir(gui); err == nil {
+		t.Error("a folder that appeared between the check and the creation was taken over")
+	}
+
+	stateDir := filepath.Join(t.TempDir(), "state")
+	beforeMakeDir = func(dir string) {
+		if !strings.EqualFold(dir, stateDir) {
+			return
+		}
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatalf("making the folder in between: %v", err)
+		}
+	}
+	if _, err := Open(stateDir); err == nil {
+		t.Error("a state folder that appeared between the check and the creation was taken over")
+	}
+}
