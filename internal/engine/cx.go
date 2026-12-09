@@ -84,6 +84,12 @@ func (e *Engine) CXList() []api.CXStatus {
 	return cxStatuses(e.cx.List())
 }
 
+// CXFiles lists the .cx files that an instance can run, from the folder
+// of the CX programs (cxmgr.Manager.ProgramFiles).
+func (e *Engine) CXFiles() ([]string, error) {
+	return e.cx.ProgramFiles()
+}
+
 // CXAdd registers an instance and saves it in config.json. It is not
 // started: "cx start" does that. The error is api.Invalid for what cannot
 // be used, and api.Conflict for a name that an instance has already.

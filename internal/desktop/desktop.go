@@ -1,0 +1,113 @@
+// Package desktop is tuntap-gui: the program of the tray with the window
+// of tuntap (docs/design/M5-desktop-gui.md).
+//
+// It holds one window that shows the page of assets (the design of
+// new-app-ui), an icon in the tray, and the bridge between the page and
+// the service. The page reaches Go through one method (pageBridge.Call,
+// which is Bridge.Call), and Go reaches the service through its local
+// socket, as tuntap-cli does:
+// every change the window makes is a command of the CLI, with its answer.
+//
+// The program listens on no port. The web engine serves the page in the
+// process itself (Wails v3), and nothing else is loaded: the page has a
+// content security policy that allows its own files only.
+//
+// On Windows the code is in app_windows.go, for 64-bit Windows only: Wails
+// v3 does not support 32-bit Windows. Everywhere else the program says
+// that it does not run there yet.
+package desktop
+
+import (
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/skycoin/tuntap/internal/version"
+)
+
+// Name is the name of the program.
+const Name = "tuntap-gui"
+
+// ErrUnsupported says that the GUI does not run on this system yet.
+var ErrUnsupported = errors.New(
+	"tuntap-gui does not run on this system yet: it comes with M7 for " +
+		"macOS and with M9 for Linux, and it needs 64-bit Windows")
+
+// Options says how tuntap-gui starts.
+type Options struct {
+	// Args are the arguments of the command line, without the name of
+	// the program.
+	Args []string
+	// Stdout and Stderr are where the version, the usage and errors go.
+	Stdout, Stderr io.Writer
+	// Hidden starts the program in the tray, without the window. The task
+	// that starts it at sign-in does so: a window that opens by itself at
+	// every sign-in is in the way.
+	Hidden bool
+}
+
+// Main runs tuntap-gui as the command line says, and returns the exit
+// code: 0 when the user ended it, 1 for an error, 2 for a command line
+// that does not work.
+func Main(opts Options) int {
+	if opts.Stdout == nil || opts.Stderr == nil {
+		opts.Stdout, opts.Stderr = io.Discard, io.Discard
+	}
+	args := opts.Args
+	if len(args) > 0 {
+		switch args[0] {
+		case "help", "-h", "--help":
+			if len(args) > 1 {
+				return usageError(opts.Stderr, "help takes no argument", args[1])
+			}
+			usage(opts.Stdout)
+			return 0
+		case "version", "-v", "--version":
+			if len(args) > 1 {
+				return usageError(opts.Stderr, "version takes no argument", args[1])
+			}
+			fmt.Fprintln(opts.Stdout, Name, version.Version)
+			return 0
+		case "hidden":
+			if len(args) > 1 {
+				return usageError(opts.Stderr, "hidden takes no argument", args[1])
+			}
+			opts.Hidden = true
+		default:
+			return usageError(opts.Stderr, "unexpected argument", args[0])
+		}
+	}
+	if err := start(opts); err != nil {
+		fmt.Fprintln(opts.Stderr, Name+":", err)
+		return 1
+	}
+	return 0
+}
+
+// usageError says what is wrong with the command line, with the usage,
+// and returns the exit code.
+func usageError(stderr io.Writer, what, arg string) int {
+	fmt.Fprintf(stderr, "%s: %s %q\n\n", Name, what, arg)
+	usage(stderr)
+	return 2
+}
+
+// usage is what the program does, for a command prompt.
+func usage(w io.Writer) {
+	fmt.Fprintf(w, `Usage: %s [hidden]
+       %s version
+
+%s is the window of tuntap, in the tray. It starts by a double-click:
+Windows asks once for the rights of an administrator, and then the icon
+of tuntap is in the tray. A click opens the window: the sign of the
+tunnel, the peers, the lists, the traffic, and the CX programs. Under
+the tabs is the command line, with every command of tuntap-cli.
+
+  hidden    start in the tray, without the window. The task that starts
+            tuntap-gui at sign-in starts it so
+  version   print the version
+
+Quit is in the menu of the tray; the service and the tunnel go on when
+the program ends.
+`, Name, Name, Name)
+}

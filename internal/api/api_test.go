@@ -45,6 +45,7 @@ type fakeBackend struct {
 	cxAdded   []CXConfig // what CXAdd was asked for
 	cxRuns    []CXRun    // what CXRun was asked for
 	cxRemoved []string   // what CXRemove was asked for
+	cxFiles   []string   // what "cx files" answers
 }
 
 // askedRule is a rule that the backend was asked for, and its list.
@@ -197,6 +198,16 @@ func (b *fakeBackend) CXRemove(name string) error {
 	b.calls = append(b.calls, "cx remove "+name)
 	b.cxRemoved = append(b.cxRemoved, name)
 	return b.cxErr
+}
+
+func (b *fakeBackend) CXFiles() ([]string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, "cx files")
+	if b.cxErr != nil {
+		return nil, b.cxErr
+	}
+	return b.cxFiles, nil
 }
 
 // cxOf is the instance with the name as the test says of it.

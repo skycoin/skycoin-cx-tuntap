@@ -11,7 +11,10 @@
 // vet and staticcheck also run for every other target system, with GOOS
 // set. A file named *_windows.go is not compiled on macOS or Linux
 // otherwise, and most of the code for a system is in such files (rule
-// C1). The tests run only on this system.
+// C1). vet also runs with the tag "production" on the package of the
+// GUI, as tools/build builds it for Windows: the file that says what a
+// production build is has that tag, and nothing else compiles it. The
+// tests run only on this system.
 //
 // It stops at the first check that fails. Nothing is downloaded:
 // staticcheck is a tool in go.mod and comes from vendor/.
@@ -83,6 +86,12 @@ func run() error {
 		{"go vet ./...", func() error { return gobuild.Run(goBin, root, []string{"vet", "./..."}) }},
 		{"go vet ./... with GOOS set for " + named,
 			func() error { return vetFor(goBin, root, others) }},
+		{"go vet with the tag production for windows/amd64, as tools/build builds tuntap-gui",
+			func() error {
+				return gobuild.Run(goBin, root,
+					[]string{"vet", "-tags", "production", "./internal/desktop/", "./cmd/tuntap-gui/"},
+					"GOOS=windows", "GOARCH=amd64")
+			}},
 		{"go tool staticcheck ./...", func() error {
 			return runStaticcheck(exec.Command(goBin, "tool", "staticcheck", "./..."), root)
 		}},

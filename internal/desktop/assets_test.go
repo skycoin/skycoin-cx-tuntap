@@ -1,0 +1,260 @@
+package desktop
+
+import (
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// The page of the window: what the program serves, and what the page has
+// in it (rule B4: no package manager and no step that builds the page;
+// the security record S5: nothing is loaded from anywhere else).
+
+const testToken = "word-of-this-run-0123456789abcdef"
+
+// getPage is what the program answers to a request for the page.
+func getPage(method, target string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	page(&assets, testToken).ServeHTTP(rec,
+		httptest.NewRequest(method, target, nil))
+	return rec
+}
+
+// TestThePageServesItsFilesWithThePolicy: each of the four files is
+// served as it is in the program, with the policy, and with the word of
+// the run in index.html and nowhere else.
+func TestThePageServesItsFilesWithThePolicy(t *testing.T) {
+	for name, kind := range pageFiles {
+		inProgram, err := fs.ReadFile(&assets, "assets/"+name)
+		if err != nil {
+			t.Fatalf("%s cannot be read from the program: %v", name, err)
+		}
+		rec := getPage(http.MethodGet, "/"+name)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /%s answered %d, want 200", name, rec.Code)
+		}
+		h := rec.Header()
+		for header, want := range map[string]string{
+			"Content-Type":            kind,
+			"Content-Security-Policy": contentSecurityPolicy,
+			"X-Content-Type-Options":  "nosniff",
+			"Cache-Control":           "no-store",
+			"Referrer-Policy":         "no-referrer",
+		} {
+			if got := h.Get(header); got != want {
+				t.Errorf("%s: %s is %q, want %q", name, header, got, want)
+			}
+		}
+		got := rec.Body.String()
+		switch name {
+		case "index.html":
+			if strings.Contains(got, tokenPlace) {
+				t.Errorf("index.html still has the place of the word")
+			}
+			if want := strings.ReplaceAll(string(inProgram), tokenPlace, testToken); got != want {
+				t.Errorf("index.html is not the page with the word of the run")
+			}
+		default:
+			if got != string(inProgram) {
+				t.Errorf("%s is not served as it is in the program", name)
+			}
+			if strings.Contains(got, tokenPlace) || strings.Contains(got, testToken) {
+				t.Errorf("%s has the word of the run in it", name)
+			}
+		}
+	}
+}
+
+// TestTheRootIsThePage: "/" is index.html, with the word of the run.
+func TestTheRootIsThePage(t *testing.T) {
+	rec := getPage(http.MethodGet, "/")
+	if rec.Code != http.StatusOK ||
+		rec.Header().Get("Content-Type") != pageFiles["index.html"] ||
+		!strings.Contains(rec.Body.String(), `content="`+testToken+`"`) {
+		t.Fatalf("GET / answered %d, %q, %q", rec.Code,
+			rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+}
+
+// TestThePageServesNothingElse: no other file is served, by any way of
+// writing its name.
+func TestThePageServesNothingElse(t *testing.T) {
+	for _, target := range []string{
+		"/mock.js", "/app.js.map", "/assets/app.js", "/go.mod", "/../go.mod",
+		"/..%2Fgo.mod", "/index.html/../go.mod", "/index.html/x", "/.git/config",
+		"/wails/runtime.js", "/data.js", "/new-app-ui/app.js", "/favicon.ico",
+	} {
+		if rec := getPage(http.MethodGet, target); rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s answered %d, want 404", target, rec.Code)
+		}
+	}
+}
+
+// TestThePageIsReadOnly: the page is read with GET and with HEAD, and
+// with nothing else.
+func TestThePageIsReadOnly(t *testing.T) {
+	for _, method := range []string{
+		http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodOptions,
+	} {
+		rec := getPage(method, "/index.html")
+		if rec.Code != http.StatusMethodNotAllowed ||
+			rec.Header().Get("Allow") != "GET, HEAD" {
+			t.Errorf("%s answered %d, %q; want 405 with the allowed ways",
+				method, rec.Code, rec.Header().Get("Allow"))
+		}
+	}
+	head := getPage(http.MethodHead, "/app.js")
+	if head.Code != http.StatusOK || head.Body.Len() != 0 ||
+		head.Header().Get("Content-Length") == "" {
+		t.Errorf("HEAD answered %d with %d bytes; want 200 and the length only",
+			head.Code, head.Body.Len())
+	}
+}
+
+// TestThePageHasNothingFromElsewhere (S5): the page names no other
+// address, loads no script it does not have, and writes no script and no
+// style in itself.
+func TestThePageHasNothingFromElsewhere(t *testing.T) {
+	index, err := fs.ReadFile(&assets, "assets/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(index)
+	if got := strings.Count(html, "<script"); got != 2 {
+		t.Errorf("index.html has %d scripts, want 2", got)
+	}
+	for _, script := range []string{
+		`<script src="app.js" defer></script>`,
+		`<script type="module" src="main.js"></script>`,
+	} {
+		if !strings.Contains(html, script) {
+			t.Errorf("index.html has no %s", script)
+		}
+	}
+	if strings.Count(html, tokenPlace) != 1 ||
+		!strings.Contains(html, `<meta name="tuntap-bridge" content="`+tokenPlace+`"`) {
+		t.Errorf("the place of the word is not once, in the meta of the bridge")
+	}
+	// A script that is written in the page, a frame, and a form are not
+	// written there: the policy refuses them, and the page has none.
+	for _, what := range []string{"<style", "<iframe", "<form", "<input"} {
+		if strings.Contains(html, what) {
+			t.Errorf("index.html has %s", what)
+		}
+	}
+	if got := strings.Count(html, "<link"); got != 1 ||
+		!strings.Contains(html, `<link rel="stylesheet" href="app.css">`) {
+		t.Errorf("index.html takes %d things besides app.css, want none", got-1)
+	}
+
+	err = fs.WalkDir(&assets, "assets", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.Type().IsRegular() {
+			if !d.IsDir() {
+				t.Errorf("%s is not a file", path)
+			}
+			return nil
+		}
+		data, err := fs.ReadFile(&assets, path)
+		if err != nil {
+			return err
+		}
+		text := string(data)
+		name := strings.TrimPrefix(path, "assets/")
+		if _, served := pageFiles[name]; !served {
+			t.Errorf("%s is in the page folder, and is not served: take it out, or serve it", path)
+		}
+		for _, refused := range []string{
+			"://", "//cdn", "eval(", "new Function", "Function(", "fetch(",
+			"XMLHttpRequest", "WebSocket", "localStorage", "sessionStorage",
+			"document.cookie", "indexedDB", "window.open", "location.href",
+			"window.location", "location.replace", "location.assign",
+			"http-equiv", "<a ", "history.pushState", "history.replaceState",
+			"createElement('script')", "createElement(\"script\")", "@import",
+		} {
+			if strings.Contains(text, refused) {
+				t.Errorf("%s has %q in it", name, refused)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestThePageCallsTheBridgeByItsName: main.js calls what the program
+// binds, with the word of the run that index.html carries.
+func TestThePageCallsTheBridgeByItsName(t *testing.T) {
+	main, err := fs.ReadFile(&assets, "assets/main.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(main)
+	if !strings.Contains(text, "'"+BridgeName+"'") {
+		t.Errorf("main.js does not call %s", BridgeName)
+	}
+	if !strings.Contains(text, `tuntap-bridge`) ||
+		!strings.Contains(text, `import('/wails/runtime.js')`) {
+		t.Errorf("main.js does not read the word of the run, or does not reach the runtime of Wails")
+	}
+}
+
+// TestAHeldWorldIsNotTakenForShown: a world that comes while somebody
+// types or selects is held and not drawn. It must not be remembered as
+// drawn: the program gives the same world again, and taken for drawn it
+// was ignored, so the window stayed on the tunnel that was for as long as
+// the world did not change (the S5 Windows run saw it say "up" with the
+// service stopped).
+func TestAHeldWorldIsNotTakenForShown(t *testing.T) {
+	main, err := fs.ReadFile(&assets, "assets/main.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(main)
+	start := strings.Index(text, "function given(w) {")
+	end := strings.Index(text[start:], "\n}\n")
+	if start < 0 || end < 0 {
+		t.Fatal("main.js has no function given(w)")
+	}
+	given := text[start : start+end]
+	held, shown := strings.Index(given, "heldWorld = w;"), strings.Index(given, "lastWorld = key;")
+	if held < 0 || shown < 0 || shown < held {
+		t.Errorf("given does not hold the world before it remembers one as shown:\n%s", given)
+	}
+	if !strings.Contains(given, "heldWorld = null;") {
+		t.Errorf("given does not let go of the held world when the world is what the window shows:\n%s", given)
+	}
+}
+
+// TestTheToastOfARemovedProgramSaysWhetherItWasKept: a program that was
+// run once is not in config.json, so the toast after it is removed does
+// not say it was taken out of there (S5-21). The page tells the two apart
+// by what the world says of the program, read before the command: after
+// it, the world no longer has the program.
+func TestTheToastOfARemovedProgramSaysWhetherItWasKept(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+	start := strings.Index(text, "function cxRemove(name) {")
+	end := strings.Index(text[start:], "\n    }\n")
+	if start < 0 || end < 0 {
+		t.Fatal("app.js has no function cxRemove(name)")
+	}
+	remove := text[start : start+end]
+	ran, command := strings.Index(remove, ".run;"), strings.Index(remove, "change(")
+	if ran < 0 || command < 0 || command < ran {
+		t.Errorf("cxRemove does not read whether the program was run once before it runs the command:\n%s",
+			remove)
+	}
+	if !strings.Contains(remove, "was run once") || !strings.Contains(remove, "from config.json.") {
+		t.Errorf("cxRemove does not say both, for a program that was run once and for one that is kept:\n%s",
+			remove)
+	}
+}

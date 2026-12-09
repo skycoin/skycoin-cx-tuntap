@@ -1203,6 +1203,183 @@ func TestRunKeepsTheAdapterWhenTheConfigCannotBeUsed(t *testing.T) {
 	}
 }
 
+// TestStatusReadsConfigJSONAgainWhenItCouldNotBeRead: the server started
+// with a config.json that could not be read, and an administrator
+// corrects it while the server runs. Every status reads the file again:
+// while it is still wrong the error says what is wrong now, and once it
+// can be read the status shows what it holds. The adapter stays down,
+// also when the file says it should be up: "up" brings it up.
+func TestStatusReadsConfigJSONAgainWhenItCouldNotBeRead(t *testing.T) {
+	cfg := downConfig()
+	te := newTestEngine(t, cfg)
+	te.store.loadErr = errors.New("config.json: invalid config: it has version 3")
+	runEngine(t, te)
+
+	waitFor(t, "the error", func() bool { return te.e.Status().Error != "" })
+	// Still wrong, in another way: the status says that, and not what
+	// was wrong at the start.
+	te.store.mu.Lock()
+	te.store.loadErr = errors.New("config.json: unexpected end of JSON input")
+	te.store.mu.Unlock()
+	st := te.e.Status()
+	if st.State != api.StateDown || st.Error != "config.json: unexpected end of JSON input" ||
+		st.Address != "" {
+		t.Fatalf("while the file is still wrong the status is %+v", st)
+	}
+
+	// Corrected, and saying the adapter should be up.
+	fixed := cfg
+	fixed.Up = true
+	te.store.mu.Lock()
+	te.store.cfg, te.store.loadErr = fixed, nil
+	te.store.mu.Unlock()
+	st = te.e.Status()
+	if st.State != api.StateDown || st.Error != "" || st.Address != "10.10.0.2" ||
+		st.Role != "client" || st.MTU != 1420 || st.Busy {
+		t.Errorf("after the file was corrected the status is %+v", st)
+	}
+	if opens, _ := te.count(); opens != 0 {
+		t.Errorf("%d adapters were made by a status", opens)
+	}
+	if asked := te.store.asked(); len(asked) != 0 {
+		t.Errorf("SetUp was asked for %v; a status must not save", asked)
+	}
+	if got := te.log.String(); strings.Count(got, "are read again") != 1 ||
+		!strings.Contains(got, "the adapter is down: \"up\" brings it up") {
+		t.Errorf("the log does not say once that the file was read again:\n%s", got)
+	}
+	// "up" brings the adapter up with what the file holds.
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if st := te.e.Status(); st.State != api.StateUp || st.Address != "10.10.0.2" {
+		t.Errorf("after \"up\" the status is %+v", st)
+	}
+
+	// The file is not read again from now on: an edit by hand applies as
+	// it always did, at "down" and "up", or at the next start.
+	te.store.mu.Lock()
+	te.store.loadErr = errors.New("config.json: broken by hand after that")
+	te.store.mu.Unlock()
+	if st := te.e.Status(); st.State != api.StateUp || st.Error != "" {
+		t.Errorf("a status read config.json again after it was read: %+v", st)
+	}
+}
+
+// TestStatusReadsThePrivateKeyAgainWhenItCouldNotBeRead: as for
+// config.json. Once the key can be read, the status has the public key.
+func TestStatusReadsThePrivateKeyAgainWhenItCouldNotBeRead(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	te.store.keyErr = errors.New("private.key: this is not a key")
+	runEngine(t, te)
+
+	waitFor(t, "the error", func() bool { return te.e.Status().Error != "" })
+	if st := te.e.Status(); st.PublicKey != "" {
+		t.Fatalf("the status has the key %s although it cannot be read", st.PublicKey)
+	}
+	te.store.mu.Lock()
+	te.store.keyErr = nil
+	te.store.mu.Unlock()
+	st := te.e.Status()
+	if st.PublicKey != te.store.privateKey().Public().String() || st.Error != "" {
+		t.Errorf("after the key could be read the status is %+v", st)
+	}
+}
+
+// TestTheCXInstancesOfACorrectedConfigJSONAreGivenToTheManager: the server
+// started with a config.json that could not be read, so the manager has
+// no instance. When the file is read again, the instances are given to
+// the manager, and those with autostart are started, as at the start.
+func TestTheCXInstancesOfACorrectedConfigJSONAreGivenToTheManager(t *testing.T) {
+	cfg := downConfig()
+	cfg.CX.Instances = []state.CXInstance{
+		cxInstance("second", "b.cx", func(i *state.CXInstance) { i.Autostart = true }),
+		cxInstance("manual", "c.cx"),
+	}
+	cx, system := newCXSystem(t, "b.cx", "c.cx")
+	te := newTestEngineCX(t, cfg, cx)
+	te.store.loadErr = errors.New("config.json: invalid config: it has version 3")
+	runEngine(t, te)
+
+	waitFor(t, "the error", func() bool { return te.e.Status().Error != "" })
+	if got := namesOfCX(te.e.CXList()); len(got) != 0 {
+		t.Fatalf("the manager has %q although config.json could not be read", got)
+	}
+	if started := system.started(); started != 0 {
+		t.Fatalf("%d processes were started", started)
+	}
+
+	te.store.mu.Lock()
+	te.store.loadErr = nil
+	te.store.mu.Unlock()
+	te.e.Status()
+	if got := namesOfCX(te.e.CXList()); !slices.Equal(got, []string{"manual", "second"}) {
+		t.Errorf("after the file was read again the instances are %q", got)
+	}
+	if started := system.started(); started != 1 {
+		t.Errorf("%d processes were started, want the one with autostart", started)
+	}
+}
+
+// TestAStatusDoesNotWaitForAChangeThatReadsTheFile: while a change holds
+// the engine and reads config.json, a status answers at once, with what it
+// had. The next status reads the file again.
+func TestAStatusDoesNotWaitForAChangeThatReadsTheFile(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	te.store.loadErr = errors.New("config.json: invalid config: it has version 3")
+	runEngine(t, te)
+
+	waitFor(t, "the error", func() bool { return te.e.Status().Error != "" })
+	te.store.mu.Lock()
+	te.store.loadErr = nil
+	te.store.mu.Unlock()
+	// From here every Load of the engine waits until the test lets it go.
+	entered, release := make(chan struct{}), make(chan struct{})
+	te.e.opts.Store = &slowStore{StateStore: te.store, entered: entered, release: release}
+
+	upDone := make(chan error, 1)
+	go func() { upDone <- te.e.Up(context.Background()) }()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("\"up\" did not read config.json")
+	}
+
+	answered := make(chan api.Status, 1)
+	go func() { answered <- te.e.Status() }()
+	select {
+	case st := <-answered:
+		if st.Error != "config.json: invalid config: it has version 3" {
+			t.Errorf("while \"up\" reads the file the status is %+v", st)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the status waited for the \"up\"")
+	}
+
+	close(release)
+	if err := <-upDone; err != nil {
+		t.Fatal(err)
+	}
+	te.e.opts.Store = te.store
+	if st := te.e.Status(); st.State != api.StateUp || st.Error != "" {
+		t.Errorf("after the \"up\" the status is %+v", st)
+	}
+}
+
+// slowStore is the store of a test whose Load says that it was asked, and
+// then waits until release is closed.
+type slowStore struct {
+	StateStore
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (s *slowStore) Load() (state.Config, error) {
+	close(s.entered)
+	<-s.release
+	return s.StateStore.Load()
+}
+
 // runEngine starts Run with a listener and returns a client for the API.
 // The engine stops when the test ends.
 func runEngine(t *testing.T, te *testEngine) *api.Client {

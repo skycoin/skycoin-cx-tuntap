@@ -934,3 +934,28 @@ func BenchmarkPacketsThroughTheTunnelWhileCXUsesTheCPUs(b *testing.B) {
 	}
 	b.StopTimer()
 }
+
+// TestCXFilesAreTheFilesOfTheFolder: the engine answers with what the
+// folder of the CX programs holds, each time it is asked, and a folder
+// that cannot be read is a fault that says which.
+func TestCXFilesAreTheFilesOfTheFolder(t *testing.T) {
+	cx, _ := newCXSystem(t, "a.cx", "b.cx", "net/c.cx")
+	te := newTestEngineCX(t, downConfig(), cx)
+	files, err := te.e.CXFiles()
+	if err != nil || !slices.Equal(files, []string{"a.cx", "b.cx", "net/c.cx"}) {
+		t.Fatalf("the files are %v, %v", files, err)
+	}
+	if err := os.WriteFile(filepath.Join(cx.Programs, "later.cx"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if files, err := te.e.CXFiles(); err != nil ||
+		!slices.Equal(files, []string{"a.cx", "b.cx", "later.cx", "net/c.cx"}) {
+		t.Errorf("with a file that came later the files are %v, %v", files, err)
+	}
+
+	if err := os.RemoveAll(cx.Programs); err != nil {
+		t.Fatal(err)
+	}
+	_, err = te.e.CXFiles()
+	theFault(t, err, "opening the folder of the CX programs")
+}

@@ -32,6 +32,10 @@ const (
 	// CXNamePath is the path of the instance with the name, which goes
 	// after it, and after that start, stop, restart or logs.
 	CXNamePath = CXPath + "/"
+	// CXFilesPath is the path of the list of the .cx files that an
+	// instance can run. It is not under /v1/cx: "files" can be the name
+	// of an instance.
+	CXFilesPath = "/v1/cx-files"
 )
 
 // What CXStatus.State says of an instance (docs/design/M4-cx-manager.md,
@@ -49,6 +53,12 @@ const (
 	CXLines    = 50
 	CXMaxLines = 1000
 )
+
+// CXMaxAnswerBytes is the most that the answer of "cx logs" may hold.
+// The server keeps that many bytes of the last lines, so that lines of
+// control characters, which JSON escapes with six bytes each, cannot make
+// the answer larger than what the client reads (S4-08).
+const CXMaxAnswerBytes = 2 << 20
 
 // State is what Status.State says about the adapter.
 const (
@@ -353,6 +363,9 @@ type Backend interface {
 	// server. The error is Conflict while it runs, and NotFound when the
 	// server has no such instance.
 	CXRemove(name string) error
+	// CXFiles lists the .cx files that an instance can run, from the
+	// folder of the CX programs. It is a list, also when there is none.
+	CXFiles() ([]string, error)
 }
 
 // Error is the error of a request, in the one form of the API:

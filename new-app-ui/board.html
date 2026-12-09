@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>tuntap window board</title>
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="stage.css">
+  <script src="data.js" defer></script>
+  <script src="app.js" defer></script>
+  <script src="board.js" defer></script>
+</head>
+<body class="board">
+  <div class="b-wrap">
+    <header class="b-head">
+      <div>
+        <h1>tuntap, the small window</h1>
+        <p>The desktop program of tuntap lives in the tray on Windows and in the menu bar on macOS. A click opens one small window, at its real size here, with the state of the tunnel on a sign at the top, four tabs under it, and the command line of the CLI at the bottom. Every window on this board works: click it. <a href="index.html">Open the prototype on a desktop</a>.</p>
+      </div>
+      <dl class="b-sizes">
+        <dt>Window</dt><dd>380 × 600</dd>
+        <dt>Kept open</dt><dd>380 × 632, with a title bar</dd>
+        <dt>Plate</dt><dd>364 wide</dd>
+        <dt>Row</dt><dd>50 high</dd>
+        <dt>Units</dt><dd>points, at 100 % scale</dd>
+      </dl>
+    </header>
+
+    <section class="b-sec" aria-labelledby="s-anat">
+      <h2 id="s-anat">The parts of the window</h2>
+      <p>Five parts, always in this order. Only the plate is loud; the rest is rows and hairlines.</p>
+      <div class="anat">
+        <div id="anat-win"></div>
+        <div class="anat-notes" id="anat-notes"></div>
+      </div>
+    </section>
+
+    <section class="b-sec" aria-labelledby="s-tabs">
+      <h2 id="s-tabs">The four tabs</h2>
+      <p>Peers, Lists, Traffic and Programs. Each holds what the CLI has for it, and each row opens a menu on right-click or with its ⋯ button.</p>
+      <div class="b-grid" id="g-tabs"></div>
+    </section>
+
+    <section class="b-sec" aria-labelledby="s-states">
+      <h2 id="s-states">The plate in every state</h2>
+      <p>The colour of the plate is the state of the tunnel, and the plate always holds the one thing to do next.</p>
+      <div class="b-grid" id="g-states"></div>
+    </section>
+
+    <section class="b-sec" aria-labelledby="s-sheets">
+      <h2 id="s-sheets">Popups: sheets and questions</h2>
+      <p>A change opens a sheet from the bottom of the window. It checks what is typed as the server would, and shows the same command for the CLI before anything is sent.</p>
+      <div class="b-grid" id="g-sheets"></div>
+    </section>
+
+    <section class="b-sec" aria-labelledby="s-menus">
+      <h2 id="s-menus">Menus, the command line and the toast</h2>
+      <p>The ⋯ on the plate has what belongs to the program. The ⋯ of a row has what belongs to that row. The command line takes the words of tuntap-cli.</p>
+      <div class="b-grid" id="g-menus"></div>
+    </section>
+
+    <section class="b-sec" aria-labelledby="s-tray">
+      <h2 id="s-tray">The tray and the menu bar</h2>
+      <p>On Windows the icon is a small plate in the colour of the state. On macOS it is a template image in the colour of the menu bar, and the state is in its shape.</p>
+      <div class="icons" id="g-icons"></div>
+      <div class="menus-row" id="g-traymenus"></div>
+      <div class="b-grid" id="g-pinned"></div>
+    </section>
+
+    <section class="b-sec" aria-labelledby="s-dark">
+      <h2 id="s-dark">Dark</h2>
+      <p>The window follows the appearance of the system. The sign colours stay as they are, as a road sign does at night.</p>
+      <div class="b-grid" id="g-dark"></div>
+    </section>
+  </div>
+</body>
+</html>

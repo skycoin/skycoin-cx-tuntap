@@ -896,24 +896,34 @@ func TestAProcessThatEndsAgainAndAgainIsWaitedForLongerEachTime(t *testing.T) {
 		testRestartRan)
 	tm.add(tm.instance("worker", "worker.cx", always))
 	tm.start("worker")
-	var waits []time.Duration
+	// The wait of a restart is known between two moments: it is not
+	// shorter than from the end of the process to the restart, and not
+	// longer than from the moment the test saw the end to the restart.
+	// Between those moments lies the time the manager and the test took,
+	// which is a tick of the clock on a busy machine: on Windows a sleep
+	// of the test can take 16 ms, more than the first wait is long.
+	type waited struct{ shortest, longest time.Duration }
+	var waits []waited
 	for n := 1; n <= 4; n++ {
 		// The process of the round runs, and ends by itself. Then the
 		// instance is exited: the count of restarts says which end it is.
 		tm.isStateWhen("worker", StateRunning, func(st Status) bool {
 			return st.Restarts == n-1
 		})
+		ended := time.Now()
 		tm.sys.last().endByItself(Exit{Code: 3})
 		st := tm.isStateWhen("worker", StateExited, func(st Status) bool {
 			return st.Restarts == n
 		})
-		waits = append(waits, time.Until(st.RestartAt))
+		saw := time.Now()
+		waits = append(waits, waited{st.RestartAt.Sub(saw), st.RestartAt.Sub(ended)})
 	}
 	// Each wait is about twice the one before, up to restartMax.
-	for n, left := range waits {
+	for n, w := range waits {
 		want := min(30*time.Millisecond<<n, 240*time.Millisecond)
-		if left < want-15*time.Millisecond || left > want+5*time.Millisecond {
-			t.Errorf("restart %d comes in %v, want about %v (all: %v)", n+1, left, want, waits)
+		if w.shortest > want || w.longest < want {
+			t.Errorf("restart %d comes between %v and %v after the end, want %v (all: %v)",
+				n+1, w.shortest, w.longest, want, waits)
 		}
 	}
 	// The instance is running again, or waits to, and counts four.

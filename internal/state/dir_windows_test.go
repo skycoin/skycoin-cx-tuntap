@@ -283,3 +283,184 @@ func TestCheckStateSecurity(t *testing.T) {
 		})
 	}
 }
+
+// TestMakePrivateDir: the folder is made with the protection of the state
+// folder, and taken as it is the next time. One that another account made
+// is refused, and one that another account owns, as the state folder is.
+// What is below it is left to what keeps its files there.
+func TestMakePrivateDir(t *testing.T) {
+	requireAdminForTest(t)
+	dir := filepath.Join(t.TempDir(), "gui")
+	if err := MakePrivateDir(dir); err != nil {
+		t.Fatalf("the first MakePrivateDir gave %v", err)
+	}
+	if err := checkDir(dir, checkPrivateSecurity); err != nil {
+		t.Errorf("the folder that was made is not accepted: %v", err)
+	}
+	// What is made below it gets the protection of the folder: it takes
+	// its access list from the folder, and that is the one of the state
+	// folder. (hasOtherAccess says no only of a folder that is protected
+	// itself: MakePrivateDir protects the folder, and not what is below
+	// it.)
+	inside := filepath.Join(dir, "webview")
+	if err := os.Mkdir(inside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := MakePrivateDir(dir); err != nil {
+		t.Fatalf("the second MakePrivateDir gave %v", err)
+	}
+	sd, err := windows.GetNamedSecurityInfo(inside, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameACEs(t, sd, descriptor(dirSDDL)()) {
+		t.Errorf("the folder below does not take its protection from the folder")
+	}
+
+	if err := MakePrivateDir("relative\\gui"); err == nil || !strings.Contains(err.Error(), "absolute") {
+		t.Errorf("a relative path gave %v", err)
+	}
+
+	made := filepath.Join(t.TempDir(), "gui")
+	if err := os.Mkdir(made, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := MakePrivateDir(made); err == nil ||
+		!strings.Contains(err.Error(), "protection of the state folder") {
+		t.Errorf("a folder made by hand gave %v; want it refused", err)
+	}
+
+	owned := filepath.Join(t.TempDir(), "gui")
+	if err := MakePrivateDir(owned); err != nil {
+		t.Fatal(err)
+	}
+	// The owner is set to the account of this process, which is neither
+	// SYSTEM nor Administrators. That needs no right: a process may make
+	// its own account the owner of its folder. (Another account, as
+	// Builtin\Users, would need SeRestorePrivilege, which is off in the
+	// token of an administrator.)
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if isTrusted(user.User.Sid) {
+		t.Skip("this process runs as SYSTEM or as Administrators: its own folder is one that tuntap made")
+	}
+	if err := windows.SetNamedSecurityInfo(owned, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION, user.User.Sid, nil, nil, nil); err != nil {
+		t.Skipf("this system does not let the test give the folder another owner: %v", err)
+	}
+	if err := MakePrivateDir(owned); err == nil || !strings.Contains(err.Error(), "owned by") {
+		t.Errorf("a folder that another account owns gave %v; want it refused", err)
+	}
+}
+
+// sameACEs says whether the access entries of found are those of want, one
+// by one: the kind, the access and the account. It does not count whether
+// the list is protected itself or comes from the folder above, nor where
+// an entry goes to: hasOtherAccess counts that, for a folder that is
+// protected itself.
+func sameACEs(t *testing.T, found, want *windows.SECURITY_DESCRIPTOR) bool {
+	t.Helper()
+	foundACL, _, err := found.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantACL, _, err := want.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if foundACL == nil || wantACL == nil || foundACL.AceCount != wantACL.AceCount {
+		return false
+	}
+	for i := uint32(0); i < uint32(foundACL.AceCount); i++ {
+		foundACE, err := aceAt(foundACL, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantACE, err := aceAt(wantACL, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if foundACE.kind != wantACE.kind || foundACE.mask != wantACE.mask ||
+			!foundACE.sid.Equals(wantACE.sid) {
+			return false
+		}
+	}
+	return true
+}
+
+// TestCheckPrivateSecurity covers the answers without a folder, as
+// TestCheckStateSecurity does for the state folder.
+func TestCheckPrivateSecurity(t *testing.T) {
+	const dir = "C:\\ProgramData\\tuntap-gui"
+	for _, tt := range []struct {
+		name string
+		sddl string
+		want string // "" for no error
+	}{
+		{name: "the protection of the state folder", sddl: dirSDDL},
+		{name: "SYSTEM owns it",
+			sddl: `O:SYG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`},
+		{name: "another account owns it",
+			sddl: `O:BUG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`,
+			want: "owned by"},
+		{name: "another access list",
+			sddl: `O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;GRGX;;;BU)`,
+			want: "protection"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			found, err := windows.SecurityDescriptorFromString(tt.sddl)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = checkPrivateSecurity(found, dir)
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("checkPrivateSecurity gave %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("checkPrivateSecurity gave %v, want an error with %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// TestAFolderThatAppearsDuringTheStartIsRefused (S5): a normal user can
+// make a folder in %ProgramData%. If one appears between the check and the
+// creation, the folder is not taken over: it is checked again, and the
+// folder of that account is refused.
+func TestAFolderThatAppearsDuringTheStartIsRefused(t *testing.T) {
+	requireAdminForTest(t)
+	previous := beforeMakeDir
+	t.Cleanup(func() { beforeMakeDir = previous })
+
+	gui := filepath.Join(t.TempDir(), "gui")
+	beforeMakeDir = func(dir string) {
+		if !strings.EqualFold(dir, gui) {
+			return
+		}
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatalf("making the folder in between: %v", err)
+		}
+	}
+	if err := MakePrivateDir(gui); err == nil {
+		t.Error("a folder that appeared between the check and the creation was taken over")
+	}
+
+	stateDir := filepath.Join(t.TempDir(), "state")
+	beforeMakeDir = func(dir string) {
+		if !strings.EqualFold(dir, stateDir) {
+			return
+		}
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatalf("making the folder in between: %v", err)
+		}
+	}
+	if _, err := Open(stateDir); err == nil {
+		t.Error("a state folder that appeared between the check and the creation was taken over")
+	}
+}
