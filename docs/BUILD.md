@@ -47,7 +47,14 @@ For Windows the programs end with `.exe`, `wintun.dll` and its
 `LICENSE.txt` are copied next to them, and for `amd64` and `arm64`
 `cx.exe` and its `LICENSE-cx.txt` are copied next to them too.
 
-The build script does six things, in this order:
+`tuntap-gui` is built in two ways. For `windows/amd64` and
+`windows/arm64` it is the program of the tray, with no console
+(`-H=windowsgui`), and with the build tag `production`, which takes the
+developer tools and the context menu out of its web engine. For every
+other target it is a console program that says it does not run there
+yet.
+
+The build script does seven things, in this order:
 
 1. It stops if the installed Go is not the version of `go.mod`.
 2. It sets the build environment (next section) for everything it
@@ -56,14 +63,39 @@ The build script does six things, in this order:
    `third_party/MANIFEST.txt`: every listed file must be there with its
    SHA-256, and nothing else may be in the folder. It stops if one byte
    of a file differs.
-4. It builds the three programs with `-trimpath`, so that no path of
+4. For a target where the GUI runs it checks that the two resource files
+   of `tuntap-gui` are the ones this tool makes (next subsection).
+5. It builds the three programs with `-trimpath`, so that no path of
    the build machine is in them.
-5. For Windows it copies `wintun.dll` for the target's architecture
+6. For Windows it copies `wintun.dll` for the target's architecture
    and its licence next to the programs, and checks their SHA-256 hashes.
-6. For Windows `amd64` and `arm64` it copies `cx.exe` and its licence
+7. For Windows `amd64` and `arm64` it copies `cx.exe` and its licence
    (`LICENSE-cx.txt`) next to the programs, and checks their SHA-256
    hashes. `windows/386` has no `cx.exe`.
 
+### The resource files of tuntap-gui
+
+Windows reads two things from `tuntap-gui.exe` before it runs anything.
+The manifest makes it ask for the rights of an administrator when the
+program starts, and draw the window as sharp as the screen is. The icon
+is the sign of a tunnel that is up. Both are in two object files next to
+the program:
+
+    cmd/tuntap-gui/tuntap-gui.manifest
+    cmd/tuntap-gui/rsrc_windows_amd64.syso
+    cmd/tuntap-gui/rsrc_windows_arm64.syso
+
+The go command links each file into the program it builds for that
+architecture. They are never changed by hand. They are made from the
+manifest and from the sign (`internal/sign`), on any system:
+
+    go run ./tools/build -resources
+
+Change the manifest or the drawing of the sign, run that, and commit the
+files with the change. A build stops when the files are not what the
+tool makes, and `tools/build` has a test for it.
+
+## Build environment
 ## Build environment
 
 Every build runs with these variables (rule B3, and `GOWORK`):
@@ -106,13 +138,17 @@ runs these checks, in this order, and stops at the first that fails:
    `*_windows.go` only for Windows, so without this step nothing would
    check that code on macOS or Linux. Most of the code for a system is
    in such files (rule C1).
-4. `go tool staticcheck ./...`. staticcheck is a tool in `go.mod` and
+4. `go vet` with `GOOS=windows GOARCH=amd64` and the tag `production`
+   on the package of the GUI, as `tools/build` builds it: the file that
+   says what a production build is has that tag, and nothing else
+   compiles it.
+5. `go tool staticcheck ./...`. staticcheck is a tool in `go.mod` and
    comes from `vendor/`.
-5. `staticcheck ./...` with `GOOS` set, as in step 3. `go tool` cannot
+6. `staticcheck ./...` with `GOOS` set, as in step 3. `go tool` cannot
    be used for this: with `GOOS` set it builds staticcheck for that
    system, where it cannot run. `tools/check` builds it once for this
    system instead, out of `vendor/`.
-6. `go test ./...`. The tests of the system that runs the check: a
+7. `go test ./...`. The tests of the system that runs the check: a
    Windows-only test runs only on Windows.
 
 Run it before every commit to the main branch (rule C6).
@@ -168,7 +204,12 @@ every push to the main branch. The workflow is
   and `TestAddressOfAnotherAdapter` in `internal/netcfg`. The comment
   of each test says what it needs. `TestTunnelFirewallRule` makes the
   adapter `tuntap` and takes it away again: run it while the service
-  is not up.
+  is not up. Two more are opt-in, and need the desktop (M5):
+  `TestTheFolderOfTheGUIIsPrivate` in `internal/svc`
+  (`TUNTAP_SERVICE_TEST=1`: it makes the folder of `tuntap-gui`) and
+  `TestAProgramStartedAsTheDesktopUserHasNoAdministratorRights`
+  (`TUNTAP_DESKTOP_TEST=1`: it starts a program as the user of the
+  desktop, from a console that runs as administrator).
 
   The transport is tested with the real WireGuard device on both
   systems: two transports in one process talk to each other over UDP on
@@ -201,17 +242,20 @@ the rule of Windows Firewall that lets what the filter passed come in.
 M4 brings the CX manager: the server starts, stops, restarts and logs
 CX program instances as separate child processes outside the packet
 path, with `.cx` files taken only from `C:\Program Files\tuntap\cx`.
-M5 brings the web GUI (`tuntap-gui`): embedded plain HTML, CSS and
-JavaScript served on `127.0.0.1` on an ephemeral port, forwarding only
-the read-only views and CX start/stop/restart/logs to the server's
-local socket.
+M5 brings the program of the tray (`tuntap-gui`): the window of tuntap
+with the sign of the tunnel, the peers, the lists, the traffic and the
+CX programs, and the command line of `tuntap-cli` under its tabs. It
+listens on no port; it runs every command in its own process, as the
+CLI does, over the server's local socket.
 macOS (M7) and Linux (M9) do not run yet; the programs say so.
 
 ### Install
 
 1. Build for Windows (see "Build"). The folder `out/windows_amd64/`
    holds `tuntap-server.exe`, `tuntap-cli.exe`, `tuntap-gui.exe`,
-   `wintun.dll`, `LICENSE.txt`, `cx.exe` and `LICENSE-cx.txt`.
+   `wintun.dll`, `LICENSE.txt`, `cx.exe` and `LICENSE-cx.txt`. The
+   machine needs the WebView2 Runtime of Microsoft Edge for the window
+   of `tuntap-gui`; Windows 10 and Windows 11 have it.
 2. Copy that folder to `C:\Program Files\tuntap`. It must be this one
    folder: only administrators can change what is in Program Files,
    and the service runs as SYSTEM. `install` refuses every other
@@ -282,6 +326,7 @@ Check it:
     tuntap-cli deny remove <rule>
     tuntap-cli conns [-json]
     tuntap-cli cx list [-json]
+    tuntap-cli cx files [-json]   the .cx files an instance can run
     tuntap-cli cx add [-autostart] [-restart never|on-failure|always]
                       [-memory <size>] [-enable <libraries>] <name> <file.cx> [args]
     tuntap-cli cx remove <name>
@@ -290,8 +335,9 @@ Check it:
     tuntap-cli cx logs [-lines N] [-json] <name>
     tuntap-cli version
 
-    tuntap-gui [-no-open]     serve the web UI on 127.0.0.1 and open the browser
-    tuntap-gui version
+    tuntap-gui [hidden]       the program of the tray, with the window of tuntap
+    tuntap-gui version        (a double-click starts it; "hidden" is what
+                              the task of the sign-in gives)
 
 A public key is 64 hex characters, or 44 of base64; `key -base64`
 prints the base64 form, as the tools of WireGuard do. `status` shows,
@@ -305,15 +351,22 @@ in `config.json`; `allow remove` and `deny remove` take it away in the
 same way. `conns` shows what passed and what the filter dropped. See
 "The lists".
 
-Both programs need administrator rights. A normal user gets "Access is
-denied" from the CLI: the local socket is a named pipe that only SYSTEM
-and Administrators can open.
+All three programs need administrator rights. A normal user gets
+"Access is denied" from the CLI: the local socket is a named pipe that
+only SYSTEM and Administrators can open. `tuntap-gui` asks for the
+rights at its start, by its manifest, and does not start without them.
 
-`uninstall` keeps the program files, the state folder and the driver of
-Wintun. The driver stays in the driver store of Windows, since another
-program on the machine may use it, as one did on a machine of the review
-R2 (docs/reviews/R2.md, R2-04). To remove everything, delete the two
-folders. Take the driver away only when no other program uses Wintun:
+`tuntap-gui` has no console, so `tuntap-gui version` prints nothing
+when it is started from a command prompt. `tuntap-cli version` says the
+same version.
+
+`uninstall` keeps the program files, the state folder, the folder of
+`tuntap-gui` and the driver of Wintun, and takes the task of the
+sign-in away with the service. The driver stays in the driver store of
+Windows, since another program on the machine may use it, as one did on
+a machine of the review R2 (docs/reviews/R2.md, R2-04). To remove
+everything, delete the three folders. Take the driver away only when no
+other program uses Wintun:
 
     pnputil /enum-drivers
     pnputil /delete-driver oem<N>.inf
@@ -325,9 +378,8 @@ The second takes one away.
 ### The local API
 
 The CLI is the way to call the server. The API under it is HTTP with
-JSON over the local socket, and `tuntap-gui` (M5) calls a read-only
-plus CX-control subset of it. Every
-path starts with `/v1`:
+JSON over the local socket. `tuntap-gui` (M5) calls it only through the
+CLI, which it runs in its own process. Every path starts with `/v1`:
 
 | Method and path      | Body                    | Answer                  |
 |----------------------|-------------------------|-------------------------|
@@ -342,6 +394,7 @@ path starts with `/v1`:
 | `DELETE /v1/allow/{rule}`, `/v1/deny/{rule}` | none | the status that follows |
 | `GET /v1/conns`      | none                    | the connection table    |
 | `GET /v1/cx`         | none                    | the CX instances        |
+| `GET /v1/cx-files`   | none                    | the `.cx` files an instance can run |
 | `POST /v1/cx`        | one CX instance         | the instance that follows |
 | `POST /v1/cx/run`    | one CX run              | the instance that follows |
 | `POST /v1/cx/{name}/start`, `/stop`, `/restart` | none | the instance that follows |
@@ -377,6 +430,8 @@ sends them. There is no field for a private key.
     %ProgramData%\tuntap\tuntap.log             the log: two files of 1 MiB at most
     %ProgramData%\tuntap\cx\<name>.log          per-instance CX log: two files of 1 MiB at most
     %ProgramData%\tuntap\cx\<name>\             per-instance CX sandbox folder
+    %ProgramData%\tuntap-gui\                   what tuntap-gui keeps: its log and the files of its web engine
+    Task Scheduler, task "\tuntap sign-in"      only when "Start at sign-in" was chosen
     Windows Firewall, inbound rule "tuntap"    only on a hub: its UDP port
     Windows Firewall, inbound rule "tuntap tunnel"   lets in what the filter passed, on the adapter only
     \\.\pipe\ProtectedPrefix\Administrators\tuntap    the local socket
@@ -400,6 +455,13 @@ same as `config.json`: only SYSTEM and Administrators reach it. An
 administrator must remove such a folder (or give it the protection of
 the server) and run `install` again. Do not make the folder by hand:
 `install` makes it.
+
+`%ProgramData%\tuntap-gui` has the same protection, and `tuntap-gui`
+makes it at its first start. It is next to the state folder and not in
+it: the web engine of the window runs with the rights of the
+administrator, and keeps files that must not be where the user can
+change them. In it are `tuntap-gui.log` (two files of 1 MiB at most)
+and `webview\`.
 
 ### config.json
 
@@ -668,6 +730,10 @@ log says that the file changed. If the file cannot be read at startup,
 the adapter stays down. If it becomes invalid while the adapter is
 running, `up` reports the error and leaves the adapter running with its
 applied settings. `tuntap-cli status` reports the error in both cases.
+Since M5 the service reads the file again at every `status`: when it can
+be read, the lists, the peers and the CX instances are back without a
+restart of the service, and `tuntap-cli up` brings the adapter up. The
+window of `tuntap-gui` does both under "Read it again".
 
 If Windows reports an address conflict, choose a different address in
 `config.json`. The server leaves the other adapter's address in place.
@@ -765,57 +831,62 @@ folder, `net` opens sockets, and `osproc` runs commands with the rights
 of cx, which are those of the service. The design note is in
 `docs/design/M4-cx-manager.md`.
 
-### Web GUI
+### The program of the tray
 
-Start the web GUI from an administrator command prompt:
+Double-click `tuntap-gui.exe`. Windows asks once for the rights of an
+administrator, and the sign of the tunnel is in the tray. A click on the
+sign opens the window; a click on it again, Esc, or the focus that goes
+to another program closes it. Right-click gives the menu of the tray,
+with what the tunnel is and the one thing to do from there; "Quit
+tuntap" ends the program. The service and the tunnel go on when it ends.
 
-    "C:\Program Files\tuntap\tuntap-gui.exe"
+The window shows the sign of the tunnel, with what is to do ("Bring up",
+"Take down", "Try again", "Start the service"), and the tabs Peers,
+Lists, Traffic and Programs. Every form says under it the command of the
+CLI that does what it does. Under the tabs is the command line (`Ctrl+K`),
+with every command of `tuntap-cli`: the same words, the same answers, as
+the program runs the CLI in its own process. "..." has the rest: the
+address and the key of this machine, `config.json` and the folder of the
+CX programs, "Keep open as a window", "Start at sign-in" and "Quit".
 
-`tuntap-gui` embeds its plain HTML, CSS, JavaScript and SVG icon
-(`internal/webui/`, without `mock.js` and with no outside scripts,
-styles or fonts), listens only on `127.0.0.1` on an ephemeral port, and
-opens the default browser directly without a shell (`ShellExecuteW` on
-Windows). Press `Ctrl+C` in the console to stop it. Pass `-no-open` to
-print the initial address instead of opening the browser.
+What to know:
 
-Protection:
+- `tuntap-gui` runs as administrator, with everything in it. The page
+  is in the program and loads nothing from anywhere else (a content
+  security policy that names no other origin), and the program listens
+  on no port: there is no address to open and nothing to reach from
+  another program.
+- "Start at sign-in" makes a task in the Task Scheduler of Windows,
+  `\tuntap sign-in`, that starts `tuntap-gui` with the highest rights of
+  the user when the user signs in. It is a setting of the machine.
+  `tuntap-server uninstall` takes it away. It is made only when
+  `tuntap-gui.exe` is in `C:\Program Files\tuntap`: the task starts the
+  program with the rights of an administrator without asking, and only
+  administrators can change the files there.
+- "Keep open as a window" makes the flyout a window that stays: it has
+  a button in the taskbar, can be made taller (480 to 900), and does not
+  close when the focus goes elsewhere. Its title bar has the way back to
+  the tray.
+- "Open the CX folder" starts Explorer with the rights of the desktop's
+  user, never with those of the administrator (the fix of S5-05). Where
+  there is no desktop shell whose token can be borrowed (a session over
+  SSH, for example), the window says why and opens nothing.
+- "Open config.json" opens the file in Notepad, with the rights of the
+  program, because only an administrator can save it.
+- When `config.json` has an error, the sign says what is wrong with the
+  line, and has "Open config.json" and "Read it again". The service
+  reads the file again then; when it is right, the lists, the peers and
+  the CX programs are back, and "Bring up" brings the adapter up.
+- The window needs the WebView2 Runtime of Microsoft Edge. Windows 10
+  and Windows 11 have it. Without it `tuntap-gui` says so before it
+  opens anything.
+- Started while it runs already, the second program only opens the
+  window of the first.
+- The log of the program is `%ProgramData%\tuntap-gui\tuntap-gui.log`.
+  A message of an error that ends the program is shown in a window too.
 
-- At every start `tuntap-gui` generates a 256-bit random token and
-  passes it in the first URL (`/?token=...`). That GET sets an
-  `HttpOnly; SameSite=Strict` cookie and redirects (`303`) to `/` so
-  the token leaves the address bar immediately.
-- Every request without the cookie gets `403`.
-- The `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`;
-  any other `Host` gets `403`.
-- Every state-changing request (`POST`) must carry a matching same-origin
-  `Origin` header (and must not have a cross-site `Sec-Fetch-Site`);
-  requests from other pages, `null` origins, or missing `Origin` get
-  `403`.
-- Every response sets `Content-Security-Policy` (`'self'` only, no
-  inline styles or scripts, `frame-ancestors 'none'`),
-  `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
-  `Cache-Control: no-store`, and `X-Frame-Options: DENY`.
-
-`tuntap-gui` forwards only what the pages read and control:
-`GET /v1/status`, `GET /v1/conns`, `GET /v1/cx`,
-`GET /v1/cx/{name}/logs`, and `POST /v1/cx/{name}/start`, `stop` and
-`restart`. Filter lists, peers, adapter up/down, and CX
-add/run/remove are not forwarded and remain CLI-only. In version 1
-`tuntap-gui` runs as administrator because only administrators can open
-the server's local socket.
-
-Security review (S5, 2026-12-09): **fail**. S5-05 (high) is open: on
-Windows the GUI runs as administrator and opens the browser with
-`ShellExecuteW`, which starts the user's `http` handler with the GUI's
-administrator token. A program in the administrator's user session can
-make that handler its own and run code as administrator. Until it is
-fixed, do not use the automatic browser opening on Windows: start
-`tuntap-gui -no-open`, keep the first URL (it holds the token) on a
-private console, and open the address in a browser that is not running
-as administrator. S5-01 (medium) is open too: the session token is a
-cookie for host `127.0.0.1`, so any other HTTP server on 127.0.0.1 that
-the browser visits can receive it; do not keep the GUI open while
-browsing other loopback services. See `docs/reviews/S5.md`.
+The design, with what is in the bridge between the page and the service
+and why, is in `docs/design/M5-desktop-gui.md`.
 
 ### Debugging in a console
 
@@ -900,6 +971,29 @@ What to know:
   not mean that a supported target uses it.
 
 - Do not copy code of Eddie or of another GPL project (rule D4).
+
+The dependencies of M5, for the record (they come without a commit
+message of their own, as D1 wants one):
+
+- `github.com/wailsapp/wails/v3` v3.1.0 (MIT; maintained; it is the
+  toolkit of the window, `internal/desktop`). It holds a web engine
+  (WebView2 of Microsoft Edge) in the process and needs no cgo for
+  that on Windows. For macOS and Linux its window needs cgo, or a
+  backend that it calls experimental itself: that is why the GUI is for
+  64-bit Windows only in M5, and why it does not come to the other two
+  before the owner decides on cgo there (playbook, "Open for the
+  boss").
+- What Wails brings: `github.com/coder/websocket` v1.8.14 (ISC),
+  `github.com/go-ole/go-ole` v1.3.0 (MIT),
+  `github.com/ebitengine/purego` v0.11.1 (Apache-2.0; only for the
+  systems where the GUI does not run yet),
+  `github.com/godbus/dbus/v5` v5.2.2 (BSD-2-Clause) and
+  `golang.org/x/term` v0.48.0 (BSD-3-Clause). None of them is imported
+  by our code.
+- `github.com/BurntSushi/toml` moved from v1.4.1-0.20240526193622 to
+  v1.6.0 (MIT), because the `go.mod` of Wails requires it. We do not
+  import it ourselves; it comes with the tools.
+- `vendor/` grew from 12 MB (1272 files) to 23 MB (2252 files).
 
 ## Adding or changing a file from others
 

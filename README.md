@@ -24,7 +24,7 @@ security review (S), and is closed only when both pass.
 | M2 | Transport (WireGuard), two machines | closed (R2, S2 passed) |
 | M3 | Allow / deny lists | closed (R3, S3 passed) |
 | M4 | CX manager | closed (R4, S4 passed; S4-01 deferred to before S10) |
-| M5 | Web GUI | open; R5 is open and S5 failed on S5-05 (high) |
+| M5 | The program of the tray (a desktop program; it was a web GUI first) | open; the code is in, its checks on a Windows desktop are still to run, then R5 and S5 again |
 | M6 | Windows: all system traffic | open; needs the boss's confirmation |
 | M7 | macOS | open |
 | M8 | Android | open |
@@ -83,25 +83,25 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   CX still runs under the service account (`SYSTEM` on Windows, S4-01;
   deferred under the playbook and must close before S10). See
   `docs/reviews/R4.md` and `docs/reviews/S4.md`.
-- **The web GUI (M5, open):** `tuntap-gui` embeds plain HTML, CSS,
-  JavaScript and SVG assets (`internal/webui/`, no framework, no
-  external files, `mock.js` excluded), binds only `127.0.0.1` on an
-  ephemeral port, opens the browser without a shell, and protects every
-  request with a 256-bit random token kept in an `HttpOnly;
-  SameSite=Strict` cookie after redirect, strict `Host` and same-origin
-  `Origin` checks, and `Content-Security-Policy` headers. Pages show
-  status, peers, both lists (read-only), connections, and CX instances
-  with start, stop, restart and logs; CLI-only endpoints are refused at
-  the GUI proxy. **S5 failed on 2026-12-09** on S5-05 (high): on
-  Windows the GUI runs as administrator and opens the browser with
-  `ShellExecuteW`, so the user's `http` handler runs with the GUI's
-  administrator token, and a program in the administrator's user
-  session can run code as administrator. Until it is fixed, start it
-  with `-no-open` on Windows and open the printed address in a browser
-  that is not elevated. S5-01 (medium) is open too: the session token
-  is a cookie for host `127.0.0.1`, so any other HTTP server on
-  127.0.0.1 that the browser visits can receive it. R5-01, R5-02 and
-  R5-03 are open. See `docs/reviews/S5.md`.
+- **The program of the tray (M5, open):** `tuntap-gui` is a desktop
+  program for 64-bit Windows. A double-click starts it; Windows asks
+  once for the rights of an administrator, and the sign of the tunnel is
+  in the tray. Its window shows the sign of the tunnel, the peers, the
+  lists, the traffic and the CX programs, and has every command of
+  `tuntap-cli` under its tabs. Every change it makes is a command of the
+  CLI, run in its own process; no shell, no other program. It listens on
+  no port: the page is in the program (the design of `new-app-ui/`,
+  plain HTML, CSS and JavaScript) and is served to the web engine of the
+  process (Wails v3), with a content security policy that names no
+  other origin. "Start at sign-in" is a task of the Task Scheduler,
+  which is a setting of the machine: it is made only with the owner's
+  go-ahead. **It was a web GUI in the browser first**, and that failed
+  its security review on 2026-12-09 (S5-05, high); the owner then
+  decided on the desktop program, and the web GUI is taken out. The
+  code passes its tests on macOS; what needs a Windows desktop (the
+  window itself, the tray, the task) is written and not run yet. See
+  `docs/design/M5-desktop-gui.md`, `docs/reviews/R5.md` and
+  `docs/reviews/S5.md`.
 - On macOS and Linux the programs start and say that they do not run
   there yet (M7 and M9).
 
@@ -126,7 +126,7 @@ add a dependency or a file from others.
 
     tuntap-server   the service. It owns the adapter and runs as administrator or root.
     tuntap-cli      the command-line client. It talks to the service over the local API.
-    tuntap-gui      the embedded web UI served on 127.0.0.1.
+    tuntap-gui      the program of the tray, with the window of tuntap (64-bit Windows).
 
 On Windows, in a command prompt that runs as administrator:
 
@@ -138,15 +138,16 @@ On Windows, in a command prompt that runs as administrator:
     tuntap-cli peer list
     tuntap-cli allow add 10.10.0.0/24     let the network of the tunnel pass
     tuntap-cli conns                      what passed and what was dropped
-    tuntap-cli cx list                    CX program instances and their state
+    tuntap-cli cx files                   the .cx files a program can run
     tuntap-cli cx run hello.cx            run a .cx program once
-    tuntap-gui                            open the web UI on 127.0.0.1
+    tuntap-gui                            the program of the tray, with the window of tuntap
 
 ## Repository layout
 
     cmd/            the three programs
     internal/       engine, device, filter, transport, key, netcfg, lock, api,
-                    ipc, cxmgr, state, svc, webui
+                    ipc, cxmgr, state, svc, cli, desktop
+    new-app-ui/     the design of the window, with a page of samples
     tools/          build and check, written in Go
     third_party/    files from others (wintun.dll, cx.exe), with SHA-256 and licence
     vendor/         the Go dependencies
@@ -161,6 +162,9 @@ operating-system code only in the platform packages.
 The licence of the project is not decided yet (playbook, section 10).
 Until it is, no code is taken from other projects. The programs use
 the `wireguard-go` library of WireGuard (MIT) and the `x/sys` and
-`x/crypto` libraries of the Go authors (BSD-3), and they ship the
-official `wintun.dll` (WireGuard LLC) and `cx.exe` (`skycoin/skycoin-cx`
-`v0.9.0-alpha2`) with their licence texts.
+`x/crypto` libraries of the Go authors (BSD-3). `tuntap-gui` uses
+Wails v3 (MIT) for its window, which brings `coder/websocket` (ISC),
+`go-ole` (MIT), `purego` (Apache-2.0), `godbus` (BSD-2-Clause) and
+`golang.org/x/term` (BSD-3-Clause) into `vendor/`. The programs ship
+the official `wintun.dll` (WireGuard LLC) and `cx.exe`
+(`skycoin/skycoin-cx` `v0.9.0-alpha2`) with their licence texts.

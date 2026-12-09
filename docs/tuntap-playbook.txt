@@ -100,8 +100,10 @@ Code rules
     cmd/
       tuntap-server/    the service
       tuntap-cli/       command-line client of the local API
-      tuntap-gui/       web UI served on localhost
+      tuntap-gui/       the program of the tray (its window is on
+                        Windows, for 64 bits; elsewhere it says so)
     internal/
+      cli/              the commands of tuntap-cli; the GUI runs them too
       engine/           starts and stops all parts in order
       device/           open the TUN adapter, per OS
       filter/           lists, packet parser, connection table
@@ -114,7 +116,8 @@ Code rules
       cxmgr/            CX instance supervisor
       state/            state folder, config file, key storage
       svc/              run as a service, install, uninstall, per OS
-      webui/            pages embedded into tuntap-gui
+      desktop/          tuntap-gui: the bridge between its page and the
+                        service, and the window (Wails v3, Windows)
     mobile/             Go package exported to the Android app (M8)
     android/            Kotlin app (M8)
     tools/
@@ -249,6 +252,7 @@ These parts are fixed early, because every milestone builds on them.
     DELETE  /v1/allow/{id}
     GET     /v1/conns
     GET     /v1/cx
+    GET     /v1/cx-files       (the .cx files an instance can run; M5)
     POST    /v1/cx             (register an instance)
     POST    /v1/cx/{name}/start      (also stop, restart)
     GET     /v1/cx/{name}/logs
@@ -292,7 +296,7 @@ of its gates passed.
   M2.  Transport, two machines [x]       medium  R2, S2 (light)
   M3.  Allow / deny lists                medium  R3, S3 (full)
   M4.  CX manager                        medium  R4, S4 (full)
-  M5.  Web GUI                           small   R5, S5 (full)
+  M5.  The program of the tray           medium  R5, S5 (full)
   M6.  Windows: all system traffic       large   R6, S6 (full)
   M7.  macOS                             medium  R7, S7 (light)
   M8.  Android                           large   R8, S8 (full)
@@ -517,36 +521,50 @@ Done when:
 Gates: R4, then S4 (full).
 
 ----------------------------------------------------------------------
-M5. Web GUI
+M5. The program of the tray
 ----------------------------------------------------------------------
 
-Goal: a browser page that shows the state and controls CX instances.
+Changed on 2026-12-09: the owner decided that the GUI of version 1 is
+a desktop program, not pages in a browser. The web GUI of the first
+plan is taken out; its review is in R5.md and S5.md.
+
+Goal: tuntap-gui lives in the tray and opens one window that shows the
+tunnel and changes it, with the commands of the CLI.
 
 Work:
-  - tuntap-gui serves pages that are embedded in the binary
-    (go:embed). It listens on 127.0.0.1 only, on a random port, and
-    opens the browser.
-  - It forwards requests to the server's local socket. In version 1
-    it therefore runs as administrator.
-  - Pages: status, peers, both lists, connections, CX instances with
-    start and stop. The lists are shown but not edited here, because
-    the boss asked for control by the CLI.
-  - Plain HTML, CSS and JavaScript. No framework, no outside files.
-  - Protection: a random token made at start, given to the browser
-    in the first URL and then kept in a cookie. Requests without it
-    are refused. The Host header must be 127.0.0.1 or localhost. The
-    Origin header is checked on every request that changes
-    something.
+  - A double-click starts it. The manifest of the program makes
+    Windows ask once for the rights of an administrator; the service
+    answers only administrators.
+  - The window (380 by 600) shows the sign of the tunnel, the peers,
+    the lists, the traffic and the CX programs, and under the tabs the
+    command line of tuntap-cli. The same design as new-app-ui/.
+  - The program listens on no port. The page is in the program and
+    is served to the web engine of the process (Wails v3). It reaches
+    Go through one method, with a word of this run.
+  - Every change is a command of the CLI, run in the process of the
+    program. So the lists and the peers can be changed from the
+    window: the owner asked for the commands of the CLI in the
+    program. What takes the tunnel from others asks first.
+  - 64-bit Windows only in M5. Wails v3 does not run on 32-bit
+    Windows, and on macOS and Linux it needs cgo, which B3 forbids.
+    There the program says that it does not run yet.
+  - "Start at sign-in" is a task of the Task Scheduler, made only
+    from the folder of the programs. It is a setting of the machine:
+    the owner's go-ahead is needed before it is made on a machine.
 
 Done when:
-  - The pages show live data and CX start and stop work.
-  - With the network cable out, everything still works, and the
-    browser's network tab shows no request to another host.
-  - A request without the token gets 403. A request with a wrong
-    Host header gets 403. A POST from another web page is refused.
-  - netstat shows the GUI listening only on 127.0.0.1.
+  - A double-click opens the tray and the window, with live data.
+  - Every form of the window works: peers, both lists, a CX program
+    added, started, stopped and taken away, run once, the tunnel up
+    and down.
+  - The command line gives what tuntap-cli gives for the same words.
+  - netstat shows no port of tuntap-gui.
+  - With the network cable out, everything still works, and the web
+    engine made no request to another host.
+  - A start without the rights of an administrator does not run.
+  - The production build has no developer tools and no context menu.
 
-Gates: R5, then S5 (full).
+Gates: R5, then S5 (full), both again for the program.
 
 ----------------------------------------------------------------------
 M6. Windows: all system traffic
@@ -832,14 +850,18 @@ S<n> is the security review gate of milestone M<n>.
     - another machine on the network or on the internet
     - a peer inside the tunnel
     - a CX program
-    - a web page open in the user's browser (against the GUI)
+    - a web page open in the user's browser (the window of the GUI has
+      no address to reach; the review tries)
+    - another program that runs as administrator (it has every right
+      that tuntap-gui has: nothing to take)
     - a changed dependency or binary file
 
   Borders that every review looks at:
     - local user          ->  server, through the local socket
     - network             ->  server, through the transport
     - CX program          ->  server and operating system
-    - browser             ->  tuntap-gui
+    - the page of the GUI  ->  the program, through the one bridge
+    - the web engine (it runs as administrator)  ->  its files
     - files from others   ->  our build
 
 8.2 Checklist by area
@@ -888,14 +910,29 @@ S<n> is the security review gate of milestone M<n>.
     [ ] The CX process gets a clean environment and no open handles
         of the server.
 
-  GUI (from M5)
-    [ ] Listens only on 127.0.0.1.
-    [ ] Token required. Host header checked. Origin checked on
-        changes.
+  GUI (from M5, the program of the tray)
+    [ ] The program listens on no port (netstat).
+    [ ] The manifest asks for the rights of an administrator. A start
+        without them does not run.
+    [ ] The page reaches Go through one method. The word of the run is
+        asked of every call. The names are a fixed table, and the
+        arguments are refused when they have one more field.
     [ ] No outside scripts, styles or fonts. A Content-Security-Policy
-        header is set.
+        that names no other origin is on every answer. There is no way
+        to navigate.
+    [ ] The build is a production build: the web engine has neither
+        its developer tools nor its context menu.
+    [ ] What the web engine keeps is in a folder that only SYSTEM and
+        Administrators reach.
     [ ] Values shown in the page are escaped (names, log lines,
         addresses).
+    [ ] Explorer is started with the token of the desktop's user,
+        never with that of the administrator. No other program is
+        started by the page.
+    [ ] The task of the sign-in is made only from the folder of the
+        programs, from a file in a folder only administrators can
+        change, and is taken away with the service.
+    [ ] The private key is nowhere in what the page is given.
 
   Network lock (from M6)
     [ ] IPv4, IPv6 and DNS leak tests pass.
@@ -932,8 +969,8 @@ S<n> is the security review gate of milestone M<n>.
     - Go through every area that exists so far.
     - Try the attacks by hand: a normal user against the socket, bad
       packets against the filter, a hostile .cx file and path against
-      the CX manager, a hostile web page against the GUI, leak tests
-      against the lock.
+      the CX manager, a hostile web page and a hostile local program
+      against the GUI, leak tests against the lock.
     - Run the fuzz tests for at least one hour.
     - With Claude Code, run the /security-review command on the
       branch as a second opinion.
@@ -993,6 +1030,15 @@ Open with the boss (proposal, section 14):
     M4.
   - Licence of the project. Needed before the first code is reused
     from Tailscale or wireguard-go.
+  - cgo for the GUI on macOS and Linux (added with M5). Wails v3 needs
+    cgo for its window there, and B3 forbids it; its backend without
+    cgo is called experimental by Wails itself. Needed before M7 and
+    M9 bring the GUI.
+  - The dependency on Wails v3 (added with M5): MIT, cgo-free for
+    Windows, and it brought the size of vendor/ from 12 MB to 23 MB.
+  - "Start at sign-in" (added with M5) is a setting of the machine,
+    like the service and the rules of the firewall. The owner's
+    go-ahead is wanted for it on every machine of a test.
 
 Risks:
 
@@ -1011,6 +1057,11 @@ Risks:
   - A wrong lock rule can cut a machine off from the network. Use
     virtual machines with snapshots, and the "open" crash setting,
     while developing M6.
+  - The web engine of the GUI runs as administrator (added with M5).
+    It is the design of a program with a window that needs the rights
+    of an administrator; the page is ours, loads nothing else, and a
+    production build has no developer tools. A new version of Wails is
+    to be read for what it changes there.
 
 
 ======================================================================
@@ -1029,6 +1080,9 @@ Libraries we use
   github.com/tailscale/wf               Windows Filtering Platform.
                                         BSD-3. From M6
   golang.org/x/sys                      Windows service, system calls
+  github.com/wailsapp/wails/v3           the window of tuntap-gui and
+                                        the web engine in its process.
+                                        MIT. From M5, Windows only
 
 Examples to read (do not import)
 

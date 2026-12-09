@@ -494,11 +494,13 @@ CX manager
            low-privilege attack still need one.
            See docs/reviews/S4.md.
 
-Web GUI
+The program of the tray (a web GUI first)
 
-  [ ] M5   tuntap-gui on 127.0.0.1 with embedded pages, token, Host
-           and Origin checks, pages for status, peers, lists,
-           connections and CX.
+  [ ] M5   tuntap-gui as a desktop program for 64-bit Windows: an icon
+           in the tray and one window with the sign of the tunnel, the
+           peers, the lists, the traffic, the CX programs and the
+           commands of the CLI; no port. Until 2026-12-09 it was a web
+           GUI on 127.0.0.1, which is kept below as it was written.
            2026-12-09: the code is in its pull request (m5-web-gui).
            UI/UX assets (index.html, style.css, app.js, favicon.svg) are
            in internal/webui/ and embedded via go:embed (mock.js and
@@ -535,9 +537,98 @@ Web GUI
            R5 results and remaining Windows checks are recorded in
            docs/reviews/R5.md. S5 ran on 2026-12-09 and failed on a
            high finding, S5-05; M5 stays open.
+           2026-12-09, after R5 and S5, fixed in the code (not yet
+           seen by the reviewers): the session is no longer a cookie.
+           The first address carries a one-time login ticket (2
+           minutes); the page trades it at POST /session for a session
+           secret, keeps that in sessionStorage (its own origin) and
+           sends it in X-Tuntap-Session; the four pages need no
+           session; CORP and COOP same-origin are added; at most 64
+           connections. On Windows the elevated GUI opens the browser
+           with the token of the desktop's shell (CreateProcessWithTokenW
+           of rundll32 url.dll,FileProtocolHandler), never with
+           ShellExecute; when it cannot, it says to use -no-open and
+           ends without printing the address. For the owner: the
+           playbook's M5 says the token is "kept in a cookie"; S5-01
+           shows why it cannot be, and the change wants agreement in
+           writing.
+           2026-12-09, on the two Windows machines (the hub and its
+           machine in VirtualBox, over SSH): S5-05 reproduced and its
+           fix proved (TestS505HandlerRights: the old launch ran the
+           user's http handler elevated, integrity 0x3000; OpenBrowser
+           ran it at medium, 0x2000; on both). The real tuntap-gui
+           opened Chrome and Edge not elevated, and listened on 127.0.0.1
+           only. Part of R5-03 ran on the hub: the 403 refusals, and CX
+           start, stop and restart through the GUI against the real
+           service. Both machines were put back as they were.
+           The same day the owner decided: the GUI of version 1 becomes
+           a desktop program that starts by double-click, shows the same
+           pages in its own window, and has the commands of the CLI in
+           it. The GUI in the browser is not carried on. M5 is to be
+           re-planned in a design note before code is written; the
+           fixes above stay in the tree until the re-plan says what
+           carries over. See docs/reviews/S5.md, "The Windows proof" and
+           "Where M5 goes from here".
+           2026-12-09, later: the desktop program is in the tree, in
+           the branch m5-web-gui, not committed. The design note is
+           docs/design/M5-desktop-gui.md; the plan was agreed with the
+           owner before the code (Wails v3; 64-bit Windows only; the
+           whole program as administrator; a new route for the .cx
+           files; the web GUI taken out). What is in: internal/desktop
+           (the bridge with one method and a fixed table of names, the
+           page of new-app-ui/ served with a content security policy
+           that names no other origin, the window, the tray); the
+           commands of the CLI in internal/cli, run by the program;
+           GET /v1/cx-files and "cx files"; the status reads a
+           config.json that could not be read again; in internal/svc:
+           starting the service, opening the CX folder with the token
+           of the desktop's user (what closed S5-05), Notepad for
+           config.json, the task of the sign-in (code and tests only),
+           and the private folder %ProgramData%\tuntap-gui; the manifest
+           and the icon as resource files made by tools/build; the
+           GUI built as a production build with no console. The web GUI
+           (internal/webui, browser*.go) is taken out.
+           What ran on macOS: tools/build for all seven targets; the
+           tests of internal/desktop with -race (the bridge against the
+           API of a test, the page server, the command line cut into
+           words, the texts of the tray); the tests of internal/cli,
+           internal/api, internal/engine, internal/cxmgr and
+           internal/state; the page driven in a browser against a
+           stand-in for the bridge, under the policy of the program:
+           every sheet, menu and state of the plate, and no load
+           refused. go vet, also with the tag production, for every
+           target.
+           What did not run: everything that needs a Windows desktop,
+           as the two machines were off. The Windows-only tests of
+           internal/desktop, internal/svc and internal/state are built
+           and are to run there; the program itself is to be started
+           by a double-click and looked at; the task of the sign-in was
+           not made on any machine (a setting of the machine: it needs
+           the owner's go-ahead).
   [ ] R5   Tech and code review of M5.
            2026-12-09: pass after fixes; the gate remains open.
            R5-01 (medium), R5-02 (low) and R5-03 (medium) are open.
+           Follow-up 2026-12-09: R5-01 (defensive fragment parsing)
+           and R5-02 (no cookie, so two GUIs cannot clash;
+           TestTwoGUIsKeepTheirSessionsApart) are fixed. R5-03 stays
+           open: the Windows browser checks, the network-disconnected
+           one, and the throughput rerun with a controlled baseline
+           need the two machines. See docs/reviews/R5.md, "Follow-up
+           by the M5 maintainer".
+           2026-12-09, later: part of R5-03 ran on the two machines (the
+           GUI opens the browser not elevated, and listens on 127.0.0.1
+           only, on both; the refusals and CX start, stop and restart
+           through the GUI on the hub). The rest was not run: the owner
+           decided that M5 is re-planned as a desktop program. Open: the
+           checks of M5's "done when" list on that program, and the
+           throughput with a controlled baseline.
+           2026-12-09, later: R5 has not seen the desktop program. It
+           is to be done again on it, after the checks on a Windows
+           desktop ran: the design note (docs/design/
+           M5-desktop-gui.md), the bridge, the page against its policy,
+           what carries over from the web GUI (the start of Explorer
+           with the token of the desktop's user), and the three
+           changes in the service.
   [ ] S5   Security review of M5 (full).
            Areas: GUI, plus every area from S0 to S4.
            2026-12-09: fail, on b960828, by DeepSeek Harness with two
@@ -587,6 +678,41 @@ Web GUI
            second loopback port (S5-01); the real-cx sandbox escape
            test. No Host, Origin, token, path, proxy or XSS bypass was
            found. See docs/reviews/S5.md.
+           Follow-up 2026-12-09, fixed in the code: S5-05 (the elevated
+           GUI never calls ShellExecute; TestS505HandlerRights reproduces
+           the attack and proves the fix, and must run on the two
+           Windows machines from an elevated console on the desktop),
+           S5-01 (no cookie; a header session held by the page; a
+           repeat of the browser test in headless Chromium: the other
+           loopback server got no credential), S5-02 (the ticket works
+           once and for 2 minutes; a second use is refused and logged),
+           S5-03 (no address printed when the browser fails; exit 1)
+           and S5-04 (64 connections at most). Next: the Windows proof
+           of S5-05, then S5 is repeated. See docs/reviews/S5.md,
+           "Follow-up by the M5 maintainer".
+           2026-12-09, later: a second review of the fixes found no
+           high or medium finding; its lows are fixed (the browser gets
+           the token of the shell only if it is of the same account, not
+           elevated and at most at medium integrity; the page uses the
+           ticket once; -no-open says not to click the address in the
+           administrator console). S5-05 is proved on the two Windows
+           machines: the attack ran the user's http handler elevated
+           (integrity 0x3000) and the fix ran it at medium (0x2000), on
+           both. S5 is still to be repeated, on the desktop program that
+           replaces the GUI in the browser; the findings of S5 are to be
+           closed or replaced there.
+           2026-12-09, later: for the repeat of S5, the desktop program
+           is a new surface. S5-01 to S5-05 go with the web GUI: there
+           is no address to open, no session, and no browser is
+           started. What is new, and is for the review to look at: a
+           web engine that runs as administrator (its files in
+           %ProgramData%\tuntap-gui, the production build, the policy
+           of the page, the one bridge with its word); the powers of
+           the CLI in the window; the task of the sign-in, made with
+           the rights of an administrator without asking, only from
+           the folder of the programs; and that another program can
+           take the name of the single instance first. The checklist
+           of the playbook (8.2, GUI) was rewritten for it.
 
 Windows: all system traffic
 
