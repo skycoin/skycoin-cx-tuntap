@@ -391,7 +391,7 @@ func TestTunnelFirewallRule(t *testing.T) {
 // log how long that took. The caller closes it with closeTheAdapter.
 func makeTheAdapter(t *testing.T, adapter string, try int) tun.Device {
 	t.Helper()
-	// A test program has no wintun.dll next to it, as tuntap-server.exe
+	// A test program has no wintun.dll next to it, as tuntap.exe
 	// has, unless a test puts it there.
 	wintuntest.BringDLL(t)
 	began := time.Now()

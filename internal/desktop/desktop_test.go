@@ -11,7 +11,7 @@ import (
 	"github.com/skycoin/tuntap/internal/version"
 )
 
-// The command line of tuntap-gui, and what the bridge knows without a
+// The command line of tuntap, and what the bridge knows without a
 // service.
 
 // TestMainReadsTheCommandLine: help and version are done there, and an
@@ -22,12 +22,12 @@ func TestMainReadsTheCommandLine(t *testing.T) {
 		code     int
 		out, err string
 	}{
-		{[]string{"help"}, 0, "Usage: tuntap-gui [hidden]", ""},
-		{[]string{"-h"}, 0, "Usage: tuntap-gui [hidden]", ""},
-		{[]string{"--help"}, 0, "Usage: tuntap-gui [hidden]", ""},
-		{[]string{"version"}, 0, "tuntap-gui " + version.Version + "\n", ""},
-		{[]string{"-v"}, 0, "tuntap-gui " + version.Version + "\n", ""},
-		{[]string{"--version"}, 0, "tuntap-gui " + version.Version + "\n", ""},
+		{[]string{"help"}, 0, "Usage: tuntap [hidden]", ""},
+		{[]string{"-h"}, 0, "Usage: tuntap [hidden]", ""},
+		{[]string{"--help"}, 0, "Usage: tuntap [hidden]", ""},
+		{[]string{"version"}, 0, "tuntap " + version.Version + "\n", ""},
+		{[]string{"-v"}, 0, "tuntap " + version.Version + "\n", ""},
+		{[]string{"--version"}, 0, "tuntap " + version.Version + "\n", ""},
 		{[]string{"help", "extra"}, 2, "", `help takes no argument "extra"`},
 		{[]string{"version", "extra"}, 2, "", `version takes no argument "extra"`},
 		{[]string{"hidden", "extra"}, 2, "", `hidden takes no argument "extra"`},
@@ -48,7 +48,7 @@ func TestMainReadsTheCommandLine(t *testing.T) {
 				test.args, out.String(), errOut.String(), test.out)
 		}
 		if !strings.Contains(errOut.String(), test.err) ||
-			(test.err != "" && !strings.Contains(errOut.String(), "Usage: tuntap-gui")) {
+			(test.err != "" && !strings.Contains(errOut.String(), "Usage: tuntap")) {
 			t.Errorf("%q wrote %q and %q, want %q and the usage on the error output",
 				test.args, out.String(), errOut.String(), test.err)
 		}

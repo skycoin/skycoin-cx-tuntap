@@ -641,7 +641,7 @@ func TestWatchingGivesThePageWhatItLooksAt(t *testing.T) {
 }
 
 // TestACommandOfTheCLIIsRunByTheBridge: the page gives the words, and
-// the CLI runs as tuntap-cli runs, with what it said, and with the world
+// the CLI runs as tuntap runs, with what it said, and with the world
 // after it when the command can change anything.
 func TestACommandOfTheCLIIsRunByTheBridge(t *testing.T) {
 	service := newService()
@@ -688,7 +688,7 @@ func TestACommandOfTheCLIIsRunByTheBridge(t *testing.T) {
 	}
 
 	r = ran(t, b, `{"line": "version"}`)
-	if r.Code != 0 || r.Out != "tuntap-cli "+version.Version+"\n" {
+	if r.Code != 0 || r.Out != "tuntap "+version.Version+"\n" {
 		t.Errorf("version gave %d, %q, %q", r.Code, r.Out, r.Err)
 	}
 	// A command that is not one asks nothing, and gives no world.

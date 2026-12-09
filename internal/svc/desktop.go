@@ -12,8 +12,8 @@ import (
 	"github.com/skycoin/tuntap/internal/state"
 )
 
-// What tuntap-gui needs of the system (docs/design/M5-desktop-gui.md): it
-// starts the service, opens the folder of the CX programs and config.json,
+// What the window of tuntap needs of the system (docs/design/M5-desktop-gui.md):
+// it starts the service, opens the folder of the CX programs and config.json,
 // says whether it starts at sign-in, and has a folder of its own.
 //
 // On Windows the code is in desktop_windows.go, signin_windows.go and
@@ -26,7 +26,7 @@ var ErrNotInstalled = errors.New("the tuntap service is not installed")
 // StartService starts the service, as "net start tuntap" does, and returns
 // when it runs: at once when it runs already. The error is
 // state.ErrNotAdmin without administrator rights, ErrNotInstalled when
-// tuntap-server was not installed on this machine, and one that says why
+// "tuntap install" did not run on this machine, and one that says why
 // when the service did not come up.
 func StartService() error { return startTheService() }
 
@@ -76,26 +76,26 @@ func ConfigFile() string {
 }
 
 // SignInTask is the task of the Task Scheduler of Windows that starts
-// tuntap-gui when the user signs in.
+// tuntap when the user signs in.
 const SignInTask = `\tuntap sign-in`
 
-// SignInInstalled says whether tuntap-gui starts when the user signs in.
-// A task with the name of tuntap-gui that starts another program is an
+// SignInInstalled says whether tuntap starts when the user signs in.
+// A task with the name of tuntap that starts another program is an
 // error: it is not ours to change.
 func SignInInstalled() (bool, error) { return signInInstalled() }
 
-// SetSignIn makes tuntap-gui start when the user signs in (on), or ends
+// SetSignIn makes tuntap start when the user signs in (on), or ends
 // that (off). It needs administrator rights, and it changes a setting of
 // the machine: the Task Scheduler of Windows. Uninstall takes the task
 // away with the service.
 //
-// The task starts tuntap-gui with the rights of an administrator, without
-// asking. So it is made only when tuntap-gui is in the folder of the
+// The task starts tuntap with the rights of an administrator, without
+// asking. So it is made only when tuntap is in the folder of the
 // programs, which only administrators can change: the error is
 // ErrNotInProgramFolder anywhere else.
 func SetSignIn(on bool) error { return setSignIn(on) }
 
-// GUIFolder is the folder where tuntap-gui keeps what is its own, next to
+// GUIFolder is the folder where tuntap keeps what is its own, next to
 // the state folder. Only SYSTEM and Administrators can reach it. In it are
 // the log of the program and, for a moment, the file of the sign-in task.
 // The files of the web engine are not there: the engine runs below the
@@ -103,7 +103,7 @@ func SetSignIn(on bool) error { return setSignIn(on) }
 // the user (S5-07, internal/desktop/webview_windows.go).
 func GUIFolder() (string, error) { return guiFolder() }
 
-// guiFolderName is the folder of tuntap-gui, next to the state folder:
+// guiFolderName is the folder of tuntap, next to the state folder:
 // %ProgramData%\tuntap-gui. It is not below the state folder: the server
 // gives everything below that the protection of its files at every start,
 // and what the program keeps there would be in its way.
@@ -128,7 +128,7 @@ func SignInTaskXML(exe, sid string) string {
 	return `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>tuntap: start tuntap-gui, the program of the tray, when the user signs in.</Description>
+    <Description>tuntap: start tuntap, the program of the tray, when the user signs in.</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>

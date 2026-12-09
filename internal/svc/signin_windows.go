@@ -12,12 +12,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// "Start at sign-in" of tuntap-gui is a task of the Task Scheduler of
-// Windows (SignInTask). It starts tuntap-gui when the user who turned it
+// "Start at sign-in" of tuntap is a task of the Task Scheduler of
+// Windows (SignInTask). It starts tuntap when the user who turned it
 // on signs in, with the highest rights of that user, so that the prompt of
 // UAC does not come. A Run key or the Start-up folder cannot do that for a
 // program that runs as administrator: Windows starts it there without the
-// administrator rights, and the manifest of tuntap-gui makes it fail.
+// administrator rights, and the manifest of tuntap makes it fail.
 //
 // Windows is asked through schtasks.exe, from System32 and nowhere else.
 // The task is given to schtasks in a file (SignInTaskXML).
@@ -34,11 +34,11 @@ var (
 		out, err := runCommand(schtasks, args...)
 		return string(out), err
 	}
-	// guiProgram is the path of tuntap-gui, the program that runs.
+	// guiProgram is the path of tuntap, the program that runs.
 	guiProgram = os.Executable
 	// taskUser is the account that signs in, as a SID.
 	taskUser = currentUserSID
-	// signInFolder is the folder of tuntap-gui, where the file for
+	// signInFolder is the folder of tuntap, where the file for
 	// schtasks is.
 	signInFolder = guiFolder
 	// programsFolder is the one folder where the program files may be.
@@ -46,7 +46,7 @@ var (
 )
 
 // signInFile is the file that holds the task for schtasks while the task
-// is made. It is in the folder of tuntap-gui, which only administrators
+// is made. It is in the folder of tuntap, which only administrators
 // can change: schtasks reads a file, and no other account may give it
 // another task to make in its place.
 const signInFile = "sign-in.xml"
@@ -76,7 +76,7 @@ func signInTask() (task string, there bool, err error) {
 	return task, true, nil
 }
 
-// signInInstalled is SignInInstalled on Windows. The task is tuntap-gui's
+// signInInstalled is SignInInstalled on Windows. The task is tuntap's
 // when it starts the program that asks.
 func signInInstalled() (bool, error) {
 	task, there, err := signInTask()
@@ -122,7 +122,7 @@ func setSignIn(on bool) error {
 		return err
 	}
 	if dir := filepath.Dir(exe); !strings.EqualFold(dir, folder) {
-		return fmt.Errorf("%w: tuntap-gui is in %s, and must be in %s. The "+
+		return fmt.Errorf("%w: tuntap is in %s, and must be in %s. The "+
 			"task would start it with the rights of an administrator at "+
 			"every sign-in", ErrNotInProgramFolder, dir, folder)
 	}
@@ -134,7 +134,7 @@ func setSignIn(on bool) error {
 	if err != nil {
 		return err
 	}
-	// The file is in the folder of tuntap-gui, which only administrators
+	// The file is in the folder of tuntap, which only administrators
 	// can change: no other account can give schtasks another task to make
 	// in its place, between the write and the read.
 	file := filepath.Join(dir, signInFile)
@@ -155,7 +155,7 @@ func setSignIn(on bool) error {
 }
 
 // removeSignInWithService takes the task away when the service is
-// uninstalled: there is nothing left for tuntap-gui to control at sign-in.
+// uninstalled: there is nothing left for tuntap to control at sign-in.
 // A task with the name of ours that starts a program from somewhere else
 // is left, as it is not ours.
 func removeSignInWithService() error {

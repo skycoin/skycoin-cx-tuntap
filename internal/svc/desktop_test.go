@@ -13,7 +13,7 @@ import (
 	"github.com/skycoin/tuntap/internal/state"
 )
 
-// What tuntap-gui asks of the system (desktop.go): the parts that need no
+// What tuntap asks of the system (desktop.go): the parts that need no
 // system are tested here; the Windows tests are in desktop_windows_test.go.
 
 func TestOpenFolderOpensOnlyAFolderThatIsThere(t *testing.T) {
@@ -62,7 +62,7 @@ func TestTheFolderOfTheGUIIsNextToTheStateFolder(t *testing.T) {
 	dir := guiFolderPlace()
 	if filepath.Base(dir) != guiFolderName ||
 		filepath.Dir(dir) != filepath.Dir(state.DefaultDir()) {
-		t.Errorf("the folder of tuntap-gui is %s, want %s next to %s", dir, guiFolderName,
+		t.Errorf("the folder of tuntap is %s, want %s next to %s", dir, guiFolderName,
 			state.DefaultDir())
 	}
 }
@@ -116,7 +116,7 @@ func readSignInTask(t *testing.T, text string) taskDocument {
 // and nothing else, when the user signs in, with the highest rights of the
 // user, only while the user is signed in, and with no end in time.
 func TestSignInTaskStartsTheProgramWhenTheUserSignsIn(t *testing.T) {
-	const exe = `C:\Program Files\tuntap\tuntap-gui.exe`
+	const exe = `C:\Program Files\tuntap\tuntap.exe`
 	const sid = "S-1-5-21-3623811015-3361044348-30300820-1001"
 	task := readSignInTask(t, SignInTaskXML(exe, sid))
 	if !taskStarts(SignInTaskXML(exe, sid), exe) {
@@ -146,8 +146,8 @@ func TestSignInTaskStartsTheProgramWhenTheUserSignsIn(t *testing.T) {
 // TestTheTaskKeepsItsXML: a path with what XML gives a meaning is written
 // as what it is, so that the task is one task whatever the path.
 func TestTheTaskKeepsItsXML(t *testing.T) {
-	task := SignInTaskXML(`C:\A&B<"x">\tuntap-gui.exe`, `S-1-5-21-1-1-1-1`)
-	if got := readSignInTask(t, task).Actions.Exec.Command; got != `"C:\A&B<"x">\tuntap-gui.exe"` {
+	task := SignInTaskXML(`C:\A&B<"x">\tuntap.exe`, `S-1-5-21-1-1-1-1`)
+	if got := readSignInTask(t, task).Actions.Exec.Command; got != `"C:\A&B<"x">\tuntap.exe"` {
 		t.Errorf("the task starts %q, want the path as it was given", got)
 	}
 	if strings.Contains(task, "<x>") {
@@ -191,21 +191,21 @@ func TestTheTaskIsFoundInAListAndByWhatItStarts(t *testing.T) {
 		t.Errorf("the first line is not seen")
 	}
 
-	task := SignInTaskXML(`C:\Program Files\tuntap\tuntap-gui.exe`, "S-1-5-21-1-1-1-1")
-	if !taskStarts(task, `c:\program files\tuntap\`) || !taskStarts(task, `C:\Program Files\tuntap\tuntap-gui.exe`) {
+	task := SignInTaskXML(`C:\Program Files\tuntap\tuntap.exe`, "S-1-5-21-1-1-1-1")
+	if !taskStarts(task, `c:\program files\tuntap\`) || !taskStarts(task, `C:\Program Files\tuntap\tuntap.exe`) {
 		t.Errorf("the task that starts the program is not known")
 	}
 	for _, other := range []string{
 		`C:\Program Files\tuntap-evil\`,
-		`C:\Users\a\Desktop\C:\Program Files\tuntap\tuntap-gui.exe`,
-		`C:\Program Files\tuntap\tuntap-gui.exe.bak`,
+		`C:\Users\a\Desktop\C:\Program Files\tuntap\tuntap.exe`,
+		`C:\Program Files\tuntap\tuntap.exe.bak`,
 	} {
 		if taskStarts(task, other) {
 			t.Errorf("the task is taken to start %q", other)
 		}
 	}
 	// A path with what XML gives a meaning is looked for as it is written.
-	if !taskStarts(SignInTaskXML(`C:\A&B\tuntap-gui.exe`, "S-1-5-21-1-1-1-1"), `C:\A&B\`) {
+	if !taskStarts(SignInTaskXML(`C:\A&B\tuntap.exe`, "S-1-5-21-1-1-1-1"), `C:\A&B\`) {
 		t.Errorf("the task that starts a program of a folder with & is not known")
 	}
 }

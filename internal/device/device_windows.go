@@ -49,7 +49,7 @@ func open(name string, mtu int) (tun.Device, error) {
 		// help then.
 		if errors.Is(err, windows.ERROR_MOD_NOT_FOUND) {
 			return nil, fmt.Errorf(
-				"wintun.dll was not found next to tuntap-server.exe, "+
+				"wintun.dll was not found next to tuntap.exe, "+
 					"and not in System32: %w", err)
 		}
 		return nil, fmt.Errorf("creating the adapter %q: %w", name, err)

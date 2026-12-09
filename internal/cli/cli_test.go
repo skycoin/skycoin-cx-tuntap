@@ -333,7 +333,7 @@ func TestErrorOfTheServerIsSaidAsItIs(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit code %d, want 1", code)
 	}
-	if want := "tuntap-cli: making the adapter: the driver is missing\n"; stderr != want {
+	if want := "tuntap: making the adapter: the driver is missing\n"; stderr != want {
 		t.Fatalf("stderr is %q, want %q", stderr, want)
 	}
 }
@@ -346,10 +346,10 @@ func TestWhatTheCLISaysWhenItCannotReachTheServer(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"not running", ipc.ErrNotRunning, `tuntap-cli: The tuntap service is not running. Start it with "net start tuntap".` + "\n"},
-		{"no right", fmt.Errorf("%w: %w", ipc.ErrDenied, errors.New("Access is denied")), "tuntap-cli: Access is denied. Only an administrator can control tuntap: start the command prompt with \"Run as administrator\".\n"},
-		{"not this system", ipc.ErrUnsupported, "tuntap-cli: tuntap does not run on this system yet: macOS comes with M7 and Linux with M9.\n"},
-		{"too long", context.DeadlineExceeded, "tuntap-cli: The server did not answer in 1m0s.\n"},
+		{"not running", ipc.ErrNotRunning, `tuntap: The tuntap service is not running. Start it with "net start tuntap".` + "\n"},
+		{"no right", fmt.Errorf("%w: %w", ipc.ErrDenied, errors.New("Access is denied")), "tuntap: Access is denied. Only an administrator can control tuntap: start the command prompt with \"Run as administrator\".\n"},
+		{"not this system", ipc.ErrUnsupported, "tuntap: tuntap does not run on this system yet: macOS comes with M7 and Linux with M9.\n"},
+		{"too long", context.DeadlineExceeded, "tuntap: The server did not answer in 1m0s.\n"},
 		{"other", errors.New("open: the pipe is broken"), ""},
 	}
 	for _, tt := range tests {
@@ -367,7 +367,7 @@ func TestWhatTheCLISaysWhenItCannotReachTheServer(t *testing.T) {
 					// An error that is not known says what
 					// failed, and where: the URL names no
 					// real host.
-					want = fmt.Sprintf("tuntap-cli: %s: open: the pipe is broken\n", map[string]string{
+					want = fmt.Sprintf("tuntap: %s: open: the pipe is broken\n", map[string]string{
 						"status": api.StatusPath, "up": api.UpPath, "down": api.DownPath,
 						"key": api.StatusPath, "peer list": api.PeersPath,
 						"allow list": api.AllowPath, "deny list": api.DenyPath,
@@ -402,7 +402,7 @@ func TestCommandsThatDoNotWork(t *testing.T) {
 		args []string
 		want string // is in stderr
 	}{
-		{nil, "Usage: tuntap-cli <command>"},
+		{nil, "Usage: tuntap <command>"},
 		{[]string{"start"}, `"start" is not a command`},
 		{[]string{"status", "now"}, `status takes no argument "now"`},
 		{[]string{"up", "now"}, `up takes no argument "now"`},
@@ -453,7 +453,7 @@ func TestVersionAndHelp(t *testing.T) {
 	if code := Command([]string{"version"}, &out, io.Discard); code != 0 {
 		t.Errorf("version: exit code %d", code)
 	}
-	if !strings.HasPrefix(out.String(), "tuntap-cli ") {
+	if !strings.HasPrefix(out.String(), "tuntap ") {
 		t.Errorf("version printed %q", out.String())
 	}
 
@@ -593,7 +593,7 @@ func TestKeyWhenTheServerHasNone(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit code %d, want 1", code)
 	}
-	want := "tuntap-cli: the server has no public key. The server says: " +
+	want := "tuntap: the server has no public key. The server says: " +
 		"reading the private key: private.key is not a key\n"
 	if stderr != want {
 		t.Errorf("stderr is %q, want %q", stderr, want)
@@ -680,11 +680,11 @@ func TestAPeerRequestThatTheServerRefuses(t *testing.T) {
 	server.removeCode = http.StatusNotFound
 
 	_, stderr, code := runCLI(t, "peer", "add", hubKey, "10.10.0.1")
-	if code != 1 || stderr != "tuntap-cli: "+server.addErr.Error()+"\n" {
+	if code != 1 || stderr != "tuntap: "+server.addErr.Error()+"\n" {
 		t.Errorf("peer add: exit code %d, stderr %q", code, stderr)
 	}
 	_, stderr, code = runCLI(t, "peer", "remove", "abcd")
-	if code != 1 || stderr != "tuntap-cli: "+server.removeErr.Error()+"\n" {
+	if code != 1 || stderr != "tuntap: "+server.removeErr.Error()+"\n" {
 		t.Errorf("peer remove: exit code %d, stderr %q", code, stderr)
 	}
 }

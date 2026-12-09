@@ -940,7 +940,7 @@
       }
       if (w.fail.code === 403) {
         return `<div class="whole"><h3>Why this happens</h3>
-          <p>The service answers only programs that run as administrator. tuntap-gui runs as administrator: Windows asks for it when the program starts. So this is not expected to happen.</p>
+          <p>The service answers only programs that run as administrator. tuntap runs as administrator: Windows asks for it when the program starts. So this is not expected to happen.</p>
           <p>Choose Try again. If it stays, the log of the service says why: tuntap.log, in the state folder.</p></div>`;
       }
       return `<div class="whole"><h3>Why this happens</h3>
@@ -1044,7 +1044,7 @@
       const s = st();
       const c = checkPeer(v);
       const hub = s.role === 'hub';
-      const cmd = `tuntap-cli peer add ${v.key.trim() || '<public-key>'} ${v.address.trim() || '<address>'}${v.endpoint.trim() ? ` ${v.endpoint.trim()}` : hub ? '' : ' <endpoint>'}`;
+      const cmd = `tuntap peer add ${v.key.trim() || '<public-key>'} ${v.address.trim() || '<address>'}${v.endpoint.trim() ? ` ${v.endpoint.trim()}` : hub ? '' : ' <endpoint>'}`;
       const hint = (k, text) => (c[k] ? `<p class="hint bad" id="h-${k}-${uid}">${esc(c[k])}</p>` : `<p class="hint" id="h-${k}-${uid}">${text}</p>`);
       return sheetWrap(`${sheetHead('Add a peer', hub ? 'A client of this hub.' : 'The hub of this tunnel.')}
         <div class="sh-body">
@@ -1092,7 +1092,7 @@
           <input class="field sign" id="rt-${uid}" data-in="v.text" data-fk="f-text" value="${esc(v.text)}" placeholder="10.10.0.0/24" spellcheck="false" aria-invalid="${!!p.err}">
           ${hint}
         </div>
-        <div class="sh-foot">${cli(`tuntap-cli ${v.list} add ${rule}`)}<div class="sh-btns"><button class="btn" data-act="close">Cancel</button><button class="btn ${deny ? 'danger' : 'primary'}" data-act="submit" ${p.ok ? '' : 'disabled'}>${deny ? 'Deny' : 'Allow'}${p.ok ? ` ${esc(p.rule)}` : ''}</button></div></div>`);
+        <div class="sh-foot">${cli(`tuntap ${v.list} add ${rule}`)}<div class="sh-btns"><button class="btn" data-act="close">Cancel</button><button class="btn ${deny ? 'danger' : 'primary'}" data-act="submit" ${p.ok ? '' : 'disabled'}>${deny ? 'Deny' : 'Allow'}${p.ok ? ` ${esc(p.rule)}` : ''}</button></div></div>`);
     }
 
     function sheetPeer(key) {
@@ -1116,7 +1116,7 @@
           <dt>The lists</dt><dd>${mark(j.pass ? 'up' : 'deny', 14).replace('class="mark"', 'class="mark inl"')} ${esc(filt)}</dd>
         </dl>
         <button class="linkbtn" data-act="keyB64">${keyB64 ? 'Show the key in hex' : 'Show the key in base64'}</button></div>
-        <div class="sh-foot">${cli(`tuntap-cli peer remove ${p.public_key}`)}<div class="sh-btns"><button class="btn ghost left" data-act="confirm" data-arg="removePeer" data-id="${esc(p.public_key)}">Remove peer…</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`);
+        <div class="sh-foot">${cli(`tuntap peer remove ${p.public_key}`)}<div class="sh-btns"><button class="btn ghost left" data-act="confirm" data-arg="removePeer" data-id="${esc(p.public_key)}">Remove peer…</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`);
     }
 
     function sheetMachine() {
@@ -1133,7 +1133,7 @@
           <dt>Version</dt><dd>${esc(s.version)}</dd>
         </dl>
         <button class="linkbtn" data-act="keyB64">${app.ui.keyB64 ? 'Show the key in hex' : 'Show the key in base64'}</button></div>
-        <div class="sh-foot">${cli(app.ui.keyB64 ? 'tuntap-cli key -base64' : 'tuntap-cli status')}<div class="sh-btns"><button class="btn" data-act="openConfig">Open config.json</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`);
+        <div class="sh-foot">${cli(app.ui.keyB64 ? 'tuntap key -base64' : 'tuntap status')}<div class="sh-btns"><button class="btn" data-act="openConfig">Open config.json</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`);
     }
 
     function logLine(l) {
@@ -1171,7 +1171,7 @@
         </div>
         <div class="log" tabindex="0" aria-label="Log of ${esc(name)}" data-follow="${v.follow}">${lines.length ? lines.map(logLine).join('\n') : '<span class="log-empty">The program has printed nothing yet.</span>'}</div>
         <p class="log-meta">${meta.map(esc).join('. ')}.</p>
-        <div class="sh-foot">${cli(`tuntap-cli cx logs ${name}`)}<div class="sh-btns"><button class="btn ghost left" data-act="confirm" data-arg="removeCx" data-id="${esc(name)}">Remove…</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`, true);
+        <div class="sh-foot">${cli(`tuntap cx logs ${name}`)}<div class="sh-btns"><button class="btn ghost left" data-act="confirm" data-arg="removeCx" data-id="${esc(name)}">Remove…</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`, true);
     }
 
     const MEM = [64, 128, 256, 512, 1024].map((m) => m * MiB);
@@ -1210,7 +1210,7 @@
     function sheetAddProgram(v) {
       const pf = programFields(v, true);
       const args = splitArgs(v.args).map(shellArg);
-      const cmd = ['tuntap-cli cx add', ...programFlags(v, true), v.name.trim() || '<name>', v.file, ...args].join(' ');
+      const cmd = ['tuntap cx add', ...programFlags(v, true), v.name.trim() || '<name>', v.file, ...args].join(' ');
       return sheetWrap(`${sheetHead('Add a CX program', 'It is kept in config.json, and starts with Start or with the service.')}
         <div class="sh-body">${pf.html}
           <label class="checkrow"><input type="checkbox" data-in="v.autostart" ${v.autostart ? 'checked' : ''}><span>Start it with the service</span></label>
@@ -1221,7 +1221,7 @@
     function sheetRun(v) {
       const pf = programFields(v, false);
       const args = splitArgs(v.args).map(shellArg);
-      const cmd = ['tuntap-cli cx run', ...programFlags(v, false), v.file, ...args].join(' ');
+      const cmd = ['tuntap cx run', ...programFlags(v, false), v.file, ...args].join(' ');
       return sheetWrap(`${sheetHead('Run a program once', 'It is not saved, and it is named after its file. Its log opens when it starts.')}
         <div class="sh-body">${pf.html}</div>
         <div class="sh-foot">${cli(cmd)}<div class="sh-btns"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="submit" ${pf.ok ? '' : 'disabled'}>${icon('play', 12)} Run</button></div></div>`, true);
@@ -1239,13 +1239,13 @@
         const p = s.peers.find((q) => q.public_key === arg);
         title = `Remove the peer ${esc(p ? p.address : '')}?`;
         text = s.role === 'hub' ? 'This client can no longer reach the hub through the tunnel. Add it again with its key to bring it back.' : 'This machine loses its way into the tunnel until the hub is added again.';
-        cmd = `tuntap-cli peer remove ${arg}`;
+        cmd = `tuntap peer remove ${arg}`;
       } else if (what === 'removeRule') {
         const list = arg.slice(0, arg.indexOf(':'));
         const rule = arg.slice(arg.indexOf(':') + 1);
         title = `Take ${esc(rule)} out of the ${list} list?`;
         text = list === 'allow' ? 'What it let pass is judged again: by another allow rule, or else by the default, deny.' : 'What it dropped is judged by the allow list again.';
-        cmd = `tuntap-cli ${list} remove ${rule}`;
+        cmd = `tuntap ${list} remove ${rule}`;
         btn = 'Take it out';
       } else if (what === 'removeCx') {
         title = `Remove ${esc(arg)}?`;
@@ -1254,11 +1254,11 @@
         text = i && i.run ? 'It was run once, and is not in config.json. It is taken off the list.'
           : `${i && i.state === 'running' ? 'It stops, and it' : 'It'} is taken out of config.json.`;
         text += ' Its log and its folder stay.';
-        cmd = `tuntap-cli cx remove ${arg}`;
+        cmd = `tuntap cx remove ${arg}`;
       } else if (what === 'down') {
         title = 'Take the hub down?';
         text = `${plural(s.peers.length, 'client loses', 'clients lose')} the tunnel until the hub is up again.`;
-        cmd = 'tuntap-cli down';
+        cmd = 'tuntap down';
         btn = 'Take down';
       }
       return dialogWrap(`<h2 id="sh-${uid}">${title}</h2><p>${text}</p>${cli(cmd)}
@@ -1363,7 +1363,7 @@
     // The palette
 
     function palMatches(q) {
-      const words = q.trim().toLowerCase().replace(/^tuntap-cli\s+/, '');
+      const words = q.trim().toLowerCase().replace(/^tuntap\s+/, '');
       if (!words) return COMMANDS;
       return COMMANDS.filter(([name]) => name.startsWith(words) || words.startsWith(`${name} `) || words === name || name.includes(words));
     }
@@ -1379,7 +1379,7 @@
         : '';
       return `<div class="pal${app.ui.fresh.pal ? ' enter' : ''}" role="dialog" aria-label="Commands">${out}
         <div class="pal-list" role="listbox" aria-label="Commands of the CLI">
-          <p class="pal-h">${list.length ? 'The commands of tuntap-cli. Tab fills one in, Enter runs it.' : 'No command starts so. Enter runs it anyway and shows the answer.'}</p>
+          <p class="pal-h">${list.length ? 'The commands of tuntap. Tab fills one in, Enter runs it.' : 'No command starts so. Enter runs it anyway and shows the answer.'}</p>
           ${list
             .map(
               ([name, args, text], i) =>
@@ -1390,12 +1390,12 @@
     }
 
     // run is the CLI in the window: the program runs the command as
-    // tuntap-cli would, and shows what it said. The command line of the
+    // tuntap would, and shows what it said. The command line of the
     // window is cut into words as Windows cuts the command line of a
     // program, so quotes work there as they do in a command prompt.
     async function run(line) {
       const p = app.ui.pal;
-      const text = String(line).trim().replace(/^tuntap-cli\s+/, '');
+      const text = String(line).trim().replace(/^tuntap\s+/, '');
       p.q = '';
       p.sel = 0;
       if (!text) return;

@@ -63,7 +63,7 @@ type Files interface {
 // Options says what the manager uses.
 type Options struct {
 	// Program is the cx program, with its path: cx.exe next to
-	// tuntap-server (svc.CXFiles). "" is none: an instance says then
+	// tuntap (svc.CXFiles). "" is none: an instance says then
 	// that it cannot be started.
 	Program string
 	// Programs is the folder the .cx files come from (svc.CXFiles): the

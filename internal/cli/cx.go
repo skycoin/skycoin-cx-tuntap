@@ -16,14 +16,14 @@ import (
 
 // The commands after "cx" (playbook, M4; docs/design/M4-cx-manager.md):
 //
-//	tuntap-cli cx list [-json]
-//	tuntap-cli cx files [-json]
-//	tuntap-cli cx start | stop | restart <name>
-//	tuntap-cli cx logs [-lines N] [-json] <name>
-//	tuntap-cli cx add [-autostart] [-restart never|on-failure|always]
+//	tuntap cx list [-json]
+//	tuntap cx files [-json]
+//	tuntap cx start | stop | restart <name>
+//	tuntap cx logs [-lines N] [-json] <name>
+//	tuntap cx add [-autostart] [-restart never|on-failure|always]
 //	                [-memory <size>] [-enable <libraries>] <name> <file.cx> [arguments]
-//	tuntap-cli cx remove <name>
-//	tuntap-cli cx run [-memory <size>] [-enable <libraries>] <file.cx> [arguments]
+//	tuntap cx remove <name>
+//	tuntap cx run [-memory <size>] [-enable <libraries>] <file.cx> [arguments]
 //
 // The flags of add and of run go before the file: everything after the
 // file is the program's, also what looks like a flag.

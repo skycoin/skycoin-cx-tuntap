@@ -17,7 +17,7 @@ import (
 // program on a command line.
 func windowsCuts(t *testing.T, line string) []string {
 	t.Helper()
-	command, err := syscall.UTF16FromString("tuntap-gui.exe " + line)
+	command, err := syscall.UTF16FromString("tuntap.exe " + line)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestSplitLineIsWhatWindowsMakesOfIt(t *testing.T) {
 		`cx run "ticker.cx --out a b`, `peer add a\"b`, `"a\"b"`, `a\\"b c`, `a\\\"b`,
 		`C:\tuntap\x\\y`, `a\`, `"a""b"`, `"a"""`, `"",""`, `a"\b"c`, `a""b`, `a "b" c`,
 		`x""y`, `"\\"`, `"\\"\"`, `\\`, `\\\\`, `"`, `""""`, `a b"`, `--out=""`,
-		`"C:\Program Files\tuntap\tuntap-gui.exe" hidden`,
+		`"C:\Program Files\tuntap\tuntap.exe" hidden`,
 	} {
 		want := windowsCuts(t, line)
 		if got := splitLine(line); !slices.Equal(got, want) {

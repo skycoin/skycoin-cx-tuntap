@@ -113,7 +113,7 @@ func start(opts Options) error {
 	// Without its log the program does not start: see openLog.
 	logFile, logger, err := openLog(folder)
 	if err != nil {
-		return shown(err, "Without its log tuntap-gui does not start.")
+		return shown(err, "Without its log tuntap does not start.")
 	}
 	client := api.NewClient(ipc.DialContext)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -154,7 +154,7 @@ func start(opts Options) error {
 	// tools and its context menu, and neither may be in a program that
 	// runs as administrator. tools/build makes production builds only.
 	if !production {
-		logger.Print("this is a development build of tuntap-gui: the developer tools of the web engine are on")
+		logger.Print("this is a development build of tuntap: the developer tools of the web engine are on")
 	}
 
 	app := application.New(application.Options{
@@ -267,7 +267,7 @@ func start(opts Options) error {
 
 	runErr := app.Run()
 	if runErr != nil {
-		logger.Printf("tuntap-gui ends with an error: %v", runErr)
+		logger.Printf("tuntap ends with an error: %v", runErr)
 	}
 	if err := stop(runErr); err != nil {
 		return said(err)
@@ -307,11 +307,11 @@ func (g *gui) end(closeClient func(), closeLog func() error) error {
 	select {
 	case <-gone:
 	case <-time.After(endWait):
-		g.log.Print("tuntap-gui ends while something it started is still busy; it is not waited for")
+		g.log.Print("tuntap ends while something it started is still busy; it is not waited for")
 	}
 	closeClient()
 	if err := closeLog(); err != nil {
-		return fmt.Errorf("closing the log of tuntap-gui: %w", err)
+		return fmt.Errorf("closing the log of tuntap: %w", err)
 	}
 	return nil
 }
@@ -800,7 +800,7 @@ func (g *gui) watchFocus(ctx context.Context) {
 // shown shows the error that ends the program, as the program has no
 // console to print it in, says where more may be, and returns the error.
 func said(err error) error {
-	return shown(err, "The log of tuntap-gui may say more, in its folder next to the state folder.")
+	return shown(err, "The log of tuntap may say more, in its folder next to the state folder.")
 }
 
 // shown shows the error that ends the program, as the program has no
@@ -823,7 +823,7 @@ func shown(err error, more string) error {
 func openLog(folder string) (*state.Log, *log.Logger, error) {
 	file, err := state.OpenLogFile(filepath.Join(folder, "tuntap-gui.log"))
 	if err != nil {
-		return nil, nil, fmt.Errorf("opening the log of tuntap-gui in %s: %w", folder, err)
+		return nil, nil, fmt.Errorf("opening the log of tuntap in %s: %w", folder, err)
 	}
 	return file, log.New(file, "", log.LstdFlags), nil
 }
@@ -866,11 +866,11 @@ func (g *gui) handle() (windows.HWND, bool) {
 func (g *gui) taskbarButton(on bool) error {
 	hwnd, ok := g.handle()
 	if !ok {
-		return errors.New("the window of tuntap-gui is not made yet")
+		return errors.New("the window of tuntap is not made yet")
 	}
 	style, _, err := getWindowLongPtrW.Call(uintptr(hwnd), uintptr(gwlExStyle))
 	if err != syscall.Errno(0) {
-		return fmt.Errorf("reading the style of the window of tuntap-gui: %w", err)
+		return fmt.Errorf("reading the style of the window of tuntap: %w", err)
 	}
 	if on {
 		// The taskbar reads the style of a window when the window is
@@ -882,7 +882,7 @@ func (g *gui) taskbarButton(on bool) error {
 	}
 	r, _, err := setWindowLongPtrW.Call(uintptr(hwnd), uintptr(gwlExStyle), style)
 	if r == 0 && err != syscall.Errno(0) {
-		return fmt.Errorf("setting the style of the window of tuntap-gui: %w", err)
+		return fmt.Errorf("setting the style of the window of tuntap: %w", err)
 	}
 	// Windows reads the style again when the frame is said to have changed.
 	r, _, err = setWindowPos.Call(uintptr(hwnd), 0, 0, 0, 0, 0, swpNoSizeNoMove|swpFrameChanged)

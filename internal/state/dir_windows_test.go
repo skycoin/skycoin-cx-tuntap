@@ -394,7 +394,7 @@ func sameACEs(t *testing.T, found, want *windows.SECURITY_DESCRIPTOR) bool {
 // TestCheckPrivateSecurity covers the answers without a folder, as
 // TestCheckStateSecurity does for the state folder.
 func TestCheckPrivateSecurity(t *testing.T) {
-	const dir = "C:\\ProgramData\\tuntap-gui"
+	const dir = "C:\\ProgramData\\tuntap"
 	for _, tt := range []struct {
 		name string
 		sddl string

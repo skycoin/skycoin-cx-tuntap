@@ -1,11 +1,12 @@
-// Package desktop is tuntap-gui: the program of the tray with the window
-// of tuntap (docs/design/M5-desktop-gui.md).
+// Package desktop is the window of tuntap, the program of the tray
+// (docs/design/M5-desktop-gui.md). It is one of the parts of the one
+// program (internal/program).
 //
 // It holds one window that shows the page of assets (the design of
 // new-app-ui), an icon in the tray, and the bridge between the page and
 // the service. The page reaches Go through one method (pageBridge.Call,
 // which is Bridge.Call), and Go reaches the service through its local
-// socket, as tuntap-cli does:
+// socket, as a command of the terminal does:
 // every change the window makes is a command of the CLI, with its answer.
 //
 // The program listens on no port. The web engine serves the page in the
@@ -26,14 +27,14 @@ import (
 )
 
 // Name is the name of the program.
-const Name = "tuntap-gui"
+const Name = "tuntap"
 
-// ErrUnsupported says that the GUI does not run on this system yet.
+// ErrUnsupported says that the window does not run on this system yet.
 var ErrUnsupported = errors.New(
-	"tuntap-gui does not run on this system yet: it comes with M7 for " +
-		"macOS and with M9 for Linux, and it needs 64-bit Windows")
+	"the window of tuntap does not run on this system yet: it comes with " +
+		"M7 for macOS and with M9 for Linux, and it needs 64-bit Windows")
 
-// Options says how tuntap-gui starts.
+// Options says how tuntap starts.
 type Options struct {
 	// Args are the arguments of the command line, without the name of
 	// the program.
@@ -46,7 +47,7 @@ type Options struct {
 	Hidden bool
 }
 
-// Main runs tuntap-gui as the command line says, and returns the exit
+// Main runs tuntap as the command line says, and returns the exit
 // code: 0 when the user ended it, 1 for an error, 2 for a command line
 // that does not work.
 func Main(opts Options) int {
@@ -95,19 +96,17 @@ func usageError(stderr io.Writer, what, arg string) int {
 // usage is what the program does, for a command prompt.
 func usage(w io.Writer) {
 	fmt.Fprintf(w, `Usage: %s [hidden]
-       %s version
 
 %s is the window of tuntap, in the tray. It starts by a double-click:
 Windows asks once for the rights of an administrator, and then the icon
 of tuntap is in the tray. A click opens the window: the sign of the
 tunnel, the peers, the lists, the traffic, and the CX programs. Under
-the tabs is the command line, with every command of tuntap-cli.
+the tabs is the command line, with every command of tuntap.
 
   hidden    start in the tray, without the window. The task that starts
-            tuntap-gui at sign-in starts it so
-  version   print the version
+            tuntap at sign-in starts it so
 
 Quit is in the menu of the tray; the service and the tunnel go on when
-the program ends.
-`, Name, Name, Name)
+the program ends. "%[1]s help" says what else the program does.
+`, Name, Name)
 }

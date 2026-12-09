@@ -430,7 +430,7 @@ func (e *Engine) stoppedByItself(dev tun.Device, tr transport.Transport) {
 	upFor := time.Since(upAt)
 	if upFor < e.restartAfter {
 		e.log.Printf("the adapter was up for only %v, so it is not brought "+
-			"up again. \"tuntap-cli up\" does that", upFor.Round(time.Second))
+			"up again. \"tuntap up\" does that", upFor.Round(time.Second))
 		return
 	}
 	e.log.Printf("bringing the adapter up again, as after a boot")

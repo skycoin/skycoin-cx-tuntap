@@ -39,7 +39,7 @@ const pollEvery = time.Second
 const askTimeout = 3 * time.Second
 
 // cliTimeout is how long a command of the CLI may take. "up" can take a
-// while after a boot, as for tuntap-cli.
+// while after a boot, as for tuntap.
 const cliTimeout = 2 * time.Minute
 
 // logLines is how many lines of the log of a program the window is given.
@@ -334,7 +334,7 @@ type cliResult struct {
 	World *world `json:"world,omitempty"`
 }
 
-// runCLI runs a command of the CLI, as tuntap-cli runs it, in this
+// runCLI runs a command of the CLI, as tuntap runs it, in this
 // process.
 func (b *Bridge) runCLI(args string) (string, error) {
 	var a struct {
@@ -626,7 +626,7 @@ func failureOf(err error) *failure {
 	case errors.Is(err, ipc.ErrNotRunning):
 		return &failure{Code: 503, Text: "The tuntap service is not running."}
 	case errors.Is(err, ipc.ErrDenied):
-		// Only when tuntap-gui does not run as administrator.
+		// Only when tuntap does not run as administrator.
 		return &failure{Code: 403, Text: "The service answers only programs that run as administrator."}
 	}
 	return &failure{Code: 500, Text: "The service did not answer: " + err.Error()}

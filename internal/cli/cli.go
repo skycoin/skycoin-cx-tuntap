@@ -1,5 +1,5 @@
 // Package cli is the command-line client of the server's local API: the
-// commands of tuntap-cli, their parser and their printers. It never touches
+// commands of tuntap, their parser and their printers. It never touches
 // the adapter or the state folder itself.
 //
 //	status [-json]        show the state of the tunnel
@@ -25,13 +25,21 @@
 //	cx run [-memory <size>] [-enable <libraries>] <file.cx> [arguments]
 //	cx remove <name>
 //	version               print the version
+//	service start         start the service, when it does not run
+//	sign-in [on|off]      say whether tuntap opens at sign-in, or turn that
+//	                      on or off
 //
 // It needs administrator rights: only administrators can open the local
 // socket of the server (playbook, section 5.4).
 //
-// tuntap-cli runs the commands from a terminal (Command), and the command
-// line of tuntap-gui runs the same code in its window (Run): what the
-// window does there, the CLI does in the same words.
+// tuntap runs the commands from a terminal (Command), and the window runs
+// the same code under its tabs (Run): what the window does there, the
+// terminal does in the same words.
+//
+// Most commands ask the service through its socket. Two do not, because they
+// are for when there is no service to ask: "service start" starts it, and
+// "sign-in" is a task of the Task Scheduler of the machine. They are the
+// local commands.
 package cli
 
 import (
@@ -50,25 +58,40 @@ import (
 	"github.com/skycoin/tuntap/internal/api"
 	"github.com/skycoin/tuntap/internal/ipc"
 	"github.com/skycoin/tuntap/internal/key"
+	"github.com/skycoin/tuntap/internal/svc"
 	"github.com/skycoin/tuntap/internal/version"
 )
 
-const name = "tuntap-cli"
+// name is how the program names itself in what it says.
+const name = "tuntap"
 
-// dial connects to the server, as tuntap-cli does. A test replaces it.
+// What the local commands do. A test stands in for each, so that no test
+// starts a service or asks the Task Scheduler of the runner.
+var (
+	startService    = svc.StartService
+	signInInstalled = svc.SignInInstalled
+	setSignIn       = svc.SetSignIn
+)
+
+// dial connects to the server, as a command of the terminal does. A test
+// replaces it.
 var dial = ipc.DialContext
 
-// timeout is how long tuntap-cli waits for the server. "up" can take a while:
+// timeout is how long a command waits for the server. "up" can take a while:
 // after a boot, Windows needs time before the adapter is there.
 var timeout = time.Minute
 
-// Command runs a command of tuntap-cli: it reaches the server through the
-// local socket, and waits timeout for it. It returns the exit code: 0 when
-// all went well, 1 for an error, 2 for a command that does not work.
+// Command runs a command of the terminal: it reaches the server through the
+// local socket, and waits timeout for it. A local command needs no server,
+// and none is asked. It returns the exit code: 0 when all went well, 1 for an
+// error, 2 for a command that does not work.
 func Command(args []string, stdout, stderr io.Writer) int {
 	p, code := prepare(args, stdout, stderr)
 	if p == nil {
 		return code
+	}
+	if p.local != nil {
+		return execute(context.Background(), nil, timeout, p, stdout, stderr)
 	}
 	client := api.NewClient(dial)
 	defer client.Close()
@@ -78,9 +101,10 @@ func Command(args []string, stdout, stderr io.Writer) int {
 }
 
 // Run runs a command against the server that client reaches. It is the
-// command line of tuntap-gui: the same commands, with the same answers.
-// wait is how long the server may take, and is said when it does not answer
-// in that time. The exit code is as of Command.
+// command line of the window: the same commands, with the same answers. A
+// local command does not use client. wait is how long the server may take,
+// and is said when it does not answer in that time. The exit code is as of
+// Command.
 func Run(ctx context.Context, client *api.Client, wait time.Duration,
 	args []string, stdout, stderr io.Writer) int {
 	p, code := prepare(args, stdout, stderr)
@@ -96,7 +120,9 @@ type plan struct {
 	// server said is printed as text. print is nil for what is printed as
 	// every answer is: a status as the text of "status", the peers as a
 	// list.
-	call   func(*api.Client, context.Context) (answer, error)
+	call func(*api.Client, context.Context) (answer, error)
+	// local is what a local command does. It is set instead of call.
+	local  func() (answer, error)
 	print  func(io.Writer, answer) error
 	asJSON bool
 	rest   []string // the arguments that are left; a command takes none
@@ -132,6 +158,7 @@ func prepare(args []string, stdout, stderr io.Writer) (*plan, int) {
 	// answer is: a status as the text of "status", the peers as a list.
 	var (
 		call   func(*api.Client, context.Context) (answer, error)
+		local  func() (answer, error)
 		print  func(io.Writer, answer) error
 		asJSON bool
 	)
@@ -185,6 +212,23 @@ func prepare(args []string, stdout, stderr io.Writer) (*plan, int) {
 		if !ok {
 			return nil, 2
 		}
+	case "service":
+		// "service" alone is the service itself, which Windows starts
+		// (package server). Here it has "start" after it.
+		if len(rest) != 1 || rest[0] != "start" {
+			fmt.Fprintf(stderr, "%s: service takes start, as \"service "+
+				"start\". Got %d words after it\n\n", name, len(rest))
+			usage(stderr)
+			return nil, 2
+		}
+		local = serviceStart
+		rest = nil
+	case "sign-in":
+		local, rest = signInCommand(rest, stderr)
+		if local == nil {
+			usage(stderr)
+			return nil, 2
+		}
 	case "conns":
 		call = connsOf
 		f := flags("conns")
@@ -206,13 +250,20 @@ func prepare(args []string, stdout, stderr io.Writer) (*plan, int) {
 		return nil, 2
 	}
 
-	return &plan{call: call, print: print, asJSON: asJSON, rest: rest}, 0
+	return &plan{call: call, local: local, print: print, asJSON: asJSON,
+		rest: rest}, 0
 }
 
 // execute runs the plan against the server, and prints what it said.
 func execute(ctx context.Context, client *api.Client, wait time.Duration,
 	p *plan, stdout, stderr io.Writer) int {
-	what, err := p.call(client, ctx)
+	call := p.call
+	if p.local != nil {
+		call = func(*api.Client, context.Context) (answer, error) {
+			return p.local()
+		}
+	}
+	what, err := call(client, ctx)
 	if err != nil {
 		return failed(stderr, err, wait)
 	}
@@ -240,8 +291,8 @@ func execute(ctx context.Context, client *api.Client, wait time.Duration,
 // printed.
 type answer any
 
-// statusOf, upOf, downOf and connsOf are requests of the API as the CLI
-// calls them: each gives what the server answered.
+// statusOf, upOf, downOf and connsOf are requests of the API as a command of
+// the terminal calls them: each gives what the server answered.
 func statusOf(c *api.Client, ctx context.Context) (answer, error) {
 	return c.Status(ctx)
 }
@@ -257,6 +308,60 @@ func upOf(c *api.Client, ctx context.Context) (answer, error) {
 func downOf(c *api.Client, ctx context.Context) (answer, error) {
 	return c.Down(ctx)
 }
+
+// sentence is what a local command answers: one sentence, printed as it is.
+type sentence string
+
+// serviceStart is the local command "service start": what the window does
+// when the service is not running.
+func serviceStart() (answer, error) {
+	if err := startService(); err != nil {
+		return nil, err
+	}
+	return sentence("The tuntap service is running."), nil
+}
+
+// signInCommand is the local command "sign-in", with the words after it.
+// Without them it says whether tuntap opens at sign-in; "on" and "off" turn
+// that. It returns what the command does, and the arguments that are left.
+// When the words after it do not work, it says so on stderr and returns nil.
+func signInCommand(rest []string, stderr io.Writer) (func() (answer, error),
+	[]string) {
+	switch {
+	case len(rest) == 0:
+		return func() (answer, error) {
+			installed, err := signInInstalled()
+			if err != nil {
+				return nil, err
+			}
+			if installed {
+				return sentence(signInOn), nil
+			}
+			return sentence(signInOff), nil
+		}, nil
+	case len(rest) == 1 && (rest[0] == "on" || rest[0] == "off"):
+		on := rest[0] == "on"
+		return func() (answer, error) {
+			if err := setSignIn(on); err != nil {
+				return nil, err
+			}
+			if on {
+				return sentence(signInOn), nil
+			}
+			return sentence(signInOff), nil
+		}, nil
+	}
+	fmt.Fprintf(stderr, "%s: sign-in takes \"on\" or \"off\", or nothing to "+
+		"say whether tuntap opens at sign-in. Got %d words after it\n\n",
+		name, len(rest))
+	return nil, nil
+}
+
+// What "sign-in" says.
+const (
+	signInOn  = "tuntap opens at sign-in."
+	signInOff = "tuntap does not open at sign-in."
+)
 
 // peerCommand is the command after "peer": list, add or remove. It returns
 // what the command asks of the server, whether the answer is printed as
@@ -386,9 +491,12 @@ func explain(err error, wait time.Duration) string {
 	case errors.Is(err, ipc.ErrDenied):
 		return `Access is denied. Only an administrator can control tuntap: ` +
 			`start the command prompt with "Run as administrator".`
-	case errors.Is(err, ipc.ErrUnsupported):
+	case errors.Is(err, ipc.ErrUnsupported), errors.Is(err, svc.ErrUnsupported):
 		return "tuntap does not run on this system yet: " +
 			"macOS comes with M7 and Linux with M9."
+	case errors.Is(err, svc.ErrNotInstalled):
+		return `The tuntap service is not installed on this machine. ` +
+			`Install it with "tuntap install".`
 	case errors.Is(err, context.DeadlineExceeded):
 		return fmt.Sprintf("The server did not answer in %v.", wait)
 	case errors.As(err, &apiErr):
@@ -405,6 +513,10 @@ func explain(err error, wait time.Duration) string {
 // "cx logs" does.
 
 func printAnswer(w io.Writer, what answer) error {
+	if text, ok := what.(sentence); ok {
+		fmt.Fprintln(w, text)
+		return nil
+	}
 	switch said := what.(type) {
 	case api.Status:
 		printStatus(w, said)
@@ -641,10 +753,17 @@ func text(s string) string {
 	return s
 }
 
+// usage is what a command of the terminal is, for when one does not work.
 func usage(w io.Writer) {
-	fmt.Fprint(w, `Usage: tuntap-cli <command>
+	fmt.Fprintf(w, "Usage: %s <command>\n\n", name)
+	Usage(w)
+	fmt.Fprintf(w, "%q says what else the program does.\n", name+" help")
+}
 
-  status [-json]        show the state of the tunnel
+// Usage prints every command of the terminal, with what it does. The usage
+// of the whole program (package program) prints it after its own part.
+func Usage(w io.Writer) {
+	fmt.Fprint(w, `  status [-json]        show the state of the tunnel
   up                    bring the adapter up
   down                  take the adapter down
   key [-base64]         print the public key of this machine
@@ -690,11 +809,14 @@ func usage(w io.Writer) {
   cx remove <name>      take an instance out of config.json. Its log
                         and its folder stay
   version               print the version
+  service start         start the service, when it does not run
+  sign-in [on|off]      say whether tuntap opens at sign-in, or turn that
+                        on or off
 
 An address in neither list gets the default, which is "deny": nothing
 passes through the tunnel until "allow add" says what may.
 
-The CLI needs administrator rights, like everything that opens the local
-socket of the server.`)
+Every command needs administrator rights, like everything that opens the
+local socket of the service.`)
 	fmt.Fprintln(w)
 }

@@ -74,8 +74,8 @@ func TestProgramSDDLGivesUsersNoWrite(t *testing.T) {
 // rights: the folder is refused before anything is changed.
 func TestProtectProgramFolderRefusesWhatOthersCanChange(t *testing.T) {
 	for _, exe := range []string{
-		filepath.Join(os.TempDir(), "tuntap", "tuntap-server.exe"),
-		filepath.Join(os.Getenv("USERPROFILE"), "Downloads", "tuntap", "tuntap-server.exe"),
+		filepath.Join(os.TempDir(), "tuntap", "tuntap.exe"),
+		filepath.Join(os.Getenv("USERPROFILE"), "Downloads", "tuntap", "tuntap.exe"),
 	} {
 		err := protectProgramFolder(exe)
 		if !errors.Is(err, ErrNotInProgramFolder) {
@@ -182,7 +182,7 @@ func TestInstallAndUninstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exe := filepath.Join(programFiles, ProgramFolder, "tuntap-server.exe")
+	exe := filepath.Join(programFiles, ProgramFolder, "tuntap.exe")
 	if _, err := os.Stat(exe); err != nil {
 		t.Skipf("the program is not installed as a program: %v", err)
 	}
@@ -192,6 +192,18 @@ func TestInstallAndUninstall(t *testing.T) {
 			t.Fatalf("%s: %v", what, err)
 		}
 	}
+
+	// The PATH of the machine and the task of the sign-in are settings of the
+	// machine (M6): this test stands in for both, so that it changes neither.
+	// What they do is in path_test.go, path_windows_test.go and
+	// TestInstallPutsTheProgramFolderInThePath.
+	nothingToDo := func(string) (bool, error) { return true, nil }
+	addToPath, removeFromPath = nothingToDo, nothingToDo
+	bringSignInTo = func(string) error { return nil }
+	t.Cleanup(func() {
+		addToPath, removeFromPath = AddProgramFolderToPath, RemoveProgramFolderFromPath
+		bringSignInTo = moveSignInTaskTo
+	})
 
 	install("install")
 	installed := true
@@ -216,6 +228,18 @@ func TestInstallAndUninstall(t *testing.T) {
 	// away, or Windows keeps it as "marked for deletion".
 	checkSettings(t, s, exe)
 
+	// M6. Installed again while the service runs: another process runs
+	// after it, of the program of the install. What ran before, of a
+	// version before the one program, is not left to answer.
+	before := mustState(t, s).ProcessId
+	install("install again, while the service runs")
+	after := mustState(t, s).ProcessId
+	if after == 0 || after == before {
+		t.Errorf("the process of the service is %d after the install again, and was %d before; "+
+			"want another one", after, before)
+	}
+	checkSettings(t, s, exe)
+
 	// R1-04. The service gets other settings than those of install, and is
 	// stopped. A service that was installed by an older version can have
 	// them.
@@ -230,7 +254,7 @@ func TestInstallAndUninstall(t *testing.T) {
 		// without it (seen on the runner of GitHub).
 		ServiceStartName: `NT AUTHORITY\LocalService`,
 	}
-	stopService(t, s)
+	stopTheService(t, s)
 	if err := s.UpdateConfig(stale); err != nil {
 		t.Fatalf("giving the service other settings: %v", err)
 	}
@@ -271,7 +295,7 @@ func TestInstallAndUninstall(t *testing.T) {
 		"install says: %v", err)
 	// install said so and returned. It must have closed its handle: the
 	// service is gone once this one is closed, and only then.
-	stopService(t, s)
+	stopTheService(t, s)
 	s.Close()
 	if _, err := m.OpenService(Name); !errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
 		t.Errorf("the service is still there after the last handle of it was "+
@@ -354,23 +378,28 @@ func mustState(t *testing.T, s *mgr.Service) svc.Status {
 	return st
 }
 
-// stopService asks the service to stop, and waits until it has.
-func stopService(t *testing.T, s *mgr.Service) {
+// stopTheService asks the service to stop, and waits until it has.
+func stopTheService(t *testing.T, s *mgr.Service) {
 	t.Helper()
-	if _, err := s.Control(svc.Stop); err != nil {
-		t.Fatalf("asking the service to stop: %v", err)
+	if err := stopService(s, stopTimeout); err != nil {
+		t.Fatalf("stopping the service: %v", err)
 	}
-	deadline := time.Now().Add(stopTimeout)
-	for {
-		st := mustState(t, s)
-		if st.State == svc.Stopped {
-			return
+}
+
+// TestServiceRuns: only a service with a process runs; one that is
+// stopping has given it up.
+func TestServiceRuns(t *testing.T) {
+	for _, c := range []struct {
+		state svc.State
+		runs  bool
+	}{
+		{svc.Stopped, false}, {svc.StopPending, false}, {svc.StartPending, true},
+		{svc.Running, true}, {svc.ContinuePending, true}, {svc.PausePending, true},
+		{svc.Paused, true},
+	} {
+		if got := serviceRuns(svc.Status{State: c.state}); got != c.runs {
+			t.Errorf("state %d: serviceRuns says %v; want %v", c.state, got, c.runs)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the service is still %s %v after the stop was asked",
-				stateName(st.State), stopTimeout)
-		}
-		time.Sleep(100 * time.Millisecond)
 	}
 }
 

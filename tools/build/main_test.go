@@ -107,9 +107,9 @@ func TestParseTargetNamesEveryTargetOnce(t *testing.T) {
 		if tg.osName != "windows" && tg.cx != "" {
 			t.Errorf("the target %s/%s is not Windows but names the CX folder %q", tg.osName, tg.arch, tg.cx)
 		}
-		if tg.gui != (tg.osName == "windows" && tg.arch != "386") {
-			t.Errorf("the target %s/%s has gui = %v; the GUI runs on 64-bit Windows only",
-				tg.osName, tg.arch, tg.gui)
+		if tg.window != (tg.osName == "windows" && tg.arch != "386") {
+			t.Errorf("the target %s/%s has window = %v; the window runs on 64-bit Windows only",
+				tg.osName, tg.arch, tg.window)
 		}
 	}
 }
@@ -224,38 +224,29 @@ func TestCopyCX(t *testing.T) {
 	}
 }
 
-// TestBuildArgsGivesTheGUIWhatItsTargetNeeds: where the GUI runs,
-// tuntap-gui is built as a program of Windows and as a production build;
-// anywhere else it is built like the programs of the console, and nothing
-// else is built with the tag.
-func TestBuildArgsGivesTheGUIWhatItsTargetNeeds(t *testing.T) {
-	const out = "out/"
+// TestBuildArgsGivesEachTargetWhatItNeeds: where the window runs, tuntap is
+// built as a program of windows and as a production build; anywhere else it
+// is built like a program of the console, with no tag and no flag. Each
+// target gets the one program.
+func TestBuildArgsGivesEachTargetWhatItNeeds(t *testing.T) {
+	const out = "out/program"
 	for _, tt := range targets {
-		console, window := buildArgs(tt, out)
-		for _, args := range [][]string{console, window} {
-			if args[0] != "build" || !contains(args, "-trimpath") {
-				t.Errorf("%s/%s: %q is not a build with -trimpath", tt.osName, tt.arch, args)
+		args := buildArgs(tt, out)
+		if args[0] != "build" || !contains(args, "-trimpath") ||
+			!contains(args, "./cmd/tuntap") || !contains(args, out) {
+			t.Errorf("%s/%s: tuntap is built with %q", tt.osName, tt.arch, args)
+		}
+		tag, flags := indexOf(args, "-tags"), indexOf(args, "-ldflags")
+		if tt.window {
+			if tag < 0 || args[tag+1] != "production" {
+				t.Errorf("%s/%s: tuntap is built with %q, want a production build", tt.osName, tt.arch, args)
 			}
-		}
-		if !contains(console, "./cmd/tuntap-server") || !contains(console, "./cmd/tuntap-cli") ||
-			contains(console, "./cmd/tuntap-gui") || contains(console, "-tags") ||
-			contains(console, "-H=windowsgui") {
-			t.Errorf("%s/%s: the console is built with %q", tt.osName, tt.arch, console)
-		}
-		if !contains(window, "./cmd/tuntap-gui") || contains(window, "./cmd/tuntap-cli") {
-			t.Errorf("%s/%s: tuntap-gui is built with %q", tt.osName, tt.arch, window)
-		}
-		tag, flags := indexOf(window, "-tags"), indexOf(window, "-ldflags")
-		if tt.gui {
-			if tag < 0 || window[tag+1] != "production" {
-				t.Errorf("%s/%s: tuntap-gui is built with %q, want a production build", tt.osName, tt.arch, window)
-			}
-			if flags < 0 || window[flags+1] != "-H=windowsgui" {
-				t.Errorf("%s/%s: tuntap-gui is built with %q, want a program of Windows", tt.osName, tt.arch, window)
+			if flags < 0 || args[flags+1] != "-H=windowsgui" {
+				t.Errorf("%s/%s: tuntap is built with %q, want a program of windows, without a console", tt.osName, tt.arch, args)
 			}
 		} else if tag >= 0 || flags >= 0 {
-			t.Errorf("%s/%s: tuntap-gui is built with %q, want the program that says it does not run there",
-				tt.osName, tt.arch, window)
+			t.Errorf("%s/%s: tuntap is built with %q, want a program of the console",
+				tt.osName, tt.arch, args)
 		}
 	}
 }
@@ -272,7 +263,7 @@ func indexOf(args []string, want string) int {
 }
 
 // TestTheResourceFilesAreWhatTheToolMakes: the object files in the
-// folder of tuntap-gui are the ones tools/build makes from the manifest
+// folder of tuntap are the ones tools/build makes from the manifest
 // and the sign, for both architectures, and nothing more is there. This
 // needs the real repository.
 func TestTheResourceFilesAreWhatTheToolMakes(t *testing.T) {
@@ -322,11 +313,11 @@ func TestWritingTheResourcesMakesWhatCheckingWants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest, err := os.ReadFile(filepath.Join(real, guiDir, "tuntap-gui.manifest"))
+	manifest, err := os.ReadFile(filepath.Join(real, guiDir, "tuntap.manifest"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, guiDir, "tuntap-gui.manifest"), manifest, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, guiDir, "tuntap.manifest"), manifest, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -374,7 +365,7 @@ func TestWritingTheResourcesMakesWhatCheckingWants(t *testing.T) {
 }
 
 // TestTheManifestAsksForTheRightsOfAnAdministrator: the manifest of
-// tuntap-gui is what makes Windows ask for the rights of an
+// tuntap is what makes Windows ask for the rights of an
 // administrator, draw the window for the screen, and nothing may take
 // that away. This needs the real repository.
 func TestTheManifestAsksForTheRightsOfAnAdministrator(t *testing.T) {
@@ -382,7 +373,7 @@ func TestTheManifestAsksForTheRightsOfAnAdministrator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest, err := os.ReadFile(filepath.Join(root, guiDir, "tuntap-gui.manifest"))
+	manifest, err := os.ReadFile(filepath.Join(root, guiDir, "tuntap.manifest"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,17 +385,17 @@ func TestTheManifestAsksForTheRightsOfAnAdministrator(t *testing.T) {
 		"Microsoft.Windows.Common-Controls",
 	} {
 		if !strings.Contains(text, want) {
-			t.Errorf("tuntap-gui.manifest has no %s", want)
+			t.Errorf("tuntap.manifest has no %s", want)
 		}
 	}
 	if strings.Count(text, "<requestedExecutionLevel ") != 1 {
-		t.Errorf("tuntap-gui.manifest says %d times how the program is started, want once",
+		t.Errorf("tuntap.manifest says %d times how the program is started, want once",
 			strings.Count(text, "<requestedExecutionLevel "))
 	}
 }
 
 // TestTheResourceFileOfTheGUIIsAProgramOfWindows: linked into a program
-// with the arguments that tools/build gives tuntap-gui, the committed
+// with the arguments that tools/build gives tuntap, the committed
 // resource file makes a program with no console whose manifest asks for
 // the rights of an administrator. The program of the test is empty: it
 // is about the resources and the arguments, not about the GUI.
@@ -432,11 +423,12 @@ func TestTheResourceFileOfTheGUIIsAProgramOfWindows(t *testing.T) {
 		}
 		write(resourceName(arch), obj)
 	}
-	// What tools/build gives for tuntap-gui of windows/amd64, for the
+	// What tools/build gives for tuntap of windows/amd64, for the
 	// empty program of this test instead of the package in cmd/.
-	_, window := buildArgs(target{"windows", "amd64", "amd64", "amd64", true}, "")
+	window := buildArgs(target{"windows", "amd64", "amd64", "amd64", true}, "")
 	out := filepath.Join(pkg, "program.exe")
-	args := append(window[:len(window)-1:len(window)-1], "-o", out, ".")
+	at := indexOf(window, "-o")
+	args := append(window[:at:at], "-o", out, ".")
 	cmd := exec.Command(goBin, args...)
 	cmd.Dir = pkg
 	cmd.Env = append(os.Environ(), "GOOS=windows", "GOARCH=amd64", "CGO_ENABLED=0",

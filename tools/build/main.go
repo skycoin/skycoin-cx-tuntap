@@ -1,5 +1,5 @@
-// Command build builds the three tuntap programs under the build rules
-// of the playbook (section 4):
+// Command build builds tuntap, the one program, under the build rules of
+// the playbook (section 4):
 //
 //	go run ./tools/build [-os windows] [-arch amd64]
 //	go run ./tools/build -resources
@@ -10,20 +10,20 @@
 //     that go.mod fixes (rule B1);
 //   - sets the environment of rule B3 for everything it starts;
 //   - checks every file in third_party/ against MANIFEST.txt (rule B5);
-//   - checks that the resource files of tuntap-gui are the ones this
-//     tool makes from its manifest (resources.go);
-//   - builds tuntap-server, tuntap-cli and tuntap-gui into
-//     out/<os>_<arch>/ with -trimpath. tuntap-gui is a program of
-//     Windows there, with no console, only for 64-bit Windows, and then
-//     as a production build, in which the web engine has neither its
-//     developer tools nor its context menu; for every other target it
-//     is the program that says it does not run there yet;
+//   - checks that the resource files of tuntap are the ones this tool
+//     makes from its manifest (resources.go);
+//   - builds tuntap into out/<os>_<arch>/ with -trimpath. For 64-bit
+//     Windows it is a program of windows, with no console, and a
+//     production build, in which the web engine has neither its developer
+//     tools nor its context menu; for every other target it is a program
+//     of the console that has every command, and says that the window
+//     does not run there yet;
 //   - copies wintun.dll and its licence next to them for Windows;
 //   - copies cx.exe and its licence next to them for a Windows target
 //     that CX is built for (playbook, M4).
 //
-// "-resources" makes the resource files of tuntap-gui (resources.go) and
-// stops. It downloads nothing.
+// "-resources" makes the resource files of tuntap (resources.go) and stops.
+// It downloads nothing.
 package main
 
 import (
@@ -40,19 +40,22 @@ import (
 // target is one operating system and architecture that we build for.
 // wintun is the folder of the Wintun DLL for it, and cx the folder of
 // the cx program. Each is empty when the target is not Windows; cx is
-// empty also for a Windows target that CX is not built for. gui says
-// that the GUI runs there: only on 64-bit Windows.
+// empty also for a Windows target that CX is not built for. window says
+// that the window runs there, and so that tuntap is a program of windows
+// without a console: only on 64-bit Windows.
 type target struct {
 	osName string
 	arch   string
 	wintun string
 	cx     string
-	gui    bool
+	window bool
 }
 
 // targets are the targets of the playbook: Windows first, then macOS
 // and Linux. "386" is what Go calls x86. Android is built another way.
 // CX publishes no cx.exe for windows/386.
+// The last field says where the window runs, and so where tuntap is a
+// program without a console.
 var targets = []target{
 	{"windows", "amd64", "amd64", "amd64", true},
 	{"windows", "arm64", "arm64", "arm64", true},
@@ -122,11 +125,11 @@ func run(args []string) error {
 		return fmt.Errorf("%s does not match the files in %s/:\n%w", manifestPath, thirdPartyDir, err)
 	}
 	fmt.Printf("%s: %d files match\n", manifestPath, len(entries))
-	if t.gui {
+	if t.window {
 		if err := checkResources(root); err != nil {
 			return err
 		}
-		fmt.Println("the resource files of tuntap-gui are as tools/build makes them")
+		fmt.Println("the resource files of tuntap are as tools/build makes them")
 	}
 
 	out := filepath.Join(root, "out", t.osName+"_"+t.arch)
@@ -165,40 +168,32 @@ func parseTarget(args []string) (target, error) {
 	return target{}, fmt.Errorf("%s/%s is not a target of this project. The targets are in tools/build/main.go", *osName, *arch)
 }
 
-// build compiles the three programs into out, with the environment of
-// rule B3 and -trimpath, so that no path of the build machine is in them.
+// build compiles tuntap into out, with the environment of rule B3 and
+// -trimpath, so that no path of the build machine is in it.
 func build(goBin, root string, t target, out string) error {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
 	env := []string{"GOOS=" + t.osName, "GOARCH=" + t.arch}
-	console, window := buildArgs(t, out+string(filepath.Separator))
-	if err := gobuild.Run(goBin, root, console, env...); err != nil {
-		return err
-	}
-	return gobuild.Run(goBin, root, window, env...)
+	return gobuild.Run(goBin, root, buildArgs(t, out), env...)
 }
 
-// buildArgs is what go build is given for the target: the arguments of
-// the two programs of the console (tuntap-server and tuntap-cli), and
-// those of tuntap-gui. out is a folder: go build names each program
-// after its package.
+// buildArgs is what go build is given for the target. out is the file of
+// the program.
 //
-// Where the GUI runs (target.gui), tuntap-gui is a program of Windows:
-// it has no console, so that a double-click opens no black window, and it
-// is a production build, in which the web engine has neither its
-// developer tools nor its context menu (internal/desktop). The resource
-// files in the folder of the program are linked into it by their names.
-// Anywhere else it is the console program that says it does not run
-// there, and it must keep its console to say so.
-func buildArgs(t target, out string) (console, window []string) {
-	console = []string{"build", "-trimpath", "-o", out,
-		"./cmd/tuntap-server", "./cmd/tuntap-cli"}
-	window = []string{"build", "-trimpath"}
-	if t.gui {
-		window = append(window, "-tags", "production", "-ldflags", "-H=windowsgui")
+// Where the window runs (target.window), tuntap is a program of windows: it
+// has no console, so that a double-click opens no black window, and it is a
+// production build, in which the web engine has neither its developer tools
+// nor its context menu (internal/desktop). The resource files in the folder
+// of the program are linked into it by their names. Anywhere else it is a
+// program of the console, which must keep its console: it says there that
+// the window does not run.
+func buildArgs(t target, out string) []string {
+	args := []string{"build", "-trimpath"}
+	if t.window {
+		args = append(args, "-tags", "production", "-ldflags", "-H=windowsgui")
 	}
-	return console, append(window, "-o", out, "./cmd/tuntap-gui")
+	return append(args, "-o", out, "./cmd/tuntap")
 }
 
 // copyWintun puts the Wintun DLL for arch and its licence next to the

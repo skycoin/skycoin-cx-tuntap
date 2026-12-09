@@ -70,7 +70,7 @@ func startTheService() (err error) {
 func guiFolder() (string, error) {
 	dir := guiFolderPlace()
 	if err := state.MakePrivateDir(dir); err != nil {
-		return "", fmt.Errorf("the folder of tuntap-gui: %w", err)
+		return "", fmt.Errorf("the folder of tuntap: %w", err)
 	}
 	return dir, nil
 }
@@ -111,13 +111,13 @@ var configFile = ConfigFile
 
 // openConfig is OpenConfig on Windows: config.json in Notepad. Notepad is
 // the editor of Windows, from System32 and nowhere else. It runs with the
-// rights of tuntap-gui: it has to save the file, and only an administrator
+// rights of tuntap: it has to save the file, and only an administrator
 // can write it.
 func openConfig() error {
 	file := configFile()
 	if _, err := os.Stat(file); errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%s is not there. install makes it: run "+
-			"\"tuntap-server install\" as administrator", file)
+			"\"tuntap install\" as administrator", file)
 	} else if err != nil {
 		return fmt.Errorf("%s cannot be opened: %w", file, err)
 	}

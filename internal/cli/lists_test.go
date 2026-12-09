@@ -173,11 +173,11 @@ func TestARuleRequestThatTheServerRefuses(t *testing.T) {
 	server.removeCode = http.StatusNotFound
 
 	_, stderr, code := runCLI(t, "allow", "add", "10.10.0.9")
-	if code != 1 || stderr != "tuntap-cli: "+server.addErr.Error()+"\n" {
+	if code != 1 || stderr != "tuntap: "+server.addErr.Error()+"\n" {
 		t.Errorf("allow add: exit code %d, stderr %q", code, stderr)
 	}
 	_, stderr, code = runCLI(t, "deny", "remove", "10.20.0.9")
-	if code != 1 || stderr != "tuntap-cli: "+server.removeErr.Error()+"\n" {
+	if code != 1 || stderr != "tuntap: "+server.removeErr.Error()+"\n" {
 		t.Errorf("deny remove: exit code %d, stderr %q", code, stderr)
 	}
 }

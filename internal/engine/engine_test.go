@@ -2347,7 +2347,7 @@ func TestATransportThatStoppedByItselfTakesTheAdapterDown(t *testing.T) {
 	// The status says down at once; the engine takes the rest down and
 	// logs why a moment later.
 	waitFor(t, "the engine to take note", func() bool {
-		return strings.Contains(te.log.String(), "tuntap-cli up")
+		return strings.Contains(te.log.String(), "tuntap up")
 	})
 	st := te.e.Status()
 	if !strings.Contains(st.Error, "the transport stopped by itself") ||

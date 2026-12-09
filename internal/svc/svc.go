@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 )
@@ -12,7 +13,7 @@ import (
 // uses it too.
 const Name = "tuntap"
 
-// ServiceCommand is the argument that Windows gives tuntap-server when it
+// ServiceCommand is the argument that Windows gives tuntap when it
 // starts the service. The service is installed with it.
 const ServiceCommand = "service"
 
@@ -145,7 +146,7 @@ func serviceLoop(run RunFunc, stop <-chan struct{}, states serviceStates,
 
 // InstallOptions says what Install uses.
 type InstallOptions struct {
-	// ExePath is tuntap-server.exe, the program that Windows starts. ""
+	// ExePath is tuntap.exe, the program that Windows starts. ""
 	// is the program that runs now.
 	ExePath string
 }
@@ -165,5 +166,8 @@ func Uninstall() error { return uninstall() }
 func RunService(run RunFunc) error { return runService(run) }
 
 // RunConsole runs the server in this console, for debugging. It returns
-// when the user presses Ctrl+C or closes the console.
-func RunConsole(run RunFunc) error { return runConsole(run) }
+// when the user presses Ctrl+C or closes the console. to is where it says
+// that it runs: the console of the program that started tuntap, which a
+// program without a console takes itself (internal/program). nil is the
+// standard error.
+func RunConsole(to io.Writer, run RunFunc) error { return runConsole(to, run) }

@@ -237,7 +237,7 @@ func (f *fakeSchtasks) asked() []string {
 }
 
 // signInTest is the sign-in task with a Task Scheduler of a test, and
-// tuntap-gui in the folder of the programs.
+// tuntap in the folder of the programs.
 func signInTest(t *testing.T, scheduler *fakeSchtasks) (exe string, folder string) {
 	t.Helper()
 	requireAdminForTest(t)
@@ -245,7 +245,7 @@ func signInTest(t *testing.T, scheduler *fakeSchtasks) (exe string, folder strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	exe = filepath.Join(programs, "tuntap-gui.exe")
+	exe = filepath.Join(programs, "tuntap.exe")
 	folder = t.TempDir()
 	prevRun, prevProgram, prevUser, prevFolder := runSchtasks, guiProgram, taskUser, signInFolder
 	runSchtasks = scheduler.run
@@ -285,7 +285,7 @@ func TestSetSignInMakesTheTask(t *testing.T) {
 	var got []byte
 	s.onCreate = func(file string) {
 		if filepath.Dir(file) != folder || filepath.Base(file) != signInFile {
-			t.Errorf("the file for schtasks is %s, want %s in the folder of tuntap-gui", file, signInFile)
+			t.Errorf("the file for schtasks is %s, want %s in the folder of tuntap", file, signInFile)
 		}
 		got, _ = os.ReadFile(file)
 	}
@@ -354,8 +354,8 @@ func TestATaskOfAnotherProgramIsNotOursToChange(t *testing.T) {
 	}
 
 	// A task that starts a program of the folder of the programs, under
-	// another name than tuntap-gui.exe, is ours as far as uninstall cares.
-	other := filepath.Join(filepath.Dir(exe), "tuntap-gui-old.exe")
+	// another name than tuntap.exe, is ours as far as uninstall cares.
+	other := filepath.Join(filepath.Dir(exe), "tuntap-old.exe")
 	s.task = SignInTaskXML(other, testSID)
 	if installed, err := SignInInstalled(); err == nil || installed {
 		t.Errorf("a task that starts another program of the folder is taken for this one's (%v, %v)", installed, err)
@@ -378,7 +378,7 @@ func TestSetSignInNeedsTheProgramInTheFolderOfThePrograms(t *testing.T) {
 	s := &fakeSchtasks{}
 	runSchtasks = s.run
 	guiProgram = func() (string, error) {
-		return filepath.Join(os.TempDir(), "tuntap-gui.exe"), nil
+		return filepath.Join(os.TempDir(), "tuntap.exe"), nil
 	}
 	err := SetSignIn(true)
 	if !errors.Is(err, ErrNotInProgramFolder) {
@@ -412,11 +412,11 @@ func TestWhatTheTaskSchedulerSaysIsSaid(t *testing.T) {
 
 // TestTheFolderOfTheGUIIsPrivate: it is next to the state folder, and
 // only SYSTEM and Administrators can reach it. It makes the folder of
-// tuntap-gui on the machine, so it runs only when asked, like the test
+// tuntap on the machine, so it runs only when asked, like the test
 // that installs the service.
 func TestTheFolderOfTheGUIIsPrivate(t *testing.T) {
 	if os.Getenv("TUNTAP_SERVICE_TEST") != "1" {
-		t.Skip("it runs only when TUNTAP_SERVICE_TEST is set: it makes the folder of tuntap-gui")
+		t.Skip("it runs only when TUNTAP_SERVICE_TEST is set: it makes the folder of tuntap")
 	}
 	requireAdminForTest(t)
 	dir, err := GUIFolder()
@@ -424,7 +424,7 @@ func TestTheFolderOfTheGUIIsPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if dir != guiFolderPlace() {
-		t.Errorf("the folder of tuntap-gui is %s, want %s", dir, guiFolderPlace())
+		t.Errorf("the folder of tuntap is %s, want %s", dir, guiFolderPlace())
 	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		t.Errorf("the folder is not there: %v", err)
@@ -434,7 +434,7 @@ func TestTheFolderOfTheGUIIsPrivate(t *testing.T) {
 }
 
 // TestAProgramStartedAsTheDesktopUserHasNoAdministratorRights is the
-// Windows test of S5-05 for what tuntap-gui starts: this test binary,
+// Windows test of S5-05 for what tuntap starts: this test binary,
 // started as the desktop's user (TestRightsRecorder), writes its rights to
 // a file. It runs only when asked, from an elevated process on the desktop
 // (it needs the desktop's shell, which an SSH session does not have):
@@ -516,9 +516,9 @@ func TestRightsRecorder(t *testing.T) {
 
 // TestAConsoleProgramStartedByTheProgramHasNoWindow is the Windows test
 // of a finding of the S5 Windows run: runCommand starts schtasks, a
-// program of the console, and from tuntap-gui, which has no console, the
+// program of the console, and from tuntap, which has no console, the
 // box of it was on the desktop for as long as it ran. This test binary is
-// started again without a console, as tuntap-gui is
+// started again without a console, as tuntap is
 // (TestConsoleProgramHelper), and the desktop is watched while it runs
 // runCommand. Like the test above, it runs only when asked:
 //

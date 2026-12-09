@@ -1,16 +1,18 @@
-// Command tuntap-server is the service. It owns the TUN adapter, the
-// transport and the CX manager, and runs as administrator or root.
+// Package server is the service of tuntap: the commands of tuntap that run,
+// install and take away the service (playbook, M1 and M6).
 //
-//	tuntap-server run         run in this console, for debugging
-//	tuntap-server service     run as the Windows service (Windows starts it so)
-//	tuntap-server install     install the service and start it
-//	tuntap-server uninstall   stop and remove the service
-//	tuntap-server version     print the version
+//	tuntap service         run as the Windows service (Windows starts it so)
+//	tuntap run             run in this console, for debugging
+//	tuntap install         install the service and start it
+//	tuntap uninstall       stop and remove the service
 //
-// The CLI and the GUI talk to it over the local API (playbook, section
-// 5.4). On Windows the program files must be in the folder "tuntap" in
-// Program Files; docs/BUILD.md says how to install.
-package main
+// The other commands of tuntap talk to the service over the local API
+// (playbook, section 5.4). On Windows the program files must be in the
+// folder "tuntap" in Program Files; docs/BUILD.md says how to install.
+//
+// The first word of the command line decides which of these runs
+// (internal/program): this package sees the word only.
+package server
 
 import (
 	"bytes"
@@ -31,15 +33,13 @@ import (
 	"github.com/skycoin/tuntap/internal/version"
 )
 
-const name = "tuntap-server"
+// name is how the program names itself in what it says.
+const name = "tuntap"
 
-func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
-}
-
-// run runs the command in args. It returns the exit code: 0 when all went
-// well, 1 for an error, 2 for a command that does not work.
-func run(args []string, stdout, stderr io.Writer) int {
+// Run runs the command in args, which are service, run, install or
+// uninstall. It returns the exit code: 0 when all went well, 1 for an error,
+// 2 for a command that does not work.
+func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		usage(stderr)
 		return 2
@@ -54,14 +54,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	switch command {
 	case "run":
-		return failed(stderr, svc.RunConsole(func(ctx context.Context,
+		return failed(stderr, svc.RunConsole(stderr, func(ctx context.Context,
 			ready func()) error {
-			return serve(ctx, true, ready)
+			return serve(ctx, stderr, ready)
 		}))
 	case "service":
 		return failed(stderr, svc.RunService(func(ctx context.Context,
 			ready func()) error {
-			return serve(ctx, false, ready)
+			return serve(ctx, nil, ready)
 		}))
 	case "install":
 		return install(stdout, stderr)
@@ -81,11 +81,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 // serve is the server: the state folder, the log, the local socket and the
-// engine. In a console the log also goes to the terminal.
+// engine. With a console (not nil), which is for "run" in a console, the log
+// also goes there. A service gives nil.
 //
 // ready is called once, when clients can connect: the state folder, the
 // log and the local socket exist. A service is "running" only then.
-func serve(ctx context.Context, console bool, ready func()) (err error) {
+func serve(ctx context.Context, console io.Writer, ready func()) (err error) {
 	dir := state.DefaultDir()
 	store, err := state.Open(dir)
 	if err != nil {
@@ -106,14 +107,14 @@ func serve(ctx context.Context, console bool, ready func()) (err error) {
 	}()
 
 	var output io.Writer = logFile
-	if console {
-		output = io.MultiWriter(os.Stderr, logFile)
+	if console != nil {
+		output = io.MultiWriter(console, logFile)
 	}
 	// The messages of the Wintun driver go to the standard logger too.
 	log.SetFlags(log.Ldate | log.Ltime | log.LUTC | log.Lmsgprefix)
 	log.SetPrefix(name + ": ")
 	log.SetOutput(output)
-	log.Printf("tuntap-server %s starts (%s)", version.Version,
+	log.Printf("the tuntap service %s starts (%s)", version.Version,
 		runtime.GOOS+"/"+runtime.GOARCH)
 
 	// The firewall rule of a hub is made by the engine after the hub
@@ -141,10 +142,10 @@ func serve(ctx context.Context, console bool, ready func()) (err error) {
 	// Everything exists that a client needs. The adapter comes after
 	// this: after a boot that takes minutes, and the service must be
 	// running meanwhile.
-	log.Printf("tuntap-server is ready: the local socket listens")
+	log.Printf("the tuntap service is ready: the local socket listens")
 	ready()
 	err = eng.Run(ctx, listener)
-	log.Printf("tuntap-server stopped")
+	log.Printf("the tuntap service stopped")
 	return err
 }
 
@@ -218,10 +219,8 @@ func install(stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "  Log:      %s\n",
 		filepath.Join(state.DefaultDir(), state.LogFile))
 	fmt.Fprintf(stdout, "%s\n",
-		`Show the adapter with "tuntap-cli status", and the public key of `+
-			`this machine with "tuntap-cli key". `+
-			`"tuntap-cli cx" runs CX programs from the folder above. `+
-			`Stop the service with "net stop tuntap".`)
+		`Type "tuntap" in a new terminal to open the window, and "tuntap `+
+			`help" for every command. Stop the service with "net stop tuntap".`)
 	return 0
 }
 
@@ -240,20 +239,23 @@ func failed(stderr io.Writer, err error) int {
 				"and Linux (M9).")
 	case errors.Is(err, ipc.ErrRunning):
 		fmt.Fprintln(stderr,
-			"Only one tuntap-server can run. Stop it first, or remove the "+
+			"Only one tuntap service can run. Stop it first, or remove the "+
 				"pipe of a program that ended wrongly.")
 	}
 	return 1
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, `Usage: tuntap-server <command>
+	fmt.Fprintln(w, `Usage: tuntap service
+       tuntap run
+       tuntap install
+       tuntap uninstall
 
-  run         run the server in this console, for debugging (Ctrl+C stops it)
   service     run as the Windows service; Windows starts the program with it
+  run         run the server in this console, for debugging (Ctrl+C stops it)
   install     install the service and start it
   uninstall   stop the service and remove it
-  version     print the version
 
-The server needs administrator rights.`)
+The server needs administrator rights. "tuntap help" says what else the
+program does.`)
 }

@@ -1,13 +1,13 @@
 package main
 
-// The resources of tuntap-gui for Windows: what Windows reads from the
+// The resources of tuntap for 64-bit Windows: what Windows reads from the
 // program before it runs anything. The manifest makes Windows ask for the
 // rights of an administrator when the program starts, and draw the window
 // as sharp as the screen is. The icon is the sign of a tunnel that is up.
 //
 // The resources are in the repository as two object files next to the
 // program, rsrc_windows_<arch>.syso, which the go command links into it
-// for that architecture. They are made here, from the manifest and from
+// for that architecture, and for no other target. They are made here, from the manifest and from
 // the sign, and are never changed by hand:
 //
 //	go run ./tools/build -resources
@@ -26,12 +26,14 @@ import (
 	"github.com/skycoin/tuntap/tools/internal/winres"
 )
 
-// guiDir is the folder of the program of the window, with its manifest
-// and its resource files.
-const guiDir = "cmd/tuntap-gui"
+// guiDir is the folder of the program, with its manifest and its resource
+// files.
+const guiDir = "cmd/tuntap"
 
-// guiArches are the architectures that the GUI is built for: 64-bit
-// Windows only (docs/design/M5-desktop-gui.md).
+// guiArches are the architectures for which the program has a window, and
+// so the manifest that asks for the rights of an administrator: 64-bit
+// Windows only (docs/design/M5-desktop-gui.md). Anywhere else it is a
+// program of the console, which asks for nothing by itself.
 var guiArches = []string{"amd64", "arm64"}
 
 // exeIconSizes are the sizes of the icon of the program: Windows takes
@@ -39,7 +41,7 @@ var guiArches = []string{"amd64", "arm64"}
 // Explorer.
 var exeIconSizes = []int{16, 24, 32, 48, 64, 128, 256}
 
-// resources makes the resource files of tuntap-gui, and says which it
+// resources makes the resource files of tuntap, and says which it
 // changed.
 func resources(root string) error {
 	changed, err := writeResources(root)
@@ -67,7 +69,7 @@ func resourceName(arch string) string {
 // resourceFiles makes the object files of the resources, by
 // architecture.
 func resourceFiles(root string) (map[string][]byte, error) {
-	manifest, err := os.ReadFile(filepath.Join(root, guiDir, "tuntap-gui.manifest"))
+	manifest, err := os.ReadFile(filepath.Join(root, guiDir, "tuntap.manifest"))
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +132,7 @@ func checkResources(root string) error {
 			return fmt.Errorf("%s cannot be read: %w", name, err)
 		}
 		if !bytes.Equal(have, files[arch]) {
-			return fmt.Errorf("%s is not what tools/build makes from tuntap-gui.manifest "+
+			return fmt.Errorf("%s is not what tools/build makes from tuntap.manifest "+
 				"and the sign of tuntap: run  go run ./tools/build -resources  and commit the files", name)
 		}
 	}
