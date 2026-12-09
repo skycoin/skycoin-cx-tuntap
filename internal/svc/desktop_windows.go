@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
@@ -130,9 +131,13 @@ func openConfig() error {
 // runCommand runs the program of the system with args, and returns what it
 // printed. It is schtasks, as the sign-in task asks it (signin_windows.go).
 // The error says how it ended when it did not end well.
+// The program gets no window: it is a program of the console, and started
+// the plain way from a program without a console its box shows on the
+// desktop for as long as it runs.
 func runCommand(program string, args ...string) ([]byte, error) {
 	cmd := exec.Command(program, args...)
 	cmd.Dir = filepath.Dir(program) // the folder of the system, not one of the user
+	cmd.SysProcAttr = consoleWithoutWindow()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		var exit *exec.ExitError
@@ -142,6 +147,12 @@ func runCommand(program string, args ...string) ([]byte, error) {
 		return out, fmt.Errorf("it could not be started: %w", err)
 	}
 	return out, nil
+}
+
+// consoleWithoutWindow is how a program of the console is started when its
+// window must not be on the desktop: it gets a console, and no window.
+func consoleWithoutWindow() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 }
 
 // logPrintf says what went wrong and is not returned (rule C4).

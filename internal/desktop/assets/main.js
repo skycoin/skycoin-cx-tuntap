@@ -21,19 +21,29 @@ async function call(name, args) {
 }
 
 let app = null;
-let lastWorld = ''; // what the program gave last, to draw only on a change
+let lastWorld = ''; // what the window shows, to draw only on a change
 let heldWorld = null; // a world that came while somebody was typing
 
 // take shows a world the program gave: not while somebody types or
-// selects, as drawing the window again would take that away.
+// selects, as drawing the window again would take that away. The world
+// is held until then, and lastWorld stays what the window shows: the
+// program gives the same world again every second, and when the typing
+// ends the next one is shown. (Taken for shown, it was ignored as "already
+// drawn", and the window stayed on the tunnel that was, for as long as
+// the world did not change: the S5 Windows run found the window saying
+// "up" with the service stopped.) When the world is what the window
+// shows again, nothing is held.
 function given(w) {
   const key = JSON.stringify(w);
-  if (key === lastWorld) return;
-  lastWorld = key;
+  if (key === lastWorld) {
+    heldWorld = null;
+    return;
+  }
   if (app.busyNow()) {
     heldWorld = w;
     return;
   }
+  lastWorld = key;
   app.take(w);
 }
 

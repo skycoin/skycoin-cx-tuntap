@@ -203,3 +203,30 @@ func TestThePageCallsTheBridgeByItsName(t *testing.T) {
 		t.Errorf("main.js does not read the word of the run, or does not reach the runtime of Wails")
 	}
 }
+
+// TestAHeldWorldIsNotTakenForShown: a world that comes while somebody
+// types or selects is held and not drawn. It must not be remembered as
+// drawn: the program gives the same world again, and taken for drawn it
+// was ignored, so the window stayed on the tunnel that was for as long as
+// the world did not change (the S5 Windows run saw it say "up" with the
+// service stopped).
+func TestAHeldWorldIsNotTakenForShown(t *testing.T) {
+	main, err := fs.ReadFile(&assets, "assets/main.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(main)
+	start := strings.Index(text, "function given(w) {")
+	end := strings.Index(text[start:], "\n}\n")
+	if start < 0 || end < 0 {
+		t.Fatal("main.js has no function given(w)")
+	}
+	given := text[start : start+end]
+	held, shown := strings.Index(given, "heldWorld = w;"), strings.Index(given, "lastWorld = key;")
+	if held < 0 || shown < 0 || shown < held {
+		t.Errorf("given does not hold the world before it remembers one as shown:\n%s", given)
+	}
+	if !strings.Contains(given, "heldWorld = null;") {
+		t.Errorf("given does not let go of the held world when the world is what the window shows:\n%s", given)
+	}
+}

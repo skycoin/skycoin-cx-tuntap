@@ -131,3 +131,33 @@ func TestTheMenuOfTheTrayIsMadeAgainWhenAProgramChanges(t *testing.T) {
 		t.Errorf("without programs the menu has %q", got)
 	}
 }
+
+// TestTheMenuOfTheTrayIsMadeAgainOnlyWhenTheSettingChanges (R5-D02): the
+// key of the menu held the place where the value of the setting is kept,
+// and that is another one in every world, so the menu was made again with
+// every world. The key follows the state of the setting.
+func TestTheMenuOfTheTrayIsMadeAgainOnlyWhenTheSettingChanges(t *testing.T) {
+	on, again := new(bool), new(bool)
+	*on, *again = true, true
+	first, second, third, unknown := trayWorld(), trayWorld(), trayWorld(), trayWorld()
+	first.SignIn, second.SignIn, third.SignIn = on, again, new(bool)
+	if got, want := menuKey(&first), menuKey(&second); got != want {
+		t.Errorf("the key of the menu changed with the place of the setting: %q and %q", got, want)
+	}
+	if menuKey(&first) == menuKey(&third) {
+		t.Error("the key of the menu is the same with the setting off and on")
+	}
+	if menuKey(&first) == menuKey(&unknown) {
+		t.Error("the key of the menu is the same with the setting not known and on")
+	}
+	fourth := trayWorld()
+	fourth.Pinned = true
+	if menuKey(&third) == menuKey(&fourth) {
+		t.Error("the key of the menu is the same with the window kept open and in the tray")
+	}
+	for setting, want := range map[*bool]string{nil: "not known", on: "on", third.SignIn: "off"} {
+		if got := signInState(setting); got != want {
+			t.Errorf("the state of the setting is %q, want %q", got, want)
+		}
+	}
+}

@@ -634,6 +634,16 @@ The program of the tray (a web GUI first)
            open. What the runner cannot do is unchanged: everything
            that needs a Windows desktop is still to run.
   [ ] R5   Tech and code review of M5.
+            2026-12-09, later: what is written above as "did not run"
+            ran on the hub laptop itself, at its desktop: the Windows
+            test binaries as administrator (plain, with
+            TUNTAP_SERVICE_TEST, and in the desktop session with
+            TUNTAP_DESKTOP_TEST), the program started, and the task of
+            the sign-in, made by the program and taken away again.
+            Five things were found and fixed (R5-D01, R5-D02, S5-18,
+            S5-19, S5-20); see docs/reviews/S5.md and
+            docs/reviews/R5.md. Not run: what needs the client
+            machine, Windows 11, or a link taken away.
            2026-12-09: pass after fixes; the gate remains open.
            R5-01 (medium), R5-02 (low) and R5-03 (medium) are open.
            Follow-up 2026-12-09: R5-01 (defensive fragment parsing)
@@ -664,6 +674,13 @@ The program of the tray (a web GUI first)
            open. The desktop checks that need a Windows desktop are
            R5-D04; the throughput comparison with a controlled baseline
            is in the record. M5 is not closed.
+           2026-12-09, later: the desktop checks ran on the hub laptop
+           itself, at its desktop (docs/reviews/R5.md, "R5 repeated —
+           the Windows run on the laptop"). R5-D01 and R5-D02 are fixed,
+           R5-D04 is done except the link taken away, the resize of the
+           window kept open, and its two title-bar buttons. R5-D03,
+           R5-D05 and the throughput of R5-03 stay open. The throughput
+           was not run: the client machine was off. M5 is not closed.
   [ ] S5   Security review of M5 (full).
            Areas: GUI, plus every area from S0 to S4.
            2026-12-09: fail, on b960828, by DeepSeek Harness with two
@@ -766,6 +783,26 @@ The program of the tray (a web GUI first)
            Not run: the Windows desktop checks (the two machines were
            not reachable from this host); they are R5-D04's list. See
            docs/reviews/S5.md, "S5 repeated".
+           2026-12-09, later: the rest of S5 ran on the hub laptop
+           itself, at its desktop; the client machine was off
+           (docs/reviews/S5.md, "S5 repeated — the Windows run,
+           finished on the laptop"). Decision: pass, as before. S5-07
+           (medium) stays open for the owner; S5-17 (medium) is new,
+           and is for the owner to decide with it: a program of the
+           user that is not elevated can open the processes of the
+           web engine and read the word of the run in them, so it has
+           what the page may ask of the administrator program. Fixed
+           in the code, with a test and a proof on the machine for
+           each: S5-18 ("Start at sign-in" from the tray), S5-19 (the
+           black box of schtasks on the desktop), S5-20 (a page that
+           stayed on the tunnel that was). S5-21 (low) is open, a
+           wording. Not run: the link taken away, Windows 11 and its
+           Notepad, a machine with a per-user runtime only, the window
+           of the production build (S5-07), and the throughput of
+           R5-03. The Windows test binaries ran there as administrator:
+           plain, with TUNTAP_SERVICE_TEST, and in the desktop
+           session with TUNTAP_DESKTOP_TEST. The task of the sign-in
+           was made by the program and is out again.
 
 Windows: one program, and all system traffic
 

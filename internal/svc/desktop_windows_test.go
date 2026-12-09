@@ -3,13 +3,16 @@
 package svc
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -509,4 +512,105 @@ func TestRightsRecorder(t *testing.T) {
 	if err := os.WriteFile(args[0], data, 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestAConsoleProgramStartedByTheProgramHasNoWindow is the Windows test
+// of a finding of the S5 Windows run: runCommand starts schtasks, a
+// program of the console, and from tuntap-gui, which has no console, the
+// box of it was on the desktop for as long as it ran. This test binary is
+// started again without a console, as tuntap-gui is
+// (TestConsoleProgramHelper), and the desktop is watched while it runs
+// runCommand. Like the test above, it runs only when asked:
+//
+//	set TUNTAP_DESKTOP_TEST=1
+//	svc.test.exe -test.run TestAConsoleProgramStartedByTheProgram -test.v
+func TestAConsoleProgramStartedByTheProgramHasNoWindow(t *testing.T) {
+	if os.Getenv("TUNTAP_DESKTOP_TEST") != "1" {
+		t.Skip("set TUNTAP_DESKTOP_TEST=1 and run from a console on the desktop")
+	}
+	if windows.GetShellWindow() == 0 {
+		t.Skip("no desktop shell in this session: run on the desktop, not over SSH")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper := exec.Command(exe, "-test.run=^TestConsoleProgramHelper$", "--",
+		filepath.Join(winDir(t), "System32", "cmd.exe"))
+	// Without a console at all, as the program is: with a console, it would
+	// be the console of cmd.exe too, and no box would show without the fix.
+	helper.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS}
+	var out bytes.Buffer
+	helper.Stdout, helper.Stderr = &out, &out
+	if err := helper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- helper.Wait() }()
+	known, boxes := consoleWindows(), 0
+	tick := time.NewTicker(15 * time.Millisecond)
+	defer tick.Stop()
+	over := time.After(60 * time.Second)
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("the helper did not end well: %v\n%s", err, out.String())
+			}
+			if boxes != 0 {
+				t.Fatalf("%d console windows came on the desktop while the program ran\n%s", boxes, out.String())
+			}
+			return
+		case <-over:
+			helper.Process.Kill()
+			t.Fatalf("the helper did not end in a minute\n%s", out.String())
+		case <-tick.C:
+			for hwnd := range consoleWindows() {
+				if _, old := known[hwnd]; !old {
+					known[hwnd] = true
+					boxes++
+					t.Logf("a window of a console came on the desktop (handle 0x%x)", hwnd)
+				}
+			}
+		}
+	}
+}
+
+// TestConsoleProgramHelper is run without a console by
+// TestAConsoleProgramStartedByTheProgramHasNoWindow, with "-- <cmd.exe>":
+// it starts cmd.exe the way runCommand starts a program. Run in any other
+// way, it does nothing.
+func TestConsoleProgramHelper(t *testing.T) {
+	args := flag.Args()
+	if len(args) != 1 {
+		t.Skip("the helper of the test; it does nothing alone")
+	}
+	if console, _, _ := procGetConsoleWindow.Call(); console != 0 {
+		t.Fatalf("this process has a console (handle 0x%x): the test would show nothing", console)
+	}
+	// Four pings take about three seconds: the box would be there all that time.
+	if _, err := runCommand(args[0], "/c", "ping -n 4 127.0.0.1 >nul"); err != nil {
+		t.Fatalf("runCommand gave %v", err)
+	}
+}
+
+var procGetConsoleWindow = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetConsoleWindow")
+
+// consoleWindows are the windows of a console that are on the desktop now.
+func consoleWindows() map[windows.HWND]bool {
+	found := map[windows.HWND]bool{}
+	// The error of the walk is not returned: what is on the desktop is looked at, and that is all.
+	_ = windows.EnumWindows(syscall.NewCallback(func(hwnd windows.HWND, _ uintptr) uintptr {
+		if !windows.IsWindowVisible(hwnd) {
+			return 1
+		}
+		name := make([]uint16, 128)
+		n, _ := windows.GetClassName(hwnd, &name[0], int32(len(name)))
+		switch windows.UTF16ToString(name[:n]) {
+		case "ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS":
+			found[hwnd] = true
+		}
+		return 1
+	}), nil)
+	return found
 }

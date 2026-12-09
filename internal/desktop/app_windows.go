@@ -15,6 +15,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -39,9 +40,14 @@ import (
 
 // windowClass is the class of every window that Wails makes in the
 // process: its own hidden window, the window of the tray, and the window
-// of tuntap. So the window of tuntap is not looked for by its class: Wails
-// says which one it is (gui.handle).
+// of tuntap. So the window of tuntap is not looked for by its class alone:
+// Wails says which one it is (gui.handle), and at the start it is waited
+// for by its class, its name and its owner (windowIsMade).
 const windowClass = "tuntap-gui-window"
+
+// windowTitle is the name of the window of tuntap, as Wails gives it to
+// the window of Windows.
+const windowTitle = "tuntap"
 
 // instanceID names the one instance of the program for Wails: started
 // again, the second one only tells the first to show its window.
@@ -72,7 +78,20 @@ type gui struct {
 	wentAway time.Time // when the window last went to the tray by itself
 	menuFor  string    // what the menu of the tray was made for
 	shown    time.Time // when the window was shown last
+	started  time.Time // when the program started
 }
+
+// Wails makes the icon of the tray in the background, after the program
+// has started (R5-D01): a sign given to the tray before the icon is there
+// is lost, and the window cannot be put at the icon. For a moment after
+// the start the sign is given again with every world, and around the
+// start the tray is waited for before the window is put at the icon.
+const (
+	trayAgainFor = 3 * time.Second
+	trayStartFor = time.Second
+	trayTries    = 40
+	trayWait     = 50 * time.Millisecond
+)
 
 // start is the program on Windows. It returns when the user quit it.
 func start(opts Options) (err error) {
@@ -92,7 +111,7 @@ func start(opts Options) (err error) {
 	}
 	client := api.NewClient(ipc.DialContext)
 	defer client.Close()
-	g := &gui{log: logger}
+	g := &gui{log: logger, started: time.Now()}
 	bridge, err := NewBridge(client, g.hooks())
 	if err != nil {
 		return said(err)
@@ -148,7 +167,7 @@ func start(opts Options) (err error) {
 
 	g.win = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:                       "main",
-		Title:                      "tuntap",
+		Title:                      windowTitle,
 		Width:                      width,
 		Height:                     height,
 		Frameless:                  true,
@@ -209,7 +228,13 @@ func start(opts Options) (err error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// The goroutines below end when start returns (rule C3).
-	go bridge.Poll(ctx)
+	go func() {
+		// The tray is told the state of the tunnel with the first world,
+		// and then only when it changes: Wails is waited for first
+		// (R5-D01).
+		waitFor(trayTries, trayWait, nativeThere)
+		bridge.Poll(ctx)
+	}()
 	go g.watchFocus(ctx)
 
 	err = app.Run()
@@ -293,6 +318,11 @@ func (g *gui) trayState(state sign.State) {
 // tray up to date.
 func (g *gui) push(w world) {
 	g.menu(&w)
+	if time.Since(g.started) < trayAgainFor {
+		// The sign is told to the tray only when it changes, and the first
+		// one may have come before the tray had its icon (R5-D01).
+		g.trayState(trayOf(w))
+	}
 	if data, err := json.Marshal(w); err == nil {
 		g.win.EmitEvent("world", json.RawMessage(data))
 	} else {
@@ -304,8 +334,7 @@ func (g *gui) push(w world) {
 // again only when something in it changed.
 func (g *gui) menu(w *world) {
 	title, sub, main, mainArg := trayTexts(w)
-	key := fmt.Sprintf("%s\x00%s\x00%s\x00%v\x00%v\x00%v", title, sub, main,
-		cxMenuNames(w), w.SignIn, w.Pinned)
+	key := menuKey(w)
 	g.mu.Lock()
 	same := key == g.menuFor
 	g.menuFor = key
@@ -360,8 +389,11 @@ func (g *gui) menu(w *world) {
 	menu.AddCheckbox("Start at sign-in", w.SignIn != nil && *w.SignIn).
 		OnClick(func(ctx *application.Context) {
 			// The check is read here, where the menu of the tray still
-			// exists: the click does not wait for the Task Scheduler.
-			on := !ctx.IsChecked()
+			// exists: the click does not wait for the Task Scheduler. It
+			// says what the setting is to be: Wails has turned it over
+			// before it calls (the S5 Windows run found it taken for what
+			// it was, so that the click changed nothing).
+			on := ctx.IsChecked()
 			go g.ask("setSignIn", map[string]any{"on": on})
 		})
 	menu.AddSeparator()
@@ -415,17 +447,80 @@ func (g *gui) show() {
 			g.win.Show()
 		}
 	} else {
-		if err := g.tray.PositionWindow(g.win, 0); err != nil {
-			// The window opens where it was then: the icon of the tray
-			// could not be found, as when it is in the overflow menu.
-			g.log.Printf("putting the window at the icon of the tray: %v", err)
-		}
+		g.putAtTray()
 		g.win.Show()
 	}
 	g.win.Focus()
 	g.mu.Lock()
 	g.shown = time.Now()
 	g.mu.Unlock()
+}
+
+// putAtTray puts the flyout at the icon of the tray. Around the start of
+// the program it waits for Wails to have made the windows (R5-D01), but
+// not for long and never after the first second: a click is not held up.
+func (g *gui) putAtTray() {
+	if time.Since(g.started) < trayStartFor {
+		waitFor(trayTries, trayWait, nativeThere)
+	}
+	if err := g.tray.PositionWindow(g.win, 0); err != nil {
+		// The window opens where it was then: the icon of the tray could
+		// not be found, as when it is in the overflow menu.
+		g.log.Printf("putting the window at the icon of the tray: %v", err)
+	}
+}
+
+// nativeThere says whether Wails has made the window of the program and
+// the window of the tray in this process. Until then the window cannot be
+// placed, and the sign given to the tray is lost: the icon is registered
+// right after the window of the tray is made, on the thread that also
+// places windows, so what is placed after it finds the icon.
+func nativeThere() bool {
+	return windowIsMade(windowTitle, false) && windowIsMade("", true)
+}
+
+// windowIsMade says whether there is a window of the class of the
+// program, with the name title, in this process: among the windows of the
+// desktop, or among the message-only windows. The helper of Wails's main
+// thread and the window of the tray are of the class too, and
+// message-only windows are seen all over the desktop, so the owner is
+// looked at: another program of tuntap may be running.
+func windowIsMade(title string, messageOnly bool) bool {
+	class, _ := windows.UTF16PtrFromString(windowClass)
+	// The name is given as empty, and not left out: left out, Windows
+	// answers with a window of any name.
+	name, _ := windows.UTF16PtrFromString(title)
+	me := windows.GetCurrentProcessId()
+	parent := uintptr(0)
+	if messageOnly {
+		parent = ^uintptr(2) // HWND_MESSAGE is -3
+	}
+	for after := uintptr(0); ; {
+		hwnd, _, _ := findWindowEx.Call(parent, after, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(name)))
+		if hwnd == 0 {
+			return false
+		}
+		var owner uint32
+		getWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&owner)))
+		if owner == me {
+			return true
+		}
+		after = hwnd
+	}
+}
+
+// waitFor asks ok until it says yes, at most tries times and with wait
+// between the tries. It says whether ok said yes.
+func waitFor(tries int, wait time.Duration, ok func() bool) bool {
+	for try := 1; try <= tries; try++ {
+		if ok() {
+			return true
+		}
+		if try < tries {
+			time.Sleep(wait)
+		}
+	}
+	return false
 }
 
 // hide brings the window back to the tray.
@@ -545,10 +640,12 @@ func said(err error) error {
 var (
 	user32 = windows.NewLazySystemDLL("user32.dll")
 
-	getWindowLongPtrW = user32.NewProc("GetWindowLongPtrW")
-	setWindowLongPtrW = user32.NewProc("SetWindowLongPtrW")
-	setWindowPos      = user32.NewProc("SetWindowPos")
-	getAncestor       = user32.NewProc("GetAncestor")
+	getWindowLongPtrW        = user32.NewProc("GetWindowLongPtrW")
+	setWindowLongPtrW        = user32.NewProc("SetWindowLongPtrW")
+	setWindowPos             = user32.NewProc("SetWindowPos")
+	getAncestor              = user32.NewProc("GetAncestor")
+	findWindowEx             = user32.NewProc("FindWindowExW")
+	getWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
 )
 
 // The styles of a window of Windows that say whether it has a button in

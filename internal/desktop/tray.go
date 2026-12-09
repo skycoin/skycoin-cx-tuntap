@@ -89,3 +89,26 @@ func cxMenuNames(w *world) string {
 	}
 	return strings.Join(names, ",")
 }
+
+// menuKey says what the menu of the tray is made of: the menu is made
+// again only when its key is another. The setting of the sign-in is in it
+// by its state and not by where its value is kept, which is another place
+// in every world (R5-D02).
+func menuKey(w *world) string {
+	title, sub, main, _ := trayTexts(w)
+	return fmt.Sprintf("%s\x00%s\x00%s\x00%v\x00%s\x00%t",
+		title, sub, main, cxMenuNames(w), signInState(w.SignIn), w.Pinned)
+}
+
+// signInState names the three states of the setting of the sign-in: not
+// known yet, on, and off.
+func signInState(on *bool) string {
+	switch {
+	case on == nil:
+		return "not known"
+	case *on:
+		return "on"
+	default:
+		return "off"
+	}
+}
