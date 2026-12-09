@@ -1,7 +1,7 @@
 # tuntap
 
-tuntap is a virtual network interface (TUN) in Go, with a server, a CLI
-and a GUI. It is modelled on Tailscale, with Eddie (AirVPN's client) as
+tuntap is a virtual network interface (TUN) in Go, with one program that
+is a server, a command line and a window. It is modelled on Tailscale, with Eddie (AirVPN's client) as
 the example for the adapter. It has allow and deny lists for IP
 addresses, controlled from the CLI, and it runs CX program instances in
 separate processes, outside the main traffic path. It runs on Windows,
@@ -25,7 +25,7 @@ security review (S), and is closed only when both pass.
 | M3 | Allow / deny lists | closed (R3, S3 passed) |
 | M4 | CX manager | closed (R4, S4 passed; S4-01 deferred to before S10) |
 | M5 | The program of the tray (a desktop program; it was a web GUI first) | closed (R5, S5 passed on the two Windows machines; R5-D05's reading of the Wails packages and S5-17 are for M10 and the owner) |
-| M6 | Windows: one program (`tuntap`), and all system traffic | open; the network part needs the boss's confirmation |
+| M6 | Windows: one program (`tuntap`), and all system traffic | coded; waiting for R6 and S6 |
 | M7 | macOS | open |
 | M8 | Android | open |
 | M9 | Linux | open |
@@ -83,12 +83,12 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   CX still runs under the service account (`SYSTEM` on Windows, S4-01;
   deferred under the playbook and must close before S10). See
   `docs/reviews/R4.md` and `docs/reviews/S4.md`.
-- **The program of the tray (M5, closed):** `tuntap-gui` is a desktop
-  program for 64-bit Windows. A double-click starts it; Windows asks
+- **The program of the tray (M5, closed):** `tuntap-gui` (it is `tuntap`
+  since M6) is a desktop program for 64-bit Windows. A double-click starts it; Windows asks
   once for the rights of an administrator, and the sign of the tunnel is
   in the tray. Its window shows the sign of the tunnel, the peers, the
   lists, the traffic and the CX programs, and has every command of
-  `tuntap-cli` under its tabs. Every change it makes is a command of the
+  the command line under its tabs. Every change it makes is a command of the
   CLI, run in its own process; no shell, no other program. It listens on
   no port: the page is in the program (the design of `new-app-ui/`,
   plain HTML, CSS and JavaScript) and is served to the web engine of the
@@ -104,8 +104,24 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   throughput. See
   `docs/design/M5-desktop-gui.md`, `docs/reviews/R5.md` and
   `docs/reviews/S5.md`.
-- On macOS and Linux the programs start and say that they do not run
-  there yet (M7 and M9).
+- **One program, and all system traffic (M6, waiting for R6 and S6):**
+  `tuntap` is the window of the tray, the service and every command of the
+  terminal; `tuntap-cli` and `tuntap-gui` are gone. On Windows it has no
+  console, and a command writes to what it was given or to the console
+  that started it. With a default route in `routes` all traffic goes
+  through the tunnel: the hub stays outside it, the adapter gets DNS
+  servers, a network lock in the Windows Filtering Platform stops what
+  would go around, and the Windows hub sends what its lists let through to
+  the internet in its own name. The kill switch is the user's choice of
+  what happens when the tunnel goes down by itself. It ran on the two
+  Windows 10 machines (2026-12-10): the full tunnel with the lock, DNS and
+  HTTP through the hub, a denied address, and a crash with the kill switch
+  on and off. Not run: a packet capture outside the machine; and `install`
+  and `uninstall` with the PATH, and "start at sign-in", which need the
+  owner's go-ahead. See `docs/design/M6-one-program.md` and
+  `docs/design/M6-all-traffic.md`.
+- On macOS and Linux `tuntap` has every command and says that the window
+  does not run there yet (M7 and M9).
 
 ## Build and check
 
@@ -124,31 +140,34 @@ Set the build environment of the repository before the outer `go run`:
 checks, how to install and run on Windows, `config.json`, and how to
 add a dependency or a file from others.
 
-## The three programs
+## The one program
 
-    tuntap-server   the service. It owns the adapter and runs as administrator or root.
-    tuntap-cli      the command-line client. It talks to the service over the local API.
-    tuntap-gui      the program of the tray, with the window of tuntap (64-bit Windows).
+    tuntap              the window, in the tray (64-bit Windows); with a word, a command
+    tuntap service      the service of tuntap. It owns the adapter and runs as administrator or root.
 
 On Windows, in a command prompt that runs as administrator:
 
-    tuntap-server install
-    tuntap-cli status
-    tuntap-cli up
-    tuntap-cli down
-    tuntap-cli key
-    tuntap-cli peer list
-    tuntap-cli allow add 10.10.0.0/24     let the network of the tunnel pass
-    tuntap-cli conns                      what passed and what was dropped
-    tuntap-cli cx files                   the .cx files a program can run
-    tuntap-cli cx run hello.cx            run a .cx program once
-    tuntap-gui                            the program of the tray, with the window of tuntap
+    tuntap install
+    tuntap status
+    tuntap up
+    tuntap down
+    tuntap key
+    tuntap peer list
+    tuntap allow add 10.10.0.0/24     let the network of the tunnel pass
+    tuntap conns                      what passed and what was dropped
+    tuntap cx files                   the .cx files a program can run
+    tuntap cx run hello.cx            run a .cx program once
+    tuntap kill-switch on             after a crash, nothing leaves the machine
+
+cmd does not wait for `tuntap` (it has no console): write
+`start /wait tuntap up` there, or use PowerShell. `docs/BUILD.md` has
+every command, full-tunnel mode, and what to know on Windows.
 
 ## Repository layout
 
-    cmd/            the three programs
-    internal/       engine, device, filter, transport, key, netcfg, lock, api,
-                    ipc, cxmgr, state, svc, cli, desktop
+    cmd/            the one program, tuntap
+    internal/       engine, device, filter, transport, key, netcfg, lock, forward,
+                    api, ipc, cxmgr, state, svc, cli, desktop, program
     new-app-ui/     the design of the window, with a page of samples
     tools/          build and check, written in Go
     third_party/    files from others (wintun.dll, cx.exe), with SHA-256 and licence
@@ -164,9 +183,11 @@ operating-system code only in the platform packages.
 The licence of the project is not decided yet (playbook, section 10).
 Until it is, no code is taken from other projects. The programs use
 the `wireguard-go` library of WireGuard (MIT) and the `x/sys` and
-`x/crypto` libraries of the Go authors (BSD-3). `tuntap-gui` uses
-Wails v3 (MIT) for its window, which brings `coder/websocket` (ISC),
+`x/crypto` libraries of the Go authors (BSD-3). The window uses
+Wails v3 (MIT), which brings `coder/websocket` (ISC),
 `go-ole` (MIT), `purego` (Apache-2.0), `godbus` (BSD-2-Clause) and
 `golang.org/x/term` (BSD-3-Clause) into `vendor/`. The programs ship
 the official `wintun.dll` (WireGuard LLC) and `cx.exe`
-(`skycoin/skycoin-cx` `v0.9.0-alpha2`) with their licence texts.
+(`skycoin/skycoin-cx` `v0.9.0-alpha2`) with their licence texts. The
+network lock uses `github.com/tailscale/wf` (BSD-3) and the hub's
+forwarding uses `gvisor.dev/gvisor` (Apache-2.0).

@@ -841,6 +841,62 @@ Windows: one program, and all system traffic
            Part 2, full-tunnel routes, DNS, network lock with the
            Windows Filtering Platform, the kill switch, and the hub
            on Windows that forwards to the internet.
+           2026-12-10: both parts are coded and pushed, with two design
+           notes (docs/design/M6-one-program.md and M6-all-traffic.md).
+           The design note of part 2 was not reviewed by a second person
+           before coding, as the playbook asks: the owner said to go on
+           without asking. It is for R6.
+           What ran on macOS: tools/check (gofmt, vet, staticcheck and
+           every test), and the tests of internal/forward and
+           internal/engine with -race.
+           What ran on the two Windows 10 machines, with the build in
+           review folders and "tuntap run" in place of the service; the
+           client is the virtual machine on the hub:
+           - Part 1, on the hub: tuntap version, status and up in six
+             ways with the whole answer and the right exit code (pipes,
+             the console of cmd, "> file", "start /wait", "start /wait
+             cmd /c ... > file", PowerShell with a pipe); help; run in a
+             console.
+           - Part 2, full tunnel on the client with the hub on Windows:
+             the 27 rules of the lock in the firewall; the machine
+             unreachable from outside (port 22) and the hub's address on
+             the network not reached from it; through the tunnel a name
+             looked up by 1.1.1.1, http://1.1.1.1/ 301 and
+             https://www.google.com/ 200 with 89 kB; the same
+             connections in "conns" on the hub, and in netstat as made
+             by tuntap.exe of the hub.
+           - An address denied on the hub: nothing came from it on the
+             client, the rest worked; "conns" on the hub says deny.
+           - Kill switch on: "down" took the lock off with the switch
+             on. After the server was killed the rules stayed and the
+             machine stayed cut off, until "tuntap kill-switch off",
+             which works without a server.
+           - Kill switch off: after the server was killed the machine
+             was reachable at once, with no rule left.
+           - The window of the one program on the desktop of the client
+             shows the two new rows (DNS, kill switch).
+           - The Windows-only tests of the final code, on the client.
+           Found by these runs and fixed: "tuntap kill-switch on"
+           answered "takes no body" and did nothing (two tests go
+           through the real server now); the route of one address that
+           keeps a hub outside the tunnel was never taken off at "down"
+           (found while writing the design note; it is tested without
+           Windows, as the hub of the test machines is on their own
+           network); multicast packets of a client were counted as
+           passed by the lists.
+           One lesson: the first run locked the client with no way back
+           but its console, through the hypervisor's keyboard. From then
+           on every run that locks a machine schedules a task first that
+           takes the tunnel down and the lock off minutes later.
+           What did not run: install and uninstall with the PATH, and
+           "sign-in on" and "off" (settings of the machine: the owner's
+           go-ahead was not asked for); a double-click; a packet capture
+           outside the machine (the leak test of the playbook); a server
+           on the internet side that logs the address it sees; a hub
+           reached through a default route; uninstall with rules that
+           stayed; IPv6; the button of the kill switch in the window; the
+           throughput. Both machines are as they were: state folders as
+           before (by hash on the hub), no process, no rule, no task.
   [ ] R6   Tech and code review of M6.
   [ ] S6   Security review of M6 (full).
            Areas: the one program and the network lock, plus every

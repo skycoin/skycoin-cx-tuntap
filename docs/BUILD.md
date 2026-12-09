@@ -27,8 +27,8 @@ From the root of the repository:
 
     go run ./tools/build
 
-This builds `tuntap-server`, `tuntap-cli` and `tuntap-gui` for the
-machine it runs on, into `out/<os>_<arch>/`.
+This builds `tuntap`, the one program, for the machine it runs on, into
+`out/<os>_<arch>/`.
 
 For another target:
 
@@ -47,12 +47,13 @@ For Windows the programs end with `.exe`, `wintun.dll` and its
 `LICENSE.txt` are copied next to them, and for `amd64` and `arm64`
 `cx.exe` and its `LICENSE-cx.txt` are copied next to them too.
 
-`tuntap-gui` is built in two ways. For `windows/amd64` and
+`tuntap` is built in two ways. For `windows/amd64` and
 `windows/arm64` it is the program of the tray, with no console
 (`-H=windowsgui`), and with the build tag `production`, which takes the
-developer tools and the context menu out of its web engine. For every
-other target it is a console program that says it does not run there
-yet.
+developer tools and the context menu out of its web engine. A command
+finds the console of the program that started it (M6, "The commands").
+For every other target it is a console program that has every command,
+and says that the window does not run there yet.
 
 The build script does seven things, in this order:
 
@@ -63,27 +64,27 @@ The build script does seven things, in this order:
    `third_party/MANIFEST.txt`: every listed file must be there with its
    SHA-256, and nothing else may be in the folder. It stops if one byte
    of a file differs.
-4. For a target where the GUI runs it checks that the two resource files
-   of `tuntap-gui` are the ones this tool makes (next subsection).
-5. It builds the three programs with `-trimpath`, so that no path of
-   the build machine is in them.
+4. For a target where the window runs it checks that the two resource
+   files of `tuntap` are the ones this tool makes (next subsection).
+5. It builds `tuntap` with `-trimpath`, so that no path of the build
+   machine is in it.
 6. For Windows it copies `wintun.dll` for the target's architecture
    and its licence next to the programs, and checks their SHA-256 hashes.
 7. For Windows `amd64` and `arm64` it copies `cx.exe` and its licence
    (`LICENSE-cx.txt`) next to the programs, and checks their SHA-256
    hashes. `windows/386` has no `cx.exe`.
 
-### The resource files of tuntap-gui
+### The resource files of tuntap
 
-Windows reads two things from `tuntap-gui.exe` before it runs anything.
+Windows reads two things from `tuntap.exe` before it runs anything.
 The manifest makes it ask for the rights of an administrator when the
 program starts, and draw the window as sharp as the screen is. The icon
 is the sign of a tunnel that is up. Both are in two object files next to
 the program:
 
-    cmd/tuntap-gui/tuntap-gui.manifest
-    cmd/tuntap-gui/rsrc_windows_amd64.syso
-    cmd/tuntap-gui/rsrc_windows_arm64.syso
+    cmd/tuntap/tuntap.manifest
+    cmd/tuntap/rsrc_windows_amd64.syso
+    cmd/tuntap/rsrc_windows_arm64.syso
 
 The go command links each file into the program it builds for that
 architecture. They are never changed by hand. They are made from the
@@ -210,7 +211,8 @@ every push to the main branch. The workflow is
   adapter `tuntap` and takes it away again: run it while the service
   is not up. Two more are opt-in, and need the desktop (M5):
   `TestTheFolderOfTheGUIIsPrivate` in `internal/svc`
-  (`TUNTAP_SERVICE_TEST=1`: it makes the folder of `tuntap-gui`) and
+  (`TUNTAP_SERVICE_TEST=1`: it makes the folder `%ProgramData%\tuntap-gui`)
+   and
   `TestAProgramStartedAsTheDesktopUserHasNoAdministratorRights`
   (`TUNTAP_DESKTOP_TEST=1`: it starts a program as the user of the
   desktop, from a console that runs as administrator).
@@ -228,7 +230,7 @@ run on Ubuntu.
 
 ## What a built program says about itself
 
-    go version -m out/windows_amd64/tuntap-server.exe
+    go version -m out/windows_amd64/tuntap.exe
 
 lists the build settings: `CGO_ENABLED=0`, `GOOS`, `GOARCH` and
 `-trimpath=true`. When the repository is a git clone, it also shows
@@ -246,20 +248,24 @@ the rule of Windows Firewall that lets what the filter passed come in.
 M4 brings the CX manager: the server starts, stops, restarts and logs
 CX program instances as separate child processes outside the packet
 path, with `.cx` files taken only from `C:\Program Files\tuntap\cx`.
-M5 brings the program of the tray (`tuntap-gui`): the window of tuntap
-with the sign of the tunnel, the peers, the lists, the traffic and the
-CX programs, and the command line of `tuntap-cli` under its tabs. It
-listens on no port; it runs every command in its own process, as the
-CLI does, over the server's local socket.
-macOS (M7) and Linux (M9) do not run yet; the programs say so.
+M5 brings the program of the tray: the window of tuntap with the sign of
+the tunnel, the peers, the lists, the traffic and the CX programs, and
+the command line under its tabs. It listens on no port; it runs every
+command in its own process, over the server's local socket.
+M6 makes it one program, `tuntap`: the window, the service and every
+command of the terminal (part 1). And it brings all system traffic: a
+full tunnel, DNS on the adapter, the network lock, the kill switch, and
+the hub that forwards to the internet (part 2). See "Full-tunnel mode
+and the kill switch", `docs/design/M6-one-program.md` and
+`docs/design/M6-all-traffic.md`.
+macOS (M7) and Linux (M9) do not run yet; the program says so.
 
 ### Install
 
 1. Build for Windows (see "Build"). The folder `out/windows_amd64/`
-   holds `tuntap-server.exe`, `tuntap-cli.exe`, `tuntap-gui.exe`,
-   `wintun.dll`, `LICENSE.txt`, `cx.exe` and `LICENSE-cx.txt`. The
-   machine needs the WebView2 Runtime of Microsoft Edge for the window
-   of `tuntap-gui`, installed for all users; Windows 10 and Windows 11
+   holds `tuntap.exe`, `wintun.dll`, `LICENSE.txt`, `cx.exe` and
+   `LICENSE-cx.txt`. The machine needs the WebView2 Runtime of Microsoft
+   Edge for the window, installed for all users; Windows 10 and Windows 11
    have it. A copy that one user installed is refused: the program runs
    as administrator, and it must not load the runtime from a folder that
    user can change (S5-06).
@@ -272,7 +278,11 @@ macOS (M7) and Linux (M9) do not run yet; the programs say so.
    run them.
 3. Open a command prompt with "Run as administrator" and run:
 
-       "C:\Program Files\tuntap\tuntap-server.exe" install
+       "C:\Program Files\tuntap\tuntap.exe" install
+
+   `install` also puts `C:\Program Files\tuntap` in the PATH of the
+   machine, once, so that `tuntap` can be typed from any folder in a new
+   terminal (M6). `uninstall` takes it away.
 
    This makes the state folder `%ProgramData%\tuntap` with a
    `config.json` of default values, registers the service `tuntap`,
@@ -298,6 +308,9 @@ macOS (M7) and Linux (M9) do not run yet; the programs say so.
    when it was taken away or switched off by hand. `uninstall` removes
    both rules.
 
+   An `install` over a service that runs stops the service and starts it
+   again, so that the new program is the one that runs.
+
    Windows counts the service as running only once the server has its
    state folder, its log and its local socket: `install` returns then.
    The adapter comes after that, and can take minutes after a boot.
@@ -308,43 +321,73 @@ Check it:
 
     Get-Service tuntap
     Get-NetAdapter tuntap
-    & "C:\Program Files\tuntap\tuntap-cli.exe" status
+    & "C:\Program Files\tuntap\tuntap.exe" status
 
 ### The commands
 
-    tuntap-server run         in a console, for debugging; Ctrl+C stops it
-    tuntap-server service     what Windows starts; not for by hand
-    tuntap-server install
-    tuntap-server uninstall   stops and removes the service; the adapter goes with it
-    tuntap-server version
+There is one program (M6). The first word decides what runs; every
+command keeps the name it had.
 
-    tuntap-cli status [-json]
-    tuntap-cli up             makes the adapter and saves that it should be up
-    tuntap-cli down           removes the adapter and saves that it should be down
-    tuntap-cli key [-base64]  the public key of this machine
-    tuntap-cli peer list [-json]
-    tuntap-cli peer add <public-key> <address> [<endpoint>]
-    tuntap-cli peer remove <public-key>
-    tuntap-cli allow list [-json]
-    tuntap-cli allow add <rule>
-    tuntap-cli allow remove <rule>
-    tuntap-cli deny list [-json]
-    tuntap-cli deny add <rule>
-    tuntap-cli deny remove <rule>
-    tuntap-cli conns [-json]
-    tuntap-cli cx list [-json]
-    tuntap-cli cx files [-json]   the .cx files an instance can run
-    tuntap-cli cx add [-autostart] [-restart never|on-failure|always]
+    tuntap                     the window of tuntap, in the tray; a second
+                               start shows the window of the first
+    tuntap hidden              the same, without opening the window
+    tuntap help
+    tuntap version
+
+    tuntap run                 the service in this console, for debugging;
+                               Ctrl+C stops it
+    tuntap service             what Windows starts; not for by hand
+    tuntap install             install the service and start it
+    tuntap uninstall           stop the service and remove it; the adapter
+                               goes with it
+    tuntap service start       start the service, when it does not run
+    tuntap sign-in [on|off]    whether tuntap opens at sign-in (a setting
+                               of the machine)
+
+    tuntap status [-json]
+    tuntap up                  makes the adapter and saves that it should be up
+    tuntap down                removes the adapter and saves that it should be down
+    tuntap key [-base64]       the public key of this machine
+    tuntap peer list [-json]
+    tuntap peer add <public-key> <address> [<endpoint>]
+    tuntap peer remove <public-key>
+    tuntap allow list [-json]
+    tuntap allow add <rule>
+    tuntap allow remove <rule>
+    tuntap deny list [-json]
+    tuntap deny add <rule>
+    tuntap deny remove <rule>
+    tuntap conns [-json]
+    tuntap kill-switch [on|off]   the kill switch of a full tunnel
+    tuntap cx list [-json]
+    tuntap cx files [-json]   the .cx files an instance can run
+    tuntap cx add [-autostart] [-restart never|on-failure|always]
                       [-memory <size>] [-enable <libraries>] <name> <file.cx> [args]
-    tuntap-cli cx remove <name>
-    tuntap-cli cx start | stop | restart <name>
-    tuntap-cli cx run [-memory <size>] [-enable <libraries>] <file.cx> [args]
-    tuntap-cli cx logs [-lines N] [-json] <name>
-    tuntap-cli version
+    tuntap cx remove <name>
+    tuntap cx start | stop | restart <name>
+    tuntap cx run [-memory <size>] [-enable <libraries>] <file.cx> [args]
+    tuntap cx logs [-lines N] [-json] <name>
 
-    tuntap-gui [hidden]       the program of the tray, with the window of tuntap
-    tuntap-gui version        (a double-click starts it; "hidden" is what
-                              the task of the sign-in gives)
+`tuntap help` prints all of this, and a word that is not a command says
+so with the exit code 2.
+
+**Where the answer goes on Windows.** `tuntap.exe` has no console, so
+that a double-click opens no black window. A command writes to what it
+was given at the start when that works (PowerShell, Git Bash and WSL
+give pipes; `> file` gives a file). In cmd it writes to the console of
+cmd, which is the screen. What follows from that:
+
+- cmd does not wait for a command: the prompt comes back at once, and a
+  batch file gets no exit code. To wait, write `start /wait tuntap up`.
+  The answer is on the screen either way.
+- In PowerShell `tuntap status | Out-Host` waits, and `$LASTEXITCODE`
+  has the exit code. Without a pipe PowerShell does not wait either.
+- A command typed in a terminal that is not elevated makes Windows ask
+  for the rights of an administrator first, as a double-click does. The
+  command then waits until the question is answered.
+- Started without a terminal (the Task Scheduler, a shortcut with a
+  command), a command gives no answer, and still does its work: give it
+  a file, as `tuntap status > file`.
 
 A public key is 64 hex characters, or 44 of base64; `key -base64`
 prints the base64 form, as the tools of WireGuard do. `status` shows,
@@ -358,18 +401,15 @@ in `config.json`; `allow remove` and `deny remove` take it away in the
 same way. `conns` shows what passed and what the filter dropped. See
 "The lists".
 
-All three programs need administrator rights. A normal user gets
-"Access is denied" from the CLI: the local socket is a named pipe that
-only SYSTEM and Administrators can open. `tuntap-gui` asks for the
-rights at its start, by its manifest, and does not start without them.
+Every command needs administrator rights: the local socket is a named
+pipe that only SYSTEM and Administrators can open. Started from a
+terminal that is not elevated, `tuntap` asks for the rights by its
+manifest, as a double-click does, and does not start without them.
 
-`tuntap-gui` has no console, so `tuntap-gui version` prints nothing
-when it is started from a command prompt. `tuntap-cli version` says the
-same version.
-
-`uninstall` keeps the program files, the state folder, the folder of
-`tuntap-gui` and the driver of Wintun, and takes the task of the
-sign-in away with the service. The driver stays in the driver store of
+`uninstall` keeps the program files, the state folder, the folder
+`%ProgramData%\tuntap-gui` and the driver of Wintun, and takes the task
+of the sign-in away with the service, and the rules of the network lock
+that stayed (M6). The driver stays in the driver store of
 Windows, since another program on the machine may use it, as one did on
 a machine of the review R2 (docs/reviews/R2.md, R2-04). To remove
 everything, delete the three folders. Take the driver away only when no
@@ -385,14 +425,15 @@ The second takes one away.
 ### The local API
 
 The CLI is the way to call the server. The API under it is HTTP with
-JSON over the local socket. `tuntap-gui` (M5) calls it only through the
-CLI, which it runs in its own process. Every path starts with `/v1`:
+JSON over the local socket. `tuntap` calls it only through the CLI: the
+window (M5) runs the CLI in its own process. Every path starts with `/v1`:
 
 | Method and path      | Body                    | Answer                  |
 |----------------------|-------------------------|-------------------------|
 | `GET /v1/status`     | none                    | the status              |
 | `POST /v1/up`        | none                    | the status that follows |
 | `POST /v1/down`      | none                    | the status that follows |
+| `PUT /v1/kill-switch` | `{"on": true}` or `{"on": false}` | the status that follows |
 | `GET /v1/peers`      | none                    | the list of the peers   |
 | `POST /v1/peers`     | one peer                | the status that follows |
 | `DELETE /v1/peers/{public key}` | none          | the status that follows |
@@ -425,8 +466,9 @@ The status is one object. Its fields are `version`, `state`, `busy`,
 `adapter`, `address`, `routes`, `mtu`, `error`, `role`, `public_key`,
 `udp_port`, `warning`, and `peers`: for each peer its `public_key`,
 `address`, `endpoint`, `last_handshake`, `tx_bytes` and `rx_bytes`.
-`tuntap-cli status -json` and `peer list -json` print them as the API
-sends them. There is no field for a private key.
+Since M6 (config version 4): `full_tunnel`, `kill_switch`, `dns` (the
+servers of the adapter), `lock` and `lock_error`. `tuntap status -json`
+and `peer list -json` print them as the API sends them. There is no field for a private key.
 
 ### What is where
 
@@ -437,11 +479,12 @@ sends them. There is no field for a private key.
     %ProgramData%\tuntap\tuntap.log             the log: two files of 1 MiB at most
     %ProgramData%\tuntap\cx\<name>.log          per-instance CX log: two files of 1 MiB at most
     %ProgramData%\tuntap\cx\<name>\             per-instance CX sandbox folder
-    %ProgramData%\tuntap-gui\                   the log of tuntap-gui
-    %LOCALAPPDATA%\tuntap-gui\webview\           what the web engine of tuntap-gui keeps, in the local data of the user
+    %ProgramData%\tuntap-gui\                   the log of the program of the tray
+    %LOCALAPPDATA%\tuntap-gui\webview\           what the web engine of the window keeps, in the local data of the user
     Task Scheduler, task "\tuntap sign-in"      only when "Start at sign-in" was chosen
     Windows Firewall, inbound rule "tuntap"    only on a hub: its UDP port
     Windows Firewall, inbound rule "tuntap tunnel"   lets in what the filter passed, on the adapter only
+    Windows Filtering Platform, provider "tuntap" the network lock: while a full tunnel is up, and what a crash left with the kill switch on
     \\.\pipe\ProtectedPrefix\Administrators\tuntap    the local socket
     Event Viewer, Windows Logs, Application     when the service did not start or ended with an error
 
@@ -464,7 +507,7 @@ administrator must remove such a folder (or give it the protection of
 the server) and run `install` again. Do not make the folder by hand:
 `install` makes it.
 
-`%ProgramData%\tuntap-gui` has the same protection, and `tuntap-gui`
+`%ProgramData%\tuntap-gui` has the same protection, and the program
 makes it at its first start. It is next to the state folder and not in
 it: the program runs as administrator, and its log must not be where
 another user can change it. In it is `tuntap-gui.log` (two files of 1
@@ -479,7 +522,7 @@ has the rights of that user and nothing more (S5-17).
 ### config.json
 
     {
-      "version": 3,
+      "version": 4,
       "address": "10.10.0.2",
       "routes": [
         "10.10.0.0/24"
@@ -502,29 +545,44 @@ has the rights of that user and nothing more (S5-17).
         ],
         "deny": []
       },
+      "dns": ["1.1.1.1", "8.8.8.8"],
+      "kill_switch": false,
       "cx": {
         "instances": []
       }
     }
 
-The file is written with empty lists as `[]`. A file of version 1 or 2
-is read with empty lists for whatever is missing (default "deny" for
-version 1, no CX instances for versions 1 and 2) and is written as
-version 3 the next time the server saves it.
+The file is written with empty lists as `[]`. A file of version 1, 2 or
+3 is read with what is missing as empty or off (default "deny" for
+version 1, no CX instances for versions 1 and 2, no `dns` and the kill
+switch off for versions 1 to 3) and is written as version 4 the next
+time the server saves it.
 
 address
   The address of this machine in the tunnel. Every machine needs
   another one.
 routes
   The networks whose traffic goes into the tunnel. A default route
-  (`0.0.0.0/0` or `::/0`) is refused until full-tunnel mode exists
-  (M6).
+  (`0.0.0.0/0` or `::/0`) is full-tunnel mode (M6): see "Full-tunnel
+  mode and the kill switch". A hub cannot have one.
+dns (can be left out)
+  The DNS servers of the adapter, as addresses. Each must be reached by
+  a route, and nothing else is asked: in a full tunnel the names are
+  looked up through the tunnel. With none, a full tunnel takes
+  1.1.1.1, 8.8.8.8, 2606:4700:4700::1111 and 2001:4860:4860::8888,
+  those that the routes reach. Outside a full tunnel the adapter has
+  no DNS servers, whatever is here. Changed by hand; it applies at the
+  next `up`.
+kill_switch (can be left out)
+  What happens when a full tunnel goes down by itself: false (off, the
+  default) or true (on). See "Full-tunnel mode and the kill switch".
+  `tuntap kill-switch on` and `off` change it and apply it at once.
 mtu
   From 576 to 1984 on Windows. The transport (wireguard-go) carries
   IP packets of at most 1984 bytes there, and a longer one is lost
   without a word. 1420, the default, is safe.
 up
-  Whether the adapter should be up. `tuntap-cli up` and `tuntap-cli
+  Whether the adapter should be up. `tuntap up` and `tuntap
   down` set it. The server brings the adapter up at every start when
   it is true.
 role
@@ -533,7 +591,7 @@ role
 port
   The UDP port a hub listens on. A client does not use it.
 peers
-  The other machines of the tunnel, each by its public key. `tuntap-cli
+  The other machines of the tunnel, each by its public key. `tuntap
   peer add` and `peer remove` change the list; an edit by hand is read
   at the next `up`, or at the next `peer add` or `peer remove`. Of each
   peer:
@@ -556,7 +614,7 @@ filter
     change applies at the next `up`, like the address.
   allow
     The rules that let traffic pass: each an address, `10.10.0.1`, or
-    a network, `10.10.0.0/24`. `tuntap-cli allow add` and `allow
+    a network, `10.10.0.0/24`. `tuntap allow add` and `allow
     remove` change the list and apply it at once; an edit by hand is
     read at the next `up`. The server writes an address as the one
     address it is, `10.10.0.1/32`.
@@ -565,11 +623,11 @@ filter
     add` and `deny remove`. They win over the allow list.
 cx
   The CX program instances (`instances`, up to 64, and the runs of
-  `tuntap-cli cx run` count against the same limit). Each entry has
+  `tuntap cx run` count against the same limit). Each entry has
   `name`, `file` (relative to `C:\Program Files\tuntap\cx`), `args`,
   `autostart`, `restart` (`never`, `on-failure` or `always`), `memory`
   (bytes, 64 MiB to 1 TiB, default 256 MiB), and `enable` (CX system
-  libraries or `lib.Operation` names). `tuntap-cli cx add` and
+  libraries or `lib.Operation` names). `tuntap cx add` and
   `cx remove` update `config.json`; hand edits apply at the next start
   of the server.
 
@@ -593,14 +651,14 @@ machine, as 64 hex characters. A byte order mark in front of the file is
 passed over, and nothing else may be in front of the key. The server
 makes it at the first start
 with `crypto/ecdh` (X25519). The public key that belongs to it is what
-the hub needs of a client and a client of its hub: `tuntap-cli key`
+the hub needs of a client and a client of its hub: `tuntap key`
 prints it. The server never gives the private key out: it is in no log,
 in no answer of the API, and in no output of the CLI.
 
 The server reads the key at every start and never replaces it: a new
 key would end every tunnel without a word. When the file cannot be read
 as a key, the adapter stays down and `status` says why. To make a new
-key, delete the file and run `tuntap-cli up`; then give every peer the
+key, delete the file and run `tuntap up`; then give every peer the
 new public key.
 
 ### Two machines
@@ -616,30 +674,30 @@ peer, the hub, and reaches it at its endpoint.
    tunnel (for example `10.10.0.1`) and the port (`51820` by default).
    Then apply it:
 
-       tuntap-cli down
-       tuntap-cli up
+       tuntap down
+       tuntap up
 
    The server makes the firewall rule for the port when the hub comes
    up. When it could not, the hub is up all the same and `status`
    shows a warning: no client can reach it until that is fixed.
 3. Read the public key of each machine on that machine:
 
-       tuntap-cli key
+       tuntap key
 
 4. On the hub, make each client a peer, with the client's public key
    and its address in the tunnel, and no endpoint:
 
-       tuntap-cli peer add <public key of the client> 10.10.0.2
+       tuntap peer add <public key of the client> 10.10.0.2
 
    It goes to the tunnel at once and into `config.json`.
 5. On the client, name the hub: its public key, its address in the
    tunnel, and where it is reached on the network. Either edit
-   `config.json` (`peers`) and run `tuntap-cli down` and `tuntap-cli
+   `config.json` (`peers`) and run `tuntap down` and `tuntap
    up`, or, while the adapter is up already:
 
-       tuntap-cli peer add <public key of the hub> 10.10.0.1 203.0.113.7:51820
+       tuntap peer add <public key of the hub> 10.10.0.1 203.0.113.7:51820
 
-6. Check it on both machines: `tuntap-cli status` shows the other
+6. Check it on both machines: `tuntap status` shows the other
    machine under `Peers`. `Handshake` says `(none)` until the first
    packet: a client sends one when the tunnel comes up, and on a hub it
    says `(none)` until a client sends.
@@ -670,10 +728,10 @@ peer, the hub, and reaches it at its endpoint.
    list, since the default is "deny". On each machine, allow what it
    should reach, one machine or the network of the tunnel:
 
-       tuntap-cli allow add 10.10.0.0/24
+       tuntap allow add 10.10.0.0/24
 
    It goes to the filter at once and into `config.json`, and it is
-   still there after a restart. Until then, `tuntap-cli conns` shows
+   still there after a restart. Until then, `tuntap conns` shows
    each ping as dropped. See "The lists".
 
 **After a restart.** The service starts by itself and brings the
@@ -712,7 +770,7 @@ from that client: it shows the same when the client is off and when the
 client cannot reach it. And on a client, a wrong key for the hub looks
 the same as a hub that is not reached: `Handshake: (none)` and
 `Received: 0 B` while `Sent` grows. Give the right key (`peer remove`
-and `peer add`), or `tuntap-cli down` and `up` after a change of the
+and `peer add`), or `tuntap down` and `up` after a change of the
 file: the handshake follows at once.
 
 **Throughput.** Measure it over the tunnel with iperf3: on the hub
@@ -720,7 +778,7 @@ file: the handshake follows at once.
 with `-R` for the other direction. The MTU of the tunnel is `mtu` from
 `config.json`. Measure on a path that loses no packets. On one that
 loses, the tunnel gives a fraction of what it can. The processor holds
-it back too: `tuntap-server` takes most of one processor on each side
+it back too: `tuntap` takes most of one processor on each side
 for 115 to 140 Mbit/s, and a client with one processor gave half of
 that. On an old laptop with two cores, shared by the hub and a client
 in VirtualBox on it, the tunnel gave 114 to 140 Mbit/s over TCP and
@@ -735,18 +793,18 @@ lists of M3 ran on the same two machines, with the filter on
 
 To change the address or the routes, edit the file in an editor that
 runs as administrator. The server reads the file at every `up`, so
-`tuntap-cli down` and `tuntap-cli up` apply the change, and nothing
+`tuntap down` and `tuntap up` apply the change, and nothing
 that you edited is lost when the server saves the `up` setting. An `up`
 while the adapter is up already leaves the adapter as it is: `status`
 shows the address, the routes and the MTU that the adapter has, and the
 log says that the file changed. If the file cannot be read at startup,
 the adapter stays down. If it becomes invalid while the adapter is
 running, `up` reports the error and leaves the adapter running with its
-applied settings. `tuntap-cli status` reports the error in both cases.
+applied settings. `tuntap status` reports the error in both cases.
 Since M5 the service reads the file again at every `status`: when it can
 be read, the lists, the peers and the CX instances are back without a
-restart of the service, and `tuntap-cli up` brings the adapter up. The
-window of `tuntap-gui` does both under "Read it again".
+restart of the service, and `tuntap up` brings the adapter up. The
+window of `tuntap` does both under "Read it again".
 
 If Windows reports an address conflict, choose a different address in
 `config.json`. The server leaves the other adapter's address in place.
@@ -769,11 +827,11 @@ installation, with empty lists and the default "deny", passes nothing
 until an administrator allows something. A rule is for every port and
 every protocol: ports are not matched.
 
-    tuntap-cli allow add 10.10.0.0/24     the network of the tunnel may pass
-    tuntap-cli deny add 10.10.0.9         but this machine may not
-    tuntap-cli allow list
-    tuntap-cli deny remove 10.10.0.9
-    tuntap-cli status                     the default, and both lists
+    tuntap allow add 10.10.0.0/24     the network of the tunnel may pass
+    tuntap deny add 10.10.0.9         but this machine may not
+    tuntap allow list
+    tuntap deny remove 10.10.0.9
+    tuntap status                     the default, and both lists
 
 A change is applied at once, without a restart, and saved in
 `config.json`. A rule that cannot be used is refused, for example one
@@ -796,7 +854,7 @@ the filter keeps what it had. While the adapter is down there is no
 filter: a change goes into `config.json` only, `status` shows it, and
 `up` applies it.
 
-`tuntap-cli conns` shows what the filter saw: for each connection, in
+`tuntap conns` shows what the filter saw: for each connection, in
 each direction, whether its packets passed or were dropped, the
 addresses and ports, when a packet was seen first and last, and how
 many there were. The entry seen last comes first. The table holds at
@@ -814,20 +872,76 @@ decided: R3 ran IPv4 only.
 
 The design of the filter is in `docs/design/M3-allow-deny-lists.md`.
 
+### Full-tunnel mode and the kill switch (M6)
+
+With a default route in `routes`, all traffic of the machine goes through
+the tunnel. Windows only, for now.
+
+1. On the hub, say what its clients may reach. The lists of the hub decide
+   for every packet that it forwards: `tuntap allow add 0.0.0.0/0` lets
+   everything of IPv4 pass, and a `deny add` wins over it.
+2. On the client, the same. The lists are on every machine, and with the
+   default "deny" and an empty allow list a client passes nothing, also in
+   a full tunnel.
+3. On the client, put `"0.0.0.0/0"` in `routes` (and `"::/0"` for IPv6),
+   name the DNS servers in `dns`, then run `tuntap down` and `tuntap up`.
+
+What happens then:
+
+- **Routes.** The adapter has a route to everything, with metric 1. The hub
+  stays outside the tunnel: its address is found before the routes are set,
+  and it keeps the way it had without the tunnel.
+- **DNS.** The adapter gets the servers of `dns`. With none there, a full
+  tunnel takes 1.1.1.1, 8.8.8.8, 2606:4700:4700::1111 and
+  2001:4860:4860::8888, those that the routes reach. Names are looked up
+  through the tunnel.
+- **The network lock.** Rules in the Windows Filtering Platform stop what
+  would go around the tunnel. They permit loopback traffic, the tunnel,
+  the program `tuntap.exe` itself (its connection to the hub), DHCP and the
+  neighbour discovery of IPv6, and block everything else, IPv4 and IPv6.
+  `tuntap status` shows `Full tunnel: on` and `Lock: on`.
+- **The hub** sends what its lists let through to the internet, in its own
+  name: a server on the internet sees the hub, not the client. A ping to
+  the internet does not cross a hub.
+- **The kill switch** says what happens when the tunnel goes down by
+  itself: the server dies, or the adapter goes. (When only the hub is not
+  reached, the tunnel stays up and nothing leaves the machine, whatever
+  the switch says.)
+  `tuntap kill-switch` says whether it is on; `tuntap kill-switch on` and
+  `off` turn it and save it in `config.json` (`kill_switch`).
+
+  | | off (the default) | on |
+  |---|---|---|
+  | the rules of the lock | go when the server ends | stay in the system |
+  | tunnel down by itself | the machine uses the internet as before | nothing leaves the machine |
+  | `tuntap down` | the lock goes off | the lock goes off, the same |
+  | getting the network back | | `tuntap down`; with no server, `tuntap kill-switch off` |
+
+  `tuntap kill-switch off` also works when the service does not run. With
+  the switch on and the tunnel down by itself, the machine cannot be
+  reached from another machine either.
+
+**A wrong setting can cut a machine off from the network.** Develop on
+virtual machines with snapshots, and with the kill switch off. On a
+machine that is cut off, at its own keyboard: `tuntap kill-switch off`.
+
+The window shows the DNS servers and the kill switch under "..." and
+turns it with a button. The design is in `docs/design/M6-all-traffic.md`.
+
 ### CX programs
 
 Put `.cx` files in `C:\Program Files\tuntap\cx\` (only administrators
 can write there). Register, run and inspect instances from an
 administrator shell:
 
-    tuntap-cli cx add -autostart -restart on-failure worker worker.cx --mode fast
-    tuntap-cli cx start worker
-    tuntap-cli cx list
-    tuntap-cli cx logs -lines 100 worker
-    tuntap-cli cx stop worker
-    tuntap-cli cx run once.cx
+    tuntap cx add -autostart -restart on-failure worker worker.cx --mode fast
+    tuntap cx start worker
+    tuntap cx list
+    tuntap cx logs -lines 100 worker
+    tuntap cx stop worker
+    tuntap cx run once.cx
 
-Each instance runs as a direct child process of `tuntap-server` without
+Each instance runs as a direct child process of `tuntap` without
 a shell, with a clean environment and its own sandbox folder under
 `%ProgramData%\tuntap\cx\<name>\`. On Windows the server places itself
 in a server-wide `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` job before
@@ -846,7 +960,7 @@ of cx, which are those of the service. The design note is in
 
 ### The program of the tray
 
-Double-click `tuntap-gui.exe`. Windows asks once for the rights of an
+Double-click `tuntap.exe`. Windows asks once for the rights of an
 administrator, and the sign of the tunnel is in the tray. A click on the
 sign opens the window; a click on it again, Esc, or the focus that goes
 to another program closes it. Right-click gives the menu of the tray,
@@ -857,23 +971,23 @@ The window shows the sign of the tunnel, with what is to do ("Bring up",
 "Take down", "Try again", "Start the service"), and the tabs Peers,
 Lists, Traffic and Programs. Every form says under it the command of the
 CLI that does what it does. Under the tabs is the command line (`Ctrl+K`),
-with every command of `tuntap-cli`: the same words, the same answers, as
-the program runs the CLI in its own process. "..." has the rest: the
+with every command of the terminal: the same words, the same answers, as
+the program runs the command in its own process. "..." has the rest: the
 address and the key of this machine, `config.json` and the folder of the
 CX programs, "Keep open as a window", "Start at sign-in" and "Quit".
 
 What to know:
 
-- `tuntap-gui` runs as administrator, with everything in it. The page
+- `tuntap` runs as administrator, with everything in it. The page
   is in the program and loads nothing from anywhere else (a content
   security policy that names no other origin), and the program listens
   on no port: there is no address to open and nothing to reach from
   another program.
 - "Start at sign-in" makes a task in the Task Scheduler of Windows,
-  `\tuntap sign-in`, that starts `tuntap-gui` with the highest rights of
+  `\tuntap sign-in`, that starts `tuntap` with the highest rights of
   the user when the user signs in. It is a setting of the machine.
-  `tuntap-server uninstall` takes it away. It is made only when
-  `tuntap-gui.exe` is in `C:\Program Files\tuntap`: the task starts the
+  `tuntap uninstall` takes it away, and so does `tuntap sign-in off`.
+  It is made only when `tuntap.exe` is in `C:\Program Files\tuntap`: the task starts the
   program with the rights of an administrator without asking, and only
   administrators can change the files there.
 - "Keep open as a window" makes the flyout a window that stays: it has
@@ -891,10 +1005,12 @@ What to know:
   reads the file again then; when it is right, the lists, the peers and
   the CX programs are back, and "Bring up" brings the adapter up.
 - The window needs the WebView2 Runtime of Microsoft Edge for all
-  users. Windows 10 and Windows 11 have it. Without it `tuntap-gui`
-  says so before it opens anything; a copy for one user is not used.
+  users. Windows 10 and Windows 11 have it. Without it `tuntap` says so
+  before it opens anything; a copy for one user is not used.
 - Started while it runs already, the second program only opens the
-  window of the first.
+  window of the first. That is `tuntap` without a word, in a terminal.
+- Under "..." are the DNS servers of the adapter and the kill switch,
+  with a button to turn it on and off (M6).
 - The log of the program is `%ProgramData%\tuntap-gui\tuntap-gui.log`.
   A message of an error that ends the program is shown in a window too.
 
@@ -904,7 +1020,7 @@ and why, is in `docs/design/M5-desktop-gui.md`.
 ### Debugging in a console
 
     net stop tuntap
-    "C:\Program Files\tuntap\tuntap-server.exe" run
+    "C:\Program Files\tuntap\tuntap.exe" run
 
 The log then goes to the console and to the log file. The console says
 when the server is ready and the CLI can connect. Only one server can
@@ -1101,68 +1217,68 @@ source.
 not follow. Run `go mod vendor`.
 
 **"Access is denied. Only an administrator can control tuntap"** (from
-`tuntap-cli`). Start the command prompt with "Run as administrator".
+`tuntap`). Start the command prompt with "Run as administrator".
 
-**"The tuntap service is not running"** (from `tuntap-cli`). Start it
-with `net start tuntap`. When it is not installed, run `tuntap-server
+**"The tuntap service is not running"** (from any command). Start it
+with `net start tuntap`. When it is not installed, run `tuntap
 install`.
 
-**"the program files are not in Program Files"** (from `tuntap-server
+**"the program files are not in Program Files"** (from `tuntap
 install`). The programs must be in the folder `tuntap` in Program
 Files. See "Running on Windows".
 
 **"the state folder: ... is owned by ..."** or **"the state folder:
 ... does not have the protection that install gives the state
 folder"** (from
-`tuntap-server install`, or in the log when the service starts). The
+`tuntap install`, or in the log when the service starts). The
 folder was not made by `install`, or its protection was changed after
 that. Another account could have put a `config.json` in it. Remove the
 folder (or give it the protection of the server) and run `install`
 again. See "What is where".
 
-**"wintun.dll was not found"** (from `tuntap-cli up`, or in the log).
-`wintun.dll` must be next to `tuntap-server.exe`. Copy it from the
+**"wintun.dll was not found"** (from `tuntap up`, or in the log).
+`wintun.dll` must be next to `tuntap`. Copy it from the
 build output.
 
 **"the service did not come up: it stopped again with exit code 1,
-before the server was ready"** (from `tuntap-server install`). The
+before the server was ready"** (from `tuntap install`). The
 server failed while it started, for example because the protection of
 the state folder was changed after `install`. The Event Viewer
 (Windows Logs, Application, source `tuntap`) has the reason. Windows
 starts the service again after a while, and it fails again until that is
 fixed.
 
-**The service is "running" but there is no adapter.** Run `tuntap-cli
+**The service is "running" but there is no adapter.** Run `tuntap
 status`: it shows the error of the last `up`. After a boot the server
 tries for five minutes to make the adapter; while it does, `status`
 says so. The log and the Event Viewer have the details.
 
-**"cannot listen on the UDP port 51820: ..."** (from `tuntap-cli up` on a
+**"cannot listen on the UDP port 51820: ..."** (from `tuntap up` on a
 hub, or in `status` or the log after a boot). Another program has the
 port. The server says so at once, and does not try again. Give the hub
 another `port` in `config.json`, or end the other program and run
-`tuntap-cli up`. On Windows the bind of WireGuard does not fail on a
+`tuntap up`. On Windows the bind of WireGuard does not fail on a
 port that another socket has, so `tuntap` asks for the port of a hub
 before WireGuard binds it, and exclusively. That is asked once, before
 WireGuard binds: a socket that comes later is not stopped by it.
 
-**"the MTU ... is above 1984"** (from `tuntap-cli up`). On Windows the
+**"the MTU ... is above 1984"** (from `tuntap up`). On Windows the
 transport carries IP packets of at most 1984 bytes. Give the adapter a
 smaller `mtu`.
 
-**"asking the adapter for its MTU: ..."** (from `tuntap-cli up`). The
+**"asking the adapter for its MTU: ..."** (from `tuntap up`). The
 adapter is there but does not say its MTU, so nothing says whether its
-packets fit what the transport carries. `tuntap-cli down` and `up` make
+packets fit what the transport carries. `tuntap down` and `up` make
 the adapter again.
 
 **"the transport stopped by itself"** (in `status`, and in the log).
 The transport could not read the adapter any more and closed it: the
 adapter was removed by hand, or its driver went away. The server brings
 the adapter up again on its own when it was up for a minute or more;
-before that, `tuntap-cli up` does it. The setting in `config.json`
+before that, `tuntap up` does it. The setting in `config.json`
 stays "up".
 
-**"context canceled"** (from `tuntap-cli up`). Another `up` or a `down`
+**"context canceled"** (from `tuntap up`). Another `up` or a `down`
 ended this one: an `up` that runs ends when a newer one comes, so that
 nobody waits for the minutes of a boot. When the newer one was an `up`,
 it brings the adapter up, which is what both asked for: ask `status`.
@@ -1177,11 +1293,11 @@ machine's public address says nothing about UDP.
 **"Request timed out." from a ping through the tunnel, or a connection
 through the tunnel that gets no answer**, while `status` shows a
 handshake on both machines. Two things drop a packet without a word:
-the lists of the filter and Windows Firewall. `tuntap-cli conns` on the
+the lists of the filter and Windows Firewall. `tuntap conns` on the
 machine that sends says which. An entry with `deny`: the filter drops
 the address, since it is in the deny list, or in neither list while the
-default is "deny". `tuntap-cli status` shows the lists, and
-`tuntap-cli allow add <rule>` lets the address pass (step 7 of "Two
+default is "deny". `tuntap status` shows the lists, and
+`tuntap allow add <rule>` lets the address pass (step 7 of "Two
 machines"). An entry with `allow` and no answer: the packet went
 through the tunnel, and Windows Firewall did not let it come in. The
 rule of the tunnel could not be made, and `status` shows a warning
@@ -1192,35 +1308,35 @@ switch its log on (`Set-NetFirewallProfile -LogBlocked True`): it is
 packet of the tunnel has an address of the tunnel in it.
 
 **"config.json: invalid config: it is written in UTF-16 or in UTF-32
-..."** (from `tuntap-cli up` or `down`, or in `status`). An editor or a
+..."** (from `tuntap up` or `down`, or in `status`). An editor or a
 redirection of Windows PowerShell saved the file in UTF-16. Save it as
 UTF-8. A byte order mark in front of the file is passed over.
 
 **"Warning: the firewall rule for the UDP port ... could not be made"**
-(from `tuntap-cli status`). The hub is up, but its port is not open in
+(from `tuntap status`). The hub is up, but its port is not open in
 Windows Firewall, so no client reaches it. The Windows Firewall service
 (`MpsSvc`) must run, and the server needs administrator rights for the
-rule. `tuntap-cli down` and `up` try again.
+rule. `tuntap down` and `up` try again.
 
 **"Warning: the firewall rule for the tunnel adapter "tuntap" could not
-be made"** (from `tuntap-cli status`). The adapter is up, but Windows
+be made"** (from `tuntap status`). The adapter is up, but Windows
 Firewall lets nothing come in on it: nothing reaches this machine
 through the tunnel, whatever the lists say. As below, the Windows
-Firewall service must run. `tuntap-cli down` and `up` try again.
+Firewall service must run. `tuntap down` and `up` try again.
 
 **"Warning: the firewall rule of a hub could not be taken away"** (from
-`tuntap-cli status`, on a machine that is a client now). A rule of the
+`tuntap status`, on a machine that is a client now). A rule of the
 time when the machine was a hub is still in Windows Firewall: its old
 UDP port is open, and nothing of tuntap listens on it. As above, the
-Windows Firewall service must run. `tuntap-cli down` and `up` try again,
+Windows Firewall service must run. `tuntap down` and `up` try again,
 and so does the next start of the server.
 
-**"reading the private key: ..."** (from `tuntap-cli up`, or in
+**"reading the private key: ..."** (from `tuntap up`, or in
 `status`). `private.key` cannot be read as a key. The server does not
 replace it, and does not try again: an administrator has to decide. See
 "private.key".
 
-**"the public key of this machine"** (from `tuntap-cli up`, or from
+**"the public key of this machine"** (from `tuntap up`, or from
 `peer add`). A peer must be another machine, with a key of its own.
 
 **"there is a peer with the public key ... already"**, **"there is a
@@ -1238,22 +1354,22 @@ says it must be: an address alone, `10.10.0.9`, or its network,
 Nothing was changed.
 
 **"the allow list has the rule ... already"** (from `allow add`). The
-list has it. `tuntap-cli allow list` shows the rules of the list; take
+list has it. `tuntap allow list` shows the rules of the list; take
 one away with `allow remove`.
 
 **"the deny list has no rule ..."** (from `deny remove`). The list has
-no such rule. `tuntap-cli deny list` shows the rules it has, in the
+no such rule. `tuntap deny list` shows the rules it has, in the
 form that `remove` takes.
 
 **'config.json: invalid config: "filter": "default" is "block", and it
 is "deny" or "allow"'**, **'config.json: invalid config: "10.10.0.9/24":
 10.10.0.9/24 has bits after the network; write it as 10.10.0.0/24'**
 or **'config.json: invalid config: the allow list has the rule
-10.10.0.0/24 twice'** (from `tuntap-cli up`, or in `status`). The lists
+10.10.0.0/24 twice'** (from `tuntap up`, or in `status`). The lists
 in `config.json` cannot be read. The adapter does not come up, so
 nothing passes. Correct the file as the message says.
 
 **"config.json: invalid config: it has version 3, and this program reads
-versions 1 to 2"** (from `tuntap-cli up`, or in `status`). The file was
+versions 1 to 2"** (from `tuntap up`, or in `status`). The file was
 written by a program that is newer than this one. Put back a file this
 program reads: a file of version 1 or 2.
