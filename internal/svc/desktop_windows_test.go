@@ -89,7 +89,10 @@ func TestAnElevatedProcessStartsTheFileManagerOnlyAsTheDesktopUser(t *testing.T)
 	calls = nil
 	readErr := errors.New("GetTokenInformation failed")
 	processElevated = func() (bool, error) { return false, readErr }
-	openAsShellUser = func(string, ...string) error { return userErr }
+	openAsShellUser = func(app string, args ...string) error {
+		calls = append(calls, "as the desktop's user "+strings.Join(append([]string{app}, args...), " "))
+		return userErr
+	}
 	err := openFolder(folder)
 	if !errors.Is(err, readErr) || !errors.Is(err, userErr) {
 		t.Errorf("elevation unknown: err = %v, want both errors", err)
@@ -263,7 +266,10 @@ func TestSignInWhenThereIsNoTask(t *testing.T) {
 	if err := SetSignIn(false); err != nil {
 		t.Errorf("SetSignIn(false) without a task gave %v", err)
 	}
-	if want := []string{"/Query /FO CSV /NH"}; !slices.Equal(s.asked(), want) {
+	// Each asks the Task Scheduler for its tasks first: SignInInstalled to
+	// say whether there is one, and SetSignIn to see that there is nothing
+	// to take away.
+	if want := []string{"/Query /FO CSV /NH", "/Query /FO CSV /NH"}; !slices.Equal(s.asked(), want) {
 		t.Errorf("asked %v, want %v", s.asked(), want)
 	}
 }

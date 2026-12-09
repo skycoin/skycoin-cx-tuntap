@@ -297,7 +297,11 @@ func TestMakePrivateDir(t *testing.T) {
 	if err := checkDir(dir, checkPrivateSecurity); err != nil {
 		t.Errorf("the folder that was made is not accepted: %v", err)
 	}
-	// What is made below it gets the protection of the folder.
+	// What is made below it gets the protection of the folder: it takes
+	// its access list from the folder, and that is the one of the state
+	// folder. (hasOtherAccess says no only of a folder that is protected
+	// itself: MakePrivateDir protects the folder, and not what is below
+	// it.)
 	inside := filepath.Join(dir, "webview")
 	if err := os.Mkdir(inside, 0o700); err != nil {
 		t.Fatal(err)
@@ -310,8 +314,8 @@ func TestMakePrivateDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if other, err := hasOtherAccess(sd, descriptor(dirSDDL)()); err != nil || other {
-		t.Errorf("the folder below has another protection (%v)", err)
+	if !sameACEs(t, sd, descriptor(dirSDDL)()) {
+		t.Errorf("the folder below does not take its protection from the folder")
 	}
 
 	if err := MakePrivateDir("relative\\gui"); err == nil || !strings.Contains(err.Error(), "absolute") {
@@ -331,17 +335,60 @@ func TestMakePrivateDir(t *testing.T) {
 	if err := MakePrivateDir(owned); err != nil {
 		t.Fatal(err)
 	}
-	users, err := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
+	// The owner is set to the account of this process, which is neither
+	// SYSTEM nor Administrators. That needs no right: a process may make
+	// its own account the owner of its folder. (Another account, as
+	// Builtin\Users, would need SeRestorePrivilege, which is off in the
+	// token of an administrator.)
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		t.Fatal(err)
 	}
+	if isTrusted(user.User.Sid) {
+		t.Skip("this process runs as SYSTEM or as Administrators: its own folder is one that tuntap made")
+	}
 	if err := windows.SetNamedSecurityInfo(owned, windows.SE_FILE_OBJECT,
-		windows.OWNER_SECURITY_INFORMATION, users, nil, nil, nil); err != nil {
+		windows.OWNER_SECURITY_INFORMATION, user.User.Sid, nil, nil, nil); err != nil {
 		t.Skipf("this system does not let the test give the folder another owner: %v", err)
 	}
 	if err := MakePrivateDir(owned); err == nil || !strings.Contains(err.Error(), "owned by") {
 		t.Errorf("a folder that another account owns gave %v; want it refused", err)
 	}
+}
+
+// sameACEs says whether the access entries of found are those of want, one
+// by one: the kind, the access and the account. It does not count whether
+// the list is protected itself or comes from the folder above, nor where
+// an entry goes to: hasOtherAccess counts that, for a folder that is
+// protected itself.
+func sameACEs(t *testing.T, found, want *windows.SECURITY_DESCRIPTOR) bool {
+	t.Helper()
+	foundACL, _, err := found.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantACL, _, err := want.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if foundACL == nil || wantACL == nil || foundACL.AceCount != wantACL.AceCount {
+		return false
+	}
+	for i := uint32(0); i < uint32(foundACL.AceCount); i++ {
+		foundACE, err := aceAt(foundACL, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantACE, err := aceAt(wantACL, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if foundACE.kind != wantACE.kind || foundACE.mask != wantACE.mask ||
+			!foundACE.sid.Equals(wantACE.sid) {
+			return false
+		}
+	}
+	return true
 }
 
 // TestCheckPrivateSecurity covers the answers without a folder, as

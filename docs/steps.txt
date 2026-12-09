@@ -493,6 +493,13 @@ CX manager
            Windows machine was here, so S4-02's window and the
            low-privilege attack still need one.
            See docs/reviews/S4.md.
+           2026-12-09: TestAProcessThatEndsAgainAndAgainIsWaitedForLongerEachTime
+           failed on the Windows runner of CI (run 48236354038, on the
+           push of M5): it measured the wait from the moment the test
+           saw the end of the process, and a sleep of the test took
+           17 ms there, more than it allowed. It now checks that the
+           wait is between that moment and the end of the process. No
+           code of the manager changed.
 
 The program of the tray (a web GUI first)
 
@@ -605,6 +612,22 @@ The program of the tray (a web GUI first)
            by a double-click and looked at; the task of the sign-in was
            not made on any machine (a setting of the machine: it needs
            the owner's go-ahead).
+           2026-12-09, later: the push made CI run the Windows-only
+           tests for the first time (run 48236354038). Four were wrong
+           in the test, not in the code, and are fixed; they are to be
+           seen green on the Windows runner. TestMakePrivateDir compared
+           the folder below with one that is protected itself, and gave
+           a folder an owner that needs a right which is off in the
+           token of an administrator (it is the account of the process
+           now). In
+           TestAnElevatedProcessStartsTheFileManagerOnlyAsTheDesktopUser
+           the last start was not counted.
+           TestSignInWhenThereIsNoTask expected one question to the
+           Task Scheduler, where the code asks two.
+           TestTheLinkerPutsTheResourcesIntoTheProgram left the program
+           file open, and Windows does not take away a file that is
+           open. What the runner cannot do is unchanged: everything
+           that needs a Windows desktop is still to run.
   [ ] R5   Tech and code review of M5.
            2026-12-09: pass after fixes; the gate remains open.
            R5-01 (medium), R5-02 (low) and R5-03 (medium) are open.

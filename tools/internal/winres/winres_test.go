@@ -164,6 +164,9 @@ func TestTheLinkerPutsTheResourcesIntoTheProgram(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: the program cannot be read: %v", goarch, err)
 		}
+		// Open until the test ends, so closed before the folder of the
+		// test goes: on Windows a file that is open cannot be taken away.
+		defer f.Close()
 		var rsrc *pe.Section
 		for _, s := range f.Sections {
 			if s.Name == ".rsrc" {
