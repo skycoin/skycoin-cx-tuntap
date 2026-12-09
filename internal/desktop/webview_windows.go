@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -57,6 +58,49 @@ var ErrNoWebView2 = errors.New(
 // folder and cannot fall back to one of a user.
 func webview2BrowserFolder() (string, error) {
 	return findMachineRuntime(webview2ChannelValue, os.Stat)
+}
+
+// webview2DataFolder is where the web engine keeps its files: a folder of
+// the user, in the local data of the account the program runs as
+// (%LOCALAPPDATA%\tuntap-gui\webview).
+//
+// It is not the folder of the program, which only SYSTEM and
+// Administrators reach (S5-07). The browser process of the engine runs
+// below the administrator, with the rights of the user: in that folder it
+// cannot make its own, the engine does not start, and the window has no
+// page. That a program of the user can change what is kept here is
+// accepted by the owner (2026-12-09): the engine has the rights of that
+// user, so nothing is gained that such a program does not have (S5-17).
+// The page is not kept here: the program serves it, and lets nothing of
+// it be kept (the policy of the page).
+func webview2DataFolder() (string, error) {
+	local, err := localDataFolder()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(local, userFolderName, "webview"), nil
+}
+
+// userFolderName is the folder of tuntap-gui in the local data of the
+// user. It has the name of the folder of the program next to the state
+// folder (svc.GUIFolder), so that what is of tuntap-gui on a machine is
+// found under one name.
+const userFolderName = "tuntap-gui"
+
+// localDataFolder is where Windows keeps the local data of the user the
+// program runs as. It is read from Windows and not from a variable of
+// the environment, which a program of the user could give another value.
+// It is a variable so a test can give another reader.
+var localDataFolder = func() (string, error) {
+	folder, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData,
+		windows.KF_FLAG_DONT_VERIFY)
+	if err == nil && folder == "" {
+		err = errors.New("the path is empty")
+	}
+	if err != nil {
+		return "", fmt.Errorf("finding the local data of the user: %w", err)
+	}
+	return folder, nil
 }
 
 // webview2Ready says whether the web engine is installed, and where.

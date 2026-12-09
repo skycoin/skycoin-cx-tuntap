@@ -433,8 +433,16 @@
       return change(['cx', 'restart', name], `Restarting ${name}.`);
     }
 
+    // cxRemove takes a program off the list. One that was run once is
+    // not in config.json (S5-21), so the toast does not say it was taken
+    // out of it. It is looked up before the command: after it, the world
+    // no longer has the program.
     function cxRemove(name) {
-      return change(['cx', 'remove', name], `Removed ${name} from config.json. Its log and folder stay.`);
+      const one = cxByName(name);
+      const ran = one && one.run;
+      const said = ran ? `Removed ${name}. It was run once, and was never in config.json.`
+        : `Removed ${name} from config.json.`;
+      return change(['cx', 'remove', name], `${said} Its log and folder stay.`);
     }
 
     // programArgv is "cx add" or "cx run" as the CLI takes the words:
@@ -1242,7 +1250,10 @@
       } else if (what === 'removeCx') {
         title = `Remove ${esc(arg)}?`;
         const i = cxByName(arg);
-        text = `${i && i.state === 'running' ? 'It stops, and it' : 'It'} is taken out of config.json. Its log and its folder stay.`;
+        // A program that was run once is not in config.json (S5-21).
+        text = i && i.run ? 'It was run once, and is not in config.json. It is taken off the list.'
+          : `${i && i.state === 'running' ? 'It stops, and it' : 'It'} is taken out of config.json.`;
+        text += ' Its log and its folder stay.';
         cmd = `tuntap-cli cx remove ${arg}`;
       } else if (what === 'down') {
         title = 'Take the hub down?';

@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/color"
 	"log"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -70,8 +70,16 @@ type gui struct {
 	win    *application.WebviewWindow
 	tray   *application.SystemTray
 	bridge *Bridge
-	icons  map[sign.State][]byte
+	icons  trayPictures
 	log    *log.Logger
+	// cancel ends what the workers were given to wait for, and endApp asks
+	// Wails to end the program: start gives both.
+	cancel context.CancelFunc
+	endApp func()
+
+	// workers is what the program started in the background. It is waited
+	// for when the program ends (end, R5-D03).
+	workers sync.WaitGroup
 
 	mu       sync.Mutex
 	pinned   bool
@@ -79,6 +87,9 @@ type gui struct {
 	menuFor  string    // what the menu of the tray was made for
 	shown    time.Time // when the window was shown last
 	started  time.Time // when the program started
+	// ending is set when the program begins to end. From then on nothing
+	// is given to Wails, and no worker is started: see live.
+	ending bool
 }
 
 // Wails makes the icon of the tray in the background, after the program
@@ -94,12 +105,25 @@ const (
 )
 
 // start is the program on Windows. It returns when the user quit it.
-func start(opts Options) (err error) {
+func start(opts Options) error {
 	folder, err := svc.GUIFolder()
 	if err != nil {
 		return said(err)
 	}
-	logger := guiLogger(folder)
+	// Without its log the program does not start: see openLog.
+	logFile, logger, err := openLog(folder)
+	if err != nil {
+		return shown(err, "Without its log tuntap-gui does not start.")
+	}
+	client := api.NewClient(ipc.DialContext)
+	ctx, cancel := context.WithCancel(context.Background())
+	g := &gui{log: logger, cancel: cancel, started: time.Now()}
+	// From here everything that was opened is closed when start returns,
+	// whether the program ran or not, in the order of end (R5-D03). What
+	// went wrong and what did not close are returned together.
+	stop := func(cause error) error {
+		return errors.Join(cause, g.end(client.Close, logFile.Close))
+	}
 	// Without the web engine there is no window, and Wails would end the
 	// program without a word: it is looked for first, and it is said. Only
 	// the runtime for the whole machine is used, and Wails is given its
@@ -107,18 +131,23 @@ func start(opts Options) (err error) {
 	browser, err := webview2BrowserFolder()
 	if err != nil {
 		logger.Print(err)
-		return said(err)
+		return said(stop(err))
 	}
-	client := api.NewClient(ipc.DialContext)
-	defer client.Close()
-	g := &gui{log: logger, started: time.Now()}
+	// Where the web engine keeps its files: a folder of the user. The
+	// browser process of the engine runs below the administrator and
+	// cannot write in the folder of the program (S5-07).
+	data, err := webview2DataFolder()
+	if err != nil {
+		logger.Print(err)
+		return said(stop(err))
+	}
 	bridge, err := NewBridge(client, g.hooks())
 	if err != nil {
-		return said(err)
+		return said(stop(err))
 	}
 	g.bridge = bridge
 	if g.icons, err = trayIcons(); err != nil {
-		return said(err)
+		return said(stop(err))
 	}
 
 	// Not a development build: in one, the web engine has its developer
@@ -135,15 +164,14 @@ func start(opts Options) (err error) {
 		Windows: application.WindowsOptions{
 			WndClass:                      windowClass,
 			DisableQuitOnLastWindowClosed: true,
-			// The web engine keeps its files in the folder of the
-			// program, which only administrators can reach. Where it
-			// keeps them by default, the user could change them under
-			// a program that runs as administrator.
-			WebviewUserDataPath: filepath.Join(folder, "webview"),
 			// The runtime of the machine, and not one of a user: Wails
 			// loads a DLL of it into this process, which runs as an
 			// administrator.
 			WebviewBrowserPath: browser,
+			// The files of the engine are in the local data of the user
+			// (webview2DataFolder): its browser process runs below the
+			// administrator, and can write nowhere else.
+			WebviewUserDataPath: data,
 		},
 		Assets: application.AssetOptions{
 			Handler:        page(&assets, bridge.Token()),
@@ -164,6 +192,7 @@ func start(opts Options) (err error) {
 		LogLevel: slog.LevelError,
 	})
 	g.app = app
+	g.endApp = app.Quit
 
 	g.win = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:                       "main",
@@ -184,8 +213,8 @@ func start(opts Options) (err error) {
 	})
 
 	g.tray = app.SystemTray.New()
-	g.tray.SetIcon(g.icons[sign.Off]).
-		SetDarkModeIcon(g.icons[sign.Off]).
+	g.tray.SetIcon(g.icons.light[sign.Off]).
+		SetDarkModeIcon(g.icons.dark[sign.Off]).
 		SetTooltip("tuntap")
 	g.tray.OnClick(g.toggle)
 	g.tray.OnRightClick(g.tray.ShowMenu)
@@ -224,24 +253,116 @@ func start(opts Options) (err error) {
 
 	// Asking the Task Scheduler takes a moment: the window opens first,
 	// and the world says the answer when it has it.
-	go bridge.AskSignIn()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	// The goroutines below end when start returns (rule C3).
-	go func() {
+	g.worker(bridge.AskSignIn)
+	// The workers below end when start returns (rule C3): end waits for
+	// them, and then closes what they used.
+	g.worker(func() {
 		// The tray is told the state of the tunnel with the first world,
 		// and then only when it changes: Wails is waited for first
 		// (R5-D01).
 		waitFor(trayTries, trayWait, nativeThere)
 		bridge.Poll(ctx)
-	}()
-	go g.watchFocus(ctx)
+	})
+	g.worker(func() { g.watchFocus(ctx) })
 
-	err = app.Run()
-	if err != nil {
+	runErr := app.Run()
+	if runErr != nil {
+		logger.Printf("tuntap-gui ends with an error: %v", runErr)
+	}
+	if err := stop(runErr); err != nil {
 		return said(err)
 	}
 	return nil
+}
+
+// endWait is how long end waits for the workers of the program. A reading
+// of the service takes at most three seconds; a command of the tray can
+// take two minutes, and is not waited for. A test makes it short.
+var endWait = 5 * time.Second
+
+// end is how the program ends, on every path of start (R5-D03). Nothing is
+// given to Wails any more, and the workers are told to end. They are
+// waited for, for endWait: a worker that is still busy then is left, and
+// that is said in the log. Then the client of the service is closed, and
+// then the log. An error of closing the log is returned, and not dropped
+// (rule C4).
+//
+// The order matters. Wails runs what is asked of the window and the tray
+// on the thread of app.Run, and a call waits for its answer there. After
+// app.Run that thread is gone, and a call that waits for it then waits
+// forever: so nothing is asked any more once the program begins to end,
+// and what was asked before is let go first (quit). The client and the
+// log are closed after the workers, so that none of them writes to a log
+// that is closed.
+func (g *gui) end(closeClient func(), closeLog func() error) error {
+	// When the program was asked to end from the page or from the tray,
+	// the end began then (quit). This says it for the other paths.
+	g.beginEnd()
+	g.cancel()
+	gone := make(chan struct{})
+	go func() {
+		g.workers.Wait()
+		close(gone)
+	}()
+	select {
+	case <-gone:
+	case <-time.After(endWait):
+		g.log.Print("tuntap-gui ends while something it started is still busy; it is not waited for")
+	}
+	closeClient()
+	if err := closeLog(); err != nil {
+		return fmt.Errorf("closing the log of tuntap-gui: %w", err)
+	}
+	return nil
+}
+
+// beginEnd says that the program begins to end, and says whether this
+// call is what began it.
+func (g *gui) beginEnd() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	first := !g.ending
+	g.ending = true
+	return first
+}
+
+// live says whether the window and the tray of Wails are still there to be
+// spoken to. It is false once the program begins to end (end).
+func (g *gui) live() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return !g.ending
+}
+
+// worker starts f as one of the program's: end waits for it. Nothing is
+// started once the program begins to end, so that what end waits for is
+// fixed when it begins to.
+func (g *gui) worker(f func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.ending {
+		return
+	}
+	g.workers.Add(1)
+	go func() {
+		defer g.workers.Done()
+		f()
+	}()
+}
+
+// quit is what ends the program, from the page and from the menu of the
+// tray. The end begins here, before Wails is asked, so that no worker
+// asks Wails for anything after that. Quit itself is asked from a
+// goroutine of its own: on the thread of Wails (a click on the menu of the
+// tray is one there) it would end that thread at once, with the calls of
+// the workers still waiting for it. From another goroutine it is one more
+// call that waits, and Wails runs everything that waits at once: what
+// waited already is answered, and then the thread ends.
+func (g *gui) quit() {
+	if !g.beginEnd() {
+		return
+	}
+	go g.endApp()
 }
 
 // hooks is what the bridge may do outside the service.
@@ -267,7 +388,7 @@ func (g *gui) hooks() Hooks {
 		Pin:      g.setPinned,
 		Minimize: func() { g.win.Minimise() },
 		Hide:     g.hide,
-		Quit:     func() { g.app.Quit() },
+		Quit:     g.quit,
 		Tray:     g.trayState,
 		Push:     g.push,
 		Logf:     func(format string, args ...any) { g.log.Printf(format, args...) },
@@ -278,50 +399,105 @@ func (g *gui) hooks() Hooks {
 // engine has no developer tools and no context menu.
 const production = productionBuild
 
-// trayIcons draws the icon of the tray for every state of the tunnel, as
-// an icon of Windows with every size of traySizes.
-func trayIcons() (map[sign.State][]byte, error) {
-	icons := make(map[sign.State][]byte, 5)
-	for _, state := range []sign.State{sign.Up, sign.Down, sign.Busy, sign.Failed, sign.Off} {
-		var images []sign.Image
-		for _, size := range traySizes {
-			img, err := sign.Plate(state, size, sign.InkDark)
-			if err != nil {
-				return nil, fmt.Errorf("drawing the icon of the tray: %w", err)
-			}
-			dib, err := sign.DIB(img)
-			if err != nil {
-				return nil, fmt.Errorf("drawing the icon of the tray: %w", err)
-			}
-			images = append(images, dib)
-		}
-		ico, err := sign.EncodeICO(images...)
-		if err != nil {
-			return nil, fmt.Errorf("making the icon of the tray: %w", err)
-		}
-		icons[state] = ico
-	}
-	return icons, nil
+// trayPictures are the pictures of the tray for every state of the tunnel:
+// the one Wails shows on a light taskbar and in a light menu, and the one
+// it shows on a dark one. Only the plate of State Off differs: its outline
+// takes the ink of the appearance around it.
+type trayPictures struct {
+	light map[sign.State][]byte
+	dark  map[sign.State][]byte
 }
 
-// trayState is told the state of the tunnel: the icon of the tray
-// follows.
+// of is the picture of a state for a light and for a dark appearance, and
+// whether the state has one.
+func (p trayPictures) of(state sign.State) (light, dark []byte, ok bool) {
+	light, dark, ok = p.light[state], p.dark[state], false
+	if light != nil && dark != nil {
+		ok = true
+	}
+	return light, dark, ok
+}
+
+// trayIcons draws the picture of the tray for every state of the tunnel, as
+// an icon of Windows with every size of traySizes: one for a light
+// appearance and one for a dark one.
+func trayIcons() (trayPictures, error) {
+	pictures := trayPictures{
+		light: make(map[sign.State][]byte, 5),
+		dark:  make(map[sign.State][]byte, 5),
+	}
+	for _, state := range []sign.State{sign.Up, sign.Down, sign.Busy, sign.Failed, sign.Off} {
+		var err error
+		if pictures.light[state], err = trayIcon(state, sign.InkDark); err != nil {
+			return trayPictures{}, err
+		}
+		if pictures.dark[state], err = trayIcon(state, sign.InkLight); err != nil {
+			return trayPictures{}, err
+		}
+	}
+	return pictures, nil
+}
+
+// trayIcon is the picture of one state, as an icon of Windows with every
+// size of traySizes. ink is the outline of State Off, which follows the
+// appearance around it; the other states do not use it.
+func trayIcon(state sign.State, ink color.NRGBA) ([]byte, error) {
+	var images []sign.Image
+	for _, size := range traySizes {
+		img, err := sign.Plate(state, size, ink)
+		if err != nil {
+			return nil, fmt.Errorf("drawing the icon of the tray: %w", err)
+		}
+		dib, err := sign.DIB(img)
+		if err != nil {
+			return nil, fmt.Errorf("drawing the icon of the tray: %w", err)
+		}
+		images = append(images, dib)
+	}
+	ico, err := sign.EncodeICO(images...)
+	if err != nil {
+		return nil, fmt.Errorf("making the icon of the tray: %w", err)
+	}
+	return ico, nil
+}
+
+// trayState is told the state of the tunnel: the picture of the tray
+// follows, for a light appearance and for a dark one.
+//
+// Both are given, with every state. Wails shows the one for a dark
+// appearance on a dark taskbar, whatever the other is: given only the one
+// for a light appearance, the tray kept the plate of the start for good
+// (Windows 10 in the dark theme, 10 December 2026), while its tip followed
+// the tunnel.
 func (g *gui) trayState(state sign.State) {
-	icon, ok := g.icons[state]
+	if !g.live() {
+		return
+	}
+	light, dark, ok := g.icons.of(state)
 	if !ok {
 		return
 	}
-	g.tray.SetIcon(icon).SetTooltip("tuntap: " + trayTitle(state, nil))
+	g.tray.SetIcon(light).SetDarkModeIcon(dark).
+		SetTooltip("tuntap: " + trayTitle(state, nil))
 }
 
 // push gives the page what the service says, and brings the menu of the
-// tray up to date.
+// tray up to date. It is asked from a worker, so nothing is given to Wails
+// once the program begins to end (end): the thread that answers is gone
+// with app.Run.
 func (g *gui) push(w world) {
+	if !g.live() {
+		return
+	}
 	g.menu(&w)
 	if time.Since(g.started) < trayAgainFor {
 		// The sign is told to the tray only when it changes, and the first
 		// one may have come before the tray had its icon (R5-D01).
 		g.trayState(trayOf(w))
+	}
+	// The menu took a moment, in which the program may have begun to end.
+	if !g.live() {
+		return
 	}
 	if data, err := json.Marshal(w); err == nil {
 		g.win.EmitEvent("world", json.RawMessage(data))
@@ -354,15 +530,15 @@ func (g *gui) menu(w *world) {
 	case "Start the service":
 		// Not a command of the CLI: the program starts the service
 		// itself, as the window asks it to.
-		menu.Add(main).OnClick(func(*application.Context) { go g.ask("startService", nil) })
+		menu.Add(main).OnClick(func(*application.Context) { g.worker(func() { g.ask("startService", nil) }) })
 	default:
-		menu.Add(main).OnClick(func(*application.Context) { go g.command(mainArg) })
+		menu.Add(main).OnClick(func(*application.Context) { g.worker(func() { g.command(mainArg) }) })
 	}
 	menu.Add("Open tuntap").OnClick(func(*application.Context) { g.show() })
 	if w.Status != nil && w.Status.Address != "" {
 		address := w.Status.Address
 		menu.Add("Copy my address").OnClick(func(*application.Context) {
-			go g.ask("copy", map[string]any{"text": address})
+			g.worker(func() { g.ask("copy", map[string]any{"text": address}) })
 		})
 	}
 	if w.Fail == nil {
@@ -381,7 +557,7 @@ func (g *gui) menu(w *world) {
 				if stop {
 					verb = "stop"
 				}
-				go g.command([]string{"cx", verb, one.Name})
+				g.worker(func() { g.command([]string{"cx", verb, one.Name}) })
 			})
 		}
 	}
@@ -394,10 +570,10 @@ func (g *gui) menu(w *world) {
 			// before it calls (the S5 Windows run found it taken for what
 			// it was, so that the click changed nothing).
 			on := ctx.IsChecked()
-			go g.ask("setSignIn", map[string]any{"on": on})
+			g.worker(func() { g.ask("setSignIn", map[string]any{"on": on}) })
 		})
 	menu.AddSeparator()
-	menu.Add("Quit tuntap").OnClick(func(*application.Context) { g.app.Quit() })
+	menu.Add("Quit tuntap").OnClick(func(*application.Context) { g.quit() })
 	g.tray.SetMenu(menu)
 }
 
@@ -590,7 +766,9 @@ func (g *gui) pinnedNow() bool {
 
 // watchFocus brings the window back to the tray when it is shown and
 // nothing gave it the focus: a window that never had it cannot lose it.
-// It ends when ctx ends (rule C3).
+// It ends when ctx ends (rule C3), and when the program begins to end:
+// each of its questions to the window waits for the thread of Wails, which
+// is gone after app.Run (end).
 func (g *gui) watchFocus(ctx context.Context) {
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
@@ -600,39 +778,54 @@ func (g *gui) watchFocus(ctx context.Context) {
 			return
 		case <-tick.C:
 		}
+		if !g.live() {
+			return
+		}
 		g.mu.Lock()
 		shown, pinned := g.shown, g.pinned
 		g.mu.Unlock()
 		if pinned || shown.IsZero() || time.Since(shown) < 500*time.Millisecond {
 			continue
 		}
-		if g.win.IsVisible() && !g.win.IsFocused() {
+		visible := g.win.IsVisible()
+		if !g.live() {
+			return
+		}
+		if visible && !g.win.IsFocused() && g.live() {
 			g.hide()
 		}
 	}
 }
 
-// guiLogger is the log of the program: a file in its folder, as the
-// program has no console. When the file cannot be made, the log goes to
-// the error output, where there is one.
-func guiLogger(folder string) *log.Logger {
-	file, err := state.OpenLogFile(filepath.Join(folder, "tuntap-gui.log"))
-	if err != nil {
-		return log.New(os.Stderr, "", log.LstdFlags)
-	}
-	return log.New(file, "", log.LstdFlags)
+// shown shows the error that ends the program, as the program has no
+// console to print it in, says where more may be, and returns the error.
+func said(err error) error {
+	return shown(err, "The log of tuntap-gui may say more, in its folder next to the state folder.")
 }
 
-// said shows the error that ends the program, as the program has no
-// console to print it in, and returns it.
-func said(err error) error {
-	text, terr := windows.UTF16PtrFromString(err.Error() + "\n\nThe log of tuntap-gui may say more, in its folder next to the state folder.")
+// shown shows the error that ends the program, as the program has no
+// console to print it in, with more to say under it, and returns the
+// error.
+func shown(err error, more string) error {
+	text, terr := windows.UTF16PtrFromString(err.Error() + "\n\n" + more)
 	caption, _ := windows.UTF16PtrFromString("tuntap")
 	if terr == nil {
 		_, _ = windows.MessageBox(0, text, caption,
 			windows.MB_OK|windows.MB_ICONERROR|windows.MB_SETFOREGROUND)
 	}
 	return err
+}
+
+// openLog is the log of the program: a file in its folder, as the program
+// has no console. It stays open until the program ends (end). When it
+// cannot be opened the program does not start, as the service does not
+// without its log: what goes wrong would be said nowhere.
+func openLog(folder string) (*state.Log, *log.Logger, error) {
+	file, err := state.OpenLogFile(filepath.Join(folder, "tuntap-gui.log"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("opening the log of tuntap-gui in %s: %w", folder, err)
+	}
+	return file, log.New(file, "", log.LstdFlags), nil
 }
 
 // The functions of Windows that golang.org/x/sys does not have. user32.dll

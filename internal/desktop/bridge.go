@@ -420,12 +420,19 @@ func (b *Bridge) tellTray(state sign.State) {
 }
 
 // Poll asks the service until ctx ends, and tells the tray and the page
-// what it says. It returns when ctx ends (rule C3).
+// what it says. It returns when ctx ends (rule C3). A world that was read
+// while ctx ended is not given: the program is ending, and the window and
+// the tray are going (app_windows.go, end).
 func (b *Bridge) Poll(ctx context.Context) {
 	tick := time.NewTicker(pollEvery)
 	defer tick.Stop()
 	for {
-		b.PushNow()
+		w := b.world(b.watching())
+		if ctx.Err() != nil {
+			return
+		}
+		b.tellTray(trayOf(w))
+		b.hooks.Push(w)
 		select {
 		case <-ctx.Done():
 			return

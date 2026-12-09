@@ -230,3 +230,31 @@ func TestAHeldWorldIsNotTakenForShown(t *testing.T) {
 		t.Errorf("given does not let go of the held world when the world is what the window shows:\n%s", given)
 	}
 }
+
+// TestTheToastOfARemovedProgramSaysWhetherItWasKept: a program that was
+// run once is not in config.json, so the toast after it is removed does
+// not say it was taken out of there (S5-21). The page tells the two apart
+// by what the world says of the program, read before the command: after
+// it, the world no longer has the program.
+func TestTheToastOfARemovedProgramSaysWhetherItWasKept(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+	start := strings.Index(text, "function cxRemove(name) {")
+	end := strings.Index(text[start:], "\n    }\n")
+	if start < 0 || end < 0 {
+		t.Fatal("app.js has no function cxRemove(name)")
+	}
+	remove := text[start : start+end]
+	ran, command := strings.Index(remove, ".run;"), strings.Index(remove, "change(")
+	if ran < 0 || command < 0 || command < ran {
+		t.Errorf("cxRemove does not read whether the program was run once before it runs the command:\n%s",
+			remove)
+	}
+	if !strings.Contains(remove, "was run once") || !strings.Contains(remove, "from config.json.") {
+		t.Errorf("cxRemove does not say both, for a program that was run once and for one that is kept:\n%s",
+			remove)
+	}
+}

@@ -96,15 +96,17 @@ func SignInInstalled() (bool, error) { return signInInstalled() }
 func SetSignIn(on bool) error { return setSignIn(on) }
 
 // GUIFolder is the folder where tuntap-gui keeps what is its own, next to
-// the state folder. Only SYSTEM and Administrators can reach it: the web
-// engine of a program that runs as administrator must not keep its files
-// where the user could change them.
+// the state folder. Only SYSTEM and Administrators can reach it. In it are
+// the log of the program and, for a moment, the file of the sign-in task.
+// The files of the web engine are not there: the engine runs below the
+// administrator and cannot write in it, so they are in the local data of
+// the user (S5-07, internal/desktop/webview_windows.go).
 func GUIFolder() (string, error) { return guiFolder() }
 
 // guiFolderName is the folder of tuntap-gui, next to the state folder:
 // %ProgramData%\tuntap-gui. It is not below the state folder: the server
 // gives everything below that the protection of its files at every start,
-// and what the web engine keeps there would be in its way.
+// and what the program keeps there would be in its way.
 const guiFolderName = "tuntap-gui"
 
 // guiFolderPlace is where GUIFolder is, made or not.

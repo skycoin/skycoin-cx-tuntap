@@ -28,6 +28,42 @@ func TestTheWebEngineIsLookedFor(t *testing.T) {
 	}
 }
 
+// TestTheEngineKeepsItsFilesInTheFolderOfTheUser (S5-07): the files of
+// the web engine go to the local data of the user, where the browser
+// process of the engine, below the administrator, can write. They do not
+// go under Program Data: the folder of the program there is closed to
+// that process, and the engine could not start. When Windows does not
+// say where the local data is, it is an error and not a guess.
+func TestTheEngineKeepsItsFilesInTheFolderOfTheUser(t *testing.T) {
+	data, err := webview2DataFolder()
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData,
+		windows.KF_FLAG_DONT_VERIFY)
+	if err != nil || local == "" {
+		t.Skipf("this system does not say where the local data of the user is: %v", err)
+	}
+	if want := filepath.Join(local, userFolderName, "webview"); data != filepath.Clean(want) {
+		t.Errorf("the files of the engine go to %q, want %q", data, want)
+	}
+	programData, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData,
+		windows.KF_FLAG_DONT_VERIFY)
+	if err == nil && programData != "" &&
+		strings.HasPrefix(strings.ToLower(data), strings.ToLower(programData)+`\`) {
+		t.Errorf("the files of the engine go to %q, under Program Data %q, where the engine cannot write",
+			data, programData)
+	}
+
+	old := localDataFolder
+	defer func() { localDataFolder = old }()
+	localDataFolder = func() (string, error) { return "", errors.New("Windows said no") }
+	if _, err := webview2DataFolder(); err == nil ||
+		!strings.Contains(err.Error(), "Windows said no") {
+		t.Errorf("when Windows does not say where the local data is, the folder is %v, want the error", err)
+	}
+}
+
 // TestOnlyAMachineWideRuntimeIsUsed (S5): the program runs as an
 // administrator, and Wails loads a DLL of the runtime into it. A runtime
 // that one user installed is in a folder that user can change; it is not

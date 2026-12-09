@@ -119,14 +119,15 @@ func TestDIBIsTheBitmapOfAnIcon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A row holds 16 pixels of 4 bytes and a mask of 32 bits.
-	const rowLen = 16*4 + 4
+	// The header, then 16 rows of 16 pixels of 4 bytes, then 16 rows of a
+	// mask of 32 bits.
+	const rowLen, maskRow = 16 * 4, 4
 	d := im.Data
 	if im.Width != 16 || im.Height != 16 || im.BitCount != 32 {
 		t.Fatalf("the image is %d by %d with %d bits", im.Width, im.Height, im.BitCount)
 	}
-	if len(d) != 40+16*rowLen {
-		t.Fatalf("the DIB is %d bytes, not %d", len(d), 40+16*rowLen)
+	if len(d) != 40+16*rowLen+16*maskRow {
+		t.Fatalf("the DIB is %d bytes, not %d", len(d), 40+16*rowLen+16*maskRow)
 	}
 	for at, want := range map[int]uint32{0: 40, 4: 16, 8: 32, 20: uint32(len(d) - 40)} {
 		if have := binary.LittleEndian.Uint32(d[at:]); have != want {
@@ -137,20 +138,67 @@ func TestDIBIsTheBitmapOfAnIcon(t *testing.T) {
 		t.Errorf("the header says %d bits a pixel, not 32", have)
 	}
 	// The rows go from the bottom up. The corner at the top left is the
-	// first pixel of the last row: it is transparent black, and its bit
-	// is set in the mask.
+	// first pixel of the last row of pixels: it is transparent black, and
+	// its bit is set in the last row of the mask, which comes after all
+	// the pixels.
 	top := 40 + 15*rowLen
 	if got := d[top : top+4]; !bytes.Equal(got, []byte{0, 0, 0, 0}) {
 		t.Errorf("the corner at the top left is % x, not transparent black", got)
 	}
-	if d[top+16*4]&0x80 == 0 {
-		t.Errorf("the mask of the corner is %08b, without the bit of the corner", d[top+16*4])
+	if d[40+16*rowLen+15*maskRow]&0x80 == 0 {
+		t.Errorf("the mask of the corner is %08b, without the bit of the corner",
+			d[40+16*rowLen+15*maskRow])
 	}
 	// The plate at (2, 4) is in the fifth row from the bottom. Its
 	// colour is stored blue, green, red.
 	at := 40 + 4*rowLen + 2*4
 	if got := d[at : at+4]; !bytes.Equal(got, []byte{0x8b, 0x4f, 0x0e, 0xff}) {
 		t.Errorf("the plate at (2, 4) is % x, not the blue of the sign", got)
+	}
+}
+
+// TestADIBReadAsWindowsReadsItIsTheImage: the bitmap is read the way
+// Windows reads the bitmap of an icon, from its header alone: rows of w
+// pixels of 32 bits from the bottom up, and after the last of them the
+// rows of the mask. What is read is the image, pixel for pixel. A mask
+// kept after every row of pixels was read as the beginning of the next
+// row: the icon came out sheared, in the tray and in the program file.
+func TestADIBReadAsWindowsReadsItIsTheImage(t *testing.T) {
+	for _, state := range []State{Up, Off} {
+		for _, size := range []int{16, 20, 24, 32, 48, 64} {
+			img, err := Plate(state, size, InkDark)
+			if err != nil {
+				t.Fatal(err)
+			}
+			im, err := DIB(img)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := im.Data
+			w, h := im.Width, im.Height
+			maskRow := (w + 31) / 32 * 4
+			maskAt := 40 + h*w*4
+			if binary.LittleEndian.Uint32(d[8:]) != uint32(2*h) || len(d) != maskAt+h*maskRow {
+				t.Fatalf("%d at %d: the header says %d rows and the DIB is %d bytes",
+					state, size, binary.LittleEndian.Uint32(d[8:]), len(d))
+			}
+			for y := 0; y < h; y++ {
+				for x := 0; x < w; x++ {
+					at := 40 + (h-1-y)*w*4 + x*4
+					have := color.NRGBA{R: d[at+2], G: d[at+1], B: d[at], A: d[at+3]}
+					want := img.NRGBAAt(x, y)
+					if have != want {
+						t.Fatalf("%d at %d: the pixel (%d, %d) is read as %v, want %v",
+							state, size, x, y, have, want)
+					}
+					bit := d[maskAt+(h-1-y)*maskRow+x/8]&(1<<(7-uint(x%8))) != 0
+					if bit != (want.A == 0) {
+						t.Fatalf("%d at %d: the mask says %v for the pixel (%d, %d), whose alpha is %d",
+							state, size, bit, x, y, want.A)
+					}
+				}
+			}
+		}
 	}
 }
 

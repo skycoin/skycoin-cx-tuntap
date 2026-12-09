@@ -278,28 +278,38 @@ func PNG(img image.Image) (Image, error) {
 
 // DIB returns the image as the bitmap of an icon: 32 bits with an alpha,
 // from the bottom up, and after it the mask of the transparent pixels.
+//
+// It is two bitmaps under one header, which counts the rows of both
+// (the double height): first the rows of the pixels, one after the other,
+// and after the last of them the rows of the mask. A row of the mask is
+// a multiple of 32 bits. Windows reads the pixels with a row of w times
+// 4 bytes: a mask kept after every row of pixels would be read as the
+// beginning of the next row, and the icon comes out sheared (seen in the
+// tray on Windows 10, 10 December 2026).
 func DIB(img *image.NRGBA) (Image, error) {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if err := checkSize(w, h); err != nil {
 		return Image{}, err
 	}
+	rowLen := w * 4              // 32 bits a pixel: a row is whole 4-byte words
 	maskRow := (w + 31) / 32 * 4 // a row of the mask is a multiple of 32 bits
-	rowLen := w*4 + maskRow
-	data := make([]byte, 40+h*rowLen)
+	maskAt := 40 + h*rowLen      // the mask begins after the last row of pixels
+	data := make([]byte, maskAt+h*maskRow)
 	binary.LittleEndian.PutUint32(data[0:], 40) // the size of this header
 	binary.LittleEndian.PutUint32(data[4:], uint32(w))
 	binary.LittleEndian.PutUint32(data[8:], uint32(2*h)) // the bitmap, and the mask
 	binary.LittleEndian.PutUint16(data[12:], 1)          // the planes
 	binary.LittleEndian.PutUint16(data[14:], 32)         // the bits of a pixel
-	binary.LittleEndian.PutUint32(data[20:], uint32(h*rowLen))
+	binary.LittleEndian.PutUint32(data[20:], uint32(h*rowLen+h*maskRow))
 	for y := 0; y < h; y++ {
 		row := 40 + (h-1-y)*rowLen // from the bottom up
+		mask := maskAt + (h-1-y)*maskRow
 		for x := 0; x < w; x++ {
 			p := img.NRGBAAt(b.Min.X+x, b.Min.Y+y)
 			if p.A == 0 {
 				p.R, p.G, p.B = 0, 0, 0 // no colour under nothing
-				data[row+w*4+x/8] |= 1 << (7 - x%8)
+				data[mask+x/8] |= 1 << (7 - x%8)
 			}
 			copy(data[row+x*4:], []byte{p.B, p.G, p.R, p.A})
 		}
