@@ -943,7 +943,11 @@ What happens then:
   tunnel while they are made, and nothing of Windows' own leaves the
   machine when the adapter appears. The rules that stay are not there at
   the start of Windows, before the firewall loads them: a few frames
-  leave in the first seconds (S6-14, low, open). A lock that cannot go on
+  leave in the first seconds (S6-14, low, open). A connection that a
+  program made before the lock went on keeps going outside the tunnel
+  until it ends, with `down` before `up`, after a crash with the kill
+  switch off, or at the start of Windows: the rules are where a
+  connection is made (S6-17, low, open). A lock that cannot go on
   fails `tuntap up`, and the adapter is not made; a change of the lock
   that is refused changes nothing: the rules that were on still are, and
   the command says it. A change of the rules is one change of the

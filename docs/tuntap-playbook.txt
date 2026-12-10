@@ -717,8 +717,9 @@ IPv6 on the wire, IPv4 and IPv6; after a crash with the kill switch on
 nothing leaves until the tunnel is up again. For M10 and the owner:
 S6-04, S6-05 and S6-07 (medium: fixed before the release or accepted in
 writing; S6-05 is the owner's choice), S6-14 (low: no rule is there in
-the first seconds of Windows), and the internet over IPv6 through a hub
-that has it.
+the first seconds of Windows), S6-17 (low: a connection made before the
+lock goes on keeps going outside the tunnel), and the internet over IPv6
+through a hub that has it.
 
 Read first: Tailscale wf/firewall.go and
 wgengine/router/osrouter/router_windows.go. Eddie
