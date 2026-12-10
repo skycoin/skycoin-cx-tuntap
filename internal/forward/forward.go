@@ -323,6 +323,11 @@ func (d *Device) fail(err error) {
 
 // Read is the read for WireGuard: the answers of the internet and what the
 // hub sends into the tunnel, whichever comes first.
+//
+// WireGuard asks for as many packets as it handles at once, which is more
+// than one where its socket takes them in batches (Linux: 128). It needs
+// the first packet and does not wait for the others: Read returns with what
+// is there, after waiting for the first.
 func (d *Device) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 	n := 0
 	for n < len(bufs) {
@@ -330,9 +335,7 @@ func (d *Device) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 			return n, io.ErrShortBuffer
 		}
 		var packet []byte
-		select {
-		case packet = <-d.toPeers:
-		default:
+		if n == 0 {
 			select {
 			case packet = <-d.toPeers:
 			case packet = <-d.fromTUN:
@@ -343,6 +346,15 @@ func (d *Device) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 				return n, err
 			case <-d.ctx.Done():
 				return n, ErrClosed
+			}
+		} else {
+			// What came since, and nothing more: the rest waits for the
+			// next call.
+			select {
+			case packet = <-d.toPeers:
+			case packet = <-d.fromTUN:
+			default:
+				return n, nil
 			}
 		}
 		if packet == nil {

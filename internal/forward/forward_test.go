@@ -648,6 +648,45 @@ func TestTheAdapterSaysItIsGone(t *testing.T) {
 }
 
 // TestNewNeedsTheLists.
+// TestReadReturnsWithTheFirstPacketHoweverManyBuffersItIsGiven: WireGuard
+// asks for as many packets as it handles at once, 128 where its socket takes
+// them in batches (Linux). It needs the first, and Read must not wait for
+// the others: on the runner of Linux the tests of the engine over the real
+// WireGuard stopped here, with no packet of a hub coming out of its tunnel.
+func TestReadReturnsWithTheFirstPacketHoweverManyBuffersItIsGiven(t *testing.T) {
+	r := makeRig(t, nil)
+	outside := netip.MustParseAddr("203.0.113.5")
+	r.adapt.fromHost <- udpSeg(client, outside, 40000, 80, []byte("one"))
+	r.adapt.fromHost <- udpSeg(client, outside, 40001, 80, []byte("two"))
+
+	const buffers = 128
+	bufs, sizes := make([][]byte, buffers), make([]int, buffers)
+	for i := range bufs {
+		bufs[i] = make([]byte, 2000)
+	}
+	got := 0
+	for got < 2 {
+		type answer struct {
+			n   int
+			err error
+		}
+		read := make(chan answer, 1)
+		go func() {
+			n, err := r.d.Read(bufs, sizes, 0)
+			read <- answer{n, err}
+		}()
+		select {
+		case a := <-read:
+			if a.err != nil || a.n < 1 || got+a.n > 2 {
+				t.Fatalf("Read says %d, %v after %d packets; want one or two and no error", a.n, a.err, got)
+			}
+			got += a.n
+		case <-time.After(3 * time.Second):
+			t.Fatalf("Read did not return after %d packets: it waited for all %d buffers", got, buffers)
+		}
+	}
+}
+
 func TestNewNeedsTheLists(t *testing.T) {
 	if _, err := New(nil, Options{}); err == nil {
 		t.Errorf("a forwarder was made without the adapter")

@@ -883,7 +883,10 @@ Windows: one program, and all system traffic
            (found while writing the design note; it is tested without
            Windows, as the hub of the test machines is on their own
            network); multicast packets of a client were counted as
-           passed by the lists.
+           passed by the lists; the read of the forwarder waited for
+           every buffer that WireGuard gives it, so a hub on Linux sent
+           nothing of its own into the tunnel (found by CI on Ubuntu:
+           Windows and macOS ask for one packet at a time).
            One lesson: the first run locked the client with no way back
            but its console, through the hypervisor's keyboard. From then
            on every run that locks a machine schedules a task first that
