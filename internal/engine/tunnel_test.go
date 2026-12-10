@@ -25,12 +25,16 @@ import (
 
 // fakeLock is the network lock of a test: it writes down what it is asked,
 // and keeps whether its rules are on, as the real lock does. When a change
-// is refused, they stay on as they were.
+// is refused (err, always; refusals, a number of times), they stay on as
+// they were. With leftErr, the change is made and rules of before are
+// left, as the real lock says with a lock.Left.
 type fakeLock struct {
 	mu        sync.Mutex
 	enabled   []lock.Options
 	disabled  int
 	err       error
+	refusals  int
+	leftErr   error
 	offErr    error
 	rulesOn   bool
 	tellOrder func(string)
@@ -40,11 +44,21 @@ func (l *fakeLock) Enable(o lock.Options) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.enabled = append(l.enabled, o)
-	if l.err == nil {
-		l.rulesOn = true
+	refused := l.err
+	if l.refusals > 0 {
+		l.refusals--
+		refused = errNoLock
 	}
 	l.note("lock on")
-	return l.rulesOn, l.err
+	switch {
+	case refused != nil:
+		return l.rulesOn, refused
+	case l.leftErr != nil:
+		l.rulesOn = true
+		return true, &lock.Left{Err: l.leftErr}
+	}
+	l.rulesOn = true
+	return true, nil
 }
 
 func (l *fakeLock) Disable() error {
@@ -114,6 +128,7 @@ var (
 	hubFound    = netip.MustParseAddrPort("203.0.113.1:51820")
 	hubIPv6     = netip.MustParseAddr("2001:db8::1")
 	errNotFound = errors.New("the name of the hub has no address")
+	errDisk     = errors.New("the disk is full")
 	errNoLock   = errors.New("the firewall of Windows said no")
 )
 
@@ -624,10 +639,198 @@ func TestSetKillSwitchSaysWhenItCannotBeSaved(t *testing.T) {
 	te := newTestEngine(t, fullTunnel(false))
 	l := &fakeLock{}
 	wire(te, l, newFinder())
-	te.store.setErr = errors.New("the disk is full")
+	te.store.setErr = errDisk
 	if err := te.e.SetKillSwitch(context.Background(), true); err == nil ||
 		!strings.Contains(err.Error(), "saving the kill switch") || len(l.on()) != 0 {
 		t.Errorf("SetKillSwitch gave %v and the lock was asked %v; want the error, and no lock", err, l.on())
+	}
+	// Nothing is kept of a change that was not saved.
+	if st := te.e.Status(); st.KillSwitch || st.Lock || st.LockError != "" {
+		t.Errorf("after a save that failed the status says kill switch %v, lock %v, %q; want off, off, nothing",
+			st.KillSwitch, st.Lock, st.LockError)
+	}
+
+}
+
+// TestAKillSwitchThatCannotBeSavedIsNotChanged, with the tunnel up
+// (R6-R02): config.json is written before the lock follows, so when it
+// cannot be written the rules are not asked to change.
+func TestAKillSwitchThatCannotBeSavedIsNotChanged(t *testing.T) {
+	te := newTestEngine(t, fullTunnel(false))
+	l := &fakeLock{}
+	wire(te, l, newFinder())
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	te.store.ksFailAt = 1
+	err := te.e.SetKillSwitch(context.Background(), true)
+	if !errors.Is(err, errDisk) || !strings.Contains(err.Error(), "the kill switch is not changed") {
+		t.Errorf("SetKillSwitch gave %v; want the error of the file, and that nothing changed", err)
+	}
+	if on := l.on(); len(on) != 2 || on[1].Stay {
+		t.Errorf("the lock was asked %v; want only the two times of the up, not staying", on)
+	}
+	if cfg, err := te.store.Load(); err != nil || cfg.KillSwitch {
+		t.Errorf("the kill switch is saved as %v (%v); want off", cfg.KillSwitch, err)
+	}
+	if st := te.e.Status(); st.KillSwitch || !st.Lock || st.LockError != "" {
+		t.Errorf("the status says kill switch %v, lock %v, %q; want off, on, nothing: as before", st.KillSwitch, st.Lock, st.LockError)
+	}
+	// Written, it is followed.
+	if err := te.e.SetKillSwitch(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if on := l.on(); len(on) != 3 || !on[2].Stay {
+		t.Errorf("the lock was asked %v; want once more, staying", on)
+	}
+}
+
+// TestAKillSwitchTheLockDoesNotFollowIsNotChanged, with the tunnel up
+// (R6-R02): the lock is asked after config.json was written. When it says
+// no, config.json is put back, the rules that were on still are, and the
+// file, the status and the rules agree.
+func TestAKillSwitchTheLockDoesNotFollowIsNotChanged(t *testing.T) {
+	for _, c := range []struct{ from, to bool }{{false, true}, {true, false}} {
+		te := newTestEngine(t, fullTunnel(c.from))
+		l := &fakeLock{}
+		wire(te, l, newFinder())
+		if err := te.e.Up(context.Background()); err != nil {
+			t.Fatalf("%v to %v: %v", c.from, c.to, err)
+		}
+		l.refusals = 1
+		err := te.e.SetKillSwitch(context.Background(), c.to)
+		if !errors.Is(err, errLock) || !strings.Contains(err.Error(), "the kill switch is not changed") {
+			t.Errorf("%v to %v: SetKillSwitch gave %v; want the error of the lock, and that nothing changed", c.from, c.to, err)
+		}
+		asked := te.store.ksAsks
+		if asked != 2 {
+			t.Errorf("%v to %v: SetKillSwitch was asked %d times; want twice: the change, and putting it back", c.from, c.to, asked)
+		}
+		if cfg, err := te.store.Load(); err != nil || cfg.KillSwitch != c.from {
+			t.Errorf("%v to %v: the kill switch is saved as %v (%v); want %v, as it was", c.from, c.to, cfg.KillSwitch, err, c.from)
+		}
+		if !l.isOn() {
+			t.Errorf("%v to %v: the rules of the lock are off; want on, as they were", c.from, c.to)
+		}
+		if st := te.e.Status(); !st.Lock || st.KillSwitch != c.from || st.LockError == "" ||
+			strings.Contains(st.LockError, "config.json") {
+			t.Errorf("%v to %v: the status says kill switch %v, lock %v, %q; want the kill switch as it was, the lock on, and the reason of the lock only",
+				c.from, c.to, st.KillSwitch, st.Lock, st.LockError)
+		}
+		// Asked again, and followed: all three agree.
+		if err := te.e.SetKillSwitch(context.Background(), c.to); err != nil {
+			t.Fatalf("%v to %v: asked again: %v", c.from, c.to, err)
+		}
+		if cfg, err := te.store.Load(); err != nil || cfg.KillSwitch != c.to {
+			t.Errorf("%v to %v: the kill switch is saved as %v (%v); want %v", c.from, c.to, cfg.KillSwitch, err, c.to)
+		}
+		if st := te.e.Status(); st.KillSwitch != c.to || !st.Lock || st.LockError != "" {
+			t.Errorf("%v to %v: the status says kill switch %v, lock %v, %q; want %v, on, nothing",
+				c.from, c.to, st.KillSwitch, st.Lock, st.LockError, c.to)
+		}
+	}
+}
+
+// TestAKillSwitchThatCannotBePutBackIsSaid: the lock does not follow, and
+// config.json cannot be put back. Then the file says one thing and the
+// rules are another: the status says so, and a change that is made whole
+// ends it.
+func TestAKillSwitchThatCannotBePutBackIsSaid(t *testing.T) {
+	te := newTestEngine(t, fullTunnel(false))
+	l := &fakeLock{}
+	wire(te, l, newFinder())
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	l.refusals, te.store.ksFailAt = 1, 2
+	err := te.e.SetKillSwitch(context.Background(), true)
+	if !errors.Is(err, errLock) || !errors.Is(err, errDisk) || !strings.Contains(err.Error(), "could not be put back") {
+		t.Errorf("SetKillSwitch gave %v; want the error of the lock, and that config.json could not be put back", err)
+	}
+	if cfg, err := te.store.Load(); err != nil || !cfg.KillSwitch {
+		t.Errorf("config.json says the kill switch is %v (%v); want on: it could not be put back", cfg.KillSwitch, err)
+	}
+	st := te.e.Status()
+	if st.KillSwitch || !st.Lock || !strings.Contains(st.LockError, "config.json says the kill switch is true") ||
+		!strings.Contains(st.LockError, errNoLock.Error()) {
+		t.Errorf("the status says kill switch %v, lock %v, %q; want off (the rules are those of off), the lock on, and that config.json says on",
+			st.KillSwitch, st.Lock, st.LockError)
+	}
+	// Set to what the rules are, and followed: all three agree, and the status no longer says that they were apart.
+	if err := te.e.SetKillSwitch(context.Background(), false); err != nil {
+		t.Fatalf("set again: %v", err)
+	}
+	if cfg, err := te.store.Load(); err != nil || cfg.KillSwitch {
+		t.Errorf("the kill switch is saved as %v (%v); want off", cfg.KillSwitch, err)
+	}
+	if st := te.e.Status(); st.KillSwitch || !st.Lock || st.LockError != "" {
+		t.Errorf("the status says kill switch %v, lock %v, %q; want off, on, nothing", st.KillSwitch, st.Lock, st.LockError)
+	}
+}
+
+// TestAKillSwitchWithRulesOfBeforeLeftStands: the rules asked for are on,
+// and rules of before could not be taken off. The change stands, as the
+// rules are what config.json says, and the error and the status say what
+// is besides them.
+func TestAKillSwitchWithRulesOfBeforeLeftStands(t *testing.T) {
+	te := newTestEngine(t, fullTunnel(false))
+	l := &fakeLock{}
+	wire(te, l, newFinder())
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	l.leftErr = errNoLock
+	err := te.e.SetKillSwitch(context.Background(), true)
+	if !errors.Is(err, errLock) || !errors.Is(err, errNoLock) ||
+		!strings.Contains(err.Error(), "rules of before could not all be taken off") {
+		t.Errorf("SetKillSwitch gave %v; want the error that says rules of before are still there", err)
+	}
+	if asked := te.store.ksAsks; asked != 1 {
+		t.Errorf("SetKillSwitch was asked %d times; want once: the change stands", asked)
+	}
+	if cfg, err := te.store.Load(); err != nil || !cfg.KillSwitch {
+		t.Errorf("the kill switch is saved as %v (%v); want on", cfg.KillSwitch, err)
+	}
+	if st := te.e.Status(); !st.KillSwitch || !st.Lock ||
+		!strings.Contains(st.LockError, "rules of before could not all be taken off") {
+		t.Errorf("the status says kill switch %v, lock %v, %q; want on, on, and what is besides the rules",
+			st.KillSwitch, st.Lock, st.LockError)
+	}
+}
+
+// TestTheServerTakesOffWhatWasLeftWhenTheTunnelStaysDown: a server that
+// died in a change may have left rules on. The next one finds them when
+// config.json says the adapter stays down: then the lock is off, whatever
+// the kill switch says.
+func TestTheServerTakesOffWhatWasLeftWhenTheTunnelStaysDown(t *testing.T) {
+	for _, killSwitch := range []bool{false, true} {
+		cfg := fullTunnel(killSwitch)
+		cfg.Up = false
+		te := newTestEngine(t, cfg)
+		l := &fakeLock{rulesOn: true} // what the server before left
+		wire(te, l, newFinder())
+		runEngine(t, te)
+		waitFor(t, "the lock off", func() bool { return l.off() == 1 })
+		if l.isOn() {
+			t.Errorf("kill switch %v: the rules that were left are still on", killSwitch)
+		}
+		if st := te.e.Status(); st.Lock || st.LockError != "" || st.KillSwitch != killSwitch {
+			t.Errorf("kill switch %v: the status says lock %v, %q, kill switch %v; want off, nothing, %v",
+				killSwitch, st.Lock, st.LockError, st.KillSwitch, killSwitch)
+		}
+	}
+	// With the tunnel up, the lock goes on anew at the start, and what
+	// was left goes with the rules that are made then (the lock does
+	// that): the lock is not asked off.
+	up := fullTunnel(false)
+	up.Up = true
+	te := newTestEngine(t, up)
+	l := &fakeLock{}
+	wire(te, l, newFinder())
+	runEngine(t, te)
+	waitFor(t, "the tunnel up", func() bool { return te.e.Status().State == api.StateUp })
+	if l.off() != 0 {
+		t.Errorf("the lock was asked off %d times at the start with the tunnel up; want never", l.off())
 	}
 }
 

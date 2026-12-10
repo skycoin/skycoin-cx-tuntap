@@ -48,9 +48,27 @@ var ErrUnsupported = errors.New("the network lock is not supported on this syste
 // rules that were on before still are, what was made of the new set is
 // taken off, and the error says it. They are never on twice.
 //
+// A set is made with its block first. What a server that died in a change
+// left is found again at the next call, and is gone when that returns
+// without a Left.
+//
 // Disable takes every rule of tuntap off, also those that a server that
 // died left when the kill switch was on. It is asked for at "down", at
 // "kill-switch off" and at uninstall. With the kill switch off it is not
 // asked for when the tunnel goes down by itself or the server ends: the
 // rules of a server that ended go by themselves.
 type Locker struct{}
+
+// Left is the error of Enable when the rules asked for are on, and rules
+// of before could not all be taken off. Those are besides the rules asked
+// for: they keep more from going, and no more goes. The next call takes
+// them off.
+type Left struct {
+	Err error
+}
+
+func (l *Left) Error() string {
+	return "rules of before could not all be taken off: " + l.Err.Error()
+}
+
+func (l *Left) Unwrap() error { return l.Err }

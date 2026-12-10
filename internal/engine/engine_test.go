@@ -40,9 +40,12 @@ type memStore struct {
 	setUps  []bool // what SetUp was asked for, in order
 	loadErr error
 	setErr  error
-	keyErr  error
-	keyAsks int // how often Private was asked
-	private key.Private
+	// ksAsks counts the calls of SetKillSwitch; the ksFailAt one, from 1,
+	// is refused.
+	ksAsks, ksFailAt int
+	keyErr           error
+	keyAsks          int // how often Private was asked
+	private          key.Private
 }
 
 func newMemStore(t testing.TB, cfg state.Config) *memStore {
@@ -74,8 +77,12 @@ func (s *memStore) SetUp(up bool) error {
 func (s *memStore) SetKillSwitch(on bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.ksAsks++
 	if s.setErr != nil {
 		return s.setErr
+	}
+	if s.ksAsks == s.ksFailAt {
+		return errDisk
 	}
 	s.cfg.KillSwitch = on
 	return nil

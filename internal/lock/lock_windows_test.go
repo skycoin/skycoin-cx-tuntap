@@ -4,6 +4,7 @@ package lock
 
 import (
 	"errors"
+	"fmt"
 	"net/netip"
 	"os"
 	"sync"
@@ -31,26 +32,29 @@ func key(r *wf.Rule) string {
 	return family + " " + way
 }
 
-func TestTheRulesPermitFirstAndBlockLast(t *testing.T) {
+// TestTheRulesAreMadeBlockFirst: in every family and way the block comes
+// before the permits, so that no permit is ever there without it.
+func TestTheRulesAreMadeBlockFirst(t *testing.T) {
 	for _, stay := range []bool{false, true} {
 		rules, err := makeRules(Options{Tunnel: 7, Stay: stay, Hub: hub})
 		if err != nil {
 			t.Fatal(err)
 		}
 		seen := make(map[string]int)
-		lastWeight := make(map[string]uint64)
 		for i, r := range rules {
 			k := key(r)
 			seen[k]++
 			if r.ID.IsZero() {
 				t.Errorf("rule %d (%s) has no identifier", i, r.Name)
 			}
-			// The weight never rises within one family and way: what
-			// is permitted comes before what blocks everything.
-			if i > 0 && seen[k] > 1 && r.Weight > lastWeight[k] {
-				t.Errorf("%s: %q (weight %d) comes after one of weight %d", k, r.Name, r.Weight, lastWeight[k])
+			// The first of a family and way is the block of everything,
+			// and all that come after it permit.
+			if seen[k] == 1 && (r.Action != wf.ActionBlock || len(r.Conditions) != 0) {
+				t.Errorf("%s: the first rule is %q, action %d; want the block of everything", k, r.Name, r.Action)
 			}
-			lastWeight[k] = r.Weight
+			if seen[k] > 1 && r.Action != wf.ActionPermit {
+				t.Errorf("%s: %q comes after the block and is no permit", k, r.Name)
+			}
 		}
 		for _, k := range []string{"IPv4 outbound", "IPv4 inbound", "IPv6 outbound", "IPv6 inbound"} {
 			if seen[k] == 0 {
@@ -68,19 +72,21 @@ func TestTheRulesPermitFirstAndBlockLast(t *testing.T) {
 	}
 }
 
-// TestTheLastRuleOfEachWayBlocksEverything: with no condition.
-func TestTheLastRuleOfEachWayBlocksEverything(t *testing.T) {
+// TestTheFirstRuleOfEachWayBlocksEverything: with no condition.
+func TestTheFirstRuleOfEachWayBlocksEverything(t *testing.T) {
 	rules, err := makeRules(Options{Tunnel: 7, Hub: hub})
 	if err != nil {
 		t.Fatal(err)
 	}
-	last := make(map[string]*wf.Rule)
+	first := make(map[string]*wf.Rule)
 	for _, r := range rules {
-		last[key(r)] = r
+		if _, there := first[key(r)]; !there {
+			first[key(r)] = r
+		}
 	}
-	for k, r := range last {
+	for k, r := range first {
 		if r.Action != wf.ActionBlock || len(r.Conditions) != 0 || r.Weight != weightRest {
-			t.Errorf("%s: the last rule is %q, action %d, %d conditions, weight %d; want the block of everything, of no weight",
+			t.Errorf("%s: the first rule is %q, action %d, %d conditions, weight %d; want the block of everything, of no weight",
 				k, r.Name, r.Action, len(r.Conditions), r.Weight)
 		}
 	}
@@ -195,7 +201,15 @@ func TestWithoutATunnelNothingGoesThroughIt(t *testing.T) {
 // fakeFirewall is the firewall of a test, with what Windows keeps: the
 // providers, the sublayers and the rules. A session that is dynamic loses
 // what it made when it ends. It can be told to refuse a rule when it is
-// added, and every rule when it is taken off.
+// added, and every rule when it is taken off. And it can be told that the
+// process dies after a change: from then on its sessions are gone, and
+// what they made dynamically is gone with them.
+//
+// It counts what must never be: a permit made while its family and way
+// has no block (permitBeforeBlock), and a block taken off while a permit
+// of the same family and way stays, with no block besides (opened). The
+// second is how a set goes that takes the lock off: it is a breach only
+// where the lock should stay on.
 type fakeFirewall struct {
 	mu         sync.Mutex
 	providers  map[wf.ProviderID]*wf.Provider
@@ -208,16 +222,96 @@ type fakeFirewall struct {
 	// least is the fewest rules there were just before one was taken
 	// off: the lock has no gap when that is never below a whole set.
 	least int
+	// dieAfter is the change, from 1, after which the process dies; 0
+	// for never. changes counts them, dead says that it died.
+	dieAfter, changes int
+	dead              bool
+
+	permitBeforeBlock int
+	opened            int
 }
 
 type fakeSession struct {
 	f       *fakeFirewall
 	dynamic bool
 	open    bool
+	dead    bool
 	made    []any // what a dynamic session made: a provider, a sublayer, a rule
 }
 
-var errRefused = errors.New("the firewall refused it")
+var (
+	errRefused = errors.New("the firewall refused it")
+	errDied    = errors.New("the process died")
+)
+
+// step refuses a change when the process died. The caller has f.mu.
+func (s *fakeSession) step() error {
+	if s.dead {
+		return errDied
+	}
+	return nil
+}
+
+// after is called when a change was made: it may be the one after which
+// the process dies. The caller has f.mu.
+func (s *fakeSession) after() {
+	s.f.changes++
+	if s.f.changes == s.f.dieAfter {
+		s.f.die()
+	}
+}
+
+// die is the end of the process: its sessions are gone, and what they made
+// dynamically with them. The caller has f.mu.
+func (f *fakeFirewall) die() {
+	for _, s := range f.sessions {
+		if !s.open || s.dead {
+			continue
+		}
+		s.open, s.dead = false, true
+		if s.dynamic {
+			f.lose(s.made)
+		}
+	}
+	f.dead = true
+}
+
+// lose takes off what a dynamic session made. The caller has f.mu.
+func (f *fakeFirewall) lose(made []any) {
+	for _, id := range made {
+		switch id := id.(type) {
+		case wf.ProviderID:
+			delete(f.providers, id)
+		case wf.SublayerID:
+			delete(f.sublayers, id)
+		case wf.RuleID:
+			delete(f.rules, id)
+		}
+	}
+}
+
+// blockKeys is the families and ways that have a block, of any provider of
+// ours. The caller has f.mu.
+func (f *fakeFirewall) blockKeys() map[string]bool {
+	keys := map[string]bool{}
+	for _, r := range f.rules {
+		if r.Action == wf.ActionBlock {
+			keys[key(r)] = true
+		}
+	}
+	return keys
+}
+
+// permitted says whether a family and way has a rule of ours that permits.
+// The caller has f.mu.
+func (f *fakeFirewall) permitted(k string) bool {
+	for _, r := range f.rules {
+		if r.Action == wf.ActionPermit && key(r) == k {
+			return true
+		}
+	}
+	return false
+}
 
 func newFakeFirewall() *fakeFirewall {
 	return &fakeFirewall{providers: map[wf.ProviderID]*wf.Provider{},
@@ -257,76 +351,113 @@ func forget() {
 func (s *fakeSession) AddProvider(p *wf.Provider) error {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
+	if err := s.step(); err != nil {
+		return err
+	}
 	if _, there := s.f.providers[p.ID]; there {
 		return errRefused
 	}
 	s.f.providers[p.ID] = p
 	s.own(p.ID)
+	s.after()
 	return nil
 }
 
 func (s *fakeSession) DeleteProvider(id wf.ProviderID) error {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
+	if err := s.step(); err != nil {
+		return err
+	}
 	if _, there := s.f.providers[id]; !there {
 		return errRefused
 	}
 	delete(s.f.providers, id)
+	s.after()
 	return nil
 }
 
 func (s *fakeSession) AddSublayer(sl *wf.Sublayer) error {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
+	if err := s.step(); err != nil {
+		return err
+	}
 	if _, there := s.f.sublayers[sl.ID]; there {
 		return errRefused
 	}
 	s.f.sublayers[sl.ID] = sl
 	s.own(sl.ID)
+	s.after()
 	return nil
 }
 
 func (s *fakeSession) DeleteSublayer(id wf.SublayerID) error {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
+	if err := s.step(); err != nil {
+		return err
+	}
 	if _, there := s.f.sublayers[id]; !there {
 		return errRefused
 	}
 	delete(s.f.sublayers, id)
+	s.after()
 	return nil
 }
 
 func (s *fakeSession) AddRule(r *wf.Rule) error {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
+	if err := s.step(); err != nil {
+		return err
+	}
 	s.f.added++
 	if s.f.added == s.f.failAddAt {
 		return errRefused
 	}
+	if r.Action == wf.ActionPermit && !s.f.blockKeys()[key(r)] {
+		s.f.permitBeforeBlock++
+	}
 	s.f.rules[r.ID] = r
 	s.own(r.ID)
+	s.after()
 	return nil
 }
 
 func (s *fakeSession) DeleteRule(id wf.RuleID) error {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
+	if err := s.step(); err != nil {
+		return err
+	}
 	if n := len(s.f.rules); n < s.f.least {
 		s.f.least = n
 	}
 	if s.f.failRemove {
 		return errRefused
 	}
-	if _, there := s.f.rules[id]; !there {
+	r, there := s.f.rules[id]
+	if !there {
 		return errRefused
 	}
+	if r.Action == wf.ActionBlock {
+		s.f.rules[id] = &wf.Rule{ID: id, Action: wf.ActionPermit, Layer: r.Layer} // not a block any more
+		if !s.f.blockKeys()[key(r)] && s.f.permitted(key(r)) {
+			s.f.opened++
+		}
+	}
 	delete(s.f.rules, id)
+	s.after()
 	return nil
 }
 
 func (s *fakeSession) Rules() ([]*wf.Rule, error) {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
+	if s.dead {
+		return nil, errDied
+	}
 	var rules []*wf.Rule
 	for _, r := range s.f.rules {
 		rules = append(rules, r)
@@ -337,6 +468,9 @@ func (s *fakeSession) Rules() ([]*wf.Rule, error) {
 func (s *fakeSession) Sublayers(providers ...wf.ProviderID) ([]*wf.Sublayer, error) {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
+	if s.dead {
+		return nil, errDied
+	}
 	var sublayers []*wf.Sublayer
 	for _, sl := range s.f.sublayers {
 		for _, p := range providers {
@@ -351,6 +485,9 @@ func (s *fakeSession) Sublayers(providers ...wf.ProviderID) ([]*wf.Sublayer, err
 func (s *fakeSession) Providers() ([]*wf.Provider, error) {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
+	if s.dead {
+		return nil, errDied
+	}
 	var providers []*wf.Provider
 	for _, p := range s.f.providers {
 		providers = append(providers, p)
@@ -363,20 +500,14 @@ func (s *fakeSession) Providers() ([]*wf.Provider, error) {
 func (s *fakeSession) Close() error {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
+	if s.dead {
+		return nil
+	}
 	s.open = false
 	if !s.dynamic {
 		return nil
 	}
-	for _, id := range s.made {
-		switch id := id.(type) {
-		case wf.ProviderID:
-			delete(s.f.providers, id)
-		case wf.SublayerID:
-			delete(s.f.sublayers, id)
-		case wf.RuleID:
-			delete(s.f.rules, id)
-		}
-	}
+	s.f.lose(s.made)
 	return nil
 }
 
@@ -425,17 +556,105 @@ func (f *fakeFirewall) openSessions() int {
 	return n
 }
 
-// died is a server that died with its rules on: the lock of the next one
-// knows nothing of them, and its sessions are gone.
+// died is a server that died: the lock of the next one knows nothing of
+// its rules, and its sessions are gone.
 func (f *fakeFirewall) died() {
 	f.mu.Lock()
-	for _, s := range f.sessions {
-		s.open = false
-	}
+	f.die()
 	f.mu.Unlock()
 	mu.Lock()
 	held = nil
 	mu.Unlock()
+}
+
+// whole says whether exactly the rules of the set this process has on are
+// there: no more, and with a block in every family and way.
+func (f *fakeFirewall) whole() bool {
+	mu.Lock()
+	on := held
+	mu.Unlock()
+	if on == nil || len(on.rules) == 0 {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.rules) != len(on.rules) {
+		return false
+	}
+	keys := map[string]bool{}
+	for _, id := range on.rules {
+		r, there := f.rules[id]
+		if !there {
+			return false
+		}
+		if r.Action == wf.ActionBlock {
+			keys[key(r)] = true
+		}
+	}
+	return len(keys) == 4
+}
+
+// oneSet says whether one whole set is there, under one provider and one
+// sublayer: those of m.
+func (f *fakeFirewall) oneSet(m mode) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, r := range f.rules {
+		if r.Provider == m.provider && r.Sublayer == m.sublayer {
+			n++
+		}
+	}
+	return n == withTunnel && len(f.rules) == withTunnel &&
+		len(f.providers) == 1 && len(f.sublayers) == 1
+}
+
+// counts is how often a permit was made without a block of its family
+// and way, and how often a block went while a permit stayed without one.
+func (f *fakeFirewall) counts() (int, int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.permitBeforeBlock, f.opened
+}
+
+// left is what a server that died left: its rules, and whether any is a
+// permit.
+func (f *fakeFirewall) left() (int, int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rules, permits := 0, 0
+	for _, r := range f.rules {
+		rules++
+		if r.Action == wf.ActionPermit {
+			permits++
+		}
+	}
+	return rules, permits
+}
+
+// isDead says whether the process died in what ran.
+func (f *fakeFirewall) isDead() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.dead
+}
+
+// again counts the changes from the start again, for the next process.
+func (f *fakeFirewall) again() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.changes, f.dead, f.dieAfter = 0, false, 0
+}
+
+// neverOpen fails the test when a permit was made without a block, or a
+// block went while a permit stayed without one.
+func (f *fakeFirewall) neverOpen(t *testing.T, what string) {
+	t.Helper()
+	before, opened := f.counts()
+	if before != 0 || opened != 0 {
+		t.Errorf("%s: a permit was made %d times without a block of its family and way, "+
+			"and a block went %d times while a permit stayed without one", what, before, opened)
+	}
 }
 
 const withTunnel = 25 // the rules of a set with a tunnel, and a hub of IPv4
@@ -447,25 +666,130 @@ func modeOf(stay bool) mode {
 	return offMode
 }
 
-// TestAFreshSetThatIsRefusedHalfWayLeavesNothing: the "up" fails, and no
-// half-made set stays behind, with the kill switch off and with it on.
-func TestAFreshSetThatIsRefusedHalfWayLeavesNothing(t *testing.T) {
+// TestAFreshSetThatIsRefusedHalfWay: the "up" fails, and the machine is no
+// more open than it was, with the kill switch off and with it on. Off, the
+// rules go with the session, and nothing is on. On, no permit stays: the
+// block of the set stays, with nothing besides it as the lock, and what is
+// on is said to be not as asked. The set that comes next is whole before
+// that block goes.
+func TestAFreshSetThatIsRefusedHalfWay(t *testing.T) {
 	for _, stay := range []bool{false, true} {
-		for _, refused := range []int{1, 13, withTunnel} {
+		for _, refused := range []int{1, 2, 5, 13, withTunnel} {
 			f := newFakeFirewall()
 			install(t, f)
 			f.failAddAt = refused
 			on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub})
-			if on || !errors.Is(err, errRefused) {
-				t.Errorf("stay %v, rule %d: Enable says on %v, %v; want off, and the refusal",
-					stay, refused, on, err)
+			if !errors.Is(err, errRefused) {
+				t.Fatalf("stay %v, rule %d: Enable gave %v; want the refusal", stay, refused, err)
 			}
-			if f.total() != 0 || f.objects() != 0 {
-				t.Errorf("stay %v, rule %d: %d rules and %d providers or sublayers are left; want none",
-					stay, refused, f.total(), f.objects())
+			left, permits := f.left()
+			if permits != 0 {
+				t.Errorf("stay %v, rule %d: %d rules that permit are left; want none", stay, refused, permits)
+			}
+			if stay {
+				// The block is four rules, and comes first. It is left
+				// where it was made: nothing else is the lock.
+				want := min(refused-1, 4)
+				if on != (want > 0) || left != want {
+					t.Errorf("stay %v, rule %d: Enable says on %v, and %d rules are left; want on, and the block: %d rules",
+						stay, refused, on, left, want)
+				}
+			} else if on || left != 0 || f.objects() != 0 {
+				t.Errorf("stay %v, rule %d: Enable says on %v, and %d rules and %d objects are left; want off, and none",
+					stay, refused, on, left, f.objects())
 			}
 			if f.openSessions() != 0 {
 				t.Errorf("stay %v, rule %d: %d sessions are still open", stay, refused, f.openSessions())
+			}
+			// The next set is whole before what was left goes.
+			f.failAddAt = 0
+			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub}); !on || err != nil {
+				t.Fatalf("stay %v, rule %d: the set that comes next: on %v, %v", stay, refused, on, err)
+			}
+			if !f.oneSet(modeOf(stay)) {
+				t.Errorf("stay %v, rule %d: %d rules and %d objects are there; want one whole set",
+					stay, refused, f.total(), f.objects())
+			}
+			f.neverOpen(t, fmt.Sprintf("stay %v, rule %d", stay, refused))
+			// A set that goes, goes with its block first: that is the lock
+			// going off, and no breach.
+			if err := (Locker{}).Disable(); err != nil || f.total() != 0 || f.objects() != 0 {
+				t.Errorf("stay %v, rule %d: Disable gave %v, and %d rules and %d objects are left",
+					stay, refused, err, f.total(), f.objects())
+			}
+		}
+	}
+}
+
+// TestADeathAtEveryStepOfAFreshSet: the process dies after any one change
+// of a first set, with the kill switch off and with it on. Nothing is
+// left that lets through what the whole set stops, and the next server has
+// one whole set when it returns.
+func TestADeathAtEveryStepOfAFreshSet(t *testing.T) {
+	for _, stay := range []bool{false, true} {
+		for at := 1; ; at++ {
+			f := newFakeFirewall()
+			install(t, f)
+			f.dieAfter = at
+			(Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub}) // it does not return: the process dies
+			died := f.isDead()
+			f.died()
+			f.again()
+			f.neverOpen(t, fmt.Sprintf("stay %v, a death at change %d", stay, at))
+			if !stay {
+				if rules, _ := f.left(); rules != 0 || f.objects() != 0 {
+					t.Fatalf("stay %v, a death at change %d: %d rules and %d objects are left; want none, they went with the process",
+						stay, at, rules, f.objects())
+				}
+			}
+			if !died {
+				break // the change ran whole
+			}
+			// The next server asks for the same set.
+			on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub})
+			left, _ := f.left()
+			if !on || err != nil || !f.oneSet(modeOf(stay)) || !f.whole() {
+				t.Fatalf("stay %v, after a death at change %d: Enable says %v, %v; %d rules and %d objects are there; want on, nothing, one whole set",
+					stay, at, on, err, left, f.objects())
+			}
+		}
+	}
+}
+
+// TestADeathAtEveryStepOfAChange: the kill switch is turned, or only the
+// tunnel is new, while the tunnel is up, and the process dies after any
+// one change of it. The next server has one whole set when it returns,
+// with nothing besides. Turning the kill switch on, and changing the rules
+// that stay, the machine is never less closed from the first change to
+// the last.
+func TestADeathAtEveryStepOfAChange(t *testing.T) {
+	for _, c := range []struct {
+		from, to bool
+		tunnel   uint64
+	}{{false, true, 7}, {true, false, 7}, {true, true, 8}} {
+		what := fmt.Sprintf("%v to %v, tunnel %d", c.from, c.to, c.tunnel)
+		for at := 1; ; at++ {
+			f := newFakeFirewall()
+			install(t, f)
+			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.from, Hub: hub}); !on || err != nil {
+				t.Fatalf("%s: the first set: on %v, %v", what, on, err)
+			}
+			f.dieAfter = at
+			(Locker{}).Enable(Options{Tunnel: c.tunnel, Stay: c.to, Hub: hub}) // it does not return
+			died := f.isDead()
+			f.died()
+			f.again()
+			if c.to {
+				f.neverOpen(t, what+", a death at change "+fmt.Sprint(at))
+			}
+			if !died {
+				break // the change ran whole
+			}
+			on, err := (Locker{}).Enable(Options{Tunnel: c.tunnel, Stay: c.to, Hub: hub})
+			left, _ := f.left()
+			if !on || err != nil || !f.oneSet(modeOf(c.to)) || !f.whole() {
+				t.Fatalf("%s, after a death at change %d: Enable says %v, %v; %d rules and %d objects are there; want on, nothing, one whole set",
+					what, at, on, err, left, f.objects())
 			}
 		}
 	}
@@ -473,30 +797,34 @@ func TestAFreshSetThatIsRefusedHalfWayLeavesNothing(t *testing.T) {
 
 // TestAChangeThatIsRefusedKeepsTheRulesThatWereOn: the kill switch is
 // turned while the tunnel is up, and the new set cannot be made. The old
-// set is still the lock, and Enable says that the rules are on.
+// set is still the lock, whole and alone, and Enable says that the rules
+// are on.
 func TestAChangeThatIsRefusedKeepsTheRulesThatWereOn(t *testing.T) {
-	for _, c := range []struct {
-		from, to bool
-	}{{false, true}, {true, false}} {
-		f := newFakeFirewall()
-		install(t, f)
-		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.from, Hub: hub}); !on || err != nil {
-			t.Fatalf("%v to %v: the first set: on %v, %v", c.from, c.to, on, err)
-		}
-		before := modeOf(c.from)
-		f.failAddAt = withTunnel + 9
-		on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.to, Hub: hub})
-		if !on || !errors.Is(err, errRefused) {
-			t.Errorf("%v to %v: Enable says on %v, %v; want on, and the refusal", c.from, c.to, on, err)
-		}
-		if got := f.of(before.provider); got != withTunnel || f.total() != withTunnel {
-			t.Errorf("%v to %v: the old set has %d rules and there are %d in all; want the whole old set, %d, and nothing else",
-				c.from, c.to, got, f.total(), withTunnel)
-		}
-		// The lock goes off as it should after that.
-		if err := (Locker{}).Disable(); err != nil || f.total() != 0 || f.objects() != 0 {
-			t.Errorf("%v to %v: Disable gave %v, and %d rules and %d objects are left",
-				c.from, c.to, err, f.total(), f.objects())
+	for _, c := range []struct{ from, to bool }{{false, true}, {true, false}} {
+		for _, refused := range []int{1, 9, withTunnel} {
+			f := newFakeFirewall()
+			install(t, f)
+			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.from, Hub: hub}); !on || err != nil {
+				t.Fatalf("%v to %v: the first set: on %v, %v", c.from, c.to, on, err)
+			}
+			before := modeOf(c.from)
+			f.failAddAt = withTunnel + refused
+			on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.to, Hub: hub})
+			if !on || !errors.Is(err, errRefused) {
+				t.Errorf("%v to %v, rule %d: Enable says on %v, %v; want on, and the refusal", c.from, c.to, refused, on, err)
+			}
+			if errors.As(err, new(*Left)) {
+				t.Errorf("%v to %v, rule %d: the error is a Left; the rules asked for are not on", c.from, c.to, refused)
+			}
+			if got := f.of(before.provider); got != withTunnel || f.total() != withTunnel || !f.whole() {
+				t.Errorf("%v to %v, rule %d: the old set has %d rules and there are %d in all; want the whole old set, %d, and nothing else",
+					c.from, c.to, refused, got, f.total(), withTunnel)
+			}
+			// The lock goes off as it should after that.
+			if err := (Locker{}).Disable(); err != nil || f.total() != 0 || f.objects() != 0 {
+				t.Errorf("%v to %v, rule %d: Disable gave %v, and %d rules and %d objects are left",
+					c.from, c.to, refused, err, f.total(), f.objects())
+			}
 		}
 	}
 }
@@ -505,9 +833,7 @@ func TestAChangeThatIsRefusedKeepsTheRulesThatWereOn(t *testing.T) {
 // changes is there less than a whole set, whichever way the kill switch
 // turns, and the same when only the tunnel is new.
 func TestTheNewSetIsCompleteBeforeTheOldOneGoes(t *testing.T) {
-	for _, c := range []struct {
-		from, to bool
-	}{{false, true}, {true, false}, {false, false}, {true, true}} {
+	for _, c := range []struct{ from, to bool }{{false, true}, {true, false}, {false, false}, {true, true}} {
 		f := newFakeFirewall()
 		install(t, f)
 		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.from, Hub: hub}); !on || err != nil {
@@ -520,11 +846,10 @@ func TestTheNewSetIsCompleteBeforeTheOldOneGoes(t *testing.T) {
 			t.Errorf("%v to %v: there were only %d rules just before one was taken off; want never less than %d",
 				c.from, c.to, f.least, withTunnel)
 		}
-		want := modeOf(c.to)
-		if f.total() != withTunnel || f.of(want.provider) != withTunnel ||
-			len(f.providers) != 1 || len(f.sublayers) != 1 {
+		f.neverOpen(t, fmt.Sprintf("%v to %v", c.from, c.to))
+		if !f.oneSet(modeOf(c.to)) || !f.whole() {
 			t.Errorf("%v to %v: %d rules in all, %d under the provider of the new set, %d providers, %d sublayers; want %d, %d, 1, 1",
-				c.from, c.to, f.total(), f.of(want.provider), len(f.providers), len(f.sublayers),
+				c.from, c.to, f.total(), f.of(modeOf(c.to).provider), len(f.providers), len(f.sublayers),
 				withTunnel, withTunnel)
 		}
 	}
@@ -546,15 +871,15 @@ func TestWhatADeadServerLeft(t *testing.T) {
 		t.Errorf("Enable says on %v, %v; want on, and the refusal", on, err)
 	}
 	if got := f.of(onMode.provider); got != withTunnel || f.total() != withTunnel {
-		t.Errorf("after the refusal %d rules of the kind that stays are there, %d in all; want the set that was left, %d",
+		t.Errorf("after the refusal %d rules of the kind that stays are there, %d in all; want the set that was left, %d, and nothing else",
 			got, f.total(), withTunnel)
 	}
 	if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: true, Hub: hub}); !on || err != nil {
 		t.Fatalf("the new set: on %v, %v", on, err)
 	}
-	if got := f.of(onMode.provider); got != withTunnel || f.total() != withTunnel {
+	if !f.oneSet(onMode) || !f.whole() {
 		t.Errorf("%d rules of the kind that stays are there, %d in all; want one whole set, %d",
-			got, f.total(), withTunnel)
+			f.of(onMode.provider), f.total(), withTunnel)
 	}
 	if f.least < withTunnel {
 		t.Errorf("there were only %d rules just before one was taken off; want never less than %d",
@@ -568,8 +893,8 @@ func TestWhatADeadServerLeft(t *testing.T) {
 	if on, err := (Locker{}).Enable(Options{Tunnel: 9, Stay: false, Hub: hub}); !on || err != nil {
 		t.Fatalf("the set that goes with the process: on %v, %v", on, err)
 	}
-	if f.of(onMode.provider) != 0 || f.of(offMode.provider) != withTunnel || f.objects() != 2 {
-		t.Errorf("%d rules of the kind that stays and %d of the other are there, with %d objects; want none that stay, a whole set, 2 objects",
+	if !f.oneSet(offMode) || !f.whole() {
+		t.Errorf("%d rules of the kind that stays and %d of the other are there, with %d objects; want none that stay, one whole set, 2 objects",
 			f.of(onMode.provider), f.of(offMode.provider), f.objects())
 	}
 	// That one ends with the process.
@@ -586,6 +911,27 @@ func TestWhatADeadServerLeft(t *testing.T) {
 	}
 	if f.total() != 0 || f.objects() != 0 {
 		t.Errorf("%d rules and %d objects are left after the process ended; want none", f.total(), f.objects())
+	}
+}
+
+// TestWhatWasLeftWithOnlyHalfOfItIsFound: a server died after it made the
+// provider, and after the sublayer, with no rule. The next one does not
+// make them again, and goes on to a whole set.
+func TestWhatWasLeftWithOnlyHalfOfItIsFound(t *testing.T) {
+	for at := 1; at <= 2; at++ {
+		f := newFakeFirewall()
+		install(t, f)
+		f.dieAfter = at
+		(Locker{}).Enable(Options{Tunnel: 7, Stay: true, Hub: hub})
+		f.died()
+		if left, _ := f.left(); left != 0 || f.objects() != at {
+			t.Fatalf("a death at change %d left %d rules and %d objects; want none, %d", at, left, f.objects(), at)
+		}
+		f.dieAfter = 0
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true, Hub: hub}); !on || err != nil || !f.oneSet(onMode) {
+			t.Errorf("after a death at change %d: Enable says on %v, %v, one whole set %v; want on, nothing, true",
+				at, on, err, f.oneSet(onMode))
+		}
 	}
 }
 
@@ -610,9 +956,11 @@ func TestDisableTakesOffWhatStayed(t *testing.T) {
 	}
 }
 
-// TestWhatCannotBeTakenOffIsSaid: the lock is on with the new rules, and
-// the error says that the old ones are still there.
-func TestWhatCannotBeTakenOffIsSaid(t *testing.T) {
+// TestWhatCannotBeTakenOffIsSaidAndTakenOffNext: the lock is on with the
+// new rules, and the error says that the old ones are still there. The
+// next call takes them off, and so does one that asks for the same set
+// again.
+func TestWhatCannotBeTakenOffIsSaidAndTakenOffNext(t *testing.T) {
 	f := newFakeFirewall()
 	install(t, f)
 	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true, Hub: hub}); !on || err != nil {
@@ -620,11 +968,38 @@ func TestWhatCannotBeTakenOffIsSaid(t *testing.T) {
 	}
 	f.failRemove = true
 	on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: true, Hub: hub})
-	if !on || !errors.Is(err, errRefused) {
-		t.Errorf("Enable says on %v, %v; want on, and that the old rules are still there", on, err)
+	var left *Left
+	if !on || !errors.Is(err, errRefused) || !errors.As(err, &left) {
+		t.Fatalf("Enable says on %v, %v; want on, and a Left that says the old rules are still there", on, err)
 	}
 	if got := f.of(onMode.provider); got != 2*withTunnel {
 		t.Errorf("%d rules are there; want the new set and the old one", got)
+	}
+	// It is tried again by the call that asks for the same set.
+	for range 2 {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: true, Hub: hub}); !on || !errors.As(err, &left) {
+			t.Fatalf("Enable again says on %v, %v; want on, and a Left: the old rules are still there", on, err)
+		}
+		if got := f.of(onMode.provider); got != 2*withTunnel {
+			t.Errorf("%d rules are there; want the new set and the old one still", got)
+		}
+	}
+	f.failRemove = false
+	if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: true, Hub: hub}); !on || err != nil || !f.oneSet(onMode) {
+		t.Errorf("Enable says on %v, %v, and %d rules are there; want on, nothing, one whole set", on, err, f.total())
+	}
+	// The same with a set that goes with the process: the kill switch
+	// goes off, and the old one cannot be taken off.
+	if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: true, Hub: hub}); !on || err != nil {
+		t.Fatalf("the set again: on %v, %v", on, err)
+	}
+	f.failRemove = true
+	if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: false, Hub: hub}); !on || !errors.As(err, &left) {
+		t.Fatalf("Enable says on %v, %v; want on, and a Left", on, err)
+	}
+	f.failRemove = false
+	if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: false, Hub: hub}); !on || err != nil || !f.oneSet(offMode) {
+		t.Errorf("Enable says on %v, %v, and %d rules are there; want on, nothing, one whole set", on, err, f.total())
 	}
 }
 

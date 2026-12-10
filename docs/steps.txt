@@ -912,6 +912,15 @@ Windows: one program, and all system traffic
            found there are fixed too: the adapter was made before the
            lock went on, and through a hub without IPv6 every site with
            an address of IPv6 failed. Open for the review again.
+           2026-12-10, after the repeat: fail again on two findings of
+           the lock (R6-R01, R6-R02). Both are fixed: a set is made with
+           its block first, what a dead server left is made whole and
+           taken off at the next call, a cleanup that failed is retried,
+           and the kill switch is saved before the lock follows. The
+           lock tests and the live firewall test ran on the hub. Still
+           open from R6-03 and R6-06: the external capture with the
+           tunnel down and the lock active, and the rest of the D3
+           review.
   [ ] S6   Security review of M6 (full).
            Areas: the one program and the network lock, plus every
            area from S0 to S5.

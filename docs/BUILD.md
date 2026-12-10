@@ -929,7 +929,11 @@ What happens then:
   leaves the machine when the adapter appears. A lock that cannot go on
   fails `tuntap up`, and the adapter is not made; a change of the lock
   that is refused leaves the rules that were on, and the command says it.
-  `tuntap status` shows `Full tunnel: on` and `Lock: on`.
+  A set is made with its block first, so a server that dies in a change
+  leaves the machine locked and never open; what it left goes when the
+  server starts with the tunnel down, or is replaced at the next
+  `tuntap up`. `tuntap status` shows `Full tunnel: on` and `Lock: on`,
+  and `Lock: on, but: ...` when rules of before could not be taken off.
 - **Two addresses.** A machine can have an address of IPv4 and one of IPv6
   in the tunnel (`address6` or `address4` in `config.json`; for a peer,
   `tuntap peer add <public-key> 10.10.0.3,fd00::3`). Traffic of both
@@ -960,7 +964,11 @@ What happens then:
   the switch on and the tunnel down by itself, the machine cannot be
   reached from another machine either. Turning the switch on while
   `config.json` says the tunnel should be down (after `tuntap down`) only
-  saves the setting.
+  saves the setting. `tuntap kill-switch on` and `off` write
+  `config.json` first and the lock follows. When the lock cannot, the
+  file is put back and the command says it. When the file cannot be put
+  back either, `tuntap status` says so after `Lock: on, but:`, until the
+  switch is set again.
 
 **A wrong setting can cut a machine off from the network.** Develop on
 virtual machines with snapshots, and with the kill switch off. On a

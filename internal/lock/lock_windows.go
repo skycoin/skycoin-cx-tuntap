@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"slices"
 	"sync"
 
 	"github.com/tailscale/wf"
@@ -19,9 +20,23 @@ import (
 // permitted by rules of the highest weight, then what a network needs to
 // work, and a rule of no weight blocks everything else.
 //
-// A set of rules is never taken off before the new one is complete, and a
-// set that is made half-way is taken off again: there is no moment without
-// the lock where there was one, and no half-made set stays behind.
+// Windows has no call, in the library that is used, by which many objects
+// change as one. So a change is ordered by what a server that dies in
+// between leaves (R6-R01):
+//
+//   - A set is made with its block first, and no permit is ever there
+//     without the block of its family and way. A change that fails leaves
+//     the machine no more open than it was: a set that was on is still
+//     the lock, whole, and with none the block of the set that could not
+//     be made stays.
+//   - A new set is complete before the set it replaces goes.
+//   - What a server that died in between left is found again, by the
+//     provider it was made under. The set asked for is made whole, the
+//     block first, and only then what was left goes. What could not be
+//     taken off is said (Left), and the next call takes it off, also one
+//     that asks for the same set again.
+//   - A set is taken off with its block first: a server that dies while
+//     the lock goes leaves the machine as it was before the lock.
 
 const (
 	providerName  = "tuntap"
@@ -114,7 +129,7 @@ var (
 
 // setOn is a set of rules that this process has on: the session that made
 // it and holds it, what it was asked for, and its rules in the order they
-// were made, the permits first and the block last.
+// were made, the block first and the permits after.
 type setOn struct {
 	s     session
 	mode  mode
@@ -122,114 +137,225 @@ type setOn struct {
 	rules []wf.RuleID
 }
 
-// Enable is Locker.Enable.
-func (Locker) Enable(o Options) (bool, error) {
+// Enable is Locker.Enable. What is on when it returns is said, also when a
+// change failed and the rules that were on still are.
+//
+// A change that fails leaves the machine no more open than it was: the
+// rules that were on still are, and nothing of the change (R6-R01). The
+// one exception is a set that stays, made where no set was on: its block
+// is left, and what is on is said to be not as asked.
+//
+// When the rules asked for are on and rules of before could not be taken
+// off, the error is a Left: the next call takes them off, also a call
+// that asks for the same set again.
+func (Locker) Enable(o Options) (on bool, err error) {
 	mu.Lock()
 	defer mu.Unlock()
 	rules, err := makeRules(o)
 	if err != nil {
 		return held != nil, err
 	}
-	want := offMode
+	want, other := offMode, onMode
 	if o.Stay {
-		want = onMode
+		want, other = onMode, offMode
 	}
 	old := held
 	if old != nil && old.mode == want && old.opts == o {
-		return true, nil // on, and as asked
+		// The set that is on is the one asked for. Only what enforced
+		// before, and is still there, is taken off now.
+		left, err := rulesOf(old.s, want.provider)
+		if err != nil {
+			return true, saidLeft(err)
+		}
+		return true, saidLeft(errors.Join(
+			takeRules(old.s, ruleIDs(without(left, old.rules))), takeSet(old.s, other)))
 	}
-	// What is on if this fails: a set of this process, or none. What a
-	// server that died left is not known yet, and is not touched.
-	onIfFailed := old != nil
-	// other is the kind of rules a server that died may have left.
-	other := offMode
-	if want == offMode {
-		other = onMode
-	}
-
-	// A set of this process in the same mode is changed in its own
-	// session: its provider and its sublayer are that session's, and
-	// another one cannot add to them. Otherwise the new set is made in a
-	// session of its own, beside the old set.
 	same := old != nil && old.mode == want
 	var (
-		s       session
-		left    []*wf.Rule // what a server that died left in this mode
-		stale   []*wf.Rule // what it left of the other kind, which stays until the new set is complete
-		made    bool       // the provider and the sublayer were made here
-		fail    func(error) (bool, error)
-		closeIt = func() {}
+		s     session
+		left  []*wf.Rule // under the provider of the mode, and not the old set
+		stale []*wf.Rule // under the provider of the other mode
+		made  []func() error
+		// added is what this made, the block first. blockMade says
+		// whether a block of this is among it.
+		added     []*wf.Rule
+		blockMade bool
+		// complete is set when the new set is whole and is what this
+		// process has on. From then a Left is no failure: the undo must
+		// not take the new set off.
+		complete bool
+		// guarded says whether a set of before is the lock meanwhile: the
+		// old set, or what was left with a block.
+		guarded = old != nil
+		closeIt = func() error { return nil }
 	)
+	// What this made goes when the change fails.
+	defer func() {
+		if err == nil || complete {
+			return
+		}
+		// The session of the change ends: it holds nothing from here on.
+		// What stayed in it stays without it.
+		errs := closeIt()
+		errs = errors.Join(errs, takeRules(s, ruleIDs(byAction(added, wf.ActionPermit))))
+		// Where a set of before is the lock, all of this goes, the block
+		// last: that set is whole, and nothing is besides it. Where none
+		// is, the block of a set that stays is left: half made, the set
+		// blocks too much and never too little.
+		stays := !guarded && want.stay && blockMade
+		if !stays {
+			errs = errors.Join(errs, takeRules(s, ruleIDs(byAction(added, wf.ActionBlock))),
+				unmake(made))
+		}
+		err = errors.Join(err, errs)
+		on = guarded || stays
+	}()
 	if same {
+		// A set of this process in the same mode is changed in its own
+		// session: its provider and its sublayer are that session's, and
+		// another one cannot add to them. The rules of the old set stay
+		// until the new one is complete.
 		s = old.s
-		fail = func(err error) (bool, error) { return onIfFailed, err }
 	} else {
+		// Otherwise the new set is made in a session of its own, beside
+		// the old set and what was left.
 		if s, err = newSession(!want.stay); err != nil {
-			return onIfFailed, fmt.Errorf("opening the firewall of Windows: %w", err)
+			return false, fmt.Errorf("opening the firewall of Windows: %w", err)
 		}
-		closeIt = func() { s.Close() }
-		fail = func(err error) (bool, error) { closeIt(); return onIfFailed, err }
-		if left, err = rulesOf(s, want.provider); err != nil {
-			return fail(err)
+		closeIt = func() error { return s.Close() }
+	}
+	if left, err = rulesOf(s, want.provider); err != nil {
+		return false, err
+	}
+	if same {
+		left = without(left, old.rules)
+	} else if stale, err = rulesOf(s, other.provider); err != nil {
+		return false, err
+	}
+	guarded = guarded || blocks(left) || blocks(stale)
+
+	// The provider and the sublayer of the mode are made where they are
+	// not: a server that died may have made one and not the other.
+	if there, err := hasProvider(s, want.provider); err != nil {
+		return false, err
+	} else if !there {
+		if err := s.AddProvider(&wf.Provider{ID: want.provider, Name: want.name,
+			Persistent: want.stay}); err != nil {
+			return false, fmt.Errorf("making the provider of tuntap: %w", err)
 		}
-		if stale, err = rulesOf(s, other.provider); err != nil {
-			return fail(err)
+		made = append(made, func() error { return s.DeleteProvider(want.provider) })
+	}
+	if there, err := hasSublayer(s, want); err != nil {
+		return false, err
+	} else if !there {
+		if err := s.AddSublayer(&wf.Sublayer{ID: want.sublayer, Name: sublayerName,
+			Description: sublayerTell, Weight: sublayerDepth, Provider: want.provider,
+			Persistent: want.stay}); err != nil {
+			return false, fmt.Errorf("making the sublayer of tuntap: %w", err)
 		}
-		// Rules that were left enforce until the new set is complete.
-		onIfFailed = onIfFailed || len(left) > 0 || len(stale) > 0
-		if len(left) == 0 {
-			// Nothing enforces in this mode. What a server that died
-			// left half-made goes first.
-			if err = takeSet(s, want); err != nil {
-				return fail(err)
-			}
-			if err = s.AddProvider(&wf.Provider{ID: want.provider, Name: want.name,
-				Persistent: want.stay}); err != nil {
-				return fail(fmt.Errorf("making the provider of tuntap: %w", err))
-			}
-			if err = s.AddSublayer(&wf.Sublayer{ID: want.sublayer, Name: sublayerName,
-				Description: sublayerTell, Weight: sublayerDepth, Provider: want.provider,
-				Persistent: want.stay}); err != nil {
-				return fail(errors.Join(fmt.Errorf("making the sublayer of tuntap: %w", err),
-					s.DeleteProvider(want.provider)))
-			}
-			made = true
-		}
+		made = append(made, func() error { return s.DeleteSublayer(want.sublayer) })
 	}
 
-	// What is permitted comes first and what blocks everything comes
-	// last. So, while they are made, the old set is the lock; and what is
-	// made half-way enforces nothing.
-	var added []wf.RuleID
+	// The block comes first, so that a set that is half made blocks too
+	// much; the permits come after it, the tunnel and the way to the hub
+	// before what a network needs.
 	for _, r := range rules {
 		r.Provider, r.Sublayer, r.Persistent = want.provider, want.sublayer, want.stay
 		if err := s.AddRule(r); err != nil {
-			// What this made goes now. What enforced before still does.
-			undo := takeRules(s, added)
-			if made {
-				undo = errors.Join(undo, s.DeleteSublayer(want.sublayer),
-					s.DeleteProvider(want.provider))
-			}
-			return fail(errors.Join(fmt.Errorf("making the rule %q: %w", r.Name, err), undo))
+			return false, fmt.Errorf("making the rule %q: %w", r.Name, err)
 		}
-		added = append(added, r.ID)
+		added = append(added, r)
+		blockMade = blockMade || r.Action == wf.ActionBlock
 	}
-	held = &setOn{s: s, mode: want, opts: o, rules: added}
+	complete = true
+	held = &setOn{s: s, mode: want, opts: o, rules: ruleIDs(added)}
 
-	// The new set is complete. What enforced before goes: this process's
-	// old set, and what a server that died left, of this kind or of the
-	// other.
+	// The new set is complete. What enforced before goes: the set of this
+	// process in the other mode, what a server that died left, and what
+	// could not be taken off before.
 	var errs []error
-	switch {
-	case same:
-		errs = append(errs, takeRules(s, old.rules))
-	case old != nil:
+	if old != nil && !same {
 		errs = append(errs, old.take())
-	case len(stale) > 0:
-		errs = append(errs, takeSet(s, other))
 	}
-	errs = append(errs, takeRules(s, ruleIDs(left)))
-	return true, errors.Join(errs...)
+	errs = append(errs, takeSet(s, other), takeRules(s, ruleIDs(left)))
+	if same {
+		errs = append(errs, takeRules(s, old.rules))
+	}
+	return true, saidLeft(errors.Join(errs...))
+}
+
+// saidLeft is a Left with err, and nil without.
+func saidLeft(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &Left{Err: err}
+}
+
+// unmake takes off what a change made before it failed, the last first.
+func unmake(made []func() error) error {
+	var errs []error
+	for i := len(made) - 1; i >= 0; i-- {
+		if err := made[i](); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// hasProvider says whether Windows has a provider with that identifier.
+func hasProvider(s session, id wf.ProviderID) (bool, error) {
+	providers, err := s.Providers()
+	if err != nil {
+		return false, fmt.Errorf("looking for the provider of tuntap: %w", err)
+	}
+	for _, p := range providers {
+		if p.ID == id {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// hasSublayer says whether Windows has the sublayer of a mode.
+func hasSublayer(s session, m mode) (bool, error) {
+	sublayers, err := s.Sublayers(m.provider)
+	if err != nil {
+		return false, fmt.Errorf("looking for the sublayer of tuntap: %w", err)
+	}
+	for _, sl := range sublayers {
+		if sl.ID == m.sublayer {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// without is rules without those of the given identifiers.
+func without(rules []*wf.Rule, ids []wf.RuleID) []*wf.Rule {
+	var rest []*wf.Rule
+	for _, r := range rules {
+		if !slices.Contains(ids, r.ID) {
+			rest = append(rest, r)
+		}
+	}
+	return rest
+}
+
+// blocks says whether there is a block among rules.
+func blocks(rules []*wf.Rule) bool {
+	return len(byAction(rules, wf.ActionBlock)) > 0
+}
+
+// byAction is the rules with an action, in their order.
+func byAction(rules []*wf.Rule, action wf.Action) []*wf.Rule {
+	var of []*wf.Rule
+	for _, r := range rules {
+		if r.Action == action {
+			of = append(of, r)
+		}
+	}
+	return of
 }
 
 // Disable is Locker.Disable.
@@ -339,7 +465,8 @@ func rulesOf(s session, provider wf.ProviderID) ([]*wf.Rule, error) {
 }
 
 // makeRules is every rule of the lock, in the order in which they are
-// made: see Enable. Each has an identifier of its own.
+// made: the block first, then what is permitted, the most before the rest
+// (see Enable). Each has an identifier of its own.
 func makeRules(o Options) ([]*wf.Rule, error) {
 	if !o.Hub.IsValid() || o.Hub.Addr().Zone() != "" {
 		return nil, errors.New("the lock needs the address and the port of the hub: " +
@@ -412,6 +539,9 @@ func makeRules(o Options) ([]*wf.Rule, error) {
 		}
 	}
 
+	// The block comes first: it is made before the permits (see Enable).
+	add("that is not allowed", weightRest, true, true, true, true, wf.ActionBlock)
+
 	add("on loopback", weightOurs, true, true, true, true, wf.ActionPermit, loopback)
 	// The program itself is let through for one connection only: its UDP
 	// to the hub, at the address and the port the transport was given.
@@ -449,8 +579,6 @@ func makeRules(o Options) ([]*wf.Rule, error) {
 		wf.ActionPermit, neighbour(136, nil)...)
 	add("neighbour discovery: redirect", weightKnown, false, true, true, false,
 		wf.ActionPermit, neighbour(137, linkLocal)...)
-
-	add("that is not allowed", weightRest, true, true, true, true, wf.ActionBlock)
 	return rs, nil
 }
 

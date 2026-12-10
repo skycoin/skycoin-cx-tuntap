@@ -9,6 +9,9 @@
 - Changed at R6 (2026-12-10, after the review of Codex): the lock
   (sections 4 and 5), two addresses (section 3) and ping (section 6).
   Each change says so where it is.
+- Changed after the repeat of R6 (2026-12-10): the order and the recovery
+  of the changes of the lock (section 5), and the kill switch is saved
+  before the lock follows (section 6). What ran is at the end of section 9.
 
 ## 1. What it is
 
@@ -97,8 +100,9 @@ else (R6-03): the application `tuntap.exe`, UDP, to the address of the
 hub and to the port it is reached at. The address is a number, because
 the endpoint is found before the lock goes on: a name would be looked
 up by the name service of the system, which the lock stops. The rules
-of a set are made permits first and the block last: a server that dies
-in between leaves the machine reachable.
+of a set are made with the block first and the permits after it
+(changed after the repeat of R6): a server that dies in between leaves
+the machine blocking too much, and never open.
 
 The lock has two modes, each with a provider and a sublayer of its own:
 
@@ -115,11 +119,42 @@ one, so one set is made complete before the other goes.)
   off the ones that were: there is no moment without the lock.
 - **A change of mode** (the kill switch turned on or off) makes the new
   set complete under its own provider, then takes the other off.
-- **Refused half-way:** what was made of the new set is taken off, the
-  rules that were on still are, and the error says it.
-- **What a server that died left** is found by its provider: it is
-  replaced by a server that comes in the same mode, and taken off by
-  one that comes in the other.
+- **Refused half-way:** all that was made of the new set is taken off,
+  the block last. The rules that were on still are, whole and alone, and
+  the error says it. Where no set was on, the block of a set that stays
+  is left, because nothing else is the lock, and `status` says "the
+  network lock is on, but not as asked". Half made, a set blocks too
+  much and never too little.
+- **What a server that died left** is found by its provider at the next
+  call. The provider and the sublayer are made only where they are not,
+  the set asked for is made whole, the block first, and only then what
+  was left goes. When it cannot all be taken off, the error is a
+  `lock.Left`: the rules asked for are on and the others are besides
+  them. `status` says "rules of before could not all be taken off", and
+  the next call takes them off, also one that asks for the same set
+  again.
+- **At the start of the server**, when config.json says the adapter
+  stays down, the lock is off whatever the kill switch says (it keeps
+  the lock only while the tunnel should be up): what a server that died
+  in a change left is taken off then.
+
+**Why this and not one change of everything at once (R6-R01, after the
+repeat of R6).** The library has no call that changes many objects as
+one, so a change is ordered by what a server leaves that dies after any
+one call. The stand-in for the firewall in the tests of `internal/lock`
+counts what must never be: a permit made while its family and way has no
+block, and a block gone while a permit of that family and way stays with
+no block besides. Both stay at zero through a first set refused at its
+first, second, fifth, thirteenth and last rule (with the kill switch off
+and on); the process killed after each one change of a first set, of
+turning the kill switch on and off with the tunnel up, and of a new
+tunnel under rules that stay; and each change with the tunnel up. After
+each of those deaths the next server has one whole set when `Enable`
+returns, with nothing besides. A cleanup that is refused is said as a
+`Left` and is taken off by the next call, also by the same call again.
+The first version of this change took the new set off again after a
+change that was made and had only rules of before left: the test with a
+death after each change found it.
 
 Before R6 there was one provider, the old rules went before the new
 ones were made, and everything of `tuntap.exe` was permitted (R6-01,
@@ -137,9 +172,9 @@ are made anew with the tunnel, before the routes: with the routes there
 and no lock, traffic would go around the tunnel. A lock that cannot go
 on fails `up`: nothing more is made, and the error says "the network
 lock". After a `up` that failed the lock goes off again, unless the kill
-switch was on. `tuntap kill-switch on` is the same: the setting is saved
-only when the lock is on. When the lock stays on after a failed `up` (the
-kill switch was on already), `status` shows `Lock: on`.
+switch was on. `tuntap kill-switch on` writes config.json first and
+makes the lock follow (section 6). When the lock stays on after a failed
+`up` (the kill switch was on already), `status` shows `Lock: on`.
 
 ## 6. Behaviour after a crash: the kill switch
 
@@ -158,6 +193,25 @@ on without the tunnel rule: nothing leaves until the tunnel is up. After
 `tuntap down` it says down: the setting is only saved, and the machine
 stays as it was. Outside full-tunnel mode the setting is only saved too.
 When the lock cannot go on, the command says it and changes nothing.
+
+**The file comes first (R6-R02, after the repeat of R6).** `tuntap
+kill-switch on` or `off` writes config.json first: a restart goes by
+it. Then the lock follows. When the lock cannot, config.json is put
+back to what it said and nothing is changed, and the command says "the
+kill switch is not changed": the file, the rules and `status` agree.
+When config.json cannot be put back either, the file says one thing and
+the rules are another. `status` says so in `lock_error` ("config.json
+says the kill switch is true, but the rules did not follow ...") until
+the switch is set again and that is made whole. When the rules asked for
+are on and only rules of before could not be taken off, the change
+stands, and the command says what is besides the rules. Outside
+full-tunnel mode the file is written first too, and nothing is kept of
+a change that was not written.
+
+The tests are in `internal/engine/tunnel_test.go`, each with the tunnel
+up: the file cannot be written, and the lock is not asked; the lock says
+no, and the file goes back; the file cannot go back, and `status` says
+it; rules of before are left, and the change stands.
 
 ## 7. The hub
 
@@ -480,6 +534,18 @@ ran beside another one missed its own deadlines (a wait of 30 ms in the
 test of the CX manager, a process that did not end in 5 s). They run one
 machine at a time, one package at a time, after Defender is finished,
 and the first wait of that test is 200 ms.
+
+**After the repeat of R6 (R6-R01, R6-R02), 2026-12-10.** On the hub
+(Windows 10, over SSH) with the changed lock: the tests of
+`internal/lock` passed (13). The opt-in test against the real firewall
+ran as a task of its own with the dead man's switch armed, and the dead
+man's switch did not fire: 25 rules of ours in both modes after the lock
+went on twice, none after it went off, 7.2 s, and no task left. The
+`engine`, `cli` and `api` tests passed there too. On the Mac, `go run
+./tools/check` and the race suite passed. **Did not run:** the crash
+runs of this section again with this program (a server killed while the
+kill switch is turned), the external capture with the tunnel down and
+the lock active, and the rest of the D3 review.
 
 ## 10. The vendored code (rule D3)
 

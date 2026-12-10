@@ -203,9 +203,12 @@ type Engine struct {
 	// a full tunnel were set (M6); not valid when none is.
 	pin pinned
 	// locked says whether the network lock is on, and lockErr what went
-	// wrong with it: "" when nothing did.
+	// wrong with it: "" when nothing did. apart says that config.json and
+	// the rules of the lock are apart, after a change of the kill switch
+	// that could not be made nor put back (R6-R02): "" when they are not.
 	locked  bool
 	lockErr string
+	apart   string
 	// public is the public key of this machine. Zero when the private
 	// key could not be read.
 	public  key.Key
@@ -339,6 +342,14 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 			e.start(startCtx, loaded)
 		}()
 	} else {
+		// The adapter stays down, as config.json says. Then the lock is
+		// off, whatever the kill switch says: it keeps the lock only while
+		// the tunnel should be up. A server that died in a change may have
+		// left rules on, and this server knows nothing of them: they go
+		// now (R6-R01).
+		if loadErr == nil && loaded.FullTunnel() && e.device() == nil {
+			e.lockOff()
+		}
 		e.opMu.Unlock()
 		close(started)
 		if loadErr != nil {
@@ -532,6 +543,18 @@ func (e *Engine) reread() {
 	e.giveCX(loaded.CX.Instances)
 }
 
+// lockWords is what went wrong with the lock: the last word of the lock,
+// and whether config.json and the rules are apart. The caller has mu.
+func (e *Engine) lockWords() string {
+	switch {
+	case e.apart == "":
+		return e.lockErr
+	case e.lockErr == "":
+		return e.apart
+	}
+	return e.lockErr + "; " + e.apart
+}
+
 // Status returns what "status" says.
 func (e *Engine) Status() api.Status {
 	e.reread()
@@ -551,7 +574,7 @@ func (e *Engine) Status() api.Status {
 		KillSwitch: cfg.KillSwitch,
 		DNS:        []string{},
 		Lock:       e.locked,
-		LockError:  e.lockErr,
+		LockError:  e.lockWords(),
 	}
 	for _, server := range cfg.Servers() {
 		st.DNS = append(st.DNS, server.String())

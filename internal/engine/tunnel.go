@@ -98,15 +98,24 @@ var errHubMoved = api.Conflict("the adapter is up in full-tunnel mode, and " +
 	"the way to another hub is made when the adapter comes up: " +
 	"\"tuntap down\", change the peer, and \"tuntap up\"")
 
-// SetKillSwitch turns the kill switch on or off and saves it. What it
-// means for the lock of the moment is done first; when that fails, nothing
-// is saved and the error says it:
+// SetKillSwitch turns the kill switch on or off and saves it.
+//
+// What config.json says is written first: a restart goes by it. Then the
+// lock follows it:
 //
 //	on   the tunnel is up: the rules are made anew, and stay now.
 //	     the tunnel should be up and is not: the lock goes on, so that
 //	     nothing leaves the machine until the tunnel is up again.
 //	off  the rules go now, and do not stay: the machine uses the internet
 //	     as before the tunnel.
+//
+// When the lock cannot follow, config.json is put back to what it said,
+// and nothing is changed: the rules that were on still are, and the error
+// says it. When config.json cannot be put back either, the two are apart,
+// and "status" says so until a change is made whole again (R6-R02).
+//
+// When the rules asked for are on and only rules of before could not be
+// taken off, the change stands: the error says what is besides the rules.
 //
 // Outside full-tunnel mode it is only saved.
 func (e *Engine) SetKillSwitch(ctx context.Context, on bool) error {
@@ -121,9 +130,16 @@ func (e *Engine) SetKillSwitch(ctx context.Context, on bool) error {
 	e.mu.Lock()
 	cfg, dev, pin := e.cfg, e.dev, e.pin
 	e.mu.Unlock()
+	before := cfg.KillSwitch
 	cfg.KillSwitch = on
 	if !cfg.FullTunnel() {
-		return errors.Join(e.saveKillSwitch(on), e.keepKillSwitch(cfg, pin))
+		// Only saved: there is no lock outside full-tunnel mode. What the
+		// engine keeps follows the file, and only after it was written.
+		if err := e.saveKillSwitch(on); err != nil {
+			return fmt.Errorf("the kill switch is not changed: %w", err)
+		}
+		e.keepKillSwitch(cfg, pin)
+		return nil
 	}
 	// Whether the tunnel should be up is what config.json says (the
 	// config the adapter was made with says what it said then).
@@ -131,36 +147,65 @@ func (e *Engine) SetKillSwitch(ctx context.Context, on bool) error {
 	if saved, err := e.opts.Store.Load(); err == nil {
 		shouldUp = saved.Up
 	}
+	// The lock lets the program through for its connection to the hub,
+	// so the hub is found first, while the machine still looks names up
+	// as it always did: nothing is changed while it is looked for.
+	if dev == nil && on && shouldUp && !pin.valid() {
+		var err error
+		if pin, _, err = e.wayTo(ctx, cfg); err != nil {
+			return fmt.Errorf("%w: the kill switch is not changed", err)
+		}
+	}
+	// What config.json says comes first: it is what a restart goes by.
+	if err := e.saveKillSwitch(on); err != nil {
+		return fmt.Errorf("the kill switch is not changed: %w", err)
+	}
+	var err error
 	switch {
 	case dev != nil:
-		if err := e.lockOn(cfg, dev, pin.at); err != nil {
-			return err
-		}
+		err = e.lockOn(cfg, dev, pin.at)
 	case on && shouldUp:
-		// The lock lets the program through for its connection to the
-		// hub, so the hub is found first, while the machine still looks
-		// names up as it always did.
-		if !pin.valid() {
-			var err error
-			if pin, _, err = e.wayTo(ctx, cfg); err != nil {
-				return fmt.Errorf("%w: the kill switch is not changed", err)
-			}
-		}
-		if err := e.lockOn(cfg, nil, pin.at); err != nil {
-			return err
-		}
+		err = e.lockOn(cfg, nil, pin.at)
 	default:
-		if err := e.release(); err != nil {
-			return err
-		}
+		err = e.release()
 		pin = pinned{}
 	}
-	return errors.Join(e.saveKillSwitch(on), e.keepKillSwitch(cfg, pin))
+	var left *lock.Left
+	switch {
+	case err == nil:
+		e.keepKillSwitch(cfg, pin)
+		return nil
+	case errors.As(err, &left):
+		// The rules asked for are on, with rules of before besides
+		// them. They are what config.json says now: the change stands.
+		e.keepKillSwitch(cfg, pin)
+		return err
+	}
+	// The lock did not follow. config.json is put back to what the rules
+	// are, and nothing is changed.
+	back := e.saveKillSwitch(before)
+	if back == nil {
+		e.mu.Lock()
+		e.apart = ""
+		e.mu.Unlock()
+		return fmt.Errorf("the kill switch is not changed: %w", err)
+	}
+	// Apart: config.json says one thing, and the rules are another. It is
+	// said in the log and in "status", until a change is made whole.
+	e.mu.Lock()
+	said := e.lockErr
+	e.apart = fmt.Sprintf("config.json says the kill switch is %v, but the rules did not follow (%s), "+
+		"and config.json could not be put back (%v): set the kill switch again", on, said, back)
+	e.mu.Unlock()
+	e.log.Print(e.apart)
+	return errors.Join(fmt.Errorf("the kill switch is not changed: %w", err),
+		fmt.Errorf("config.json says the kill switch is %v, and could not be put back to %v: %w",
+			on, before, back))
 }
 
 // saveKillSwitch saves the kill switch, and keepKillSwitch makes cfg, with
 // the kill switch as asked and the hub as it was found, what the engine
-// keeps.
+// keeps. A change that is kept whole ends what was apart.
 //
 // The caller has opMu.
 func (e *Engine) saveKillSwitch(on bool) error {
@@ -170,11 +215,10 @@ func (e *Engine) saveKillSwitch(on bool) error {
 	return nil
 }
 
-func (e *Engine) keepKillSwitch(cfg state.Config, pin pinned) error {
+func (e *Engine) keepKillSwitch(cfg state.Config, pin pinned) {
 	e.mu.Lock()
-	e.cfg.KillSwitch, e.pin = cfg.KillSwitch, pin
+	e.cfg.KillSwitch, e.pin, e.apart = cfg.KillSwitch, pin, ""
 	e.mu.Unlock()
-	return nil
 }
 
 // errLock is in every error of the network lock.
@@ -219,7 +263,9 @@ func (e *Engine) lockOn(cfg state.Config, dev tun.Device, hub netip.AddrPort) er
 		e.log.Printf("the network lock is on")
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %s", errLock, said)
+		// What the lock said stays in the error: a lock.Left says that
+		// the rules asked for are on.
+		return fmt.Errorf("%w: %s", errors.Join(errLock, err), said)
 	}
 	return nil
 }

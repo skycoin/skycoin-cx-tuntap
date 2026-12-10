@@ -153,7 +153,8 @@ type Status struct {
 	// up. They are reached through the tunnel.
 	DNS []string `json:"dns"`
 	// Lock says whether the network lock is on (M6), and LockError what
-	// went wrong with it: "" when nothing did.
+	// went wrong with it: "" when nothing did. It says too when config.json
+	// and the rules are apart (the kill switch).
 	Lock      bool   `json:"lock"`
 	LockError string `json:"lock_error,omitempty"`
 }
