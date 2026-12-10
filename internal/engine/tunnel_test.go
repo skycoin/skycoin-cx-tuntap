@@ -35,6 +35,7 @@ type fakeLock struct {
 	refusals  int
 	offErr    error
 	offSays   *bool // what Disable says of the rules when it fails; nil: as they are
+	behind    error // made, and a session of the rules of before would not end
 	rulesOn   bool
 	tellOrder func(string)
 }
@@ -53,6 +54,9 @@ func (l *fakeLock) Enable(o lock.Options) (bool, error) {
 		return l.rulesOn, refused
 	}
 	l.rulesOn = true
+	if l.behind != nil {
+		return true, &lock.Behind{Err: l.behind}
+	}
 	return true, nil
 }
 
@@ -814,6 +818,40 @@ func TestAfterAServerDiedTurningTheKillSwitchOnTheNextOneLocksFirst(t *testing.T
 	}
 	if st := te.e.Status(); !st.KillSwitch || !st.Lock || st.LockError != "" {
 		t.Errorf("the status says kill switch %v, lock %v, %q; want on, on, nothing", st.KillSwitch, st.Lock, st.LockError)
+	}
+}
+
+// TestAKillSwitchWhoseOldSessionWouldNotEndStands: the change of the
+// rules is made, and the session of the rules of before would not end.
+// It agrees with config.json, so the change stands; the command says
+// what may still be on, and the next change is made whole.
+func TestAKillSwitchWhoseOldSessionWouldNotEndStands(t *testing.T) {
+	te := newTestEngine(t, fullTunnel(false))
+	l := &fakeLock{}
+	wire(te, l, newFinder())
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	l.behind = errNoLock
+	err := te.e.SetKillSwitch(context.Background(), true)
+	if !errors.Is(err, errLock) || !errors.Is(err, errNoLock) || !strings.Contains(err.Error(), "may still be on") {
+		t.Errorf("SetKillSwitch gave %v; want the error that says the rules are on and the old session would not end", err)
+	}
+	if cfg, err := te.store.Load(); err != nil || !cfg.KillSwitch {
+		t.Errorf("the kill switch is saved as %v (%v); want on: the change stands", cfg.KillSwitch, err)
+	}
+	if st := te.e.Status(); !st.KillSwitch || !st.Lock || !strings.Contains(st.LockError, "may still be on") {
+		t.Errorf("the status says kill switch %v, lock %v, %q; want on, on, and what may still be on", st.KillSwitch, st.Lock, st.LockError)
+	}
+	if l.off() != 0 {
+		t.Errorf("the lock was asked off %d times; want never", l.off())
+	}
+	l.behind = nil
+	if err := te.e.SetKillSwitch(context.Background(), false); err != nil {
+		t.Errorf("SetKillSwitch after that gave %v; want nothing", err)
+	}
+	if st := te.e.Status(); st.KillSwitch || !st.Lock || st.LockError != "" {
+		t.Errorf("the status says kill switch %v, lock %v, %q; want off, on, nothing", st.KillSwitch, st.Lock, st.LockError)
 	}
 }
 

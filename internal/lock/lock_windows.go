@@ -138,8 +138,9 @@ type realSession struct {
 	*wf.Session
 	handle windows.Handle
 	// aborted says that the firewall ended the session itself, and said
-	// so (R6-R01h).
+	// so (R6-R01h). closed says that this process ended it.
 	aborted bool
+	closed  bool
 }
 
 var (
@@ -147,12 +148,19 @@ var (
 	transactionBegin0  = fwpuclnt.NewProc("FwpmTransactionBegin0")
 	transactionCommit0 = fwpuclnt.NewProc("FwpmTransactionCommit0")
 	transactionAbort0  = fwpuclnt.NewProc("FwpmTransactionAbort0")
+	engineClose0       = fwpuclnt.NewProc("FwpmEngineClose0")
 )
 
 // errSessionAborted is what the firewall gives when it ended the session
 // itself. It is the one word of the firewall that a session is gone,
 // handle or no handle.
 var errSessionAborted = syscall.Errno(windows.FWP_E_SESSION_ABORTED)
+
+// errEnded is what a session gives that is gone: nothing is asked of the
+// firewall with its handle. (Closing a handle that is closed is not an
+// error from the firewall: it is a crash of the process in it, as the
+// live test found.)
+var errEnded = errors.New("the session is gone")
 
 // of is what a call on the session gave.
 func (s *realSession) of(err error) error {
@@ -162,61 +170,19 @@ func (s *realSession) of(err error) error {
 	return err
 }
 
-func (s *realSession) AddProvider(p *wf.Provider) error {
-	return s.of(s.Session.AddProvider(p))
-}
-
-func (s *realSession) DeleteProvider(id wf.ProviderID) error {
-	return s.of(s.Session.DeleteProvider(id))
-}
-
-func (s *realSession) AddSublayer(sl *wf.Sublayer) error {
-	return s.of(s.Session.AddSublayer(sl))
-}
-
-func (s *realSession) DeleteSublayer(id wf.SublayerID) error {
-	return s.of(s.Session.DeleteSublayer(id))
-}
-
-func (s *realSession) AddRule(r *wf.Rule) error {
-	return s.of(s.Session.AddRule(r))
-}
-
-func (s *realSession) DeleteRule(id wf.RuleID) error {
-	return s.of(s.Session.DeleteRule(id))
-}
-
-func (s *realSession) Rules() ([]*wf.Rule, error) {
-	rules, err := s.Session.Rules()
-	return rules, s.of(err)
-}
-
-func (s *realSession) Sublayers(providers ...wf.ProviderID) ([]*wf.Sublayer, error) {
-	sublayers, err := s.Session.Sublayers(providers...)
-	return sublayers, s.of(err)
-}
-
-func (s *realSession) Providers() ([]*wf.Provider, error) {
-	providers, err := s.Session.Providers()
-	return providers, s.of(err)
-}
-
-func (s *realSession) begin() error {
-	return s.of(call(transactionBegin0, uintptr(s.handle), 0))
-}
-
-func (s *realSession) commit() error {
-	return s.of(call(transactionCommit0, uintptr(s.handle)))
-}
-
-func (s *realSession) abort() error {
-	return s.of(call(transactionAbort0, uintptr(s.handle)))
+// gone is errEnded when the session is gone, and nil when it can be used.
+func (s *realSession) gone() error {
+	if s.ended() {
+		return errEnded
+	}
+	return nil
 }
 
 // ended says whether the session is gone: the firewall ended it and said
-// so, or it was closed and the library keeps no handle.
+// so, this process ended it, or it was closed and the library keeps no
+// handle.
 func (s *realSession) ended() bool {
-	return s.aborted || closedHandle(s.Session)
+	return s.closed || s.aborted || closedHandle(s.Session)
 }
 
 // closedHandle says whether the library closed the session: it keeps no
@@ -224,6 +190,109 @@ func (s *realSession) ended() bool {
 func closedHandle(s *wf.Session) bool {
 	h, err := handleOf(s)
 	return err == nil && h == 0
+}
+
+// Close ends the session, once, with the handle kept here. It can be
+// asked again when the firewall refused it, because the library forgets
+// its own handle after one try, closed or not (R6-R01i). The library is
+// not asked to close too: that would close the same handle twice. A
+// session the firewall ended is gone: there is nothing to close.
+func (s *realSession) Close() error {
+	if s.ended() {
+		return nil
+	}
+	if err := call(engineClose0, uintptr(s.handle)); err != nil {
+		return fmt.Errorf("closing the session on the firewall: %w", err)
+	}
+	s.closed = true
+	return nil
+}
+
+func (s *realSession) AddProvider(p *wf.Provider) error {
+	if err := s.gone(); err != nil {
+		return err
+	}
+	return s.of(s.Session.AddProvider(p))
+}
+
+func (s *realSession) DeleteProvider(id wf.ProviderID) error {
+	if err := s.gone(); err != nil {
+		return err
+	}
+	return s.of(s.Session.DeleteProvider(id))
+}
+
+func (s *realSession) AddSublayer(sl *wf.Sublayer) error {
+	if err := s.gone(); err != nil {
+		return err
+	}
+	return s.of(s.Session.AddSublayer(sl))
+}
+
+func (s *realSession) DeleteSublayer(id wf.SublayerID) error {
+	if err := s.gone(); err != nil {
+		return err
+	}
+	return s.of(s.Session.DeleteSublayer(id))
+}
+
+func (s *realSession) AddRule(r *wf.Rule) error {
+	if err := s.gone(); err != nil {
+		return err
+	}
+	return s.of(s.Session.AddRule(r))
+}
+
+func (s *realSession) DeleteRule(id wf.RuleID) error {
+	if err := s.gone(); err != nil {
+		return err
+	}
+	return s.of(s.Session.DeleteRule(id))
+}
+
+func (s *realSession) Rules() ([]*wf.Rule, error) {
+	if err := s.gone(); err != nil {
+		return nil, err
+	}
+	rules, err := s.Session.Rules()
+	return rules, s.of(err)
+}
+
+func (s *realSession) Sublayers(providers ...wf.ProviderID) ([]*wf.Sublayer, error) {
+	if err := s.gone(); err != nil {
+		return nil, err
+	}
+	sublayers, err := s.Session.Sublayers(providers...)
+	return sublayers, s.of(err)
+}
+
+func (s *realSession) Providers() ([]*wf.Provider, error) {
+	if err := s.gone(); err != nil {
+		return nil, err
+	}
+	providers, err := s.Session.Providers()
+	return providers, s.of(err)
+}
+
+func (s *realSession) begin() error {
+	if err := s.gone(); err != nil {
+		return err
+	}
+	return s.of(call(transactionBegin0, uintptr(s.handle), 0))
+}
+
+func (s *realSession) commit() error {
+	if err := s.gone(); err != nil {
+		return err
+	}
+	return s.of(call(transactionCommit0, uintptr(s.handle)))
+}
+
+func (s *realSession) abort() error {
+	if err := s.gone(); err != nil {
+		return err
+	}
+	return s.of(call(transactionAbort0, uintptr(s.handle)))
 }
 
 // call is one call on the interface of the firewall. What it gives that
@@ -266,7 +335,38 @@ var newSession = func(dynamic bool) (session, error) {
 var (
 	mu   sync.Mutex
 	held *setOn // the set this process has on; nil with none
+	// ending are sessions of this process that would not end when they
+	// should have. The next change or the teardown ends them: none is
+	// left behind (R6-R01i).
+	ending []session
 )
+
+// endSession ends a session of this process. One that will not end is
+// kept for the next change or the teardown (R6-R01i).
+func endSession(s session) error {
+	if err := s.Close(); err != nil {
+		ending = append(ending, s)
+		return fmt.Errorf("a session of tuntap would not end: %w", err)
+	}
+	return nil
+}
+
+// endWhatIsLeft ends the sessions that a change before could not end.
+// What will still not end stays for the next time. The caller has mu.
+func endWhatIsLeft() error {
+	var (
+		errs []error
+		stay []session
+	)
+	for _, s := range ending {
+		if err := s.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("a session of tuntap would still not end: %w", err))
+			stay = append(stay, s)
+		}
+	}
+	ending = stay
+	return errors.Join(errs...)
+}
 
 // setOn is a set of rules that this process has on: the session that made
 // it and holds it, what it was asked for, and its rules.
@@ -295,9 +395,8 @@ func (Locker) Enable(o Options) (on bool, err error) {
 	old := held
 	same := old != nil && old.mode == want
 	var (
-		s       session
-		added   []*wf.Rule
-		closeIt = func() error { return nil }
+		s     session
+		added []*wf.Rule
 	)
 	if same {
 		// A set of this process in the same mode is changed in its own
@@ -306,8 +405,6 @@ func (Locker) Enable(o Options) (on bool, err error) {
 		s = old.s
 	} else if s, err = newSession(!want.stay); err != nil {
 		return afterFailure(fmt.Errorf("opening the firewall of Windows: %w", err))
-	} else {
-		closeIt = func() error { return s.Close() }
 	}
 	err = change(s, func() error {
 		// What is under the provider of the mode, beside the old set.
@@ -356,11 +453,21 @@ func (Locker) Enable(o Options) (on bool, err error) {
 	})
 	if err == nil {
 		held = &setOn{s: s, mode: want, opts: o, rules: ruleIDs(added)}
+		// The rules asked for are on. The session of the rules of
+		// before ends now: a set that goes with its session goes with
+		// it. Will it not end, that is said, with the rules of it still
+		// on, and the session is kept (R6-R01i).
+		var errs []error
+		errs = append(errs, endWhatIsLeft())
 		if old != nil && !same {
-			old.s.Close()
+			errs = append(errs, endSession(old.s))
+		}
+		if left := errors.Join(errs...); left != nil {
+			return true, &Behind{Err: left}
 		}
 		return true, nil
 	}
+	var errs []error
 	if same && s.ended() {
 		// The session of the set of this process is gone (R6-R01e): a
 		// dynamic one took its rules. Its handle is released, so that
@@ -370,10 +477,14 @@ func (Locker) Enable(o Options) (on bool, err error) {
 		// session that is gone counts: one whose rules cannot be read
 		// is kept, with its rules, and the next change is made in it
 		// or the teardown ends it. It is never left behind (R6-R01g).
-		s.Close()
+		errs = append(errs, endSession(s))
 		held = nil
+	} else if !same {
+		// The session of the change that was not made.
+		errs = append(errs, endSession(s))
 	}
-	return afterFailure(errors.Join(err, closeIt()))
+	errs = append(errs, endWhatIsLeft())
+	return afterFailure(errors.Join(append([]error{err}, errs...)...))
 }
 
 // Disable is Locker.Disable. on says whether a whole lock is still on
@@ -382,23 +493,21 @@ func (Locker) Disable() (on bool, err error) {
 	mu.Lock()
 	defer mu.Unlock()
 	var errs []error
-	if held != nil && !held.mode.stay {
-		// It goes with its session, whole.
-		errs = append(errs, held.s.Close())
+	if held != nil {
+		// A set that goes with its session goes whole when it ends. One
+		// that stays has its rules taken off below, and its session
+		// ends all the same.
+		errs = append(errs, endSession(held.s))
 		held = nil
 	}
+	errs = append(errs, endWhatIsLeft())
 	s, err := newSession(false)
 	if err != nil {
 		errs = append(errs, fmt.Errorf("opening the firewall of Windows: %w", err))
 	} else {
 		errs = append(errs, change(s, func() error {
 			return errors.Join(takeOff(s, onMode), takeOff(s, offMode))
-		}), s.Close())
-	}
-	if held != nil && errors.Join(errs...) == nil {
-		// The set that stayed went in the change. Its session ends.
-		errs = append(errs, held.s.Close())
-		held = nil
+		}), endSession(s))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return afterFailure(err)
@@ -461,7 +570,7 @@ func coverage() (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("opening the firewall of Windows: %w", err)
 	}
-	defer s.Close()
+	defer endSession(s)
 	rules, err := s.Rules()
 	if err != nil {
 		return false, fmt.Errorf("reading the rules of the firewall: %w", err)

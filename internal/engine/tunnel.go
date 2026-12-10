@@ -169,9 +169,13 @@ func (e *Engine) SetKillSwitch(ctx context.Context, on bool) error {
 		err = e.release()
 		pin = pinned{}
 	}
-	if err == nil {
+	var behind *lock.Behind
+	if err == nil || errors.As(err, &behind) {
+		// Made and whole ends here. Made, with the session of the rules
+		// of before unwilling to end, it agrees with config.json too:
+		// it stands, and the error says what may still be on.
 		e.keepKillSwitch(cfg, pin)
-		return nil
+		return err
 	}
 	// The lock did not follow. config.json is put back to what the rules
 	// are, and nothing is changed.
@@ -255,7 +259,9 @@ func (e *Engine) lockOn(cfg state.Config, dev tun.Device, hub netip.AddrPort) er
 		e.log.Printf("the network lock is on")
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %s", errLock, said)
+		// What the lock said stays in the error: a lock.Behind says
+		// that the rules asked for are on.
+		return fmt.Errorf("%w: %s", errors.Join(errLock, err), said)
 	}
 	return nil
 }

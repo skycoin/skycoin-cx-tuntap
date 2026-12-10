@@ -260,6 +260,7 @@ type fakeSession struct {
 	cantRead  bool     // its rules cannot be read, while it is open
 	cancelAt  int      // the call, from 1, at which the firewall ends the session
 	cancelled bool
+	wontEnd   bool // the firewall refuses to end it
 }
 
 var (
@@ -533,6 +534,9 @@ func (s *fakeSession) ended() bool {
 func (s *fakeSession) Close() error {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
+	if s.wontEnd {
+		return errRefused
+	}
 	if s.cancelled {
 		s.open = false
 		return nil
@@ -591,7 +595,7 @@ func install(t *testing.T, f *fakeFirewall) {
 // forget makes this process have no rules on.
 func forget() {
 	mu.Lock()
-	held = nil
+	held, ending = nil, nil
 	mu.Unlock()
 }
 
@@ -813,6 +817,14 @@ func (f *fakeFirewall) cancel(n, at int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sessions[n].cancelAt = at
+}
+
+// ends makes the n-th session of the firewall (from 0) willing or not
+// willing to end.
+func (f *fakeFirewall) ends(n int, can bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sessions[n].wontEnd = !can
 }
 
 // isDead says whether the process died in what ran.
@@ -1394,6 +1406,70 @@ func TestACancelledSessionIsReleasedAndNotUsedAgain(t *testing.T) {
 				!f.oneSet(m) || !f.whole() || !f.covered() || f.openSessions() != 1 {
 				t.Errorf("%s: asked again: Enable says on %v, %v; %d rules and %d objects are there, %d sessions open; want on, nothing, one whole set, one session",
 					what, on, err, f.total(), f.objects(), f.openSessions())
+			}
+		}
+	}
+}
+
+// TestASessionOfTheRulesOfBeforeThatWouldNotEnd (R6-R01i): the kill
+// switch is turned while the tunnel is up, the change is committed, and
+// the session of the rules of before will not end. From off to on that
+// session holds rules that go with it: they stay on.
+//
+// Enable says both: the rules asked for are on (a Behind), and the
+// session would not end. The session is kept, not left behind. The same
+// request again ends it, and so does the teardown, also when the session
+// will still not end then: what is said, and the next teardown ends it.
+func TestASessionOfTheRulesOfBeforeThatWouldNotEnd(t *testing.T) {
+	for _, c := range []struct{ from, to bool }{{false, true}, {true, false}} {
+		// What is on after the change: the rules asked for, and those
+		// of the session that would not end when they go with it.
+		want := withTunnel
+		if !c.from {
+			want = 2 * withTunnel
+		}
+		for _, next := range []string{"the same request again", "the teardown", "a teardown while it still will not end"} {
+			what := fmt.Sprintf("%v to %v, then %s", c.from, c.to, next)
+			f := newFakeFirewall()
+			install(t, f)
+			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.from, Hub: hub}); !on || err != nil {
+				t.Fatalf("%s: the first set: on %v, %v", what, on, err)
+			}
+			f.ends(0, false) // the session of the rules of before
+			on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.to, Hub: hub})
+			var behind *Behind
+			if !on || !errors.As(err, &behind) || !errors.Is(err, errRefused) {
+				t.Errorf("%s: Enable says on %v, %v; want on, and a Behind that says a session would not end", what, on, err)
+			}
+			if f.total() != want || f.of(modeOf(c.to).provider) != withTunnel || f.openSessions() != 2 {
+				t.Errorf("%s: %d rules are there, %d under the mode asked for, and %d sessions are open; want %d, %d, 2",
+					what, f.total(), f.of(modeOf(c.to).provider), f.openSessions(), want, withTunnel)
+			}
+			switch next {
+			case "the same request again":
+				f.ends(0, true)
+				if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.to, Hub: hub}); !on || err != nil ||
+					!f.oneSet(modeOf(c.to)) || !f.whole() || f.openSessions() != 1 {
+					t.Errorf("%s: Enable says on %v, %v; %d rules and %d objects are there, %d sessions open; want on, nothing, one whole set, one session",
+						what, on, err, f.total(), f.objects(), f.openSessions())
+				}
+			case "the teardown":
+				f.ends(0, true)
+				if on, err := (Locker{}).Disable(); on || err != nil || !f.nothing() || f.openSessions() != 0 {
+					t.Errorf("%s: Disable says on %v, %v, and %d rules and %d objects are left, %d sessions open; want off, nothing, none",
+						what, on, err, f.total(), f.objects(), f.openSessions())
+				}
+			default:
+				if on, err := (Locker{}).Disable(); on || !errors.Is(err, errRefused) || f.openSessions() != 1 {
+					t.Errorf("%s: Disable says on %v, %v, and %d sessions are open; want off, the refusal, and the one session that will not end",
+						what, on, err, f.openSessions())
+				}
+				// What would still not end is ended when it will.
+				f.ends(0, true)
+				if on, err := (Locker{}).Disable(); on || err != nil || !f.nothing() || f.openSessions() != 0 {
+					t.Errorf("%s, then it will: Disable says on %v, %v, and %d rules and %d objects are left, %d sessions open; want off, nothing, none",
+						what, on, err, f.total(), f.objects(), f.openSessions())
+				}
 			}
 		}
 	}

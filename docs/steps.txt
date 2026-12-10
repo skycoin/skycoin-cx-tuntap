@@ -945,6 +945,12 @@ Windows: one program, and all system traffic
            (R6-R01h: a session the firewall cancelled was used again).
            The word of the firewall that it ended a session is taken
            now, and the handle is released.
+           2026-12-10, after the eighth review: fail on one more
+           (R6-R01i: a session of the old rules that would not end was
+           forgotten, and its error dropped). It is kept and ended by
+           the next change or the teardown now. The live test found
+           that the lock closed a session twice, which crashes the
+           process; fixed.
   [ ] S6   Security review of M6 (full).
            Areas: the one program and the network lock, plus every
            area from S0 to S5.

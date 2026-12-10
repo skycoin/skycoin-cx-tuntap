@@ -153,6 +153,18 @@ below.)
   firewall ended it and said so with `FWP_E_SESSION_ABORTED` (R6-R01h).
   The library keeps its handle after that; the lock takes the word of
   the firewall and not the handle.
+- **A session that will not end is kept** (R6-R01i). After a change of
+  mode is committed, the session of the rules of before has to end: a
+  dynamic one takes its rules with it. When the firewall refuses to end
+  it, `Enable` says both things: the rules asked for are on (a
+  `lock.Behind`), and a session of the rules of before would not end.
+  The session is not left behind: the next change or the teardown ends
+  it. The kill switch change stands then, since the rules agree with
+  config.json. The session is closed once, with the handle the lock
+  keeps: the library forgets its handle after one try, closed or not,
+  so its close cannot be asked again. (To close the same handle twice
+  is not an error from the firewall: it is a crash of the process. The
+  live test found that, on 2026-12-10.)
 - **At the start of the server**, when config.json says the adapter
   stays down, the lock is off whatever the kill switch says (it keeps
   the lock only while the tunnel should be up): what a server that died
@@ -621,6 +633,17 @@ set that stays are still there), and the same request again makes one
 whole set. The values of the results of the firewall are those the
 vendored `golang.org/x/sys/windows` names; `certutil -error` on the hub
 gave the same for `FWP_E_TXN_ABORTED`.
+
+After the eighth review (R6-R01i), the same day, the whole package again
+on the hub the same way (21 all passed): the kill switch is turned while
+the tunnel is up, the change is committed, and the session of the rules
+of before will not end, from off to on and from on to off. `Enable`
+says both; the same request again ends the session, and so does the
+teardown, also when it will still not end then. The first of these runs
+crashed in the live test: the lock closed each session twice (once
+itself, once through the library) and the second close of a handle is a
+crash of the process in the firewall of Windows. The unit tests cannot
+see that; the live test can. It closes once now.
 
 **Did not run:** a crash of the whole program in a change of the kill
 switch (the process that dies here is the test of the lock), the

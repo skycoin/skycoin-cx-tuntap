@@ -60,3 +60,17 @@ var ErrUnsupported = errors.New("the network lock is not supported on this syste
 // rules of a server that ended go by themselves. It says whether a whole
 // lock is still on, read from the firewall when something went wrong.
 type Locker struct{}
+
+// Behind is the error of Enable when the rules asked for are on, and a
+// session of the rules they replace would not end: those rules may still
+// be on too. The change stands, and the next call or the teardown ends
+// the session.
+type Behind struct {
+	Err error
+}
+
+func (b *Behind) Error() string {
+	return "the rules of before may still be on: " + b.Err.Error()
+}
+
+func (b *Behind) Unwrap() error { return b.Err }
