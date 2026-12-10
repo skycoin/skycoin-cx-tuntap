@@ -107,11 +107,16 @@ type Status struct {
 	// brings the adapter up or down, for example through the minutes
 	// that Windows needs after a boot, or while a peer goes to the
 	// transport.
-	Busy    bool     `json:"busy"`
-	Adapter string   `json:"adapter"`
-	Address string   `json:"address"`
-	Routes  []string `json:"routes"`
-	MTU     int      `json:"mtu"`
+	Busy    bool   `json:"busy"`
+	Adapter string `json:"adapter"`
+	// Address is the address of this machine in the tunnel, and Address6
+	// or Address4 its second address when it has one: of the family of
+	// the key, and of the other family than Address (R6-02).
+	Address  string   `json:"address"`
+	Address6 string   `json:"address6,omitempty"`
+	Address4 string   `json:"address4,omitempty"`
+	Routes   []string `json:"routes"`
+	MTU      int      `json:"mtu"`
 	// Error is the last error of "up" or "down", or the error that the
 	// server retries while Busy. It is "" when there is none.
 	Error string `json:"error"`
@@ -162,8 +167,12 @@ type Switch struct {
 type PeerStatus struct {
 	// PublicKey is the public key of the peer, as 64 hex characters.
 	PublicKey string `json:"public_key"`
-	// Address is the address of the peer in the tunnel.
-	Address string `json:"address"`
+	// Address is the address of the peer in the tunnel, and Address6 or
+	// Address4 its second address when it has one, of the other family
+	// than Address (R6-02).
+	Address  string `json:"address"`
+	Address6 string `json:"address6,omitempty"`
+	Address4 string `json:"address4,omitempty"`
 	// Endpoint is where the peer is reached now: the one in config.json,
 	// or the one the transport learned from the packets of the peer. ""
 	// when none is known.
@@ -237,7 +246,12 @@ type PeerConfig struct {
 	// PublicKey is the public key of the peer, as 64 hex characters.
 	PublicKey string `json:"public_key"`
 	// Address is the address of the peer in the tunnel: one address.
-	Address string `json:"address"`
+	// A peer with two has its second in Address6 when this one is of
+	// IPv4, and in Address4 when it is of IPv6: at most one of the two
+	// (R6-02).
+	Address  string `json:"address"`
+	Address6 string `json:"address6,omitempty"`
+	Address4 string `json:"address4,omitempty"`
 	// Endpoint is where the peer is reached: "address:port" or
 	// "name:port". It can be left out for a peer of a hub, which sends
 	// first.

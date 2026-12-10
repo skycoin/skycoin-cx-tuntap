@@ -15,6 +15,10 @@ type Config struct {
 	// is 32 for IPv4 and 128 for IPv6: it is one address and not a
 	// network.
 	Address netip.Prefix
+	// SecondAddress is the second address of this machine in the tunnel,
+	// when it has two: one address of the other family than Address
+	// (R6-02). It is not valid when the machine has one address.
+	SecondAddress netip.Prefix
 	// Routes are the networks whose traffic goes into the tunnel.
 	Routes []netip.Prefix
 	// MTU is the largest packet of the adapter.
@@ -29,6 +33,21 @@ type Config struct {
 	// address, on the way it had without the tunnel, when that way was
 	// the default route.
 	Outside []netip.Addr
+}
+
+// ByFamily is the addresses of cfg by their family: the one of IPv4 and
+// the one of IPv6. Each is not valid when cfg has none of that family.
+func (cfg Config) ByFamily() (address4, address6 netip.Prefix) {
+	for _, address := range []netip.Prefix{cfg.Address, cfg.SecondAddress} {
+		switch {
+		case !address.IsValid():
+		case address.Addr().Is4():
+			address4 = address
+		default:
+			address6 = address
+		}
+	}
+	return address4, address6
 }
 
 // ErrUnsupported says that this system sets no addresses and routes yet:

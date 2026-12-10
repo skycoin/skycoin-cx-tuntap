@@ -414,11 +414,6 @@ func (e *Engine) cameUp(dev tun.Device, flt *filter.Device,
 	e.mu.Unlock()
 	go e.watch(dev, tr)
 	e.warnOf(e.tunnelRule(), e.hubRule(cfg))
-	// In full-tunnel mode all traffic goes through the tunnel by the
-	// routes: the lock sees to it that nothing goes around it.
-	if cfg.FullTunnel() {
-		e.lockOn(cfg, dev)
-	}
 }
 
 // watch waits until the transport of the adapter stops. When it stopped by
@@ -568,6 +563,11 @@ func (e *Engine) Status() api.Status {
 	}
 	if cfg.Address.IsValid() {
 		st.Address = cfg.Address.String()
+	}
+	if cfg.SecondAddress.Is4() {
+		st.Address4 = cfg.SecondAddress.String()
+	} else if cfg.SecondAddress.IsValid() {
+		st.Address6 = cfg.SecondAddress.String()
 	}
 	for _, route := range cfg.Routes {
 		st.Routes = append(st.Routes, route.String())
@@ -776,10 +776,12 @@ func (e *Engine) retry(ctx context.Context, policy retryPolicy,
 		// A peer with the public key of this machine is as wrong the next
 		// second as it is now, and so are a UDP port that another program
 		// has and a private key that cannot be read: the server never
-		// replaces a key that is there. After a boot, the engine would
-		// otherwise try for minutes before it says so.
+		// replaces a key that is there. So is a network lock that cannot
+		// be put on: trying it again would put the rules on and off for
+		// minutes. After a boot, the engine would otherwise try for
+		// minutes before it says so.
 		var port *transport.PortError
-		if e.permanent(err) || errors.As(err, &port) ||
+		if e.permanent(err) || errors.As(err, &port) || errors.Is(err, errLock) ||
 			errors.Is(err, state.ErrInvalid) || errors.Is(err, errPrivateKey) ||
 			time.Since(begin) >= policy.budget {
 			return nil, nil, nil, err
@@ -802,9 +804,10 @@ func (e *Engine) retry(ctx context.Context, policy retryPolicy,
 var errPrivateKey = errors.New("reading the private key")
 
 // makeAdapter makes the adapter, puts the filter around it, sets its
-// address and routes, and starts its transport with the peers of cfg. When
-// any part fails, or ctx ends while it runs, the adapter is gone again
-// before the error is returned.
+// address and routes, and starts its transport with the peers of cfg. In a
+// full tunnel the way to the hub is found and the network lock goes on
+// first, before the adapter. When any part fails, or ctx ends while it
+// runs, the adapter is gone again before the error is returned.
 func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 	tun.Device, *filter.Device, transport.Transport, error) {
 	private, err := e.opts.Store.Private()
@@ -824,6 +827,32 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("making the transport: %w", err)
 	}
+	pin, outside := pinned{}, []netip.Addr(nil)
+	if cfg.FullTunnel() {
+		// The way to the hub is found now, and kept outside the tunnel:
+		// after the routes, the name of the hub would be looked up through
+		// a tunnel that is not made yet.
+		var found error
+		if pin, outside, found = e.wayTo(ctx, cfg); found != nil {
+			found = fmt.Errorf("%w: the tunnel cannot be made to the hub "+
+				"with a route to everything", found)
+			if cerr := tr.Close(); cerr != nil {
+				found = errors.Join(found,
+					fmt.Errorf("closing the transport after that: %w", cerr))
+			}
+			return nil, nil, nil, found
+		}
+		// The lock goes on before the adapter is made. Windows answers a
+		// new adapter with traffic of its own, and for a moment it went by
+		// the machine's own way to the internet (R6). There is no tunnel
+		// yet, so there is no rule for it: nothing goes through, but for
+		// the program's connection to the hub. The rules are made anew
+		// with the rule for the adapter before its routes.
+		if err := e.lockOn(cfg, nil, pin.at); err != nil {
+			return nil, nil, nil, errors.Join(err, tr.Close(),
+				e.releaseUnlessStaying(cfg))
+		}
+	}
 	dev, err := e.opts.Open(e.adapter, cfg.MTU)
 	if err != nil {
 		err = fmt.Errorf("making the adapter: %w", err)
@@ -831,7 +860,7 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 			err = errors.Join(err,
 				fmt.Errorf("closing the transport after that: %w", cerr))
 		}
-		return nil, nil, nil, err
+		return nil, nil, nil, errors.Join(err, e.releaseUnlessStaying(cfg))
 	}
 	// The filter goes around the adapter, with the lists of cfg. From
 	// here on it is what the transport gets, and never the adapter itself:
@@ -849,7 +878,7 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 			err = errors.Join(err,
 				fmt.Errorf("closing the transport after that: %w", terr))
 		}
-		return nil, nil, nil, err
+		return nil, nil, nil, errors.Join(err, e.releaseUnlessStaying(cfg))
 	}
 	network, given := networkOf(cfg), transportPeers(cfg, cfg.Peers)
 	// The DNS servers of the adapter are those of the file, and in
@@ -857,7 +886,6 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 	network.DNS = cfg.Servers()
 	var toWireGuard tun.Device = flt
 	var fwd *forward.Device
-	pin := pinned{}
 	switch {
 	case cfg.Role == state.RoleHub:
 		// A hub gives its clients the way to the internet (M6): what is
@@ -865,7 +893,7 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 		// goes on from here. The device sits above the lists, which say
 		// of a forwarded packet what they say of one of the hub itself.
 		fwd, err = forward.New(flt, forward.Options{
-			Local: []netip.Addr{cfg.Address}, MTU: uint32(cfg.MTU),
+			Local: cfg.Addresses(), MTU: uint32(cfg.MTU),
 			Logf: e.log.Printf})
 		if err != nil {
 			err = fmt.Errorf("making the way to the internet for the "+
@@ -882,40 +910,27 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 		}
 		toWireGuard = fwd
 	case cfg.FullTunnel():
-		// The way to the hub is found now, and kept outside the tunnel:
-		// after the routes, the name of the hub would be looked up through
-		// a tunnel that is not made yet.
-		var outside []netip.Addr
-		pin, outside, err = e.wayTo(ctx, cfg)
-		if err != nil {
-			err = fmt.Errorf("%w: the tunnel cannot be made to the hub "+
-				"with a route to everything", err)
-			if cerr := dev.Close(); cerr != nil { // removes the adapter
-				err = errors.Join(err,
-					fmt.Errorf("closing the adapter after that: %w", cerr))
-			}
-			if terr := tr.Close(); terr != nil {
-				err = errors.Join(err,
-					fmt.Errorf("closing the transport after that: %w", terr))
-			}
-			return nil, nil, nil, err
-		}
 		network.Outside = outside
 		given = transportPeers(cfg, mustNotMove(cfg.Peers, pin))
+	}
+	if cfg.FullTunnel() {
+		// The rules of the lock are made anew with the tunnel, before the
+		// routes: from the first route to everything, nothing goes around
+		// the tunnel. A lock that is not as asked fails the "up": all
+		// traffic would go through the tunnel by the routes, and nothing
+		// would stop what goes around it.
+		if err := e.lockOn(cfg, dev, pin.at); err != nil {
+			return nil, nil, nil, errors.Join(err, closeUnstarted(dev, tr),
+				e.releaseUnlessStaying(cfg))
+		}
 	}
 	if err := e.opts.Network.Apply(ctx, dev, network); err != nil {
 		// The transport did not start, so the adapter is still the one
 		// of the engine to close.
 		err = fmt.Errorf("setting the address, the routes and the DNS "+
 			"servers: %w", err)
-		if cerr := dev.Close(); cerr != nil { // removes the adapter
-			err = errors.Join(err,
-				fmt.Errorf("closing the adapter after that: %w", cerr))
-		}
-		if terr := tr.Close(); terr != nil {
-			err = errors.Join(err,
-				fmt.Errorf("closing the transport after that: %w", terr))
-		}
+		err = errors.Join(err, closeUnstarted(dev, tr),
+			e.releaseUnlessStaying(cfg))
 		return nil, nil, nil, err
 	}
 	if err := tr.Start(toWireGuard); err != nil {
@@ -927,17 +942,43 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 			err = errors.Join(err,
 				fmt.Errorf("closing the transport after that: %w", cerr))
 		}
-		return nil, nil, nil, err
+		return nil, nil, nil, errors.Join(err, e.releaseUnlessStaying(cfg))
 	}
 	if err := tr.SetPeers(ctx, given); err != nil {
 		err = fmt.Errorf("giving the peers to the transport: %w", err)
 		return nil, nil, nil, errors.Join(err,
-			takeAway(dev, cfg, tr, e.opts.Network, true, fwd))
+			takeAway(dev, cfg, tr, e.opts.Network, true, fwd),
+			e.releaseUnlessStaying(cfg))
 	}
 	e.mu.Lock()
 	e.fwd, e.pin = fwd, pin
 	e.mu.Unlock()
 	return dev, flt, tr, nil
+}
+
+// closeUnstarted closes an adapter whose transport did not start, and
+// that transport.
+func closeUnstarted(dev tun.Device, tr transport.Transport) error {
+	err := dev.Close() // removes the adapter
+	if terr := tr.Close(); terr != nil {
+		err = errors.Join(err, fmt.Errorf("closing the transport after that: %w", terr))
+	}
+	return err
+}
+
+// releaseUnlessStaying takes the lock off after an "up" that failed, when
+// the kill switch is off. With it on the rules stay, as they would after a
+// crash: nothing leaves the machine until the tunnel is up.
+//
+// The caller has opMu.
+func (e *Engine) releaseUnlessStaying(cfg state.Config) error {
+	e.mu.Lock()
+	locked := e.locked
+	e.mu.Unlock()
+	if locked && !cfg.KillSwitch {
+		return e.release()
+	}
+	return nil
 }
 
 // takeAway takes the adapter away: the address and the routes off, then
@@ -1204,11 +1245,11 @@ func stopped(tr transport.Transport) bool {
 }
 
 // sameNetwork says whether two configs give the adapter the same
-// address, routes and MTU. The routes are normalized when they are read
+// addresses, routes and MTU. The routes are normalized when they are read
 // (sorted and without doubles), so they compare as slices.
 func sameNetwork(a, b state.Config) bool {
-	return a.Address == b.Address && a.MTU == b.MTU &&
-		slices.Equal(a.Routes, b.Routes)
+	return a.Address == b.Address && a.SecondAddress == b.SecondAddress &&
+		a.MTU == b.MTU && slices.Equal(a.Routes, b.Routes)
 }
 
 // mustNotMove gives the peers as the transport gets them in a full tunnel:
@@ -1222,9 +1263,14 @@ func mustNotMove(peers []state.Peer, pin pinned) []state.Peer {
 
 // networkOf is the part of the config that goes on the adapter.
 func networkOf(cfg state.Config) netcfg.Config {
-	return netcfg.Config{
+	network := netcfg.Config{
 		Address: netip.PrefixFrom(cfg.Address, cfg.Address.BitLen()),
 		Routes:  cfg.Routes,
 		MTU:     uint32(cfg.MTU),
 	}
+	if cfg.SecondAddress.IsValid() {
+		network.SecondAddress = netip.PrefixFrom(cfg.SecondAddress,
+			cfg.SecondAddress.BitLen())
+	}
+	return network
 }

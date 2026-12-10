@@ -83,7 +83,7 @@ func TestSaveWritesWhatAnAdministratorCanReadAndEdit(t *testing.T) {
 	}
 	text := readFile(t, filepath.Join(s.Dir(), ConfigFile))
 	want := `{
-  "version": 4,
+  "version": 5,
   "address": "10.10.0.2",
   "routes": [
     "10.10.0.0/24"
@@ -327,7 +327,8 @@ func TestRemoveTemps(t *testing.T) {
 // sameConfig reports whether a and b have the same fields. No routes and
 // an empty list of routes are the same, and so for the rules.
 func sameConfig(a, b Config) bool {
-	if a.Version != b.Version || a.Address != b.Address || a.MTU != b.MTU || a.Up != b.Up {
+	if a.Version != b.Version || a.Address != b.Address ||
+		a.SecondAddress != b.SecondAddress || a.MTU != b.MTU || a.Up != b.Up {
 		return false
 	}
 	if a.Role != b.Role || a.Port != b.Port || a.Filter.Default != b.Filter.Default {
@@ -403,7 +404,7 @@ func TestSetFilterChangesOnlyTheLists(t *testing.T) {
 	}
 	// The file is now of the version of this program, and it keeps the lists.
 	text := readFile(t, filepath.Join(s.Dir(), ConfigFile))
-	for _, want := range []string{`"version": 4,`, `"address": "10.10.0.99"`,
+	for _, want := range []string{`"version": 5,`, `"address": "10.10.0.99"`,
 		`"filter": {`, `"default": "deny",`, `"allow": [`, `"10.10.0.1/32"`, `"deny": []`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("config.json has no %s:\n%s", want, text)

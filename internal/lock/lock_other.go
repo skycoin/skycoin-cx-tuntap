@@ -3,5 +3,5 @@
 package lock
 
 // Enable and Disable on a system that is none of the three.
-func (Locker) Enable(Options) error { return ErrUnsupported }
-func (Locker) Disable() error       { return nil }
+func (Locker) Enable(Options) (bool, error) { return false, ErrUnsupported }
+func (Locker) Disable() error               { return nil }

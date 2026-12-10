@@ -407,6 +407,10 @@
       return change([list, 'remove', rule], quiet ? '' : `Took ${rule} out of the ${list} list.`, [list, 'add', rule]);
     }
 
+    // both says the addresses of a machine as one text: its address, and
+    // its second when it has one, of the other family.
+    const both = (x) => [x && x.address, x && (x.address6 || x.address4)].filter(Boolean).join(', ');
+
     function addPeer(key, address, endpoint) {
       const argv = ['peer', 'add', key, address];
       if (endpoint) argv.push(endpoint);
@@ -415,7 +419,7 @@
 
     function removePeer(key) {
       const p = st() && st().peers.find((q) => q.public_key === key);
-      const back = p ? ['peer', 'add', p.public_key, p.address].concat(p.endpoint ? [p.endpoint] : []) : null;
+      const back = p ? ['peer', 'add', p.public_key, both(p)].concat(p.endpoint ? [p.endpoint] : []) : null;
       return change(['peer', 'remove', key], 'Removed the peer.', back);
     }
 
@@ -597,13 +601,13 @@
         toSub = 'add it in Peers';
       } else {
         const p = s.peers[0];
-        to = esc(p.address);
+        to = esc(both(p));
         if (down) toSub = 'hub, not reached';
         else if (p.last_handshake) toSub = ago(p.last_handshake, 'heard');
         else toSub = 'hub, not heard yet';
       }
       return `<div class="p-route">
-        <span class="p-big">${esc(s.address)}</span>
+        <span class="p-big">${esc(both(s))}</span>
         <span class="p-arrow${down ? ' dashed' : ''}" aria-hidden="true"><i></i><svg width="10" height="12" viewBox="0 0 10 12"><path d="M0 0 10 6 0 12z" fill="currentColor"/></svg></span>
         <span class="p-big p-r">${to}</span>
         <span class="p-small">${hub ? 'this hub' : 'this machine'}</span>
@@ -753,7 +757,7 @@
       return `<section class="me" aria-label="This machine">
         <div class="me-h"><h3>This machine</h3><button class="btn small ghost" data-act="sheet" data-arg="machine">Details</button></div>
         <dl class="me-facts">
-          <dt>Address</dt><dd class="sign">${esc(s.address)}</dd>
+          <dt>Address</dt><dd class="sign">${esc(both(s))}</dd>
           <dt>Network</dt><dd class="sign">${esc(s.routes.join(', '))}</dd>${s.dns && s.dns.length ? `
           <dt>DNS</dt><dd class="sign">${esc(s.dns.join(', '))}</dd>` : ''}${s.full_tunnel ? `
           <dt>Kill switch</dt><dd class="with-btn"><span id="kill-switch">${s.kill_switch ? 'on' : 'off'}</span><button class="btn small" data-act="killSwitch" data-id="kill switch">${s.kill_switch ? 'Turn off' : 'Turn on'}</button></dd>` : ''}
@@ -772,9 +776,9 @@
       else when = `<span class="r-num${live ? '' : ' quiet'}">${ago(p.last_handshake)}</span>`;
       const traffic = p.tx_bytes || p.rx_bytes ? `↑ ${bytes(p.tx_bytes)}  ↓ ${bytes(p.rx_bytes)}` : '&nbsp;';
       const where = p.endpoint ? esc(p.endpoint) : s.role === 'hub' ? 'not seen yet' : 'no endpoint';
-      return `<div ${rowAttrs('sheet', 'peer', p.public_key, 'peer')} aria-label="Peer ${esc(p.address)}">
+      return `<div ${rowAttrs('sheet', 'peer', p.public_key, 'peer')} aria-label="Peer ${esc(both(p))}">
         ${mark(live ? 'up' : 'off')}
-        <span class="r-main"><span class="r-title">${esc(p.address)}<small>${role}</small></span><span class="r-sub">${where}</span></span>
+        <span class="r-main"><span class="r-title">${esc(both(p))}<small>${role}</small></span><span class="r-sub">${where}</span></span>
         <span class="r-side">${when}<span class="r-sub">${traffic}</span></span>
         ${rowMore('peer', p.public_key, p.address)}
       </div>`;
@@ -1028,13 +1032,24 @@
       if (key && !/^[0-9a-fA-F]{64}$/.test(key) && !/^[A-Za-z0-9+/]{43}=$/.test(key)) out.key = 'A public key is 64 hex digits, or 44 characters of base64. The other machine prints it with “key”.';
       else if (key && s.peers.some((p) => p.public_key === key.toLowerCase() || base64(p.public_key) === key)) out.key = 'This machine is a peer already.';
       else if (key && (key.toLowerCase() === s.public_key || key === base64(s.public_key))) out.key = 'This is the key of this machine.';
-      const a = v.address.trim();
+      // The addresses as they are written: one, or two with a comma. The
+      // second is of the other family than the first.
+      const written = v.address.trim().split(',').map((x) => x.trim());
+      const a = written[0] || '';
+      const more = written[1] || '';
       if (a) {
         const ip = parseIP(a);
+        const mine = [s.address, s.address6, s.address4].filter(Boolean);
+        const second = more ? parseIP(more) : null;
         if (!ip) out.address = 'Write one address, as 10.10.0.3.';
+        else if (written.length > 2) out.address = 'A peer has one address in the tunnel, and at most one more.';
+        else if (more && !second) out.address = `The second address, ${more}, is not an IP address.`;
+        else if (second && second.v === ip.v) out.address = 'The second address is of the other family than the first.';
         else if (s.routes.length && !s.routes.some((r) => contains(r, a))) out.address = `It is outside ${s.routes.join(', ')}, the network of the tunnel.`;
-        else if (a === s.address) out.address = 'This is the address of this machine.';
-        else if (s.peers.some((p) => p.address === a)) out.address = 'Another peer has this address.';
+        else if (mine.includes(a)) out.address = 'This is an address of this machine.';
+        else if (more && mine.includes(more)) out.address = 'This is an address of this machine.';
+        else if (s.peers.some((p) => [p.address, p.address6, p.address4].includes(a))) out.address = 'Another peer has this address.';
+        else if (more && s.peers.some((p) => [p.address, p.address6, p.address4].includes(more))) out.address = 'Another peer has the second address.';
       }
       const e = v.endpoint.trim();
       if (e && !/^(\[[0-9a-fA-F:]+\]|[^\s:]+):\d{1,5}$/.test(e)) out.endpoint = 'Write it as address:port, as 203.0.113.7:51820.';
@@ -1055,7 +1070,7 @@
           ${hint('key', 'The other machine prints it with “key” at its CLI.')}
           <label class="lab" for="pa-${uid}">Address in the tunnel</label>
           <input class="field sign" id="pa-${uid}" data-in="v.address" data-fk="f-address" value="${esc(v.address)}" placeholder="${hub ? '10.10.0.9' : '10.10.0.1'}" spellcheck="false" aria-invalid="${!!c.address}" aria-describedby="h-address-${uid}">
-          ${hint('address', `Inside ${esc(s.routes.join(', '))}.`)}
+          ${hint('address', `Inside ${esc(s.routes.join(', '))}. A machine with two addresses gives both, with a comma.`)}
           <label class="lab" for="pe-${uid}">Where it is reached${hub ? ', if known' : ''}</label>
           <input class="field sign" id="pe-${uid}" data-in="v.endpoint" data-fk="f-endpoint" value="${esc(v.endpoint)}" placeholder="203.0.113.7:51820" spellcheck="false" aria-invalid="${!!c.endpoint}" aria-describedby="h-endpoint-${uid}">
           ${hint('endpoint', hub ? 'A hub leaves this empty: its clients reach it.' : 'The public address and the UDP port of the hub.')}
@@ -1108,7 +1123,7 @@
       const hs = s.state !== 'up' ? 'Not connected: the tunnel is down' : p.last_handshake ? ago(p.last_handshake) : 'Never';
       const keyB64 = app.ui.keyB64;
       const k = keyB64 ? base64(p.public_key) : p.public_key;
-      return sheetWrap(`${sheetHead(esc(p.address), `${role}, ${live ? 'heard lately' : 'not heard lately'}.`, mark(live ? 'up' : 'off', 22))}
+      return sheetWrap(`${sheetHead(esc(both(p)), `${role}, ${live ? 'heard lately' : 'not heard lately'}.`, mark(live ? 'up' : 'off', 22))}
         <div class="sh-body"><dl class="facts">
           <dt>Public key</dt><dd class="with-btn"><code>${esc(k)}</code><button class="iconbtn" data-act="copy" data-arg="${esc(k)}" data-id="the key" aria-label="Copy the key" title="Copy">${icon('copy', 14)}</button></dd>
           <dt>Reached at</dt><dd class="sign">${esc(p.endpoint || '—')}</dd>
@@ -1239,7 +1254,7 @@
       let btn = 'Remove';
       if (what === 'removePeer') {
         const p = s.peers.find((q) => q.public_key === arg);
-        title = `Remove the peer ${esc(p ? p.address : '')}?`;
+        title = `Remove the peer ${esc(p ? both(p) : '')}?`;
         text = s.role === 'hub' ? 'This client can no longer reach the hub through the tunnel. Add it again with its key to bring it back.' : 'This machine loses its way into the tunnel until the hub is added again.';
         cmd = `tuntap peer remove ${arg}`;
       } else if (what === 'removeRule') {
@@ -1280,7 +1295,7 @@
           const ok = !!s && !w.badconfig;
           return [
             item('This machine…', 'sheet', 'machine', '', { off: !ok }),
-            item('Copy my address', 'copy', s ? s.address : '', 'your address', { off: !ok, key: s && s.address }),
+            item('Copy my address', 'copy', s ? both(s) : '', 'your address', { off: !ok, key: s && s.address }),
             item('Copy my public key', 'copy', s ? s.public_key : '', 'your public key', { off: !ok }),
             sep,
             item('Open config.json', 'openConfig'),

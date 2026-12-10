@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 
 	"github.com/skycoin/tuntap/internal/filter"
 	"github.com/skycoin/tuntap/internal/key"
@@ -17,7 +18,7 @@ import (
 // brings a file of the old version to the new one (playbook, section 5.5).
 // That step is in ParseConfig: it reads every version from
 // firstConfigVersion on.
-const ConfigVersion = 4
+const ConfigVersion = 5
 
 // firstConfigVersion is the oldest version of config.json that this
 // program reads. Version 1 is that of M1 and M2: it has no lists, so a
@@ -25,7 +26,9 @@ const ConfigVersion = 4
 // Version 2 (M3) adds "filter". Version 3 (M4) adds "cx", which a file
 // of an older version cannot have: it is read with no instance. Version 4
 // (M6) adds "dns" and "kill_switch": a file of an older version is read
-// with no DNS server and with the kill switch off.
+// with no DNS server and with the kill switch off. Version 5 (R6) adds
+// the second address of a machine, "address6" or "address4" next to
+// "address": a file of an older version is read with one address.
 const firstConfigVersion = 1
 
 // The values of a new installation. The address plan of the tunnel is not in
@@ -148,11 +151,19 @@ func (f Filter) Rules() filter.Rules {
 // restarts. It holds the tunnel network, the role of this machine, its
 // peers, the lists and the CX instances.
 type Config struct {
-	Version int            `json:"version"`
-	Address netip.Addr     `json:"address"`
-	Routes  []netip.Prefix `json:"routes"`
-	MTU     int            `json:"mtu"`
-	Up      bool           `json:"up"`
+	Version int        `json:"version"`
+	Address netip.Addr `json:"address"`
+	// SecondAddress is the second address of this machine in the
+	// tunnel, when it has two: of IPv6 when Address is of IPv4, and the
+	// other way round. It is not valid when the machine has one address.
+	// In the file it is "address6" or "address4", by its family (R6-02).
+	// A route of a family needs an address of that family, so a full
+	// tunnel of IPv4 and of IPv6 needs both. Changed by hand in the file,
+	// like the address.
+	SecondAddress netip.Addr     `json:"-"`
+	Routes        []netip.Prefix `json:"routes"`
+	MTU           int            `json:"mtu"`
+	Up            bool           `json:"up"`
 	// Role is the role of this machine: "client" or "hub".
 	Role Role `json:"role"`
 	// Port is the UDP port a hub listens on. A client does not use it.
@@ -179,6 +190,12 @@ type Config struct {
 	// the internet as before the tunnel; on, nothing leaves the machine
 	// until the tunnel is up again. The CLI changes it.
 	KillSwitch bool `json:"kill_switch,omitempty"`
+}
+
+// Addresses is this machine's addresses in the tunnel: one, or two when
+// it has a second, one of each family.
+func (c Config) Addresses() []netip.Addr {
+	return withSecond(c.Address, c.SecondAddress)
 }
 
 // DefaultConfig is the config of a new installation.
@@ -210,6 +227,9 @@ func (c Config) Validate() error {
 	if err := checkAddress(c.Address); err != nil {
 		return invalidErr(err)
 	}
+	if err := checkSecond(c.Address, c.SecondAddress); err != nil {
+		return invalidErr(err)
+	}
 	for i, route := range c.Routes {
 		if !route.IsValid() {
 			return invalid("route %d is missing or is not a network", i+1)
@@ -225,6 +245,11 @@ func (c Config) Validate() error {
 			return invalid("route %s is a loopback network", route)
 		case route.Addr().IsMulticast():
 			return invalid("route %s is a multicast network", route)
+		case !c.HasFamily(route.Addr()):
+			return invalid("route %s is of %s, and this machine has no "+
+				"address of that family in the tunnel. Give it one as %q "+
+				"in config.json", route, family(route.Addr()),
+				secondKey(route.Addr()))
 		}
 	}
 	if err := c.validateDNS(); err != nil {
@@ -265,6 +290,59 @@ func (c Config) Validate() error {
 			return invalid(`"cx" has the instance %q twice`, instance.Name)
 		}
 		seen[instance.Name] = true
+	}
+	return nil
+}
+
+// HasFamily says whether this machine has an address in the tunnel of
+// the family of a: of IPv4 or of IPv6. A route of a family sends packets
+// from an address of that family, so it needs one.
+func (c Config) HasFamily(a netip.Addr) bool {
+	return c.Address.Is4() == a.Is4() ||
+		c.SecondAddress.IsValid() && c.SecondAddress.Is4() == a.Is4()
+}
+
+// withSecond is the addresses of a machine that has first, and second
+// when it is valid.
+func withSecond(first, second netip.Addr) []netip.Addr {
+	if !second.IsValid() {
+		return []netip.Addr{first}
+	}
+	return []netip.Addr{first, second}
+}
+
+// family is the family of an address, as an error names it.
+func family(a netip.Addr) string {
+	if a.Is4() {
+		return "IPv4"
+	}
+	return "IPv6"
+}
+
+// secondKey is the key of the second address in config.json: the family
+// it has. Next to an "address" of IPv4 the second is "address6", and next
+// to one of IPv6 it is "address4".
+func secondKey(second netip.Addr) string {
+	if second.Is4() {
+		return "address4"
+	}
+	return "address6"
+}
+
+// checkSecond reports what cannot be the second address of a machine
+// whose address is first: nothing, when there is none.
+func checkSecond(first, second netip.Addr) error {
+	if !second.IsValid() {
+		return nil
+	}
+	if err := checkAddress(second); err != nil {
+		return fmt.Errorf("the second address %w",
+			errors.New(strings.TrimPrefix(err.Error(), "address ")))
+	}
+	if second.Is4() == first.Is4() {
+		return fmt.Errorf("the second address %s is of the family of %s. A "+
+			"machine has one address, and at most one more, of the other "+
+			"family", second, first)
 	}
 	return nil
 }
@@ -414,8 +492,51 @@ func compareRules(a, b Rule) int {
 	return filter.Compare(a.Prefix(), b.Prefix())
 }
 
+// UnmarshalJSON reads config.json: with the second address of the machine
+// where it is written. A field that is not known is an error.
+func (c *Config) UnmarshalJSON(data []byte) error {
+	type config Config
+	in := struct {
+		config
+		Address6 netip.Addr `json:"address6"`
+		Address4 netip.Addr `json:"address4"`
+	}{config: config(*c)}
+	if err := decodeStrict(data, &in); err != nil {
+		return err
+	}
+	second, err := oneSecond(in.Address4, in.Address6)
+	if err != nil {
+		return err
+	}
+	*c = Config(in.config)
+	c.SecondAddress = second
+	return nil
+}
+
+// oneSecond is the second address that a file gives, as "address4" and as
+// "address6". There is at most one.
+func oneSecond(address4, address6 netip.Addr) (netip.Addr, error) {
+	switch {
+	case address4.IsValid() && address6.IsValid():
+		return netip.Addr{}, errors.New(
+			`"address4" and "address6" are both given. A machine has one ` +
+				`address, and at most one more`)
+	case address4.IsValid() && !address4.Is4():
+		return netip.Addr{}, fmt.Errorf(
+			`"address4" is %s, which is of IPv6`, address4)
+	case address6.IsValid() && address6.Is4():
+		return netip.Addr{}, fmt.Errorf(
+			`"address6" is %s, which is of IPv4`, address6)
+	}
+	if address4.IsValid() {
+		return address4, nil
+	}
+	return address6, nil
+}
+
 // MarshalJSON writes the routes, the peers, the rules and the CX
-// instances as a list, also when there is none.
+// instances as a list, also when there is none. The second address of the
+// machine is written under the key of its family (secondKey).
 func (c Config) MarshalJSON() ([]byte, error) {
 	type config Config
 	out := config(c)
@@ -436,5 +557,42 @@ func (c Config) MarshalJSON() ([]byte, error) {
 		instances = append(instances, instance.Filled())
 	}
 	out.CX.Instances = instances
-	return json.Marshal(out)
+	one, err := json.Marshal(out)
+	if err != nil {
+		return nil, err
+	}
+	return afterAddress(one, c.SecondAddress)
+}
+
+// afterAddress writes the second address of a machine into what an encoder
+// made of it (a JSON object, compact): after its "address", under the key
+// of its family (secondKey). The first "address" in it is the machine's
+// own, as it comes before everything else of the machine: its peers too.
+func afterAddress(one []byte, second netip.Addr) ([]byte, error) {
+	if !second.IsValid() {
+		return one, nil
+	}
+	text, err := second.MarshalText()
+	if err != nil {
+		return nil, err
+	}
+	const at = `"address":"`
+	i := bytes.Index(one, []byte(at))
+	if i < 0 {
+		return nil, errors.New(`no "address" to write the second address after`)
+	}
+	i += len(at)
+	end := bytes.IndexByte(one[i:], '"')
+	if end < 0 {
+		return nil, errors.New(`no "address" to write the second address after`)
+	}
+	i += end + 1 // after the closing quote of the address
+	out := make([]byte, 0, len(one)+len(text)+len(at)+2)
+	out = append(out, one[:i]...)
+	out = append(out, `,"`...)
+	out = append(out, secondKey(second)...)
+	out = append(out, `":"`...)
+	out = append(out, text...)
+	out = append(out, '"')
+	return append(out, one[i:]...), nil
 }

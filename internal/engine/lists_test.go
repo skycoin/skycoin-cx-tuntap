@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -697,25 +698,42 @@ type wirePair struct {
 }
 
 func newWirePair(t *testing.T) *wirePair {
+	return newWirePairWith(t, nil)
+}
+
+// newWirePairWith is newWirePair after both changed the two configs, as
+// long as the adapter is down: a second address of each, for example.
+func newWirePairWith(t *testing.T, both func(hub, client *state.Config)) *wirePair {
 	t.Helper()
 	port := freeUDPPort(t)
 	hubCfg := hubConfig(false)
 	hubCfg.Port = port
+	clientCfg := clientConfig(false)
+	if both != nil {
+		both(&hubCfg, &clientCfg)
+	}
 	p := &wirePair{hub: newWireEngine(t, hubCfg)}
 	ctx := context.Background()
 	if err := p.hub.e.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	clientCfg := clientConfig(false)
 	clientCfg.Peers[0].PublicKey = p.hub.e.Status().PublicKey
 	clientCfg.Peers[0].Endpoint = fmt.Sprintf("127.0.0.1:%d", port)
 	p.client = newWireEngine(t, clientCfg)
 	if err := p.client.e.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// The client is a peer of the hub, added as the CLI adds it.
-	if err := p.hub.e.AddPeer(ctx, api.PeerConfig{
-		PublicKey: p.client.e.Status().PublicKey, Address: "10.10.0.2"}); err != nil {
+	// The client is a peer of the hub, added as the CLI adds it: with
+	// its second address when it has one.
+	peer := api.PeerConfig{PublicKey: p.client.e.Status().PublicKey, Address: "10.10.0.2"}
+	if second := clientCfg.SecondAddress; second.IsValid() {
+		if second.Is4() {
+			peer.Address4 = second.String()
+		} else {
+			peer.Address6 = second.String()
+		}
+	}
+	if err := p.hub.e.AddPeer(ctx, peer); err != nil {
 		t.Fatalf("adding the client as a peer of the hub: %v", err)
 	}
 	p.toHub = ping(hubAddress, "10.10.0.2")
@@ -766,6 +784,142 @@ func (p *wirePair) comes(t *testing.T, toHub bool) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("no packet came out of the tunnel")
 	}
+}
+
+// ping6 is an echo request of ICMPv6 from src to dst, both of IPv6: what
+// tuntest.Ping makes for IPv4.
+func ping6(dst, src netip.Addr) []byte {
+	const (
+		ipv6Size       = 40
+		icmpv6Size     = 8
+		nextHeaderICMP = 58
+		echoRequest    = 128
+	)
+	payload := []byte{0x13, 0x37, 0, 0}
+	pkt := make([]byte, ipv6Size+icmpv6Size+len(payload))
+	pkt[0] = 0x60 // the version, and nothing of the rest of the field
+	binary.BigEndian.PutUint16(pkt[4:], uint16(icmpv6Size+len(payload)))
+	pkt[6], pkt[7] = nextHeaderICMP, 64
+	copy(pkt[8:], of16(src))
+	copy(pkt[24:], of16(dst))
+	message := pkt[ipv6Size:]
+	message[0] = echoRequest
+	copy(message[icmpv6Size:], payload)
+	// The checksum is over a header that is not sent (RFC 8200, section
+	// 8.1) and over the message.
+	var pseudo [40]byte
+	copy(pseudo[0:16], of16(src))
+	copy(pseudo[16:32], of16(dst))
+	binary.BigEndian.PutUint32(pseudo[32:], uint32(len(message)))
+	pseudo[39] = nextHeaderICMP
+	binary.BigEndian.PutUint16(message[2:],
+		^uint16(sum16(pseudo[:], sum16(message, 0))))
+	return pkt
+}
+
+// sum16 is the sum of the 16-bit words of buf, as the internet checksum
+// (RFC 1071) folds them: with initial as what was summed before.
+func sum16(buf []byte, initial uint32) uint32 {
+	v := initial
+	for i := 0; i+1 < len(buf); i += 2 {
+		v += uint32(binary.BigEndian.Uint16(buf[i:]))
+	}
+	if len(buf)%2 == 1 {
+		v += uint32(buf[len(buf)-1]) << 8
+	}
+	for v>>16 != 0 {
+		v = (v >> 16) + (v & 0xffff)
+	}
+	return v
+}
+
+// of16 is an address of IPv6 as its 16 bytes.
+func of16(a netip.Addr) []byte {
+	v := a.As16()
+	return v[:]
+}
+
+// TestTwoMachinesWithTwoAddressesReachEachOtherInBothFamilies (R6-02):
+// each machine has an address of IPv4 and one of IPv6. A packet passes in
+// either family, each way; and a peer is still only the addresses it has:
+// without the second address of the client, the hub takes no IPv6 packet
+// from it.
+func TestTwoMachinesWithTwoAddressesReachEachOtherInBothFamilies(t *testing.T) {
+	const hubAddress6 = "fd00::1"
+	p := newWirePairWith(t, func(hub, client *state.Config) {
+		hub.SecondAddress = netip.MustParseAddr(hubAddress6)
+		client.SecondAddress = netip.MustParseAddr("fd00::2")
+		// The client knows its hub by both addresses too.
+		client.Peers[0].SecondAddress = hub.SecondAddress
+		// The tunnel has a network of each family, or no machine could
+		// send to the address of a peer in it (R6, found on a machine).
+		hub.Routes = append(slices.Clone(hub.Routes), netip.MustParsePrefix("fd00::/64"))
+		client.Routes = append(slices.Clone(client.Routes), netip.MustParsePrefix("fd00::/64"))
+		if err := hub.Validate(); err != nil {
+			t.Fatalf("the config of the hub is not valid: %v", err)
+		}
+		if err := client.Validate(); err != nil {
+			t.Fatalf("the config of the client is not valid: %v", err)
+		}
+	})
+	ctx := context.Background()
+	for _, tc := range []struct {
+		te    *testEngine
+		rules []string
+	}{{p.hub, []string{"10.10.0.2", "fd00::2"}},
+		{p.client, []string{hubAddress, hubAddress6}}} {
+		for _, rule := range tc.rules {
+			if err := tc.te.e.AddRule(ctx, api.ListAllow, rule); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	// The adapter of each got both addresses, and the status says both.
+	for _, te := range []*testEngine{p.hub, p.client} {
+		address4, address6 := te.net.applied[0].ByFamily()
+		if address4.Addr().String() != te.e.Status().Address ||
+			address6.Addr().String() != te.e.Status().Address6 {
+			t.Errorf("on the %s the adapter got %s and %s, and the status says %s and %s; want the same two",
+				te.e.Status().Role, address4, address6, te.e.Status().Address, te.e.Status().Address6)
+		}
+	}
+
+	// Of IPv4, each way.
+	p.bothDirections(t)
+
+	// Of IPv6, each way.
+	p.toHub = ping6(netip.MustParseAddr(hubAddress6), netip.MustParseAddr("fd00::2"))
+	p.toClient = ping6(netip.MustParseAddr("fd00::2"), netip.MustParseAddr(hubAddress6))
+	p.bothDirections(t)
+
+	// A peer is still only the addresses it has. The hub has the client
+	// again, without its second address: an IPv6 packet from the client
+	// is not taken from it, although the lists of the hub would let it
+	// pass.
+	if err := p.hub.e.RemovePeer(ctx, p.client.e.Status().PublicKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.hub.e.AddPeer(ctx, api.PeerConfig{
+		PublicKey: p.client.e.Status().PublicKey, Address: "10.10.0.2"}); err != nil {
+		t.Fatal(err)
+	}
+	// The hub forgot the session of the client, and a client only asks
+	// for a new one when it starts: it restarts, as after a boot.
+	if err := p.client.e.Down(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.client.e.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Of IPv4 it passes, client to hub: the tunnel is up.
+	p.toHub = ping(hubAddress, "10.10.0.2")
+	p.send(t, true)
+	p.comes(t, true)
+	// Of IPv6 it does not.
+	p.toHub = ping6(netip.MustParseAddr(hubAddress6), netip.MustParseAddr("fd00::2"))
+	p.send(t, true)
+	p.nothingComes(t)
 }
 
 // bothDirections sends a ping each way and wants it to come out at the

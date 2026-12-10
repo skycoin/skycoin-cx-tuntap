@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/skycoin/tuntap/internal/api"
@@ -57,7 +58,7 @@ func (e *Engine) AddPeer(ctx context.Context, peer api.PeerConfig) error {
 		e.log.Printf("peer add: %v", err)
 		return err
 	}
-	e.log.Printf("peer add: the peer %s at %s is given to the transport and saved", p.PublicKey, p.Address)
+	e.log.Printf("peer add: the peer %s at %s is given to the transport and saved", p.PublicKey, strings.Join(saidOf(p), ", "))
 	return nil
 }
 
@@ -116,12 +117,54 @@ func makePeer(peer api.PeerConfig) (state.Peer, error) {
 		return state.Peer{}, api.Invalid(
 			`"address" %q is not an IP address`, peer.Address)
 	}
+	second, under, err := secondOfRequest(peer)
+	if err != nil {
+		return state.Peer{}, err
+	}
+	if second.IsValid() && second.Is4() != (under == "address4") {
+		return state.Peer{}, api.Invalid(
+			`"%s" is %s, which is of the other family`, under, second)
+	}
 	p := state.Peer{PublicKey: peer.PublicKey, Address: address,
-		Endpoint: peer.Endpoint}
+		SecondAddress: second, Endpoint: peer.Endpoint}
 	if k, err := key.ParseAny(peer.PublicKey); err == nil {
 		p.PublicKey = k.String()
 	}
 	return p, nil
+}
+
+// saidOf is the addresses of a peer as a line says them: one, or two
+// with a comma.
+func saidOf(p state.Peer) []string {
+	var out []string
+	for _, a := range p.Addresses() {
+		out = append(out, a.String())
+	}
+	return out
+}
+
+// secondOfRequest is the second address that "peer add" gives, and the
+// key of the file it gives it under: none when it gives none.
+func secondOfRequest(peer api.PeerConfig) (second netip.Addr, under string, err error) {
+	var text string
+	switch {
+	case peer.Address4 != "" && peer.Address6 != "":
+		return netip.Addr{}, "", api.Invalid(
+			`"address4" and "address6" are both given. A peer has one ` +
+				`address, and at most one more`)
+	case peer.Address4 != "":
+		under, text = "address4", peer.Address4
+	case peer.Address6 != "":
+		under, text = "address6", peer.Address6
+	default:
+		return netip.Addr{}, "", nil
+	}
+	second, err = netip.ParseAddr(text)
+	if err != nil {
+		return netip.Addr{}, under, api.Invalid(
+			`"%s" %q is not an IP address`, under, text)
+	}
+	return second, under, nil
 }
 
 // checkNewPeer says what is wrong with the last of peers as a new peer of
@@ -242,6 +285,13 @@ func peerStatus(p state.Peer, live transport.PeerStatus) api.PeerStatus {
 	if p.Address.IsValid() {
 		st.Address = p.Address.String()
 	}
+	if p.SecondAddress.IsValid() {
+		if p.SecondAddress.Is4() {
+			st.Address4 = p.SecondAddress.String()
+		} else {
+			st.Address6 = p.SecondAddress.String()
+		}
+	}
 	if !live.LastHandshake.IsZero() {
 		st.LastHandshake = live.LastHandshake.UTC().Format(time.RFC3339)
 	}
@@ -258,16 +308,20 @@ func portOf(cfg state.Config) uint16 {
 }
 
 // transportPeers is how the transport gets the peers of a config. Every
-// peer is reached by its key, and may only be the address it has. A client
+// peer is reached by its key, and may only be the addresses it has. A client
 // reaches everything it routes through the hub, its one peer. A peer with
 // an endpoint keeps the connection alive: it may be behind a translation.
 func transportPeers(cfg state.Config, peers []state.Peer) []transport.Peer {
 	out := make([]transport.Peer, 0, len(peers))
 	for _, p := range peers {
-		one := netip.PrefixFrom(p.Address, p.Address.BitLen())
-		allowed := []netip.Prefix{one}
+		// The addresses of the peer, each as a network of one address.
+		var own []netip.Prefix
+		for _, a := range p.Addresses() {
+			own = append(own, netip.PrefixFrom(a, a.BitLen()))
+		}
+		allowed := own
 		if cfg.Role == state.RoleClient {
-			allowed = append(slices.Clone(cfg.Routes), one)
+			allowed = append(slices.Clone(cfg.Routes), own...)
 		}
 		tp := transport.Peer{PublicKey: p.PublicKey, Address: p.Address,
 			Endpoint: p.Endpoint, AllowedIPs: allowed}

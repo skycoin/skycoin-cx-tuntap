@@ -7,7 +7,7 @@
 //	down                  take the adapter down
 //	key [-base64]         print the public key of this machine
 //	peer list [-json]     list the peers
-//	peer add <public-key> <address> [<endpoint>]
+//	peer add <public-key> <address>[,<address of the other family>] [<endpoint>]
 //	peer remove <public-key>
 //	allow list [-json]    list the rules that let traffic pass
 //	allow add <rule>
@@ -52,6 +52,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -462,13 +463,14 @@ func peerCommand(args []string, flags func(string) *flag.FlagSet,
 				"peer, its address in the tunnel, and where the peer is "+
 				"reached, as \"address:port\". A hub leaves the last one "+
 				"out: a client reaches the hub, not the other way round. "+
+				"A machine with two addresses gives both, with a comma. "+
 				"Got %d arguments\n\n", name, len(args))
 			usage(stderr)
 			return nil, false, nil, false
 		}
-		peer := api.PeerConfig{PublicKey: args[0], Address: args[1]}
-		if len(args) == 3 {
-			peer.Endpoint = args[2]
+		peer, ok := peerOfArgs(args, stderr, name)
+		if !ok {
+			return nil, false, nil, false
 		}
 		call = func(c *api.Client, ctx context.Context) (answer, error) {
 			return c.AddPeer(ctx, peer)
@@ -627,6 +629,9 @@ func printStatus(w io.Writer, st api.Status) {
 	fmt.Fprintf(w, "Adapter:  %s\n", text(st.Adapter))
 	fmt.Fprintf(w, "Role:     %s\n", text(st.Role))
 	fmt.Fprintf(w, "Address:  %s\n", text(st.Address))
+	if second := secondOf(st.Address4, st.Address6); second != "" {
+		fmt.Fprintf(w, "Also:     %s\n", second)
+	}
 	fmt.Fprintf(w, "Routes:   %s\n", text(strings.Join(st.Routes, ", ")))
 	mtu := ""
 	if st.MTU != 0 {
@@ -676,12 +681,24 @@ func onOrOff(on bool) string {
 	return "off"
 }
 
+// secondOf is the second address of a machine as "status" gives it: in
+// "address4" or in "address6". "" when it has none.
+func secondOf(address4, address6 string) string {
+	if address4 != "" {
+		return address4
+	}
+	return address6
+}
+
 // printPeers prints each peer with what the server knows of it.
 func printPeers(w io.Writer, peers []api.PeerStatus) {
 	for _, p := range peers {
 		address := p.Address
 		if address == "" {
 			address = "(unknown)"
+		}
+		if second := secondOf(p.Address4, p.Address6); second != "" {
+			address += ", " + second
 		}
 		fmt.Fprintf(w, "Peer %s:\n", address)
 		fmt.Fprintf(w, "  Key:        %s\n", text(p.PublicKey))
@@ -748,6 +765,40 @@ func protocolOf(c api.Conn) string {
 		p += " fragment"
 	}
 	return p
+}
+
+// peerOfArgs is the peer that "peer add" was given: the public key, the
+// addresses (one, or two with a comma: the second is of the other family
+// than the first, R6-02), and where the peer is reached.
+func peerOfArgs(args []string, stderr io.Writer, name string) (api.PeerConfig, bool) {
+	peer := api.PeerConfig{PublicKey: args[0]}
+	addresses := strings.Split(args[1], ",")
+	if len(addresses) > 2 {
+		fmt.Fprintf(stderr, "%s: a peer has one address in the tunnel, and "+
+			"at most one more. Got %d: %s\n\n", name, len(addresses), args[1])
+		usage(stderr)
+		return peer, false
+	}
+	peer.Address = strings.TrimSpace(addresses[0])
+	if len(addresses) == 2 {
+		// The second goes under the key of its family.
+		second, err := netip.ParseAddr(strings.TrimSpace(addresses[1]))
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: the second address %q is not an IP "+
+				"address\n\n", name, strings.TrimSpace(addresses[1]))
+			usage(stderr)
+			return peer, false
+		}
+		if second.Is4() {
+			peer.Address4 = second.String()
+		} else {
+			peer.Address6 = second.String()
+		}
+	}
+	if len(args) == 3 {
+		peer.Endpoint = args[2]
+	}
+	return peer, true
 }
 
 // endPoint is an address with its port, when the protocol has one. An
@@ -855,10 +906,12 @@ func Usage(w io.Writer) {
   down                  take the adapter down
   key [-base64]         print the public key of this machine
   peer list [-json]     list the peers
-  peer add <public-key> <address> [<endpoint>]
+  peer add <public-key> <address>[,<address of the other family>] [<endpoint>]
                         make another machine a peer. The endpoint is
                         where it is reached, as "address:port"; a hub
-                        leaves it out, as a client reaches the hub
+                        leaves it out, as a client reaches the hub. A
+                        machine with two addresses in the tunnel gives
+                        both, with a comma: 10.10.0.3,fd00::3
   peer remove <public-key>
                         take a peer away
   allow list [-json]    list the rules that let traffic pass

@@ -116,6 +116,52 @@ func TestAPeerIsAddedAndRemovedThroughTheAPI(t *testing.T) {
 	}
 }
 
+// TestAPeerWithTwoAddressesGoesToTheTransportWithBoth (R6-02): a peer
+// may have a second address, of the other family. The transport gets it
+// as a network of one address more, and the status and config.json say
+// it under the key of its family.
+func TestAPeerWithTwoAddressesGoesToTheTransportWithBoth(t *testing.T) {
+	cfg := hubConfig(true) // with a network of IPv6 too, or the peers below are refused
+	cfg.SecondAddress = netip.MustParseAddr("fd00::1")
+	cfg.Routes = append(slices.Clone(cfg.Routes), netip.MustParsePrefix("fd00::/64"))
+	te := newTestEngine(t, cfg)
+	client := runEngine(t, te)
+	ctx := context.Background()
+	waitFor(t, "the adapter", func() bool {
+		return te.e.Status().State == api.StateUp
+	})
+
+	// Of IPv4, with its second of IPv6.
+	st, err := client.AddPeer(ctx, api.PeerConfig{
+		PublicKey: aKey(1), Address: "10.10.0.2", Address6: "fd00::2"})
+	if err != nil {
+		t.Fatalf("peer add with a second address gave %v", err)
+	}
+	// Of IPv6, with its second of IPv4.
+	if st, err = client.AddPeer(ctx, api.PeerConfig{
+		PublicKey: aKey(2), Address: "fd00::3", Address4: "10.10.0.3"}); err != nil {
+		t.Fatalf("peer add with a second address of IPv4 gave %v", err)
+	}
+	want := []api.PeerStatus{
+		{PublicKey: aKey(1), Address: "10.10.0.2", Address6: "fd00::2"},
+		{PublicKey: aKey(2), Address: "fd00::3", Address4: "10.10.0.3"}}
+	if !slices.Equal(st.Peers, want) {
+		t.Errorf("the status says %+v; want %+v", st.Peers, want)
+	}
+	wantSet := []transport.Peer{
+		{PublicKey: aKey(1), Address: netip.MustParseAddr("10.10.0.2"), AllowedIPs: []netip.Prefix{
+			netip.MustParsePrefix("10.10.0.2/32"), netip.MustParsePrefix("fd00::2/128")}},
+		{PublicKey: aKey(2), Address: netip.MustParseAddr("fd00::3"), AllowedIPs: []netip.Prefix{
+			netip.MustParsePrefix("fd00::3/128"), netip.MustParsePrefix("10.10.0.3/32")}}}
+	if tr := te.lastTransport(); !sameTransportPeers(tr.lastSet(), wantSet) {
+		t.Errorf("the transport has %+v; want %+v", tr.lastSet(), wantSet)
+	}
+	if got := peersOf(t, te.store); len(got) != 2 ||
+		got[0].SecondAddress.String() != "fd00::2" || got[1].SecondAddress.String() != "10.10.0.3" {
+		t.Errorf("config.json keeps %+v; want the second addresses too", got)
+	}
+}
+
 // TestWhatAPeerRequestRefuses: what cannot be used (400), what is there
 // already (409) and what is not there (404). Nothing of it comes to the
 // transport or to config.json.
@@ -161,6 +207,20 @@ func TestWhatAPeerRequestRefuses(t *testing.T) {
 			api.PeerConfig{PublicKey: aKey(3), Address: "10.10.0.4",
 				Endpoint: "192.0.2.9"},
 			http.StatusBadRequest, "endpoint"},
+		// The second address of a peer (R6-02).
+		{"a second address of the family of the first",
+			api.PeerConfig{PublicKey: aKey(3), Address: "10.10.0.4", Address4: "10.10.0.5"},
+			http.StatusBadRequest, "of the other family"},
+		{"a second address under the key of the other family",
+			api.PeerConfig{PublicKey: aKey(3), Address: "10.10.0.4", Address6: "10.10.0.5"},
+			http.StatusBadRequest, "of the other family"},
+		{"both second addresses",
+			api.PeerConfig{PublicKey: aKey(3), Address: "10.10.0.4",
+				Address4: "10.10.0.5", Address6: "fd00::5"},
+			http.StatusBadRequest, "both given"},
+		{"a second address that is no address",
+			api.PeerConfig{PublicKey: aKey(3), Address: "10.10.0.4", Address6: "no"},
+			http.StatusBadRequest, "not an IP address"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := client.AddPeer(ctx, tc.peer)

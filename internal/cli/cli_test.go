@@ -479,10 +479,10 @@ func aKeyCLI(n byte) string { return strings.Repeat(fmt.Sprintf("%02x", n), 32) 
 func TestAHubIsShownAsAHub(t *testing.T) {
 	startCLI(t, &fakeServer{status: api.Status{
 		Version: "1.2.3", State: api.StateUp, Adapter: "tuntap",
-		Role: "hub", Address: "10.10.0.1", Routes: []string{"10.10.0.0/24"},
+		Role: "hub", Address: "10.10.0.1", Address6: "fd00::1", Routes: []string{"10.10.0.0/24"},
 		MTU: 1420, PublicKey: ownKey, UDPPort: 51820,
 		Peers: []api.PeerStatus{
-			{PublicKey: aKeyCLI(3), Address: "10.10.0.3"},
+			{PublicKey: aKeyCLI(3), Address: "10.10.0.3", Address6: "fd00::3"},
 			{PublicKey: aKeyCLI(4), Endpoint: "192.0.2.9:51820"},
 		},
 		Warning: "the firewall rule for the UDP port 51820 of the hub could not be made: access is denied",
@@ -495,12 +495,13 @@ func TestAHubIsShownAsAHub(t *testing.T) {
 Adapter:  tuntap
 Role:     hub
 Address:  10.10.0.1
+Also:     fd00::1
 Routes:   10.10.0.0/24
 MTU:      1420
 Key:      ` + ownKey + `
 UDP port: 51820
 Peers:    2
-Peer 10.10.0.3:
+Peer 10.10.0.3, fd00::3:
   Key:        ` + aKeyCLI(3) + `
   Endpoint:   (none)
   Handshake:  (none)
@@ -653,6 +654,31 @@ func TestPeerAddSendsThePeer(t *testing.T) {
 	want = "POST " + api.PeersPath + ` {"public_key":"` + hubKey + `","address":"10.10.0.1"}`
 	if got := server.requests[1]; got != want {
 		t.Errorf("the server got %q, want %q", got, want)
+	}
+
+	// A machine with two addresses gives both, with a comma (R6-02). The
+	// second goes under the key of its family, whichever is written first.
+	for _, tc := range []struct{ given, body string }{
+		{"10.10.0.3,fd00::3", `"address":"10.10.0.3","address6":"fd00::3"`},
+		{"fd00::3,10.10.0.3", `"address":"fd00::3","address4":"10.10.0.3"`},
+		{"10.10.0.3, fd00::3", `"address":"10.10.0.3","address6":"fd00::3"`},
+	} {
+		if _, stderr, code := runCLI(t, "peer", "add", hubKey, tc.given); code != 0 || stderr != "" {
+			t.Errorf("peer add %s: exit code %d, stderr %q", tc.given, code, stderr)
+		}
+		want = "POST " + api.PeersPath + ` {"public_key":"` + hubKey + `",` + tc.body + `}`
+		if got := server.requests[len(server.requests)-1]; got != want {
+			t.Errorf("peer add %s: the server got %q, want %q", tc.given, got, want)
+		}
+	}
+	// At most two.
+	if _, stderr, code := runCLI(t, "peer", "add", hubKey, "10.10.0.3,fd00::3,10.10.0.4"); code != 2 ||
+		!strings.Contains(stderr, "at most one more") {
+		t.Errorf("peer add with three addresses: exit code %d, stderr %q", code, stderr)
+	}
+	if _, stderr, code := runCLI(t, "peer", "add", hubKey, "10.10.0.3,no"); code != 2 ||
+		!strings.Contains(stderr, "is not an IP address") {
+		t.Errorf("peer add with a second address that is none: exit code %d, stderr %q", code, stderr)
 	}
 }
 

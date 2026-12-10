@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 
@@ -20,7 +21,9 @@ import (
 // LockController is what the engine needs of the network lock (package
 // lock).
 type LockController interface {
-	Enable(lock.Options) error
+	// Enable says whether the rules are on when it returns, also when a
+	// change failed and the rules that were on still are.
+	Enable(lock.Options) (bool, error)
 	Disable() error
 }
 
@@ -96,7 +99,8 @@ var errHubMoved = api.Conflict("the adapter is up in full-tunnel mode, and " +
 	"\"tuntap down\", change the peer, and \"tuntap up\"")
 
 // SetKillSwitch turns the kill switch on or off and saves it. What it
-// means for the lock of this moment follows at once:
+// means for the lock of the moment is done first; when that fails, nothing
+// is saved and the error says it:
 //
 //	on   the tunnel is up: the rules are made anew, and stay now.
 //	     the tunnel should be up and is not: the lock goes on, so that
@@ -114,15 +118,12 @@ func (e *Engine) SetKillSwitch(ctx context.Context, on bool) error {
 	}
 	e.setBusy(true)
 	defer e.setBusy(false)
-	if err := e.opts.Store.SetKillSwitch(on); err != nil {
-		return fmt.Errorf("saving the kill switch: %w", err)
-	}
 	e.mu.Lock()
-	e.cfg.KillSwitch = on
-	cfg, dev := e.cfg, e.dev
+	cfg, dev, pin := e.cfg, e.dev, e.pin
 	e.mu.Unlock()
+	cfg.KillSwitch = on
 	if !cfg.FullTunnel() {
-		return nil
+		return errors.Join(e.saveKillSwitch(on), e.keepKillSwitch(cfg, pin))
 	}
 	// Whether the tunnel should be up is what config.json says (the
 	// config the adapter was made with says what it said then).
@@ -132,41 +133,95 @@ func (e *Engine) SetKillSwitch(ctx context.Context, on bool) error {
 	}
 	switch {
 	case dev != nil:
-		e.lockOn(cfg, dev)
+		if err := e.lockOn(cfg, dev, pin.at); err != nil {
+			return err
+		}
 	case on && shouldUp:
-		e.lockOn(cfg, nil)
+		// The lock lets the program through for its connection to the
+		// hub, so the hub is found first, while the machine still looks
+		// names up as it always did.
+		if !pin.valid() {
+			var err error
+			if pin, _, err = e.wayTo(ctx, cfg); err != nil {
+				return fmt.Errorf("%w: the kill switch is not changed", err)
+			}
+		}
+		if err := e.lockOn(cfg, nil, pin.at); err != nil {
+			return err
+		}
 	default:
-		e.lockOff()
+		if err := e.release(); err != nil {
+			return err
+		}
+		pin = pinned{}
+	}
+	return errors.Join(e.saveKillSwitch(on), e.keepKillSwitch(cfg, pin))
+}
+
+// saveKillSwitch saves the kill switch, and keepKillSwitch makes cfg, with
+// the kill switch as asked and the hub as it was found, what the engine
+// keeps.
+//
+// The caller has opMu.
+func (e *Engine) saveKillSwitch(on bool) error {
+	if err := e.opts.Store.SetKillSwitch(on); err != nil {
+		return fmt.Errorf("saving the kill switch: %w", err)
 	}
 	return nil
 }
 
-// lockOn puts the network lock on: all traffic goes through the tunnel, and
-// nothing goes around it. With the kill switch on, the rules stay in the
-// system when the server dies. A lock that cannot be put on is said in the
-// log and in "status": the tunnel is up, and all traffic goes through it
-// by the routes.
+func (e *Engine) keepKillSwitch(cfg state.Config, pin pinned) error {
+	e.mu.Lock()
+	e.cfg.KillSwitch, e.pin = cfg.KillSwitch, pin
+	e.mu.Unlock()
+	return nil
+}
+
+// errLock is in every error of the network lock.
+var errLock = errors.New("the network lock")
+
+// lockOn puts the network lock on: all traffic goes through the tunnel,
+// and nothing goes around it. With the kill switch on, the rules stay in
+// the system when the server dies.
+//
+// hub is where the transport reaches the hub: the program is let through
+// for its connection to it, and for nothing else.
+//
+// It returns what went wrong when the lock is not on, or is not as asked.
+// The caller fails what it was doing: a tunnel with a route to everything
+// and no lock lets traffic go around it. When a change of the rules failed
+// and the rules that were on still are, the lock says so, and "status"
+// too.
 //
 // The caller has opMu.
-func (e *Engine) lockOn(cfg state.Config, dev tun.Device) {
+func (e *Engine) lockOn(cfg state.Config, dev tun.Device, hub netip.AddrPort) error {
 	var id uint64
 	if dev != nil {
 		id = netcfg.TunnelID(dev)
 	}
-	err := e.opts.Lock.Enable(lock.Options{Tunnel: id, Stay: cfg.KillSwitch})
-	e.mu.Lock()
-	e.locked, e.lockErr = err == nil, ""
+	on, err := e.opts.Lock.Enable(lock.Options{Tunnel: id, Stay: cfg.KillSwitch, Hub: hub})
+	said := ""
 	if err != nil {
-		e.lockErr = "the network lock is not on: " + err.Error()
+		said = "the network lock is not on: " + err.Error()
+		if on {
+			said = "the network lock is on, but not as asked: " + err.Error()
+		}
 	}
+	e.mu.Lock()
+	e.locked, e.lockErr = on, said
 	e.mu.Unlock()
-	if err != nil {
-		e.log.Print(e.lockErr)
-	} else if cfg.KillSwitch {
+	switch {
+	case err != nil:
+		e.log.Print(said)
+	case cfg.KillSwitch:
 		e.log.Printf("the network lock is on, and stays when the tunnel goes down")
-	} else {
+	default:
 		e.log.Printf("the network lock is on")
 	}
+	if err != nil {
+		return fmt.Errorf("%w: %s", errLock, said)
+	}
+	return nil
 }
 
 // lockOff takes the network lock off, with every rule of tuntap that stayed

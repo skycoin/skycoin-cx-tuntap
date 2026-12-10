@@ -892,8 +892,13 @@ func TestTheWaitBeforeARestartDoublesAndBeginsAgainAfterALongRun(t *testing.T) {
 // TestAProcessThatEndsAgainAndAgainIsWaitedForLongerEachTime: through the
 // manager, not through backoff alone.
 func TestAProcessThatEndsAgainAndAgainIsWaitedForLongerEachTime(t *testing.T) {
-	tm := newTestManagerWith(t, testStopTimeout, 30*time.Millisecond, 240*time.Millisecond,
-		testRestartRan)
+	// The first wait is long enough to be seen. The instance is "exited"
+	// for exactly as long as the wait lasts, and the test has to look in
+	// that time: with 30 ms it failed in the run of a whole suite, where
+	// other packages of tests run at the same time on a machine with two
+	// processors (R6).
+	const first, longest = 200 * time.Millisecond, 1600 * time.Millisecond
+	tm := newTestManagerWith(t, testStopTimeout, first, longest, testRestartRan)
 	tm.add(tm.instance("worker", "worker.cx", always))
 	tm.start("worker")
 	// The wait of a restart is known between two moments: it is not
@@ -920,7 +925,7 @@ func TestAProcessThatEndsAgainAndAgainIsWaitedForLongerEachTime(t *testing.T) {
 	}
 	// Each wait is about twice the one before, up to restartMax.
 	for n, w := range waits {
-		want := min(30*time.Millisecond<<n, 240*time.Millisecond)
+		want := min(first<<n, longest)
 		if w.shortest > want || w.longest < want {
 			t.Errorf("restart %d comes between %v and %v after the end, want %v (all: %v)",
 				n+1, w.shortest, w.longest, want, waits)

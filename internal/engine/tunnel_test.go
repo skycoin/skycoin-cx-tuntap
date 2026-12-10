@@ -3,12 +3,15 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/skycoin/tuntap/internal/api"
 	"github.com/skycoin/tuntap/internal/filter"
@@ -20,22 +23,28 @@ import (
 // Full-tunnel mode in the engine (M6, part 2): the hub found before the
 // routes, the lock, the kill switch, and the way to the internet of a hub.
 
-// fakeLock is the network lock of a test: it writes down what it is asked.
+// fakeLock is the network lock of a test: it writes down what it is asked,
+// and keeps whether its rules are on, as the real lock does. When a change
+// is refused, they stay on as they were.
 type fakeLock struct {
 	mu        sync.Mutex
 	enabled   []lock.Options
 	disabled  int
 	err       error
 	offErr    error
+	rulesOn   bool
 	tellOrder func(string)
 }
 
-func (l *fakeLock) Enable(o lock.Options) error {
+func (l *fakeLock) Enable(o lock.Options) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.enabled = append(l.enabled, o)
+	if l.err == nil {
+		l.rulesOn = true
+	}
 	l.note("lock on")
-	return l.err
+	return l.rulesOn, l.err
 }
 
 func (l *fakeLock) Disable() error {
@@ -43,6 +52,9 @@ func (l *fakeLock) Disable() error {
 	defer l.mu.Unlock()
 	l.disabled++
 	l.note("lock off")
+	if l.offErr == nil {
+		l.rulesOn = false
+	}
 	return l.offErr
 }
 
@@ -62,6 +74,13 @@ func (l *fakeLock) off() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.disabled
+}
+
+// isOn says whether the rules of the lock are on.
+func (l *fakeLock) isOn() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.rulesOn
 }
 
 // finder is what finds the hub, as a test makes it.
@@ -104,6 +123,9 @@ func fullTunnel(killSwitch bool) state.Config {
 	c.Peers[0].Endpoint = hubName
 	c.Routes = []netip.Prefix{
 		netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}
+	// A route of a family needs an address of that family (R6-02): the
+	// client has one of IPv6 next to its address of IPv4.
+	c.SecondAddress = netip.MustParseAddr("fd00::2")
 	c.KillSwitch = killSwitch
 	return c
 }
@@ -148,7 +170,23 @@ func TestFullTunnelFindsTheHubBeforeTheRoutes(t *testing.T) {
 		order = append(order, what)
 		te.e.mu.Unlock()
 	}
-	l.tellOrder, f.tell = note, note
+	var routesAtLock []int
+	l.tellOrder = func(what string) {
+		note(what)
+		applied, _ := te.net.calls()
+		routesAtLock = append(routesAtLock, applied)
+	}
+	f.tell = note
+	// Whether the rules are on when the adapter is made.
+	lockAtOpen := -1
+	open := te.e.opts.Open
+	te.e.opts.Open = func(name string, mtu int) (tun.Device, error) {
+		lockAtOpen = 0
+		if l.isOn() {
+			lockAtOpen = 1
+		}
+		return open(name, mtu)
+	}
 	if err := te.e.Up(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -182,8 +220,25 @@ func TestFullTunnelFindsTheHubBeforeTheRoutes(t *testing.T) {
 	if i, j := indexOf(order, "find"), indexOf(order, "lock on"); i < 0 || j < 0 || i > j {
 		t.Errorf("the order was %v; want the hub found before the lock", order)
 	}
-	if on := l.on(); len(on) != 1 || on[0].Stay || on[0].Tunnel != 0 {
-		t.Errorf("the lock was asked %v; want once, not staying, for the adapter of the test", on)
+	// It goes on twice: before the adapter is made, without the tunnel
+	// (Windows answers a new adapter with traffic of its own, R6), and
+	// then with it.
+	if on := l.on(); len(on) != 2 || on[0].Stay || on[1].Stay ||
+		on[0].Hub != hubFound || on[1].Hub != hubFound {
+		t.Errorf("the lock was asked %v; want twice, not staying, with the hub as found", on)
+	}
+	if lockAtOpen != 1 {
+		t.Errorf("the rules of the lock were %d when the adapter was made; want on", lockAtOpen)
+	}
+	// The lock is on before the routes: with the first route to
+	// everything, nothing goes around the tunnel.
+	for i, n := range routesAtLock {
+		if n != 0 {
+			t.Errorf("the routes were on the adapter %d times when the lock went on the %d time; want never", n, i+1)
+		}
+	}
+	if len(routesAtLock) != 2 {
+		t.Errorf("the lock went on %d times; want twice", len(routesAtLock))
 	}
 	_ = applied
 }
@@ -248,8 +303,8 @@ func TestTheTunnelIsNotMadeWhenTheHubIsNotFound(t *testing.T) {
 	if tr := te.lastTransport(); !tr.isClosed() {
 		t.Errorf("the transport is not closed")
 	}
-	if dev := te.lastDev(); !dev.closed.Load() {
-		t.Errorf("the adapter is not gone")
+	if dev := te.lastDev(); dev != nil {
+		t.Errorf("the adapter was made although the hub was not found; want none")
 	}
 }
 
@@ -272,18 +327,141 @@ func TestTheLockGoesOffAtDown(t *testing.T) {
 	}
 }
 
-// TestALockThatCannotGoOnIsSaid: the tunnel is up, and "status" says that
-// the lock is not on.
-func TestALockThatCannotGoOnIsSaid(t *testing.T) {
+// TestALockThatCannotGoOnFailsTheUp: all traffic would go through the
+// tunnel by the routes, and nothing would stop what goes around it. So
+// the tunnel is not made, and the routes never go on the adapter.
+func TestALockThatCannotGoOnFailsTheUp(t *testing.T) {
+	for _, killSwitch := range []bool{false, true} {
+		te := newTestEngine(t, fullTunnel(killSwitch))
+		l := &fakeLock{err: errNoLock}
+		wire(te, l, newFinder())
+		err := te.e.Up(context.Background())
+		if !errors.Is(err, errLock) || !strings.Contains(err.Error(), errNoLock.Error()) {
+			t.Fatalf("kill switch %v: up gave %v; want the error of the lock", killSwitch, err)
+		}
+		if applied, _ := te.net.calls(); applied != 0 {
+			t.Errorf("kill switch %v: the address and the routes were put on the adapter %d times; want never", killSwitch, applied)
+		}
+		st := te.e.Status()
+		if st.State != api.StateDown || st.Lock || st.LockError == "" {
+			t.Errorf("kill switch %v: the status is %s with lock %v and %q; want down, the lock off, and the reason",
+				killSwitch, st.State, st.Lock, st.LockError)
+		}
+		if dev := te.lastDev(); dev != nil {
+			t.Errorf("kill switch %v: the adapter was made although the lock cannot go on; want none", killSwitch)
+		}
+		if tr := te.lastTransport(); !tr.isClosed() {
+			t.Errorf("kill switch %v: the transport is not closed", killSwitch)
+		}
+	}
+}
+
+// TestTheLockGoesWhenTheAdapterFailsAfterIt: the lock is on before the
+// routes, so it goes when the routes, or the transport, cannot be made.
+// With the kill switch on it stays.
+func TestTheLockGoesWhenTheAdapterFailsAfterIt(t *testing.T) {
+	for _, killSwitch := range []bool{false, true} {
+		te := newTestEngine(t, fullTunnel(killSwitch))
+		l := &fakeLock{}
+		wire(te, l, newFinder())
+		te.net.applyErr = errors.New("Windows said no to the routes")
+		if err := te.e.Up(context.Background()); err == nil {
+			t.Fatalf("kill switch %v: up worked although the routes were refused", killSwitch)
+		}
+		// With the kill switch on the rules stay: nothing leaves the
+		// machine until the tunnel is up.
+		if l.isOn() != killSwitch {
+			t.Errorf("kill switch %v: the rules of the lock are on: %v; want %v", killSwitch, l.isOn(), killSwitch)
+		}
+	}
+}
+
+// TestAKillSwitchThatCannotBeChangedChangesNothing: the new rules are
+// refused, the old ones still are the lock, and nothing is saved.
+func TestAKillSwitchThatCannotBeChangedChangesNothing(t *testing.T) {
+	for _, c := range []struct{ from, to bool }{{false, true}, {true, false}} {
+		te := newTestEngine(t, fullTunnel(c.from))
+		l := &fakeLock{}
+		wire(te, l, newFinder())
+		if err := te.e.Up(context.Background()); err != nil {
+			t.Fatalf("%v to %v: %v", c.from, c.to, err)
+		}
+		l.err = errNoLock
+		err := te.e.SetKillSwitch(context.Background(), c.to)
+		if !errors.Is(err, errLock) || !strings.Contains(err.Error(), errNoLock.Error()) {
+			t.Errorf("%v to %v: SetKillSwitch gave %v; want the error of the lock", c.from, c.to, err)
+		}
+		cfg, err := te.store.Load()
+		if err != nil || cfg.KillSwitch != c.from {
+			t.Errorf("%v to %v: the kill switch is saved as %v (%v); want %v, as it was", c.from, c.to, cfg.KillSwitch, err, c.from)
+		}
+		if st := te.e.Status(); !st.Lock || st.KillSwitch != c.from || st.LockError == "" {
+			t.Errorf("%v to %v: the status says kill switch %v, lock %v, %q; want the kill switch as it was, the lock on, and the reason",
+				c.from, c.to, st.KillSwitch, st.Lock, st.LockError)
+		}
+	}
+}
+
+// TestTheHubIsNotFoundForTheKillSwitch: then it is not changed and the
+// lock does not go on, as nothing could bring the tunnel back.
+func TestTheHubIsNotFoundForTheKillSwitch(t *testing.T) {
 	te := newTestEngine(t, fullTunnel(false))
-	l := &fakeLock{err: errNoLock}
-	wire(te, l, newFinder())
+	l := &fakeLock{}
+	f := newFinder()
+	wire(te, l, f)
+	te.e.restartAfter = time.Hour
 	if err := te.e.Up(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	st := te.e.Status()
-	if st.State != api.StateUp || st.Lock || !strings.Contains(st.LockError, errNoLock.Error()) {
-		t.Errorf("the status is %s with lock %v and %q; want up, the lock off, and the reason", st.State, st.Lock, st.LockError)
+	te.lastTransport().stopByItself(errReadFailure)
+	waitFor(t, "the lock off", func() bool { return l.off() == 1 })
+	f.err = errNotFound
+	err := te.e.SetKillSwitch(context.Background(), true)
+	if !errors.Is(err, errNotFound) || !strings.Contains(err.Error(), "the kill switch is not changed") {
+		t.Errorf("SetKillSwitch gave %v; want the error of the finder, and that nothing changed", err)
+	}
+	if on := l.on(); len(on) != 2 {
+		t.Errorf("the lock was asked %v; want only the two times of the up", on)
+	}
+	if cfg, err := te.store.Load(); err != nil || cfg.KillSwitch {
+		t.Errorf("the kill switch is saved as %v (%v); want off", cfg.KillSwitch, err)
+	}
+	if st := te.e.Status(); st.Lock || st.KillSwitch {
+		t.Errorf("the status says kill switch %v, lock %v; want off and off", st.KillSwitch, st.Lock)
+	}
+}
+
+// TestTheLockGoesOffWhenTheAdapterCannotBeMade: the lock went on before
+// the adapter, and nothing comes after it. With the kill switch off it goes
+// again; on, the rules stay as they would after a crash.
+func TestTheLockGoesOffWhenTheAdapterCannotBeMade(t *testing.T) {
+	for _, killSwitch := range []bool{false, true} {
+		te := newTestEngine(t, fullTunnel(killSwitch))
+		l := &fakeLock{}
+		wire(te, l, newFinder())
+		te.openErr = fmt.Errorf("wintun.dll was not found: %w", errPermanent)
+		te.fail = 1 << 30
+		err := te.e.Up(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "making the adapter") {
+			t.Fatalf("kill switch %v: up gave %v; want the error of the adapter", killSwitch, err)
+		}
+		if applied, _ := te.net.calls(); applied != 0 {
+			t.Errorf("kill switch %v: the address and the routes were put on the adapter %d times; want never", killSwitch, applied)
+		}
+		if on := l.on(); len(on) != 1 || on[0].Tunnel != 0 || on[0].Hub != hubFound {
+			t.Errorf("kill switch %v: the lock was asked %v; want once, with no tunnel, with the hub as found", killSwitch, on)
+		}
+		st := te.e.Status()
+		if st.State != api.StateDown {
+			t.Errorf("kill switch %v: the status is %s; want down", killSwitch, st.State)
+		}
+		if killSwitch {
+			if !st.Lock || l.off() != 0 {
+				t.Errorf("kill switch on: the status says lock %v, and the lock was asked off %d times; want on, never", st.Lock, l.off())
+			}
+		} else if st.Lock || l.off() != 1 {
+			t.Errorf("kill switch off: the status says lock %v, and the lock was asked off %d times; want off, once", st.Lock, l.off())
+		}
 	}
 }
 
@@ -315,8 +493,8 @@ func TestTheKillSwitchKeepsTheLockWhenTheTunnelGoesByItself(t *testing.T) {
 	if err := te.e.Up(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if on := l.on(); len(on) != 1 || !on[0].Stay {
-		t.Fatalf("the lock was asked %v; want once, staying", on)
+	if on := l.on(); len(on) != 2 || !on[0].Stay || !on[1].Stay {
+		t.Fatalf("the lock was asked %v; want twice, staying", on)
 	}
 	te.lastTransport().stopByItself(errReadFailure)
 	waitFor(t, "the adapter down", func() bool { return te.e.Status().State == api.StateDown })
@@ -376,8 +554,8 @@ func TestSetKillSwitchWhileTheTunnelIsUp(t *testing.T) {
 	if err := te.e.SetKillSwitch(context.Background(), true); err != nil {
 		t.Fatal(err)
 	}
-	if on := l.on(); len(on) != 2 || !on[1].Stay {
-		t.Errorf("the lock was asked %v; want twice, the second one staying", on)
+	if on := l.on(); len(on) != 3 || !on[2].Stay {
+		t.Errorf("the lock was asked %v; want three times, the last one staying", on)
 	}
 	cfg, err := te.store.Load()
 	if err != nil || !cfg.KillSwitch {
@@ -389,8 +567,8 @@ func TestSetKillSwitchWhileTheTunnelIsUp(t *testing.T) {
 	if err := te.e.SetKillSwitch(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
-	if on := l.on(); len(on) != 3 || on[2].Stay {
-		t.Errorf("the lock was asked %v; want a third time, not staying", on)
+	if on := l.on(); len(on) != 4 || on[3].Stay {
+		t.Errorf("the lock was asked %v; want once more, not staying", on)
 	}
 }
 
@@ -410,7 +588,7 @@ func TestSetKillSwitchWhileTheTunnelShouldBeUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	on := l.on()
-	if len(on) != 2 || !on[1].Stay || on[1].Tunnel != 0 {
+	if len(on) != 3 || !on[2].Stay || on[2].Tunnel != 0 {
 		t.Errorf("the lock was asked %v; want again, staying, with no tunnel", on)
 	}
 	if st := te.e.Status(); !st.Lock || st.State != api.StateDown {

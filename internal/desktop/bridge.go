@@ -490,11 +490,15 @@ type failure struct {
 // status, peer, filter, conn, cx and cxExit are what the API sends, with
 // the times in milliseconds since 1970, and 0 when there was none.
 type status struct {
-	Version   string   `json:"version"`
-	State     string   `json:"state"`
-	Busy      bool     `json:"busy"`
-	Adapter   string   `json:"adapter"`
+	Version string `json:"version"`
+	State   string `json:"state"`
+	Busy    bool   `json:"busy"`
+	Adapter string `json:"adapter"`
+	// Address is the address of this machine in the tunnel; Address6 or
+	// Address4 its second address when it has one (R6-02).
 	Address   string   `json:"address"`
+	Address6  string   `json:"address6,omitempty"`
+	Address4  string   `json:"address4,omitempty"`
 	Routes    []string `json:"routes"`
 	MTU       int      `json:"mtu"`
 	Error     string   `json:"error"`
@@ -515,6 +519,8 @@ type status struct {
 type peer struct {
 	PublicKey     string `json:"public_key"`
 	Address       string `json:"address"`
+	Address6      string `json:"address6,omitempty"`
+	Address4      string `json:"address4,omitempty"`
 	Endpoint      string `json:"endpoint"`
 	LastHandshake int64  `json:"last_handshake"`
 	TxBytes       uint64 `json:"tx_bytes"`
@@ -645,6 +651,7 @@ func statusOf(st api.Status) *status {
 	out := &status{
 		Version: st.Version, State: st.State, Busy: st.Busy, Adapter: st.Adapter,
 		Address: st.Address, MTU: st.MTU, Error: st.Error, Role: st.Role,
+		Address6: st.Address6, Address4: st.Address4,
 		PublicKey: st.PublicKey, UDPPort: st.UDPPort, Warning: st.Warning,
 		Peers: []peer{}, Filter: filter{Default: st.Filter.Default},
 	}
@@ -657,6 +664,7 @@ func statusOf(st api.Status) *status {
 	for _, p := range st.Peers {
 		out.Peers = append(out.Peers, peer{
 			PublicKey: p.PublicKey, Address: p.Address, Endpoint: p.Endpoint,
+			Address6: p.Address6, Address4: p.Address4,
 			LastHandshake: millis(p.LastHandshake),
 			TxBytes:       p.TxBytes, RxBytes: p.RxBytes})
 	}

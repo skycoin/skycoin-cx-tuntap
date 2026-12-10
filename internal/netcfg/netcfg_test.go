@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"testing"
 	"time"
 )
@@ -107,4 +108,42 @@ func TestBootRetryDoesNothingWhenTheContextEndedBefore(t *testing.T) {
 	if called {
 		t.Error("bootRetry ran the operation although its context had ended")
 	}
+}
+
+// TestByFamily: the addresses of the adapter by their family, whichever
+// of the two is the second (R6-02).
+func TestByFamily(t *testing.T) {
+	must := netip.MustParsePrefix
+	for _, tc := range []struct {
+		name            string
+		cfg             Config
+		address4, addr6 string
+	}{
+		{"one address of IPv4", Config{Address: must("10.10.0.2/32")},
+			"10.10.0.2/32", ""},
+		{"one address of IPv6", Config{Address: must("fd00::2/128")},
+			"", "fd00::2/128"},
+		{"of IPv4, and its second of IPv6",
+			Config{Address: must("10.10.0.2/32"), SecondAddress: must("fd00::2/128")},
+			"10.10.0.2/32", "fd00::2/128"},
+		{"of IPv6, and its second of IPv4",
+			Config{Address: must("fd00::2/128"), SecondAddress: must("10.10.0.2/32")},
+			"10.10.0.2/32", "fd00::2/128"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			address4, address6 := tc.cfg.ByFamily()
+			if got := said(address4); got != tc.address4 || said(address6) != tc.addr6 {
+				t.Errorf("got %s and %s; want %s and %s", said(address4), said(address6),
+					tc.address4, tc.addr6)
+			}
+		})
+	}
+}
+
+// said is an address as text, "" when there is none.
+func said(address netip.Prefix) string {
+	if !address.IsValid() {
+		return ""
+	}
+	return address.String()
 }

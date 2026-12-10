@@ -49,8 +49,11 @@ const preferredMetric = 1
 // as WireGuard for Windows does it. What keeps the hub outside the tunnel
 // comes before them: after the tunnel has a route to everything, the way
 // to the hub would be the tunnel.
+//
+// The family of each address is set: a machine with two addresses, one of
+// IPv4 and one of IPv6, gets both (R6-02).
 func configure(luid winipcfg.LUID, cfg Config) error {
-	ipv4 := cfg.Address.Addr().Is4()
+	address4, address6 := cfg.ByFamily()
 	all4, all6 := routesAll(cfg.Routes)
 	kept, err := waysOutside(luid, cfg.Outside, all4, all6)
 	if err != nil {
@@ -77,12 +80,12 @@ func configure(luid winipcfg.LUID, cfg Config) error {
 		}
 	}
 
-	if ipv4 || len(routes4) > 0 {
+	if address4.IsValid() || len(routes4) > 0 {
 		if err := setRoutes(luid, windows.AF_INET, routes4); err != nil {
 			return err
 		}
-		if ipv4 {
-			if err := setAddresses(luid, windows.AF_INET, cfg.Address); err != nil {
+		if address4.IsValid() {
+			if err := setAddresses(luid, windows.AF_INET, address4); err != nil {
 				return err
 			}
 		}
@@ -93,12 +96,12 @@ func configure(luid winipcfg.LUID, cfg Config) error {
 			return err
 		}
 	}
-	if !ipv4 || len(routes6) > 0 {
+	if address6.IsValid() || len(routes6) > 0 {
 		if err := setRoutes(luid, windows.AF_INET6, routes6); err != nil {
 			return err
 		}
-		if !ipv4 {
-			if err := setAddresses(luid, windows.AF_INET6, cfg.Address); err != nil {
+		if address6.IsValid() {
+			if err := setAddresses(luid, windows.AF_INET6, address6); err != nil {
 				return err
 			}
 		}

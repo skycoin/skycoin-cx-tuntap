@@ -1,6 +1,9 @@
 package lock
 
-import "errors"
+import (
+	"errors"
+	"net/netip"
+)
 
 // Options is what the lock needs to know.
 type Options struct {
@@ -14,6 +17,16 @@ type Options struct {
 	// at "down", at "kill-switch off" and at uninstall. Off, they go
 	// when the server that made them ends.
 	Stay bool
+	// Hub is where the transport of this machine reaches the hub: the
+	// address and the port it was given, as numbers. The program itself
+	// is let through for that one connection, as UDP, and for nothing
+	// else. So it must be an address and never a name: a name would be
+	// looked up by the DNS service of the system, which the lock stops.
+	//
+	// A lock always has a hub. Only a client is locked, and the
+	// connection to the hub is what brings the tunnel back when the lock
+	// is on without one.
+	Hub netip.AddrPort
 }
 
 // ErrUnsupported says that this system has no network lock yet: it comes
@@ -24,11 +37,16 @@ var ErrUnsupported = errors.New("the network lock is not supported on this syste
 // The zero value is ready.
 //
 // Enable puts the rules on: nothing leaves the machine but loopback
-// traffic, what goes out on the tunnel, what the server itself sends, and
-// what a network needs to work (DHCP, and the neighbour discovery of
+// traffic, what goes out on the tunnel, the program's own UDP to the hub,
+// and what a network needs to work (DHCP, and the neighbour discovery of
 // IPv6). It is asked for when the tunnel is up and all traffic goes
-// through it. Enable again takes what was on off first: the rules are
-// never on twice.
+// through it.
+//
+// Enable says whether the rules are on when it returns. Enable again
+// changes them where they are: the new set is complete before the old one
+// goes, so there is no moment without the lock. When a change fails, the
+// rules that were on before still are, what was made of the new set is
+// taken off, and the error says it. They are never on twice.
 //
 // Disable takes every rule of tuntap off, also those that a server that
 // died left when the kill switch was on. It is asked for at "down", at

@@ -15,6 +15,9 @@ func fullTunnel() Config {
 	c := DefaultConfig()
 	c.Routes = []netip.Prefix{
 		netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}
+	// A route of a family needs an address of that family (R6-02): a
+	// full tunnel of IPv4 and of IPv6 has two addresses.
+	c.SecondAddress = netip.MustParseAddr("fd00::2")
 	return c
 }
 

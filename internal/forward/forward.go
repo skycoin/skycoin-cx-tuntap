@@ -1,10 +1,9 @@
 // Package forward lets a hub give its clients a way to the internet
 // (playbook, M6, part 2). A client in full-tunnel mode sends everything to
-// its hub. What is for the hub itself goes to the adapter of the tunnel,
-// and what is for another machine of the tunnel WireGuard gives to that
-// machine: it never comes here. What comes here is for somewhere else,
-// and the hub sends it on in its own name, as a translation of addresses
-// does, and gives the answers back to the client.
+// its hub. What is for the hub itself goes to the adapter of the tunnel.
+// What comes here is for somewhere else, and the hub sends it on in its
+// own name, as a translation of addresses does, and gives the answers
+// back to the client.
 //
 // It is done in the process of the server, with a network stack in
 // userspace (gVisor): Windows 10 has no translation of addresses for it,
@@ -17,15 +16,23 @@
 // hub say what its clients may reach, and "deny add" stops it for every
 // one of them.
 //
-// What does not cross a hub: ICMP, so "ping" to the internet does not work
-// from a client. TCP and UDP do. And a client does not reach the hub by
-// this way: the hub is reached at its address in the tunnel, and nowhere
-// else. A client reaches the hub's own machine at that address, and the
-// machine's other addresses are refused here.
+// TCP and UDP cross a hub, and so does a ping of IPv4 (R6-04, echo.go).
+// A ping of IPv6 does not: Windows gives no raw socket for it. And a
+// client does not reach the hub by this way: the hub is reached at its
+// address in the tunnel, and nowhere else. A client reaches the hub's
+// own machine at that address, and the machine's other addresses are
+// refused here.
+//
+// Where the hub has no way to the IPv6 internet, what a client sends
+// there is answered "no route to destination", as by a router that has
+// none: the program of the client takes its address of IPv4 at once.
+// With no answer it would wait, and with a connection that is made and
+// ends, it would not try IPv4 at all (found on a machine at R6).
 package forward
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -76,9 +83,18 @@ type Options struct {
 	// ListenPacket opens the socket of a UDP flow. The default is the
 	// one of the system.
 	ListenPacket func(network string, addr *net.UDPAddr) (net.PacketConn, error)
+	// ListenEcho opens the socket of ICMP that the pings of clients go
+	// out on (R6-04): "ip4:icmp", raw. The default is the one of the
+	// system, which on Windows wants administrator rights. Where it
+	// gives none, a ping does not cross.
+	ListenEcho func(network, address string) (net.PacketConn, error)
 	// Own gives the addresses of the machine of the hub outside the
 	// tunnel. The default asks the interfaces.
 	Own func() ([]netip.Addr, error)
+	// Way6 says what keeps this hub from the IPv6 internet: an error
+	// when there is no way. The default asks the system for a route to
+	// an address of it, as a socket does that connects and sends nothing.
+	Way6 func() error
 	// Logf logs what goes wrong. nil logs nothing.
 	Logf func(format string, args ...any)
 }
@@ -102,6 +118,21 @@ const (
 	dnsIdle = 30 * time.Second
 	// ownFor is how long the addresses of the machine are good.
 	ownFor = 30 * time.Second
+	// way6For is how long the answer of Way6 is good, and way6Lost is
+	// how long no connection of IPv6 is made after one was not.
+	way6For  = 30 * time.Second
+	way6Lost = time.Minute
+	// unreachable6 is what a router says that has no route (RFC 4443):
+	// the message of ICMPv6 "destination unreachable", with its code.
+	unreachable6 = 1
+	noRoute6     = 0
+	// hopLimit is that of a router's own message, and minimumMTU6 is
+	// the least an address of IPv6 may count on (RFC 8200): a message
+	// with what it carries of the packet fits in it.
+	hopLimit    = 64
+	minimumMTU6 = 1280
+	// protoICMP6 is the next header of ICMPv6.
+	protoICMP6 = 58
 	// failLogEvery is how often a failure to reach the internet is
 	// logged: one line in that time, and not one per packet.
 	failLogEvery = 10 * time.Second
@@ -138,16 +169,29 @@ type Device struct {
 
 	flows    atomic.Int64
 	lastFail atomic.Int64
+	// lastEchoFail is when a failure of the socket of the pings was
+	// last said.
+	lastEchoFail atomic.Int64
+	// way6Said is whether it was last said that there is no way to the
+	// IPv6 internet.
+	way6Said atomic.Bool
 
 	mu        sync.Mutex
 	upstreams map[io.Closer]struct{}
 	own       []netip.Addr
 	ownAt     time.Time
-	held      map[netip.Addr]int // for how many connections the stack owns an address
-	closed    bool
-	workers   sync.WaitGroup
-	closeOnce sync.Once
-	closeErr  error
+	// way6 is whether the hub had a way to the IPv6 internet when it was
+	// last asked, at way6At; until way6LostUntil none is tried.
+	way6          bool
+	way6At        time.Time
+	way6LostUntil time.Time
+	held          map[netip.Addr]int // for how many connections the stack owns an address
+	closed        bool
+	workers       sync.WaitGroup
+	closeOnce     sync.Once
+	closeErr      error
+
+	echo echoRelay // the pings of the clients, under mu
 }
 
 // New makes the device over the adapter, with the lists of the filter. It
@@ -182,21 +226,27 @@ func New(lists Lists, o Options) (*Device, error) {
 	if d.opts.Own == nil {
 		d.opts.Own = ownAddresses
 	}
+	if d.opts.Way6 == nil {
+		d.opts.Way6 = way6OfTheSystem
+	}
+	if d.opts.ListenEcho == nil {
+		d.opts.ListenEcho = net.ListenPacket
+	}
 	if d.opts.Logf == nil {
 		d.opts.Logf = func(string, ...any) {}
 	}
 
-	// The stack: IPv4 and IPv6, TCP and UDP. ICMP is not there: it does
-	// not cross a hub.
+	// The stack: IPv4 and IPv6, TCP and UDP. ICMP is not there: a ping
+	// of IPv4 goes on by the relay (echo.go), and the rest is dropped.
 	d.st = stack.New(stack.Options{
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
 	d.link = &linkEndpoint{Endpoint: channel.New(queueSize, mtu, ""), toPeers: d.toPeer}
-	// What comes in was checked by WireGuard: the stack does not check
-	// the checksums again. (The stack takes this from the link, whatever a
-	// packet says of itself.)
-	d.link.LinkEPCapabilities = stack.CapabilityRXChecksumOffload
+	// The stack checks the checksums of what comes in, as the stack of a
+	// system does with a packet from an adapter. WireGuard checks its own
+	// seal on what a client sends, and not the checksums in the packet
+	// (found in the reading of the vendored code at R6).
 	if err := d.st.CreateNIC(nicID, d.link); err != nil {
 		d.st.Destroy()
 		cancel()
@@ -416,7 +466,10 @@ func (d *Device) isLocal(packet []byte) bool {
 }
 
 // toInternet gives a packet of a client to the stack, when the lists let
-// it go where it goes.
+// it go where it goes. Only TCP and UDP go there: the stack has nothing
+// else. A ping of IPv4 goes on by the relay, and the rest is dropped. (The
+// stack took an echo request of ICMPv6 for any address, and answered it
+// in the name of the internet: found on a machine at R6.)
 func (d *Device) toInternet(packet []byte) {
 	dst, protocol, ok := destinationOf(packet)
 	if !ok {
@@ -430,8 +483,19 @@ func (d *Device) toInternet(packet []byte) {
 		// packets of a client as passed.
 		return
 	}
+	if protocol == ipv6.ProtocolNumber && d.noWay6() {
+		d.unreachable6(packet)
+		return
+	}
 	if !d.lists.Forwarded(packet, filter.Out) {
 		return
+	}
+	if isPing(protocol, packet) {
+		d.echoRequest(packet) // and what is not an echo request is dropped
+		return
+	}
+	if !isTCPOrUDP(protocol, packet) {
+		return // ICMPv6 and the rest: the stack would answer in a name that is not its own
 	}
 	pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{
 		Payload: buffer.MakeWithData(slices.Clone(packet)),
@@ -447,6 +511,11 @@ func (d *Device) toPeer(packet []byte) {
 	if !d.lists.Forwarded(packet, filter.In) {
 		return
 	}
+	d.give(packet)
+}
+
+// give hands a packet to WireGuard, for the client.
+func (d *Device) give(packet []byte) {
 	packet = slices.Clone(packet) // the stack lets go of it when this returns
 	select {
 	case d.toPeers <- packet:
@@ -516,6 +585,113 @@ func (d *Device) ownNow() []netip.Addr {
 	d.own, d.ownAt = clean, time.Now()
 	d.mu.Unlock()
 	return clean
+}
+
+// noWay6 says whether a packet of IPv6 cannot go to the internet from
+// this hub. The system is asked at most once in way6For. After a
+// connection of IPv6 was not made, the way is taken as lost for a while
+// whether or not there is a route: the hub may have one and nothing
+// behind it, and one address of the internet may be down over IPv6 and
+// up over IPv4.
+func (d *Device) noWay6() bool {
+	d.mu.Lock()
+	lost := time.Now().Before(d.way6LostUntil)
+	at, way := d.way6At, d.way6
+	d.mu.Unlock()
+	if lost || time.Since(at) < way6For {
+		return lost || !way
+	}
+	err := d.opts.Way6()
+	way = err == nil
+	d.mu.Lock()
+	d.way6, d.way6At = way, time.Now()
+	d.mu.Unlock()
+	if said := !way; said != d.way6Said.Swap(said) {
+		if way {
+			d.opts.Logf("forward: this hub has a way to the IPv6 internet again")
+		} else {
+			d.opts.Logf("forward: this hub has no way to the IPv6 internet (%v): what a client sends there is answered unreachable, and it takes its address of IPv4", err)
+		}
+	}
+	return !way
+}
+
+// lose6 takes the way to the IPv6 internet as lost: a connection of IPv6
+// was not made.
+func (d *Device) lose6() {
+	d.mu.Lock()
+	d.way6LostUntil = time.Now().Add(way6Lost)
+	d.mu.Unlock()
+}
+
+// way6OfTheSystem asks the system for the way to the IPv6 internet: a
+// socket of UDP is connected to an address of it, which looks for a route
+// and sends nothing. Where there is none, the system says so at once.
+func way6OfTheSystem() error {
+	c, err := net.Dial("udp6", "[2001:4860:4860::8888]:53")
+	if err != nil {
+		return err
+	}
+	return c.Close()
+}
+
+// unreachable6 answers a packet of a client that cannot go to the IPv6
+// internet, as a router that has no route does (RFC 4443): "no route to
+// destination", from the address of the hub in the tunnel, with the start
+// of the packet. It is the hub's own answer, and not one of the
+// internet: it goes to the client without the lists. Without an address of
+// IPv6 in the tunnel there is nothing to say it from: then the packet is
+// only dropped.
+func (d *Device) unreachable6(packet []byte) {
+	if len(packet) < 40+8 {
+		return
+	}
+	// The answer goes to the client: where the packet came from.
+	to, ok := netip.AddrFromSlice(packet[8:24])
+	if !ok {
+		return
+	}
+	var from netip.Addr
+	for _, a := range d.opts.Local {
+		if a.Is6() && !a.Is4In6() {
+			from = a
+			break
+		}
+	}
+	if !from.IsValid() {
+		return
+	}
+	rest := packet
+	if most := minimumMTU6 - 40 - 8; len(rest) > most {
+		rest = rest[:most]
+	}
+	message := make([]byte, 8+len(rest))
+	message[0], message[1] = unreachable6, noRoute6
+	copy(message[8:], rest)
+	binary.BigEndian.PutUint16(message[2:4], checksumOf(append(
+		header6OfChecksum(from, to, protoICMP6, len(message)), message...)))
+	answer := make([]byte, 40+len(message))
+	answer[0] = 0x60
+	binary.BigEndian.PutUint16(answer[4:6], uint16(len(message)))
+	answer[6], answer[7] = protoICMP6, hopLimit
+	from16, to16 := from.As16(), to.As16()
+	copy(answer[8:24], from16[:])
+	copy(answer[24:40], to16[:])
+	copy(answer[40:], message)
+	d.give(answer)
+}
+
+// header6OfChecksum is what a checksum of ICMPv6 is made over and that is
+// never sent (RFC 8200, section 8.1): where the packet comes from, where
+// it goes, how long the message is, and what protocol it is.
+func header6OfChecksum(src, dst netip.Addr, nextHeader byte, length int) []byte {
+	b := make([]byte, 40)
+	src16, dst16 := src.As16(), dst.As16()
+	copy(b[0:16], src16[:])
+	copy(b[16:32], dst16[:])
+	binary.BigEndian.PutUint32(b[32:36], uint32(length))
+	b[39] = nextHeader
+	return b
 }
 
 // ownAddresses is the addresses of the interfaces of this machine.
@@ -683,6 +859,9 @@ func (d *Device) pipe(client *gonet.TCPConn, dst netip.AddrPort) {
 	cancel()
 	if err != nil {
 		d.limitedLog("forward: the internet is not reached for %s: %v", dst, err)
+		if dst.Addr().Is6() && !dst.Addr().Is4In6() {
+			d.lose6()
+		}
 		return
 	}
 	if !d.track(upstream) {
@@ -871,6 +1050,7 @@ func (d *Device) Close() error {
 		for _, c := range upstreams {
 			c.Close()
 		}
+		d.closeEcho() // ends the one that reads the socket of the pings
 		d.closeErr = d.lists.Close()
 	})
 	d.workers.Wait()

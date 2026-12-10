@@ -1,6 +1,7 @@
 package forward
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -30,6 +31,11 @@ var (
 	web    = netip.MustParseAddr("203.0.113.5")
 	dns    = netip.MustParseAddr("198.51.100.53")
 	mine   = netip.MustParseAddr("192.0.2.99") // an address of the hub's machine
+	// The same of IPv6: the second address of the hub and of a client
+	// (R6-02), and a DNS server.
+	hub6    = netip.MustParseAddr("fd00::1")
+	client6 = netip.MustParseAddr("fd00::2")
+	dns6    = netip.MustParseAddr("2606:4700:4700::1111")
 )
 
 const (
@@ -194,9 +200,16 @@ func readNone(t *testing.T, d *Device) {
 	}
 }
 
-// parseOf reads an IPv4 packet with TCP or UDP in it.
+// parseOf reads an IPv4 packet with TCP or UDP in it, or an IPv6 packet
+// without extension headers with UDP in it.
 func parseOf(b []byte) packet {
 	var p packet
+	if len(b) >= 48 && b[0]>>4 == 6 && b[6] == 17 {
+		p.src, p.dst = netip.AddrFrom16([16]byte(b[8:24])), netip.AddrFrom16([16]byte(b[24:40]))
+		p.srcPort, p.dstPort = binary.BigEndian.Uint16(b[40:42]), binary.BigEndian.Uint16(b[42:44])
+		p.payload = append([]byte(nil), b[48:]...)
+		return p
+	}
 	if len(b) < 20 || b[0]>>4 != 4 {
 		return p
 	}
@@ -238,22 +251,96 @@ func parse(t *testing.T, b []byte) packet {
 	return parseOf(b)
 }
 
-// ip makes an IPv4 packet. The checksums are not made: the stack is told
-// that what comes in was checked, and nothing checks what it sends.
+// ip makes an IPv4 packet, with the checksum of its header.
 func ip(src, dst netip.Addr, proto byte, payload []byte) []byte {
 	b := make([]byte, 20, 20+len(payload))
 	b[0] = 0x45
 	binary.BigEndian.PutUint16(b[2:4], uint16(20+len(payload)))
 	b[8], b[9] = 64, proto
-	from, to := src.As4(), dst.As4()
-	copy(b[12:16], from[:])
-	copy(b[16:20], to[:])
+	copy(b[12:16], bytes4(src))
+	copy(b[16:20], bytes4(dst))
+	binary.BigEndian.PutUint16(b[10:12], checksumOf(b))
 	return append(b, payload...)
 }
 
-// tcpSeg is one segment of TCP.
+// csumParts is the internet checksum (RFC 1071) over the parts in order,
+// as a machine checks it: the sum of a header with its checksum in it
+// is 0xffff.
+func csumParts(parts ...[]byte) uint16 {
+	var sum uint32
+	for _, part := range parts {
+		sum = foldedSum(part, sum)
+	}
+	return ^uint16(sum)
+}
+
+// pseudo is the header of IPv4 that a checksum of TCP or UDP is made
+// over and that is never sent (RFC 793, section 3.1): where the packet
+// comes from, where it goes, its protocol, and how long the segment is.
+func pseudo(src, dst netip.Addr, proto byte, length int) []byte {
+	b := make([]byte, 12)
+	copy(b[0:4], bytes4(src))
+	copy(b[4:8], bytes4(dst))
+	b[9] = proto
+	binary.BigEndian.PutUint16(b[10:12], uint16(length))
+	return b
+}
+
+// tcpSeg is one segment of TCP in IPv4, with its checksum.
 func tcpSeg(src, dst netip.Addr, srcPort, dstPort uint16, seq, ack uint32,
 	flags byte, payload []byte) []byte {
+	segment := tcpHeader(srcPort, dstPort, seq, ack, flags, payload)
+	binary.BigEndian.PutUint16(segment[14:16], csumParts(pseudo(src, dst, 6, len(segment)), segment))
+	return ip(src, dst, 6, segment)
+}
+
+// udpSeg is one datagram of UDP in IPv4, with its checksum.
+func udpSeg(src, dst netip.Addr, srcPort, dstPort uint16, payload []byte) []byte {
+	datagram := udpHeader(srcPort, dstPort, payload)
+	return ip(src, dst, 17, udpChecksum(datagram, pseudo(src, dst, 17, len(datagram))))
+}
+
+// tcp6Seg is one segment of TCP in IPv6, with its checksum.
+func tcp6Seg(src, dst netip.Addr, srcPort, dstPort uint16, seq, ack uint32,
+	flags byte, payload []byte) []byte {
+	segment := tcpHeader(srcPort, dstPort, seq, ack, flags, payload)
+	binary.BigEndian.PutUint16(segment[14:16], csumParts(pseudo6(src, dst, 6, len(segment)), segment))
+	return ip6(src, dst, 6, segment)
+}
+
+// noRoute reads what the hub answers to a packet of IPv6 that cannot go on,
+// as a router without a route does: ICMPv6 "no route to destination" from
+// its address in the tunnel, with the start of the packet in it. right says
+// whether the checksum of the message is right.
+func noRoute(raw []byte) (from, to netip.Addr, carried []byte, right bool, ok bool) {
+	if len(raw) < 48 || raw[0]>>4 != 6 || raw[6] != 58 || raw[40] != 1 || raw[41] != 0 {
+		return netip.Addr{}, netip.Addr{}, nil, false, false
+	}
+	from, to = netip.AddrFrom16([16]byte(raw[8:24])), netip.AddrFrom16([16]byte(raw[24:40]))
+	message := raw[40:]
+	sum := csumParts(pseudo6(from, to, 58, len(message)), message)
+	return from, to, message[8:], sum == 0, true
+}
+
+// udp6Seg is one datagram of UDP in IPv6, with its checksum.
+func udp6Seg(src, dst netip.Addr, srcPort, dstPort uint16, payload []byte) []byte {
+	datagram := udpHeader(srcPort, dstPort, payload)
+	return ip6(src, dst, 17, udpChecksum(datagram, pseudo6(src, dst, 17, len(datagram))))
+}
+
+// pseudo6 is the header of IPv6 that a checksum is made over and that
+// is never sent (RFC 8200, section 8.1).
+func pseudo6(src, dst netip.Addr, nextHeader byte, length int) []byte {
+	b := make([]byte, 40)
+	copy(b[0:16], of16(src))
+	copy(b[16:32], of16(dst))
+	binary.BigEndian.PutUint32(b[32:36], uint32(length))
+	b[39] = nextHeader
+	return b
+}
+
+// tcpHeader is a segment of TCP before its checksum.
+func tcpHeader(srcPort, dstPort uint16, seq, ack uint32, flags byte, payload []byte) []byte {
 	b := make([]byte, 20, 20+len(payload))
 	binary.BigEndian.PutUint16(b[0:2], srcPort)
 	binary.BigEndian.PutUint16(b[2:4], dstPort)
@@ -261,17 +348,46 @@ func tcpSeg(src, dst netip.Addr, srcPort, dstPort uint16, seq, ack uint32,
 	binary.BigEndian.PutUint32(b[8:12], ack)
 	b[12] = 5 << 4 // no options
 	b[13] = flags
-	binary.BigEndian.PutUint16(b[14:16], 0xffff)
-	return ip(src, dst, 6, append(b, payload...))
+	return append(b, payload...)
 }
 
-// udpSeg is one datagram of UDP.
-func udpSeg(src, dst netip.Addr, srcPort, dstPort uint16, payload []byte) []byte {
+// udpHeader is the header of UDP before payload, without its checksum.
+func udpHeader(srcPort, dstPort uint16, payload []byte) []byte {
 	b := make([]byte, 8, 8+len(payload))
 	binary.BigEndian.PutUint16(b[0:2], srcPort)
 	binary.BigEndian.PutUint16(b[2:4], dstPort)
 	binary.BigEndian.PutUint16(b[4:6], uint16(8+len(payload)))
-	return ip(src, dst, 17, append(b, payload...))
+	return append(b, payload...)
+}
+
+// udpChecksum puts the checksum of UDP in datagram, over before: the
+// header of IPv4 or of IPv6 that is not sent. A checksum that comes out
+// as 0 is sent as 0xffff: 0 says that there is none.
+func udpChecksum(datagram, before []byte) []byte {
+	sum := csumParts(before, datagram)
+	if sum == 0 {
+		sum = 0xffff
+	}
+	binary.BigEndian.PutUint16(datagram[6:8], sum)
+	return datagram
+}
+
+// ip6 makes an IPv6 packet without extension headers. IPv6 has no
+// checksum of its own.
+func ip6(src, dst netip.Addr, nextHeader byte, payload []byte) []byte {
+	b := make([]byte, 40, 40+len(payload))
+	b[0] = 0x60
+	binary.BigEndian.PutUint16(b[4:6], uint16(len(payload)))
+	b[6], b[7] = nextHeader, 64
+	copy(b[8:24], of16(src))
+	copy(b[24:40], of16(dst))
+	return append(b, payload...)
+}
+
+// of16 is an address of IPv6 as its 16 bytes.
+func of16(a netip.Addr) []byte {
+	v := a.As16()
+	return v[:]
 }
 
 // fakeUDP is the socket of a UDP flow as a test makes it: it writes down
@@ -352,17 +468,37 @@ type rig struct {
 	dials  []netip.AddrPort
 	logMu  sync.Mutex
 	logs   []string
+	// The socket of the pings (R6-04), and how often it was asked for.
+	raw    *fakeRaw
+	opens  int
+	noEcho bool // the system gives no socket of ICMP
 }
 
 // makeRig builds the forwarder over the adapter of a test. dial is what
-// reaches the internet for a client: nil refuses every connection.
+// reaches the internet for a client: nil refuses every connection. The
+// hub has one address; makeRigLocal gives it more.
 func makeRig(t *testing.T, dial func(netip.AddrPort) (net.Conn, error)) *rig {
 	t.Helper()
+	return makeRigLocal(t, dial, []netip.Addr{hub})
+}
+
+// makeRigLocal is makeRig with the addresses of the hub in the tunnel.
+func makeRigLocal(t *testing.T, dial func(netip.AddrPort) (net.Conn, error),
+	local []netip.Addr) *rig {
+	t.Helper()
 	r := &rig{t: t, adapt: newAdapter(),
-		udp: &fakeUDP{given: make(chan reply, 16), closed: make(chan struct{})}}
+		udp: &fakeUDP{given: make(chan reply, 16), closed: make(chan struct{})},
+		raw: &fakeRaw{given: make(chan rawReply, 16), closed: make(chan struct{})}}
 	r.lists = &lists{Device: r.adapt}
 	d, err := New(r.lists, Options{
-		Local: []netip.Addr{hub},
+		Local: local,
+		ListenEcho: func(string, string) (net.PacketConn, error) {
+			r.opens++
+			if r.noEcho {
+				return nil, errors.New("An attempt was made to access a socket in a way forbidden by its access permissions")
+			}
+			return r.raw, nil
+		},
 		Dial: func(ctx context.Context, _ string, addr netip.AddrPort) (net.Conn, error) {
 			r.dialMu.Lock()
 			r.dials = append(r.dials, addr)
@@ -374,6 +510,8 @@ func makeRig(t *testing.T, dial func(netip.AddrPort) (net.Conn, error)) *rig {
 		},
 		ListenPacket: func(string, *net.UDPAddr) (net.PacketConn, error) { return r.udp, nil },
 		Own:          func() ([]netip.Addr, error) { return []netip.Addr{mine}, nil },
+		// The hub of a test has a way to the IPv6 internet.
+		Way6: func() error { return nil },
 		Logf: func(format string, args ...any) {
 			r.logMu.Lock()
 			defer r.logMu.Unlock()
@@ -526,6 +664,225 @@ func TestWhatIsForTheHubGoesToTheAdapter(t *testing.T) {
 	if asked := r.lists.askedBy(); asked != "" {
 		t.Errorf("the lists were asked %q about a packet for the hub; want not "+
 			"asked: the filter itself sees that packet", asked)
+	}
+}
+
+// TestWhatIsForTheSecondAddressOfTheHubGoesToTheAdapter (R6-02): a hub
+// with two addresses is reached at both, in the family of each.
+func TestWhatIsForTheSecondAddressOfTheHubGoesToTheAdapter(t *testing.T) {
+	r := makeRigLocal(t, nil, []netip.Addr{hub, hub6})
+	r.from(udp6Seg(client6, hub6, 40000, 22, []byte("ssh?")))
+	deadline := time.Now().Add(5 * time.Second)
+	for len(r.lists.ofTheHub()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := r.lists.ofTheHub(); len(got) != 1 || parseOf(got[0]).dst != hub6 ||
+		parseOf(got[0]).src != client6 || string(parseOf(got[0]).payload) != "ssh?" {
+		t.Fatalf("%v went to the adapter; want one packet from %s for %s", got, client6, hub6)
+	}
+	if asked := r.lists.askedBy(); asked != "" {
+		t.Errorf("the lists were asked %q about a packet for the hub; want not "+
+			"asked: the filter itself sees that packet", asked)
+	}
+}
+
+// TestUDPOfIPv6GoesToTheInternetAndBack (R6-02): a client with an address
+// of IPv6 reaches a DNS server of IPv6 through the hub, and only what the
+// flow was made to comes back.
+func TestUDPOfIPv6GoesToTheInternetAndBack(t *testing.T) {
+	r := makeRig(t, nil)
+	r.from(udp6Seg(client6, dns6, 53001, 53, []byte("query?")))
+	if !r.udp.waitWrote() {
+		t.Fatalf("the internet was not asked anything")
+	}
+	if sentTo, at := r.udp.wrote(); len(sentTo) != 1 || sentTo[0] != "query?" ||
+		at[0] != netip.AddrPortFrom(dns6, 53) {
+		t.Fatalf("the internet was asked %q at %v; want \"query?\" at %s:53", sentTo, at, dns6)
+	}
+	r.udp.given <- reply{netip.AddrPortFrom(dns6, 53), []byte("answer")}
+	got := read(t, r.d)
+	if string(got.payload) != "answer" || got.src != dns6 || got.srcPort != 53 ||
+		got.dst != client6 || got.dstPort != 53001 {
+		t.Fatalf("the client got %+v; want \"answer\" from %s:53", got, dns6)
+	}
+	// From anywhere else nothing comes back.
+	r.udp.given <- reply{netip.AddrPortFrom(netip.MustParseAddr("2001:db8::54"), 53), []byte("no")}
+	r.udp.given <- reply{netip.AddrPortFrom(dns6, 54), []byte("no")}
+	readNone(t, r.d)
+}
+
+// TestWithoutAWayToIPv6TheClientIsToldAtOnce (found on a machine at R6):
+// a hub that has no way to the IPv6 internet does not make a connection of
+// IPv6 with the client and end it when the internet is not reached: the
+// program of the client saw a connection, and did not take its address of
+// IPv4. Every site with an address of IPv6 failed. It is answered "no
+// route to destination" at once, as on a network without IPv6.
+func TestWithoutAWayToIPv6TheClientIsToldAtOnce(t *testing.T) {
+	r := makeRigLocal(t, nil, []netip.Addr{hub, hub6})
+	internet6 := netip.MustParseAddr("2606:4700:4700::1111")
+	unreachable := errors.New("A socket operation was attempted to an unreachable network")
+	asked := 0
+	r.d.opts.Way6 = func() error { asked++; return unreachable }
+	first := tcp6Seg(client6, internet6, 40000, 443, seqOne, 0, syn, nil)
+	r.from(first)
+	raw := readRaw(t, r.d)
+	from, to, carried, right, ok := noRoute(raw)
+	if most := minimumMTU6 - 48; len(first) > most {
+		t.Fatalf("the packet of the test is longer than what the answer carries")
+	}
+	if !ok || !right || from != hub6 || to != client6 || !bytes.Equal(carried, first) {
+		t.Fatalf("the client got % x (a message of no route: %v, checksum right: %v, from %s to %s); "+
+			"want \"no route to destination\" from %s to %s with its packet",
+			raw, ok, right, from, to, hub6, client6)
+	}
+	sentTo, _ := r.udp.wrote()
+	if len(r.dialed()) != 0 || len(sentTo) != 0 {
+		t.Fatalf("the internet was dialed for %v and asked %q; want neither", r.dialed(), sentTo)
+	}
+	if askedBy := r.lists.askedBy(); askedBy != "" {
+		t.Errorf("the lists were asked %q; want nothing: nothing goes to the internet", askedBy)
+	}
+	if logs := r.logged(); len(logs) != 1 || !strings.Contains(logs[0], "no way to the IPv6 internet") {
+		t.Errorf("the log is %q; want one line that says there is no way to the IPv6 internet", logs)
+	}
+	// A datagram of UDP and a ping of IPv6 are answered the same way.
+	r.from(udp6Seg(client6, dns6, 53001, 53, []byte("query?")))
+	if _, _, _, right, ok := noRoute(readRaw(t, r.d)); !ok || !right {
+		t.Errorf("a datagram of UDP for %s got no answer of ICMPv6 with a right checksum", dns6)
+	}
+	// The system is not asked again for the way in way6For.
+	r.from(tcp6Seg(client6, internet6, 40001, 443, seqOne, 0, syn, nil))
+	if _, _, _, _, ok := noRoute(readRaw(t, r.d)); !ok {
+		t.Fatal("the second connection of IPv6 got no answer")
+	}
+	if asked != 1 {
+		t.Errorf("the system was asked %d times for the way to the IPv6 internet; want once", asked)
+	}
+	// IPv4 goes on as before.
+	r.from(udpSeg(client, dns, 53002, 53, []byte("query?")))
+	if !r.udp.waitWrote() {
+		t.Fatal("a datagram of IPv4 was not sent on")
+	}
+	// With a way again, the hub answers nothing itself: the stack makes
+	// the connection, as the internet would.
+	r.d.opts.Way6 = func() error { return nil }
+	r.d.mu.Lock()
+	r.d.way6At = time.Time{} // the way is asked anew
+	r.d.mu.Unlock()
+	r.from(tcp6Seg(client6, internet6, 40003, 443, seqOne, 0, syn, nil))
+	answer := readRaw(t, r.d)
+	if len(answer) < 60 || answer[6] != 6 ||
+		netip.AddrFrom16([16]byte(answer[8:24])) != internet6 || answer[53]&syn == 0 {
+		t.Fatalf("the client got % x; want the start of a connection from %s", answer, internet6)
+	}
+	if logs := r.logged(); len(logs) != 2 || !strings.Contains(logs[1], "a way to the IPv6 internet again") {
+		t.Errorf("the log is %q; want a second line that says the way is back", logs)
+	}
+}
+
+// TestAWayToIPv6ThatFailedIsNotTriedForAMoment: the hub has a route and
+// nothing behind it, or one address of the internet is down over IPv6 and
+// up over IPv4. After a connection of IPv6 is not made, the next ones are
+// answered "no route" for a while, and the client takes IPv4.
+func TestAWayToIPv6ThatFailedIsNotTriedForAMoment(t *testing.T) {
+	r := makeRigLocal(t, func(netip.AddrPort) (net.Conn, error) {
+		return nil, errors.New("i/o timeout")
+	}, []netip.Addr{hub, hub6})
+	internet6 := netip.MustParseAddr("2606:4700:4700::1111")
+	r.from(tcp6Seg(client6, internet6, 40000, 443, seqOne, 0, syn, nil))
+	answer := readRaw(t, r.d)
+	if len(answer) < 60 || answer[6] != 6 || answer[53]&syn == 0 {
+		t.Fatalf("with a way, the client got % x; want the start of a connection from the internet", answer)
+	}
+	r.from(tcp6Seg(client6, internet6, 40000, 443, seqOne+1, binary.BigEndian.Uint32(answer[44:48])+1, ack, nil))
+	deadline := time.Now().Add(5 * time.Second)
+	for len(r.dialed()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := r.dialed(); len(got) != 1 || got[0].Addr() != internet6 {
+		t.Fatalf("the internet was dialed for %v; want once, for %s", got, internet6)
+	}
+	// What the stack still says of the connection that ended comes first.
+	r.from(tcp6Seg(client6, internet6, 40001, 443, seqOne, 0, syn, nil))
+	told := false
+	for i := 0; i < 6 && !told; i++ {
+		from, _, _, right, ok := noRoute(readRaw(t, r.d))
+		told = ok && right && from == hub6
+	}
+	if !told {
+		t.Fatal("after a connection of IPv6 was not made, the client got nothing that says there is no route")
+	}
+	if got := r.dialed(); len(got) != 1 {
+		t.Fatalf("the internet was dialed for %v; want no more", got)
+	}
+}
+
+// TestAPacketWithAWrongChecksumIsDropped: the stack of the hub checks the
+// checksums of what a client sends, as the stack of a system does. A
+// packet with a wrong one is dropped: nothing is asked of the internet
+// and nothing comes back.
+func TestAPacketWithAWrongChecksumIsDropped(t *testing.T) {
+	r := makeRig(t, nil)
+	badUDP := udpSeg(client, dns, 53001, 53, []byte("query?"))
+	badUDP[26] ^= 0xff // the checksum of UDP
+	badTCP := tcpSeg(client, web, 40000, 80, seqOne, 0, syn, nil)
+	badTCP[20+16] ^= 0xff // the checksum of TCP
+	badIP := udpSeg(client, dns, 53002, 53, []byte("query?"))
+	badIP[10] ^= 0xff // the checksum of the header of IPv4
+	for name, bad := range map[string][]byte{"UDP": badUDP, "TCP": badTCP, "IPv4": badIP} {
+		r.from(bad)
+		readNoneRaw(t, r.d)
+		if sentTo, _ := r.udp.wrote(); len(sentTo) != 0 {
+			t.Errorf("%s: the internet was asked %q for a packet with a wrong checksum; want not", name, sentTo)
+		}
+		if len(r.dialed()) != 0 {
+			t.Errorf("%s: the internet was dialed for %v; want not", name, r.dialed())
+		}
+	}
+	// The same packets with their checksums right go on.
+	r.from(udpSeg(client, dns, 53003, 53, []byte("query?")))
+	if !r.udp.waitWrote() {
+		t.Errorf("a datagram with its checksum right was not sent on")
+	}
+}
+
+// TestTheStackAnswersInNoNameButItsOwn (found on a machine at R6): the
+// stack is set to take every packet, whoever it is for, and it answered
+// an echo request of ICMPv6 for an address of the internet in the name
+// of that address. So only TCP and UDP go to it: a ping of IPv6 to the
+// internet, and every other protocol, gets no answer at all.
+func TestTheStackAnswersInNoNameButItsOwn(t *testing.T) {
+	r := makeRigLocal(t, nil, []netip.Addr{hub, hub6})
+	client6 := netip.MustParseAddr("fd00::2")
+	internet6 := netip.MustParseAddr("2606:4700:4700::1111")
+	payload := []byte("abcdefghijklmnopqrstuvwabcdefghi")
+	// An echo request of ICMPv6 with its checksum right.
+	message := make([]byte, 8+len(payload))
+	message[0] = 128
+	copy(message[8:], payload)
+	binary.BigEndian.PutUint16(message[2:4], csumParts(pseudo6(client6, internet6, 58, len(message)), message))
+	packets := map[string][]byte{
+		"an echo request of ICMPv6 for an internet address":  ip6(client6, internet6, 58, message),
+		"a segment of TCP over an extension header of IPv6":  ip6(client6, internet6, 0, []byte{59, 2, 0, 0, 0, 0, 0, 0}),
+		"a packet of IPv4 with a protocol the stack has not": ip(client, web, 2, []byte("igmp?")),
+	}
+	for name, packet := range packets {
+		r.from(packet)
+		bufs, sizes := [][]byte{make([]byte, 2000)}, []int{0}
+		if got, ok := readBytesWithin(r.d, bufs, sizes, 300*time.Millisecond); ok {
+			t.Errorf("%s: something came back for WireGuard: % x", name, got)
+		}
+	}
+	if len(r.dialed()) != 0 {
+		t.Errorf("the internet was dialed for %v; want not", r.dialed())
+	}
+	// UDP over IPv6 still crosses, with the same addresses.
+	r.from(udp6Seg(client6, internet6, 40000, 443, []byte("hello?")))
+	if !r.udp.waitWrote() {
+		t.Fatalf("the datagram of IPv6 was not sent on")
+	}
+	if sentTo, at := r.udp.wrote(); sentTo[0] != "hello?" || at[0] != netip.AddrPortFrom(internet6, 443) {
+		t.Errorf("the internet was asked %q at %v; want `hello?` at %s:443", sentTo, at, internet6)
 	}
 }
 
