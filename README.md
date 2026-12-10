@@ -109,16 +109,22 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   terminal; `tuntap-cli` and `tuntap-gui` are gone. On Windows it has no
   console, and a command writes to what it was given or to the console
   that started it. With a default route in `routes` all traffic goes
-  through the tunnel: the hub stays outside it, the adapter gets DNS
-  servers, a network lock in the Windows Filtering Platform stops what
-  would go around, and the Windows hub sends what its lists let through to
-  the internet in its own name. The kill switch is the user's choice of
-  what happens when the tunnel goes down by itself. It ran on the two
-  Windows 10 machines (2026-12-10): the full tunnel with the lock, DNS and
-  HTTP through the hub, a denied address, and a crash with the kill switch
-  on and off. Not run: a packet capture outside the machine; and `install`
-  and `uninstall` with the PATH, and "start at sign-in", which need the
-  owner's go-ahead. See `docs/design/M6-one-program.md` and
+    through the tunnel: the hub stays outside it, the adapter gets DNS servers,
+  a network lock in the Windows Filtering Platform stops what would go around,
+  and the Windows hub sends what its lists let through to the internet in its
+  own name, a ping of IPv4 too. A machine can have an address of IPv4 and one
+  of IPv6 in the tunnel. The kill switch is the user's choice of what happens
+  when the tunnel goes down by itself. Where the hub has no IPv6, the
+  programs of a client take the address of IPv4 of a site by themselves.
+  It ran on 2026-12-10 on two machines in the cloud and again on the two
+  Windows 10 machines at the desk, with `tuntap install` (the owner gave
+  the go-ahead for the settings of those two): the full tunnel with both
+  families, names and pages through the hub, a ping relayed, a denied
+  address, the kill switch after a crash and after a restart of Windows,
+  captures at the card of the client and on the card of the hub, R5
+  against R6 in throughput, and `install`, a double-click, "start at
+  sign-in" and `uninstall`. Not run: the internet over IPv6 through a hub
+  that has it. See `docs/design/M6-one-program.md` and
   `docs/design/M6-all-traffic.md`.
 - On macOS and Linux `tuntap` has every command and says that the window
   does not run there yet (M7 and M9).

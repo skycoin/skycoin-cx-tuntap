@@ -901,6 +901,17 @@ Windows: one program, and all system traffic
            throughput. Both machines are as they were: state folders as
            before (by hash on the hub), no process, no rule, no task.
   [ ] R6   Tech and code review of M6.
+           2026-12-10: fail; findings and two-machine results are in
+           docs/reviews/R6.md. Keep R6 open.
+           2026-12-10, later: the six findings are fixed, and each ran
+           on machines: first on two in the cloud (a hub on Windows 11
+           with a public address, a client on Windows 10), then on the
+           pair at the desk, with the owner's go-ahead for install,
+           uninstall, the PATH and "start at sign-in" on both. Section 9
+           of docs/design/M6-all-traffic.md has what ran. Two defects
+           found there are fixed too: the adapter was made before the
+           lock went on, and through a hub without IPv6 every site with
+           an address of IPv6 failed. Open for the review again.
   [ ] S6   Security review of M6 (full).
            Areas: the one program and the network lock, plus every
            area from S0 to S5.

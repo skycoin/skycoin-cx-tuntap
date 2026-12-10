@@ -693,6 +693,8 @@ Work:
     the internet, and by a translation of addresses (NAT) for the
     addresses of the tunnel. The hub on macOS comes with M7 and the
     one on Linux with M9.
+    Decided on 2026-12-10 at R6, by the owner: the Windows hub keeps
+    the relay in userspace of M6, and a ping of IPv4 crosses it too.
 
 Done when:
   - In full-tunnel mode a test server on the internet side sees the

@@ -349,7 +349,7 @@ command keeps the name it had.
     tuntap down                removes the adapter and saves that it should be down
     tuntap key [-base64]       the public key of this machine
     tuntap peer list [-json]
-    tuntap peer add <public-key> <address> [<endpoint>]
+    tuntap peer add <public-key> <address>[,<address of the other family>] [<endpoint>]
     tuntap peer remove <public-key>
     tuntap allow list [-json]
     tuntap allow add <rule>
@@ -450,8 +450,9 @@ window (M5) runs the CLI in its own process. Every path starts with `/v1`:
 | `DELETE /v1/cx/{name}` | none                  | the instances that follow |
 
 The body of `POST /v1/peers` is one peer and nothing more, with the
-fields of a peer in `config.json`: `public_key`, `address`, and
-`endpoint` when there is one. The public key in the path of `DELETE` is
+fields of a peer in `config.json`: `public_key`, `address`, `address6` or
+`address4` when the peer has a second address, and `endpoint` when there
+is one. The public key in the path of `DELETE` is
 64 hex characters or 44 of base64. A body has at most 1 MiB, and a
 field that the API does not know is an error. `GET /v1/cx/{name}/logs`
 caps its JSON answer to 2 MiB (keeping the newest lines), so even a
@@ -467,7 +468,9 @@ The status is one object. Its fields are `version`, `state`, `busy`,
 `udp_port`, `warning`, and `peers`: for each peer its `public_key`,
 `address`, `endpoint`, `last_handshake`, `tx_bytes` and `rx_bytes`.
 Since M6 (config version 4): `full_tunnel`, `kill_switch`, `dns` (the
-servers of the adapter), `lock` and `lock_error`. `tuntap status -json`
+servers of the adapter), `lock` and `lock_error`. Since R6 (config
+version 5): `address6` or `address4` on the machine and on a peer that
+has a second address. `tuntap status -json`
 and `peer list -json` print them as the API sends them. There is no field for a private key.
 
 ### What is where
@@ -522,7 +525,7 @@ has the rights of that user and nothing more (S5-17).
 ### config.json
 
     {
-      "version": 4,
+      "version": 5,
       "address": "10.10.0.2",
       "routes": [
         "10.10.0.0/24"
@@ -552,15 +555,22 @@ has the rights of that user and nothing more (S5-17).
       }
     }
 
-The file is written with empty lists as `[]`. A file of version 1, 2 or
-3 is read with what is missing as empty or off (default "deny" for
+The file is written with empty lists as `[]`. A file of version 1, 2, 3
+or 4 is read with what is missing as empty or off (default "deny" for
 version 1, no CX instances for versions 1 and 2, no `dns` and the kill
-switch off for versions 1 to 3) and is written as version 4 the next
-time the server saves it.
+switch off for versions 1 to 3, one address for versions 1 to 4) and is
+written as version 5 the next time the server saves it.
 
 address
   The address of this machine in the tunnel. Every machine needs
   another one.
+address6, address4 (can be left out)
+  A second address of this machine in the tunnel, of the other family
+  than `address`: `address6` next to an address of IPv4, and `address4`
+  next to one of IPv6. At most one of the two. A machine needs an
+  address of a family to have a route of that family, so a full tunnel
+  with `"::/0"` needs an `address6`. Changed by hand; it applies at the
+  next `up`, like the address.
 routes
   The networks whose traffic goes into the tunnel. A default route
   (`0.0.0.0/0` or `::/0`) is full-tunnel mode (M6): see "Full-tunnel
@@ -601,6 +611,9 @@ peers
     Its address in the tunnel. Only packets to that address go to the
     peer, and only packets that say they come from it are taken from
     it.
+  address6, address4 (can be left out)
+    Its second address, when the peer has two: as for this machine.
+    `tuntap peer add` takes both with a comma, `10.10.0.3,fd00::3`.
   endpoint (can be left out)
     Where the peer is reached, as `address:port` or `name:port`. A
     client names its hub here. A hub leaves it out for its clients: a
@@ -641,8 +654,16 @@ The address plan is a starting point: the proposal and the playbook do
 not give one.
 
 A client has exactly one peer, the hub, and it needs an endpoint. A
-hub has as many peers as it likes. A peer cannot have the address of
-this machine, of another peer, or the public key of this machine.
+hub has as many peers as it likes. A peer cannot have an address of
+this machine or of another peer, whichever family, or the public key of
+this machine.
+
+Every address of a peer must be reached by a route: the tunnel has a
+network of each family whose addresses are used. With addresses of IPv4
+only, `10.10.0.0/24` is enough. With `fd00::2` for a client and
+`fd00::1` for the hub, put `fd00::/64` in `routes` on both, or nothing
+can be sent to the other's address of IPv6. A file that breaks this is
+refused, and the error names a route to add.
 
 ### private.key
 
@@ -883,8 +904,10 @@ the tunnel. Windows only, for now.
 2. On the client, the same. The lists are on every machine, and with the
    default "deny" and an empty allow list a client passes nothing, also in
    a full tunnel.
-3. On the client, put `"0.0.0.0/0"` in `routes` (and `"::/0"` for IPv6),
-   name the DNS servers in `dns`, then run `tuntap down` and `tuntap up`.
+3. On the client, put `"0.0.0.0/0"` in `routes` (and `"::/0"` for IPv6,
+   with an `address6` for the machine: a route of a family needs an
+   address of that family), name the DNS servers in `dns`, then run
+   `tuntap down` and `tuntap up`.
 
 What happens then:
 
@@ -897,12 +920,28 @@ What happens then:
   through the tunnel.
 - **The network lock.** Rules in the Windows Filtering Platform stop what
   would go around the tunnel. They permit loopback traffic, the tunnel,
-  the program `tuntap.exe` itself (its connection to the hub), DHCP and the
-  neighbour discovery of IPv6, and block everything else, IPv4 and IPv6.
+  the UDP that `tuntap.exe` sends to the address and the port of the hub
+  (and nothing else of the program), DHCP and the neighbour discovery of
+  IPv6, and block everything else, IPv4 and IPv6: 25 rules with a tunnel,
+  21 without. They go on before the adapter is made (without the tunnel,
+  21 rules), and again with the tunnel before the routes, so that nothing
+  goes around the tunnel while they are made, and nothing of Windows' own
+  leaves the machine when the adapter appears. A lock that cannot go on
+  fails `tuntap up`, and the adapter is not made; a change of the lock
+  that is refused leaves the rules that were on, and the command says it.
   `tuntap status` shows `Full tunnel: on` and `Lock: on`.
+- **Two addresses.** A machine can have an address of IPv4 and one of IPv6
+  in the tunnel (`address6` or `address4` in `config.json`; for a peer,
+  `tuntap peer add <public-key> 10.10.0.3,fd00::3`). Traffic of both
+  families goes through the tunnel, to the DNS servers of `dns` of both.
 - **The hub** sends what its lists let through to the internet, in its own
-  name: a server on the internet sees the hub, not the client. A ping to
-  the internet does not cross a hub.
+  name: a server on the internet sees the hub, not the client. A ping of
+  IPv4 to the internet crosses a hub too: the hub sends it in its own
+  name (the owner decided that on 2026-12-10). The internet is reached
+  over IPv6 only where the hub has it. Where the hub has no way to the
+  IPv6 internet, a client that sends there is answered "no route", and its
+  programs take the address of IPv4 of a site at once. A ping of IPv6 does
+  not cross a hub, and gets no answer.
 - **The kill switch** says what happens when the tunnel goes down by
   itself: the server dies, or the adapter goes. (When only the hub is not
   reached, the tunnel stays up and nothing leaves the machine, whatever
@@ -919,7 +958,9 @@ What happens then:
 
   `tuntap kill-switch off` also works when the service does not run. With
   the switch on and the tunnel down by itself, the machine cannot be
-  reached from another machine either.
+  reached from another machine either. Turning the switch on while
+  `config.json` says the tunnel should be down (after `tuntap down`) only
+  saves the setting.
 
 **A wrong setting can cut a machine off from the network.** Develop on
 virtual machines with snapshots, and with the kill switch off. On a
