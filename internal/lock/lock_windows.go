@@ -7,8 +7,9 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
-	"slices"
+	"reflect"
 	"sync"
+	"syscall"
 
 	"github.com/tailscale/wf"
 	"golang.org/x/sys/windows"
@@ -20,27 +21,20 @@ import (
 // permitted by rules of the highest weight, then what a network needs to
 // work, and a rule of no weight blocks everything else.
 //
-// Windows has no call, in the library that is used, by which many objects
-// change as one. So a change is ordered by what a server that dies in
-// between leaves (R6-R01):
+// Every change of the rules is one change of the firewall, a transaction
+// of the Windows Filtering Platform: nothing of it is in the system until
+// it is committed, and then all of it is. So (R6-R01):
 //
-//   - A set is made with its block first, one for each family and way,
-//     and no permit is ever there without the block of its family and
-//     way. A change that fails leaves the machine no more open than it
-//     was: a set that was on is still the lock, whole, and with none the
-//     four blocks of the set that could not be made stay. What is on is
-//     said to be on only when every family and way is blocked: part of a
-//     lock is no lock.
-//   - A new set is complete before the set it replaces goes.
-//   - What a server that died in between left is found again, by the
-//     provider it was made under. The set asked for is made whole, the
-//     block first, and only then what was left goes. What could not be
-//     taken off is said (Left), and the next call takes it off, also one
-//     that asks for the same set again.
-//   - A set is taken off with its block first: a server that dies while
-//     the lock goes leaves the machine as it was before the lock. A
-//     teardown that is refused is not a teardown: the blocks that went are
-//     put back, and the lock is on, whole, until it is asked off again.
+//   - A set is on only whole, with a block for every family and way.
+//     What is on is said to be on only when a reading of the firewall
+//     finds those four blocks.
+//   - A change that is refused changes nothing: the rules that were on
+//     still are, whole.
+//   - A server that dies in a change leaves the rules as they were before
+//     it: the firewall drops what was not committed when the session of
+//     the server ends.
+//   - What a server before this one left is replaced in one change: the
+//     set asked for is made and what was left goes, together.
 
 const (
 	providerName  = "tuntap"
@@ -105,7 +99,8 @@ var (
 )
 
 // session is what the lock does with one session on the firewall. It is
-// *wf.Session there, and in the tests a stand-in that can fail at any step.
+// a realSession there, and in the tests a stand-in that can fail at any
+// step.
 type session interface {
 	AddProvider(*wf.Provider) error
 	DeleteProvider(wf.ProviderID) error
@@ -117,23 +112,83 @@ type session interface {
 	Sublayers(providers ...wf.ProviderID) ([]*wf.Sublayer, error)
 	Providers() ([]*wf.Provider, error)
 	Close() error
+	// begin, commit and abort make what the session changes in between
+	// one change of the firewall: nothing of it is in the system until
+	// it is committed, and then all of it is. A session that ends, with
+	// a process that dies, ends its change uncommitted.
+	begin() error
+	commit() error
+	abort() error
+}
+
+// realSession is a session of the library of the firewall, with the
+// change of one transaction of the Windows Filtering Platform.
+//
+// The library (github.com/tailscale/wf) has no call for a transaction,
+// although the firewall has one, and it keeps the handle of its session
+// to itself. So the three calls are made here, on that handle. The handle
+// is found by its name in the session of the library, and if the library
+// changes it is an error and not a guess (TestTheLibraryKeepsItsHandle).
+type realSession struct {
+	*wf.Session
+	handle windows.Handle
+}
+
+var (
+	fwpuclnt           = windows.NewLazySystemDLL("fwpuclnt.dll")
+	transactionBegin0  = fwpuclnt.NewProc("FwpmTransactionBegin0")
+	transactionCommit0 = fwpuclnt.NewProc("FwpmTransactionCommit0")
+	transactionAbort0  = fwpuclnt.NewProc("FwpmTransactionAbort0")
+)
+
+func (s realSession) begin() error  { return call(transactionBegin0, uintptr(s.handle), 0) }
+func (s realSession) commit() error { return call(transactionCommit0, uintptr(s.handle)) }
+func (s realSession) abort() error  { return call(transactionAbort0, uintptr(s.handle)) }
+
+// call is one call on the interface of the firewall. What it gives that
+// is not zero is the error of Windows.
+func call(proc *windows.LazyProc, args ...uintptr) error {
+	result, _, _ := proc.Call(args...)
+	if result != 0 {
+		return syscall.Errno(result)
+	}
+	return nil
+}
+
+// handleOf is the handle of a session of the library: a field of the
+// library's that it does not give out (see realSession).
+func handleOf(s *wf.Session) (windows.Handle, error) {
+	field := reflect.ValueOf(s).Elem().FieldByName("handle")
+	if !field.IsValid() || field.Kind() != reflect.Uintptr {
+		return 0, errors.New("the library of the firewall changed: the handle of its session is not " +
+			"where it was, and a change of the rules cannot be one change")
+	}
+	return windows.Handle(field.Uint()), nil
 }
 
 // newSession opens a session on the firewall of Windows. With dynamic,
 // everything the session makes goes when it ends.
 var newSession = func(dynamic bool) (session, error) {
-	return wf.New(&wf.Options{Name: sessionName, Description: sessionTell,
+	s, err := wf.New(&wf.Options{Name: sessionName, Description: sessionTell,
 		Dynamic: dynamic})
+	if err != nil {
+		return nil, err
+	}
+	handle, err := handleOf(s)
+	if err != nil {
+		s.Close()
+		return nil, err
+	}
+	return realSession{Session: s, handle: handle}, nil
 }
 
 var (
 	mu   sync.Mutex
-	held *setOn // the rules this process has on; nil with none
+	held *setOn // the set this process has on; nil with none
 )
 
 // setOn is a set of rules that this process has on: the session that made
-// it and holds it, what it was asked for, and its rules in the order they
-// were made, the block first and the permits after.
+// it and holds it, what it was asked for, and its rules.
 type setOn struct {
 	s     session
 	mode  mode
@@ -141,18 +196,9 @@ type setOn struct {
 	rules []wf.RuleID
 }
 
-// Enable is Locker.Enable. What is on when it returns is said, also when a
-// change failed and the rules that were on still are.
-//
-// A change that fails leaves the machine no more open than it was: the
-// rules that were on still are, and nothing of the change (R6-R01). The
-// one exception is a set that stays, made where no set was on: its four
-// blocks are left when all four were made, and what is on is said to be
-// not as asked. Were fewer made, they go too, and nothing is on.
-//
-// When the rules asked for are on and rules of before could not be taken
-// off, the error is a Left: the next call takes them off, also a call
-// that asks for the same set again.
+// Enable is Locker.Enable. What is on when it returns is said. When a
+// change failed, it is read from the firewall, and when that cannot be
+// read either, it is said to be not known (R6-R01).
 func (Locker) Enable(o Options) (on bool, err error) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -165,185 +211,165 @@ func (Locker) Enable(o Options) (on bool, err error) {
 		want, other = onMode, offMode
 	}
 	old := held
-	if old != nil && old.mode == want && old.opts == o {
-		// The set that is on is the one asked for. Only what enforced
-		// before, and is still there, is taken off now.
-		left, err := rulesOf(old.s, want.provider)
-		if err != nil {
-			return true, saidLeft(err)
-		}
-		return true, saidLeft(errors.Join(
-			takeRules(old.s, ruleIDs(without(left, old.rules))), takeSet(old.s, other)))
-	}
 	same := old != nil && old.mode == want
 	var (
-		s     session
-		left  []*wf.Rule // under the provider of the mode, and not the old set
-		stale []*wf.Rule // under the provider of the other mode
-		made  []func() error
-		// added is what this made, the blocks first.
-		added []*wf.Rule
-		// complete is set when the new set is whole and is what this
-		// process has on. From then a Left is no failure: the undo must
-		// not take the new set off.
-		complete bool
-		// guarded says whether a set of before is the lock meanwhile: the
-		// old set, or what was left that blocks every family and way.
-		guarded = old != nil
+		s       session
+		added   []*wf.Rule
 		closeIt = func() error { return nil }
 	)
-	// What this made goes when the change fails.
-	defer func() {
-		if err == nil || complete {
-			return
-		}
-		errs := takeRules(s, ruleIDs(byAction(added, wf.ActionPermit)))
-		// Where a set of before is the lock, all of this goes, the blocks
-		// last: that set is whole, and nothing is besides it. Where none
-		// is, the blocks of a set that stays are left when all four were
-		// made: the machine is locked, and what is on is said to be not
-		// as asked. With fewer they go too: part of a lock is no lock.
-		stays := !guarded && want.stay && covers(added)
-		if !stays {
-			errs = errors.Join(errs, takeRules(s, ruleIDs(byAction(added, wf.ActionBlock))),
-				unmake(made))
-		}
-		// The session ends last. What it made ends with it only when the
-		// session is a dynamic one, and what stays needs it no longer;
-		// but a session that ended can take nothing off.
-		errs = errors.Join(errs, closeIt())
-		err = errors.Join(err, errs)
-		on = guarded || stays
-	}()
 	if same {
 		// A set of this process in the same mode is changed in its own
 		// session: its provider and its sublayer are that session's, and
-		// another one cannot add to them. The rules of the old set stay
-		// until the new one is complete.
+		// another one cannot add to them.
 		s = old.s
+	} else if s, err = newSession(!want.stay); err != nil {
+		return old != nil, fmt.Errorf("opening the firewall of Windows: %w", err)
 	} else {
-		// Otherwise the new set is made in a session of its own, beside
-		// the old set and what was left.
-		if s, err = newSession(!want.stay); err != nil {
-			return false, fmt.Errorf("opening the firewall of Windows: %w", err)
-		}
 		closeIt = func() error { return s.Close() }
 	}
-	if left, err = rulesOf(s, want.provider); err != nil {
-		return false, err
-	}
-	if same {
-		left = without(left, old.rules)
-	} else if stale, err = rulesOf(s, other.provider); err != nil {
-		return false, err
-	}
-	guarded = guarded || covers(left, stale)
-
-	// The provider and the sublayer of the mode are made where they are
-	// not: a server that died may have made one and not the other.
-	if there, err := hasProvider(s, want.provider); err != nil {
-		return false, err
-	} else if !there {
-		if err := s.AddProvider(&wf.Provider{ID: want.provider, Name: want.name,
-			Persistent: want.stay}); err != nil {
-			return false, fmt.Errorf("making the provider of tuntap: %w", err)
+	err = change(s, func() error {
+		// What is under the provider of the mode, beside the old set.
+		left, err := rulesOf(s, want.provider)
+		if err != nil {
+			return err
 		}
-		made = append(made, func() error { return s.DeleteProvider(want.provider) })
-	}
-	if there, err := hasSublayer(s, want); err != nil {
-		return false, err
-	} else if !there {
-		if err := s.AddSublayer(&wf.Sublayer{ID: want.sublayer, Name: sublayerName,
-			Description: sublayerTell, Weight: sublayerDepth, Provider: want.provider,
-			Persistent: want.stay}); err != nil {
-			return false, fmt.Errorf("making the sublayer of tuntap: %w", err)
+		// The provider and the sublayer of the mode are made where they
+		// are not: a server before this one may have left them.
+		if there, err := hasProvider(s, want.provider); err != nil {
+			return err
+		} else if !there {
+			if err := s.AddProvider(&wf.Provider{ID: want.provider, Name: want.name,
+				Persistent: want.stay}); err != nil {
+				return fmt.Errorf("making the provider of tuntap: %w", err)
+			}
 		}
-		made = append(made, func() error { return s.DeleteSublayer(want.sublayer) })
-	}
-
-	// The block comes first, so that a set that is half made blocks too
-	// much; the permits come after it, the tunnel and the way to the hub
-	// before what a network needs.
-	for _, r := range rules {
-		r.Provider, r.Sublayer, r.Persistent = want.provider, want.sublayer, want.stay
-		if err := s.AddRule(r); err != nil {
-			return false, fmt.Errorf("making the rule %q: %w", r.Name, err)
+		if there, err := hasSublayer(s, want); err != nil {
+			return err
+		} else if !there {
+			if err := s.AddSublayer(&wf.Sublayer{ID: want.sublayer, Name: sublayerName,
+				Description: sublayerTell, Weight: sublayerDepth, Provider: want.provider,
+				Persistent: want.stay}); err != nil {
+				return fmt.Errorf("making the sublayer of tuntap: %w", err)
+			}
 		}
-		added = append(added, r)
-	}
-	complete = true
-	held = &setOn{s: s, mode: want, opts: o, rules: ruleIDs(added)}
-
-	// The new set is complete. What enforced before goes: the set of this
-	// process in the other mode, what a server that died left, and what
-	// could not be taken off before.
-	var errs []error
-	if old != nil && !same {
-		errs = append(errs, old.take())
-	}
-	errs = append(errs, takeSet(s, other), takeRules(s, ruleIDs(left)))
-	if same {
-		errs = append(errs, takeRules(s, old.rules))
-	}
-	return true, saidLeft(errors.Join(errs...))
-}
-
-// saidLeft is a Left with err, and nil without.
-func saidLeft(err error) error {
+		// The rules, the block first. They are in the system only with
+		// all the rest of the change, when it is committed.
+		for _, r := range rules {
+			r.Provider, r.Sublayer, r.Persistent = want.provider, want.sublayer, want.stay
+			if err := s.AddRule(r); err != nil {
+				return fmt.Errorf("making the rule %q: %w", r.Name, err)
+			}
+			added = append(added, r)
+		}
+		// What enforced before goes, in the same change: what a server
+		// before this one left, and the old set when it stays (it is
+		// under the provider of the other mode). An old set that goes
+		// with its session is left alone here: that session ends after
+		// this change, and takes the set with it.
+		var errs []error
+		if old == nil || old.mode.stay {
+			errs = append(errs, takeOff(s, other))
+		}
+		return errors.Join(append(errs, takeRules(s, ruleIDs(left)))...)
+	})
 	if err == nil {
-		return nil
+		held = &setOn{s: s, mode: want, opts: o, rules: ruleIDs(added)}
+		if old != nil && !same {
+			old.s.Close()
+		}
+		return true, nil
 	}
-	return &Left{Err: err}
+	errs := []error{err, closeIt()}
+	// Nothing of the change is in the system. What is on is read, and
+	// not assumed.
+	if on, err = coverage(); err != nil {
+		on = false
+		err = fmt.Errorf("whether the network lock is on is not known: %w", err)
+	}
+	return on, errors.Join(append(errs, err)...)
 }
 
-// unmake takes off what a change made before it failed, the last first.
-func unmake(made []func() error) error {
+// Disable is Locker.Disable. on says whether a whole lock is still on
+// when it returns, read from the firewall when something went wrong.
+func (Locker) Disable() (on bool, err error) {
+	mu.Lock()
+	defer mu.Unlock()
 	var errs []error
-	for i := len(made) - 1; i >= 0; i-- {
-		if err := made[i](); err != nil {
-			errs = append(errs, err)
-		}
+	if held != nil && !held.mode.stay {
+		// It goes with its session, whole.
+		errs = append(errs, held.s.Close())
+		held = nil
 	}
-	return errors.Join(errs...)
-}
-
-// hasProvider says whether Windows has a provider with that identifier.
-func hasProvider(s session, id wf.ProviderID) (bool, error) {
-	providers, err := s.Providers()
+	s, err := newSession(false)
 	if err != nil {
-		return false, fmt.Errorf("looking for the provider of tuntap: %w", err)
+		errs = append(errs, fmt.Errorf("opening the firewall of Windows: %w", err))
+	} else {
+		errs = append(errs, change(s, func() error {
+			return errors.Join(takeOff(s, onMode), takeOff(s, offMode))
+		}), s.Close())
 	}
-	for _, p := range providers {
-		if p.ID == id {
-			return true, nil
+	if held != nil && errors.Join(errs...) == nil {
+		// The set that stayed went in the change. Its session ends.
+		errs = append(errs, held.s.Close())
+		held = nil
+	}
+	if err := errors.Join(errs...); err != nil {
+		read, verr := coverage()
+		if verr != nil {
+			read = false
+			verr = fmt.Errorf("whether the network lock is on is not known: %w", verr)
 		}
+		return read, errors.Join(err, verr)
 	}
 	return false, nil
 }
 
-// hasSublayer says whether Windows has the sublayer of a mode.
-func hasSublayer(s session, m mode) (bool, error) {
-	sublayers, err := s.Sublayers(m.provider)
-	if err != nil {
-		return false, fmt.Errorf("looking for the sublayer of tuntap: %w", err)
+// change is doer as one change of the firewall. It is in the system when
+// doer returns nil and the change is committed; it is not in the system
+// at all when doer fails or the commit is refused. The error says which.
+// (A server that dies in between is the firewall's to undo: it drops what
+// was not committed when the session ends.)
+func change(s session, doer func() error) error {
+	if err := s.begin(); err != nil {
+		return fmt.Errorf("beginning the change of the firewall: %w", err)
 	}
-	for _, sl := range sublayers {
-		if sl.ID == m.sublayer {
-			return true, nil
+	err := doer()
+	if err == nil {
+		if err := s.commit(); err == nil {
+			return nil
 		}
+		err = fmt.Errorf("committing the change of the firewall: %w", err)
 	}
-	return false, nil
+	// Not made. What was changed so far is abandoned, as the firewall
+	// does with a change that was not committed. When that is refused
+	// too, the session ends, which does the same. What is on is read
+	// afterwards by the caller, and not assumed.
+	if aerr := s.abort(); aerr != nil {
+		s.Close()
+		return errors.Join(err, fmt.Errorf("abandoning the change of the firewall: %w", aerr))
+	}
+	return err
 }
 
-// without is rules without those of the given identifiers.
-func without(rules []*wf.Rule, ids []wf.RuleID) []*wf.Rule {
-	var rest []*wf.Rule
+// coverage reads from the firewall whether a whole lock of ours is on: a
+// block for every family and way, under a provider of ours.
+func coverage() (bool, error) {
+	s, err := newSession(false)
+	if err != nil {
+		return false, fmt.Errorf("opening the firewall of Windows: %w", err)
+	}
+	defer s.Close()
+	rules, err := s.Rules()
+	if err != nil {
+		return false, fmt.Errorf("reading the rules of the firewall: %w", err)
+	}
+	var ours []*wf.Rule
 	for _, r := range rules {
-		if !slices.Contains(ids, r.ID) {
-			rest = append(rest, r)
+		if r.Provider == offMode.provider || r.Provider == onMode.provider {
+			ours = append(ours, r)
 		}
 	}
-	return rest
+	return covers(ours), nil
 }
 
 // blockLayers are the layers a set blocks: both families, both ways. A
@@ -372,90 +398,54 @@ func covers(rules ...[]*wf.Rule) bool {
 	return true
 }
 
-// byAction is the rules with an action, in their order.
-func byAction(rules []*wf.Rule, action wf.Action) []*wf.Rule {
-	var of []*wf.Rule
-	for _, r := range rules {
-		if r.Action == action {
-			of = append(of, r)
+// hasProvider says whether the firewall has a provider with that identifier.
+func hasProvider(s session, id wf.ProviderID) (bool, error) {
+	providers, err := s.Providers()
+	if err != nil {
+		return false, fmt.Errorf("looking for the provider of tuntap: %w", err)
+	}
+	for _, p := range providers {
+		if p.ID == id {
+			return true, nil
 		}
 	}
-	return of
+	return false, nil
 }
 
-// Disable is Locker.Disable.
-func (Locker) Disable() error {
-	mu.Lock()
-	defer mu.Unlock()
-	var errs []error
-	if held != nil {
-		errs = append(errs, held.take())
-		held = nil
-	}
-	// A session that is not dynamic: it ends nothing by ending, and takes
-	// off what stayed.
-	s, err := newSession(false)
+// hasSublayer says whether the firewall has the sublayer of a mode.
+func hasSublayer(s session, m mode) (bool, error) {
+	sublayers, err := s.Sublayers(m.provider)
 	if err != nil {
-		return errors.Join(append(errs, fmt.Errorf("opening the firewall of Windows: %w", err))...)
+		return false, fmt.Errorf("looking for the sublayer of tuntap: %w", err)
 	}
-	defer s.Close()
-	return errors.Join(append(errs, takeSet(s, onMode), takeSet(s, offMode))...)
+	for _, sl := range sublayers {
+		if sl.ID == m.sublayer {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
-// take takes the whole set off, and ends its session. A set that goes with
-// its session only ends that. One that stays is taken off by name, the
-// block first: if this ends in between, the machine is not locked.
-func (on *setOn) take() error {
-	if !on.mode.stay {
-		return on.s.Close()
-	}
-	return errors.Join(takeSet(on.s, on.mode), on.s.Close())
-}
-
-// takeSet takes off what there is of a mode: its rules, the block first,
-// then its sublayer and its provider. With nothing there it does nothing.
-//
-// When a block cannot be taken off, the set is neither whole nor off. The
-// blocks that went are put back, and the error says it: the lock is on,
-// whole, until it is asked off again. So what is on is never part of a
-// lock when this returns. (A server that dies in between is another
-// matter: the next call finds what it left.)
-func takeSet(s session, m mode) error {
+// takeOff takes off what there is of a mode: its rules, the block first,
+// then its sublayers and its provider. With nothing there it does
+// nothing. What is refused is given back: the change is then not made.
+func takeOff(s session, m mode) error {
 	rules, err := rulesOf(s, m.provider)
 	if err != nil {
 		return err
 	}
-	var blocks, rest []*wf.Rule
+	var ids []wf.RuleID
 	for _, r := range rules {
 		if r.Action == wf.ActionBlock {
-			blocks = append(blocks, r)
-		} else {
-			rest = append(rest, r)
+			ids = append(ids, r.ID)
 		}
 	}
-	var (
-		gone []*wf.Rule // the blocks that went
-		errs []error
-	)
-	for _, r := range blocks {
-		if err := s.DeleteRule(r.ID); err != nil {
-			errs = append(errs, fmt.Errorf("taking a rule of tuntap off: %w", err))
-			continue
+	for _, r := range rules {
+		if r.Action != wf.ActionBlock {
+			ids = append(ids, r.ID)
 		}
-		gone = append(gone, r)
 	}
-	if len(errs) > 0 {
-		for _, r := range gone {
-			// As it was made: under the provider, the sublayer and the
-			// way of its mode, whatever the reading of it left out.
-			r.Provider, r.Sublayer, r.Persistent = m.provider, m.sublayer, m.stay
-			if err := s.AddRule(r); err != nil {
-				errs = append(errs, fmt.Errorf("putting the block %q back: %w", r.Name, err))
-			}
-		}
-		return errors.Join(errs...)
-	}
-	errs = []error{takeRules(s, ruleIDs(rest))}
+	errs := []error{takeRules(s, ids)}
 	if sublayers, err := s.Sublayers(m.provider); err == nil {
 		for _, sublayer := range sublayers {
 			if err := s.DeleteSublayer(sublayer.ID); err != nil {
@@ -479,7 +469,8 @@ func takeSet(s session, m mode) error {
 	return errors.Join(errs...)
 }
 
-// takeRules takes rules off by their identifier.
+// takeRules takes rules off by their identifier. What is refused is given
+// back.
 func takeRules(s session, ids []wf.RuleID) error {
 	var errs []error
 	for _, id := range ids {

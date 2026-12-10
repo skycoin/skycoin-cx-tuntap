@@ -21,10 +21,11 @@ import (
 // LockController is what the engine needs of the network lock (package
 // lock).
 type LockController interface {
-	// Enable says whether the rules are on when it returns, also when a
-	// change failed and the rules that were on still are.
+	// Enable says whether the rules are on when it returns. Disable says
+	// whether a whole lock is still on: nothing, when all went well, and
+	// what the firewall has when something went wrong.
 	Enable(lock.Options) (bool, error)
-	Disable() error
+	Disable() (bool, error)
 }
 
 // Finder finds where an endpoint is: the address and port the transport
@@ -110,12 +111,10 @@ var errHubMoved = api.Conflict("the adapter is up in full-tunnel mode, and " +
 //	     as before the tunnel.
 //
 // When the lock cannot follow, config.json is put back to what it said,
-// and nothing is changed: the rules that were on still are, and the error
-// says it. When config.json cannot be put back either, the two are apart,
-// and "status" says so until a change is made whole again (R6-R02).
-//
-// When the rules asked for are on and only rules of before could not be
-// taken off, the change stands: the error says what is besides the rules.
+// and nothing is changed: a change of the rules that failed is not in the
+// system, and the rules that were on still are, whole. The error says
+// it. When config.json cannot be put back either, the two are apart, and
+// "status" says so until a change is made whole again (R6-R02).
 //
 // Outside full-tunnel mode it is only saved.
 func (e *Engine) SetKillSwitch(ctx context.Context, on bool) error {
@@ -170,16 +169,9 @@ func (e *Engine) SetKillSwitch(ctx context.Context, on bool) error {
 		err = e.release()
 		pin = pinned{}
 	}
-	var left *lock.Left
-	switch {
-	case err == nil:
+	if err == nil {
 		e.keepKillSwitch(cfg, pin)
 		return nil
-	case errors.As(err, &left):
-		// The rules asked for are on, with rules of before besides
-		// them. They are what config.json says now: the change stands.
-		e.keepKillSwitch(cfg, pin)
-		return err
 	}
 	// The lock did not follow. config.json is put back to what the rules
 	// are, and nothing is changed.
@@ -263,31 +255,35 @@ func (e *Engine) lockOn(cfg state.Config, dev tun.Device, hub netip.AddrPort) er
 		e.log.Printf("the network lock is on")
 	}
 	if err != nil {
-		// What the lock said stays in the error: a lock.Left says that
-		// the rules asked for are on.
-		return fmt.Errorf("%w: %s", errors.Join(errLock, err), said)
+		return fmt.Errorf("%w: %s", errLock, said)
 	}
 	return nil
 }
 
 // lockOff takes the network lock off, with every rule of tuntap that stayed
-// from before. What cannot be taken off is said in the log and in "status".
+// from before. What went wrong is said in the log and in "status", with
+// what the firewall has: a whole lock that is still on, or none that is,
+// while rules may be left (R6-R01d).
 //
 // The caller has opMu.
 func (e *Engine) lockOff() {
-	err := e.opts.Lock.Disable()
+	on, err := e.opts.Lock.Disable()
 	e.mu.Lock()
-	e.lockErr = ""
-	if err != nil {
-		// The lock is still as it was, and the status says so.
+	e.locked, e.lockErr = on, ""
+	switch {
+	case err == nil:
+	case on:
 		e.lockErr = "the network lock is not off: " + err.Error()
-	} else {
-		e.locked = false
+	default:
+		e.lockErr = "the network lock is off, but taking its rules off went wrong: " + err.Error()
 	}
 	e.mu.Unlock()
-	if err != nil {
+	switch {
+	case err != nil:
 		e.log.Print(e.lockErr)
-	} else {
+	case on:
+		e.log.Printf("the network lock is still on")
+	default:
 		e.log.Printf("the network lock is off")
 	}
 }

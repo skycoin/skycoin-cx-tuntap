@@ -926,6 +926,11 @@ Windows: one program, and all system traffic
            its rules were taken off; R6-R01b: one block of four was said
            to be a lock). Both are fixed, and a teardown that is refused
            puts the set back whole. The lock tests ran on the hub.
+           2026-12-10, after the fourth review: fail on two more
+           (R6-R01c: a server killed among the four blocks left part of
+           a lock; R6-R01d: a failed teardown was not read). Every
+           change of the rules is now one change of the firewall, a
+           transaction, and what is on is read after a failed change.
   [ ] S6   Security review of M6 (full).
            Areas: the one program and the network lock, plus every
            area from S0 to S5.

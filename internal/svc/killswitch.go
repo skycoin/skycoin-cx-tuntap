@@ -15,7 +15,7 @@ import (
 // setting.
 func TurnKillSwitchOff() error {
 	// The rules go first: they are what keeps the machine.
-	err := (lock.Locker{}).Disable()
+	_, err := (lock.Locker{}).Disable()
 	store, serr := state.Open(state.DefaultDir())
 	if serr != nil {
 		return errors.Join(err, fmt.Errorf("opening the state folder to save "+

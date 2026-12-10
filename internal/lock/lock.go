@@ -43,36 +43,20 @@ var ErrUnsupported = errors.New("the network lock is not supported on this syste
 // through it.
 //
 // Enable says whether the rules are on when it returns. Enable again
-// changes them where they are: the new set is complete before the old one
-// goes, so there is no moment without the lock. When a change fails, the
-// rules that were on before still are, what was made of the new set is
-// taken off, and the error says it. They are never on twice.
+// changes them where they are. Every change of the rules is one change of
+// the firewall: when it fails, nothing of it is in the system and the
+// rules that were on before still are, whole; when a server dies in it,
+// the rules are as they were before it. What a server before this one
+// left is replaced by the next change. They are never on twice.
 //
-// A set is made with its block first, one for each family and way. What
-// is on is said to be on only when each of the four has its block: part
-// of a lock is no lock. What a server that died in a change left is found
-// again at the next call, and is gone when that returns without a Left.
-//
-// A teardown that is refused is not a teardown: the set is put back whole,
-// and Disable gives the error.
+// A set has a block for every family and way. What is on is said to be on
+// only when the firewall has those four blocks, read when a change failed:
+// part of a lock is no lock.
 //
 // Disable takes every rule of tuntap off, also those that a server that
 // died left when the kill switch was on. It is asked for at "down", at
 // "kill-switch off" and at uninstall. With the kill switch off it is not
 // asked for when the tunnel goes down by itself or the server ends: the
-// rules of a server that ended go by themselves.
+// rules of a server that ended go by themselves. It says whether a whole
+// lock is still on, read from the firewall when something went wrong.
 type Locker struct{}
-
-// Left is the error of Enable when the rules asked for are on, and rules
-// of before could not all be taken off. Those are besides the rules asked
-// for: they keep more from going, and no more goes. The next call takes
-// them off.
-type Left struct {
-	Err error
-}
-
-func (l *Left) Error() string {
-	return "rules of before could not all be taken off: " + l.Err.Error()
-}
-
-func (l *Left) Unwrap() error { return l.Err }

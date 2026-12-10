@@ -26,16 +26,15 @@ import (
 // fakeLock is the network lock of a test: it writes down what it is asked,
 // and keeps whether its rules are on, as the real lock does. When a change
 // is refused (err, always; refusals, a number of times), they stay on as
-// they were. With leftErr, the change is made and rules of before are
-// left, as the real lock says with a lock.Left.
+// they were.
 type fakeLock struct {
 	mu        sync.Mutex
 	enabled   []lock.Options
 	disabled  int
 	err       error
 	refusals  int
-	leftErr   error
 	offErr    error
+	offSays   *bool // what Disable says of the rules when it fails; nil: as they are
 	rulesOn   bool
 	tellOrder func(string)
 }
@@ -50,26 +49,26 @@ func (l *fakeLock) Enable(o lock.Options) (bool, error) {
 		refused = errNoLock
 	}
 	l.note("lock on")
-	switch {
-	case refused != nil:
+	if refused != nil {
 		return l.rulesOn, refused
-	case l.leftErr != nil:
-		l.rulesOn = true
-		return true, &lock.Left{Err: l.leftErr}
 	}
 	l.rulesOn = true
 	return true, nil
 }
 
-func (l *fakeLock) Disable() error {
+func (l *fakeLock) Disable() (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.disabled++
 	l.note("lock off")
 	if l.offErr == nil {
 		l.rulesOn = false
+		return false, nil
 	}
-	return l.offErr
+	if l.offSays != nil {
+		l.rulesOn = *l.offSays
+	}
+	return l.rulesOn, l.offErr
 }
 
 func (l *fakeLock) note(what string) {
@@ -768,33 +767,32 @@ func TestAKillSwitchThatCannotBePutBackIsSaid(t *testing.T) {
 	}
 }
 
-// TestAKillSwitchWithRulesOfBeforeLeftStands: the rules asked for are on,
-// and rules of before could not be taken off. The change stands, as the
-// rules are what config.json says, and the error and the status say what
-// is besides them.
-func TestAKillSwitchWithRulesOfBeforeLeftStands(t *testing.T) {
-	te := newTestEngine(t, fullTunnel(false))
-	l := &fakeLock{}
-	wire(te, l, newFinder())
-	if err := te.e.Up(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	l.leftErr = errNoLock
-	err := te.e.SetKillSwitch(context.Background(), true)
-	if !errors.Is(err, errLock) || !errors.Is(err, errNoLock) ||
-		!strings.Contains(err.Error(), "rules of before could not all be taken off") {
-		t.Errorf("SetKillSwitch gave %v; want the error that says rules of before are still there", err)
-	}
-	if asked := te.store.ksAsks; asked != 1 {
-		t.Errorf("SetKillSwitch was asked %d times; want once: the change stands", asked)
-	}
-	if cfg, err := te.store.Load(); err != nil || !cfg.KillSwitch {
-		t.Errorf("the kill switch is saved as %v (%v); want on", cfg.KillSwitch, err)
-	}
-	if st := te.e.Status(); !st.KillSwitch || !st.Lock ||
-		!strings.Contains(st.LockError, "rules of before could not all be taken off") {
-		t.Errorf("the status says kill switch %v, lock %v, %q; want on, on, and what is besides the rules",
-			st.KillSwitch, st.Lock, st.LockError)
+// TestTheStatusSaysWhatTheLockReadsWhenItCannotGoOff (R6-R01d): the
+// teardown failed, and the lock read that no whole lock is on. The status
+// says that, and not what it said before.
+func TestTheStatusSaysWhatTheLockReadsWhenItCannotGoOff(t *testing.T) {
+	for _, c := range []struct {
+		stillOn bool
+		want    string
+	}{
+		{true, "the network lock is not off"},
+		{false, "the network lock is off, but taking its rules off went wrong"},
+	} {
+		te := newTestEngine(t, fullTunnel(false))
+		says := c.stillOn
+		l := &fakeLock{offErr: errNoLock, offSays: &says}
+		wire(te, l, newFinder())
+		if err := te.e.Up(context.Background()); err != nil {
+			t.Fatalf("still on %v: %v", c.stillOn, err)
+		}
+		if err := te.e.Down(context.Background()); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("still on %v: down gave %v; want it to say %q", c.stillOn, err, c.want)
+		}
+		st := te.e.Status()
+		if st.Lock != c.stillOn || !strings.Contains(st.LockError, c.want) || !strings.Contains(st.LockError, errNoLock.Error()) {
+			t.Errorf("still on %v: the status says lock %v, %q; want lock %v, and %q with the reason",
+				c.stillOn, st.Lock, st.LockError, c.stillOn, c.want)
+		}
 	}
 }
 

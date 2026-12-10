@@ -355,7 +355,7 @@ func uninstall() (err error) {
 	}
 	// And the rules of the network lock that stay (the kill switch on) go
 	// with it (M6): no rule of ours is left in the system.
-	if err := (lock.Locker{}).Disable(); err != nil {
+	if _, err := (lock.Locker{}).Disable(); err != nil {
 		return fmt.Errorf("the service is gone, but the rules of the network "+
 			"lock could not all be taken off: %w", err)
 	}

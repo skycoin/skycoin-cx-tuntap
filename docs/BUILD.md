@@ -928,12 +928,11 @@ What happens then:
   goes around the tunnel while they are made, and nothing of Windows' own
   leaves the machine when the adapter appears. A lock that cannot go on
   fails `tuntap up`, and the adapter is not made; a change of the lock
-  that is refused leaves the rules that were on, and the command says it.
-  A set is made with its block first, so a server that dies in a change
-  leaves the machine locked and never open; what it left goes when the
-  server starts with the tunnel down, or is replaced at the next
-  `tuntap up`. `tuntap status` shows `Full tunnel: on` and `Lock: on`,
-  and `Lock: on, but: ...` when rules of before could not be taken off.
+  that is refused changes nothing: the rules that were on still are, and
+  the command says it. A change of the rules is one change of the
+  firewall, so a server that dies in it leaves the rules as they were
+  before it. `tuntap status` shows `Full tunnel: on` and `Lock: on`,
+  and `Lock: on, but: ...` when the rules are on and not as asked.
 - **Two addresses.** A machine can have an address of IPv4 and one of IPv6
   in the tunnel (`address6` or `address4` in `config.json`; for a peer,
   `tuntap peer add <public-key> 10.10.0.3,fd00::3`). Traffic of both

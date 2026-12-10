@@ -12,6 +12,9 @@
 - Changed after the repeat of R6 (2026-12-10): the order and the recovery
   of the changes of the lock (section 5), and the kill switch is saved
   before the lock follows (section 6). What ran is at the end of section 9.
+- Changed after the fourth review of R6 (2026-12-10): every change of the
+  rules of the lock is one change of the firewall, a transaction
+  (section 5).
 
 ## 1. What it is
 
@@ -99,10 +102,10 @@ The exception for the program is the connection to the hub and nothing
 else (R6-03): the application `tuntap.exe`, UDP, to the address of the
 hub and to the port it is reached at. The address is a number, because
 the endpoint is found before the lock goes on: a name would be looked
-up by the name service of the system, which the lock stops. The rules
-of a set are made with the block first and the permits after it
-(changed after the repeat of R6): a server that dies in between leaves
-the machine blocking too much, and never open.
+up by the name service of the system, which the lock stops. Every
+change of the rules is one change of the firewall, a transaction
+(changed after the fourth review of R6): a server that dies in it
+leaves the rules as they were before it.
 
 The lock has two modes, each with a provider and a sublayer of its own:
 
@@ -112,101 +115,76 @@ The lock has two modes, each with a provider and a sublayer of its own:
 | provider | `55a4ecf6-2869-498b-9a48-38e42c6c214e` | `4bbf8fc4-4585-4cae-985e-200fdb3c9900` |
 | sublayer | `5a5a5c22-eb08-4c13-8be5-70f97344f50f` | `cd4dd51d-1923-4686-b965-3b59e5ce3205` |
 
-(`github.com/tailscale/wf` has no call that changes many objects as
-one, so one set is made complete before the other goes.)
+(`github.com/tailscale/wf` has no call for a transaction: the three
+calls of the firewall are made on the handle of its session, see
+below.)
 
-- **A change in one mode** adds the rules that are new and then takes
-  off the ones that were: there is no moment without the lock.
+- **A change in one mode** makes the rules that are new and takes off
+  the ones that were, in one change.
 - **A change of mode** (the kill switch turned on or off) makes the new
-  set complete under its own provider, then takes the other off.
-- **Refused half-way:** all that was made of the new set is taken off,
-  the block last. The rules that were on still are, whole and alone, and
-  the error says it. Where no set was on, the four blocks of a set that
-  stays are left when all four were made, because nothing else is the
-  lock, and `status` says "the network lock is on, but not as asked".
-  When the refusal came among the blocks, they go too and nothing is on:
-  part of a lock is no lock, and is not said to be one. What is on is
-  said to be on only when every family and way is blocked.
-- **What a server that died left** is found by its provider at the next
-  call. The provider and the sublayer are made only where they are not,
-  the set asked for is made whole, the block first, and only then what
-  was left goes. When it cannot all be taken off, the error is a
-  `lock.Left`: the rules asked for are on and the others are besides
-  them. `status` says "rules of before could not all be taken off", and
-  the next call takes them off, also one that asks for the same set
-  again.
+  set under its own provider in one change. An old set that stays goes
+  in the same change; one that goes with its session goes when that
+  session ends, after the change.
+- **Refused half-way:** the change is not made. Nothing of it is in the
+  system, the rules that were on still are, whole and alone, and the
+  error says it.
+- **What a server before this one left** goes in the change that makes
+  the set asked for. The provider and the sublayer are made only where
+  they are not.
+- **What is on is read, not assumed.** A lock is on only when the
+  firewall has a block for every family and way, all four. When a
+  change failed, `Enable` and `Disable` read that; when it cannot be
+  read, they say that it is not known. The engine keeps that for
+  `status`: "the network lock is not off", or "the network lock is off,
+  but taking its rules off went wrong".
 - **At the start of the server**, when config.json says the adapter
   stays down, the lock is off whatever the kill switch says (it keeps
   the lock only while the tunnel should be up): what a server that died
   in a change left is taken off then.
 
-**Why this and not one change of everything at once (R6-R01, after the
-repeat of R6).** The library has no call that changes many objects as
-one, so a change is ordered by what a server leaves that dies after any
-one call. The stand-in for the firewall in the tests of `internal/lock`
-counts what must never be: a permit made while its family and way has no
-block, and a block gone while a permit of that family and way stays with
-no block besides. Both stay at zero through a first set refused at its
-first, second, fifth, thirteenth and last rule (with the kill switch off
-and on); the process killed after each one change of a first set, of
-turning the kill switch on and off with the tunnel up, and of a new
-tunnel under rules that stay; and each change with the tunnel up. After
-each of those deaths the next server has one whole set when `Enable`
-returns, with nothing besides. A cleanup that is refused is said as a
-`Left` and is taken off by the next call, also by the same call again.
-The first version of this change took the new set off again after a
-change that was made and had only rules of before left: the test with a
-death after each change found it.
+**Why a transaction (R6-R01, and R6-R01a to R6-R01d).** Until the
+fourth review a change was made one rule at a time, ordered by what a
+server leaves that dies after any one call, and rules were taken off
+again when a change was refused. Each review found a state that could
+be left: a set half made, a cleanup that was not retried, a teardown
+that ended its session before taking off its rules, one block of four
+said to be a lock, and a server killed among the four blocks. The
+firewall of Windows has a transaction, in which a change is all or
+nothing, also for a process that dies in it: the firewall drops what
+was not committed when the session ends. Every change of the rules is
+in one now, and none of those states can be made.
 
-The third review found two more (R6-R01a, R6-R01b), both fixed the same
-day. The rules of a change that failed are now taken off before its
-session ends: a session that ended can take nothing off, and the
-stand-in for the firewall refuses it as the firewall does. A teardown
-that is refused is not a teardown: the blocks that went are put back,
-and the lock is on, whole, until it is asked off again. The stand-in says
-whether every family and way is blocked, and the tests compare it with
-what `Enable` and `Disable` leave: on only when all four are, through a
-first set refused at its 1st, 3rd, 4th, 5th, 13th and last rule, a
-teardown refused at each of the four blocks, and a death after each one
-change of a teardown.
+The library has no call for a transaction and keeps the handle of its
+session to itself. `internal/lock` makes the three calls itself
+(`FwpmTransactionBegin0`, `FwpmTransactionCommit0`,
+`FwpmTransactionAbort0` in `fwpuclnt.dll`), on that handle. The handle
+is a field of the library's that it does not give out: it is found by
+name with `reflect`, and if the library changes it is an error and not a
+guess (`TestTheLibraryKeepsItsHandle`). This is the one place where our
+code depends on what a vendored library keeps to itself.
 
-Before R6 there was one provider, the old rules went before the new
-ones were made, and everything of `tuntap.exe` was permitted (R6-01,
-R6-03).
+What the tests say (`internal/lock`, on Windows). The stand-in for the
+firewall has transactions as the firewall has: what a session changes
+is not in the system until it is committed, and is not in the system
+when the change is abandoned or when the process dies in it.
 
-**The lock goes on before the adapter, and again with the tunnel before
-the routes** (R6-01, and found on a machine after R6). The way to the hub
-is found, the lock goes on without the tunnel rule, and only then is the
-adapter made. Before, the adapter was made first, and for a second
-Windows answered the new adapter with traffic of its own by the machine's
-way to the internet: a capture at the card showed the name service asked
-for `client.wns.windows.com` and `time.windows.com`, an NTP packet and
-telemetry over TCP, all from the address of the network. Then the rules
-are made anew with the tunnel, before the routes: with the routes there
-and no lock, traffic would go around the tunnel. A lock that cannot go
-on fails `up`: nothing more is made, and the error says "the network
-lock". After a `up` that failed the lock goes off again, unless the kill
-switch was on. `tuntap kill-switch on` writes config.json first and
-makes the lock follow (section 6). When the lock stays on after a failed
-`up` (the kill switch was on already), `status` shows `Lock: on`.
-
-## 6. Behaviour after a crash: the kill switch
-
-| | off (default) | on |
-|----------------------|--------------------------|--------------------------|
-| rules                | go with the process      | stay in the system       |
-| `tuntap up`          | the lock goes on before the adapter, and with the tunnel before the routes; without a lock there is no tunnel | the same |
-| tunnel down by itself, server dies | machine uses the internet as before | nothing leaves the machine |
-| `tuntap down` | lock off | lock off, the same |
-| turned off again | | `tuntap down` first; without a server, `tuntap kill-switch off` |
-| uninstall | removes what stayed | removes what stayed |
-
-"Should be up" is what config.json says. `tuntap kill-switch on` while
-it says up and the adapter is not there (the server died) puts the lock
-on without the tunnel rule: nothing leaves until the tunnel is up. After
-`tuntap down` it says down: the setting is only saved, and the machine
-stays as it was. Outside full-tunnel mode the setting is only saved too.
-When the lock cannot go on, the command says it and changes nothing.
+- A first set refused at its 1st, 3rd, 4th, 5th, 13th and last rule,
+  with the kill switch off and on, is not in the system at all.
+- The process dies after each one change of a first set, of each of
+  four changes with the tunnel up (the kill switch turned on, turned
+  off, a new tunnel under rules that stay, a new tunnel under rules
+  that go with the process) and of a teardown. Before any other server
+  runs, the firewall has a whole lock or none: never part of one, and
+  never two.
+- What a server of before this one could leave (the provider, the
+  sublayer and 0 to 25 rules, made one by one) is replaced by one
+  change, whatever the next server asks for.
+- A teardown refused at each of the four blocks is not made: the set is
+  whole and on, and the next try takes it off.
+- When a change fails and the firewall does not drop what was made so
+  far (a broken firewall, made in the stand-in), what `Enable` and
+  `Disable` say is what the firewall has, read: on only where all four
+  are blocked.
 
 **The file comes first (R6-R02, after the repeat of R6).** `tuntap
 kill-switch on` or `off` writes config.json first: a restart goes by
@@ -216,16 +194,17 @@ kill switch is not changed": the file, the rules and `status` agree.
 When config.json cannot be put back either, the file says one thing and
 the rules are another. `status` says so in `lock_error` ("config.json
 says the kill switch is true, but the rules did not follow ...") until
-the switch is set again and that is made whole. When the rules asked for
-are on and only rules of before could not be taken off, the change
-stands, and the command says what is besides the rules. Outside
-full-tunnel mode the file is written first too, and nothing is kept of
-a change that was not written.
+the switch is set again and that is made whole. A change of the rules
+that failed is not in the system: the rules are as they were, and so is
+config.json. Outside full-tunnel mode the file is written first too,
+and nothing is kept of a change that was not written.
 
 The tests are in `internal/engine/tunnel_test.go`, each with the tunnel
 up: the file cannot be written, and the lock is not asked; the lock says
 no, and the file goes back; the file cannot go back, and `status` says
-it; rules of before are left, and the change stands.
+it. And, for what the lock reads when a teardown fails: `status` says
+that the lock is still on, or that it is off and rules may be left,
+and not what it said before.
 
 ## 7. The hub
 
@@ -564,6 +543,24 @@ the lock active, and the rest of the D3 review.
 After the third review (R6-R01a, R6-R01b), the same day: the tests of
 `internal/lock` passed on the hub (15). The opt-in test against the real
 firewall was not run again: the paths it takes did not change.
+
+After the fourth review (R6-R01c, R6-R01d), the same day, with every
+change of the rules in a transaction: on the hub, as a task of its own
+with the dead man's switch armed (it did not fire), the whole package of
+`internal/lock` against the real firewall of the hub (17, all passed).
+In `TestTheLockOnThisMachine`:
+
+- A change that was abandoned left nothing: 0 rules, 0 sublayers, 0
+  providers of ours.
+- A process that died in the change of the lock, before rule 1, 2, 3, 4,
+  10 and 25 of a set that stays (the first four are the blocks), left
+  nothing each time: 0 rules, 0 sublayers, 0 providers.
+- The lock on twice in each mode: 25 rules of ours; off: none. 10.5 s.
+
+**Did not run:** a crash of the whole program in a change of the kill
+switch (the process that dies here is the test of the lock), the
+external capture with the tunnel down and the lock active, and the rest
+of the D3 review.
 
 ## 10. The vendored code (rule D3)
 
