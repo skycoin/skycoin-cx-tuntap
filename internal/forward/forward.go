@@ -75,6 +75,14 @@ type Options struct {
 	// Local are the addresses of the hub in the tunnel. A packet of a
 	// client to one of them is for the hub itself.
 	Local []netip.Addr
+	// Tunnel are the networks of the tunnel: the routes of the hub, which
+	// its system sends into the adapter. A packet of a client to one of
+	// their addresses that is not the hub's is for another machine of the
+	// tunnel, and is not sent on (S6-01): sent on, it would go back into
+	// the tunnel from the hub's own socket, and the other machine would
+	// take it as one of the hub's. A hub does not carry its clients to
+	// each other.
+	Tunnel []netip.Prefix
 	// MTU is the largest packet of the adapter.
 	MTU uint32
 	// Dial dials the internet for a client. The default is the dialer of
@@ -107,7 +115,9 @@ const (
 	// maxInFlight is how many connections of TCP are being made at once.
 	maxInFlight = 128
 	// maxFlows is how many connections of TCP and flows of UDP are open
-	// at once. A client cannot use the whole of the hub.
+	// at once, for all the clients together: the clients cannot use the
+	// whole of the hub. One client can take every place of this and of
+	// maxInFlight; the limits are not by client (S6-07, open).
 	maxFlows = 4096
 	// dialTimeout is how long the hub tries to reach the internet for a
 	// connection.
@@ -475,12 +485,13 @@ func (d *Device) toInternet(packet []byte) {
 	if !ok {
 		return
 	}
-	if !dst.IsGlobalUnicast() {
+	if !dst.IsGlobalUnicast() || d.inTunnel(dst) {
 		// For nobody in particular, or for nowhere (a broadcast, the
 		// loopback, a link-local address): nothing is asked of the
 		// internet, and the lists do not count it as passed. On a machine
 		// of the test of M6 the table of the hub showed the discovery
-		// packets of a client as passed.
+		// packets of a client as passed. For another machine of the
+		// tunnel: a hub does not carry its clients to each other (S6-01).
 		return
 	}
 	if protocol == ipv6.ProtocolNumber && d.noWay6() {
@@ -545,15 +556,30 @@ func (d *Device) enter() bool {
 }
 
 // forbidden says whether a client is not sent there: to nowhere, to the
-// hub's own machine by another way than the tunnel.
+// hub's own machine by another way than the tunnel, to another machine of
+// the tunnel (S6-01).
 func (d *Device) forbidden(dst netip.Addr) bool {
 	switch {
 	case !dst.IsValid() || dst.Zone() != "" || dst.IsUnspecified() || dst.IsLoopback() ||
-		dst.IsMulticast() || dst.IsLinkLocalUnicast() || !dst.IsGlobalUnicast():
+		dst.IsMulticast() || dst.IsLinkLocalUnicast() || !dst.IsGlobalUnicast() ||
+		d.inTunnel(dst):
 		return true
 	}
 	for _, own := range d.ownNow() {
 		if own == dst {
+			return true
+		}
+	}
+	return false
+}
+
+// inTunnel says whether dst is in a network of the tunnel (Options.Tunnel).
+// An address of IPv4 written as one of IPv6 is taken as the address of
+// IPv4 it is.
+func (d *Device) inTunnel(dst netip.Addr) bool {
+	dst = dst.Unmap()
+	for _, network := range d.opts.Tunnel {
+		if network.Contains(dst) {
 			return true
 		}
 	}
@@ -820,9 +846,17 @@ func (d *Device) acceptTCP(r *tcp.ForwarderRequest) {
 		r.Complete(true) // says no with a reset
 		return
 	}
-	defer d.flows.Add(-1)
+	// The connection counts until it ends: in pipe, once it is made, and
+	// here until then (S6-06). Counted only while it was being made, an
+	// open connection held no place, and maxFlows bounded nothing.
+	piped := false
+	defer func() {
+		if !piped {
+			d.flows.Add(-1)
+		}
+	}()
 	if d.forbidden(dst.Addr()) {
-		d.opts.Logf("forward: a client asked for %s, which is not reached by this way", dst)
+		d.limitedLog("forward: a client asked for %s, which is not reached by this way", dst)
 		r.Complete(true)
 		return
 	}
@@ -843,9 +877,11 @@ func (d *Device) acceptTCP(r *tcp.ForwarderRequest) {
 		return
 	}
 	r.Complete(false)
+	piped = true
 	d.workers.Add(1)
 	go func() {
 		defer d.workers.Done()
+		defer d.flows.Add(-1)
 		d.pipe(gonet.NewTCPConn(&wq, ep), dst)
 	}()
 }
@@ -911,7 +947,13 @@ func (d *Device) acceptUDP(r *udp.ForwarderRequest) bool {
 	id := r.ID()
 	dst, okDst := addrPort(id.LocalAddress, id.LocalPort)
 	src, okSrc := addrPort(id.RemoteAddress, id.RemotePort)
-	if !okDst || !okSrc || !d.enter() || d.forbidden(dst.Addr()) {
+	if !okDst || !okSrc || !d.enter() {
+		return true
+	}
+	if d.forbidden(dst.Addr()) {
+		// The place it took is given back (S6-06): kept, 4096 packets
+		// to a forbidden address took every place for good.
+		d.flows.Add(-1)
 		return true
 	}
 	// A flow has no handshake: its packets come to the socket that is made
@@ -978,13 +1020,16 @@ func (d *Device) relayUDP(client net.PacketConn, src, dst netip.AddrPort) {
 
 	to := net.UDPAddrFromAddrPort(dst)
 	from := net.UDPAddrFromAddrPort(src)
-	buf := make([]byte, 64*1024)
 	done := make(chan struct{}, 2)
+	// Each way reads into a buffer of its own (S6-09): with one for both,
+	// what one way read could be written over by the other before it was
+	// sent.
 	go func() {
 		defer func() {
 			backend.SetDeadline(time.Now())
 			done <- struct{}{}
 		}()
+		buf := make([]byte, 64*1024)
 		for {
 			n, _, err := client.ReadFrom(buf)
 			if err != nil {
@@ -1001,6 +1046,7 @@ func (d *Device) relayUDP(client net.PacketConn, src, dst netip.AddrPort) {
 			client.SetDeadline(time.Now())
 			done <- struct{}{}
 		}()
+		buf := make([]byte, 64*1024)
 		for {
 			n, addr, err := backend.ReadFrom(buf)
 			if err != nil {

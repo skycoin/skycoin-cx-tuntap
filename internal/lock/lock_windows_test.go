@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -121,6 +122,45 @@ func TestTheFirstRuleOfEachWayBlocksEverything(t *testing.T) {
 				t.Errorf("%q permits remote port %v", r.Name, c.Value)
 			}
 		}
+	}
+}
+
+// TestARequestOfDHCPGoesToItsServersOnly (S6-03): the requests of DHCP and
+// DHCPv6 name where they may go, as in Tailscale and WireGuard. Without
+// it, a program that takes the port 68 talked to the port 67 of any host
+// around the tunnel.
+func TestARequestOfDHCPGoesToItsServersOnly(t *testing.T) {
+	rules, err := makeRules(Options{Tunnel: 7, Hub: hub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]netip.Addr{
+		"permit outbound DHCP request (IPv4)":   {netip.MustParseAddr("255.255.255.255")},
+		"permit outbound DHCPv6 request (IPv6)": {netip.MustParseAddr("ff02::1:2"), netip.MustParseAddr("ff05::1:3")},
+	}
+	for _, r := range rules {
+		addrs, ok := want[r.Name]
+		if !ok {
+			continue
+		}
+		delete(want, r.Name)
+		var got []netip.Addr
+		for _, c := range r.Conditions {
+			if c.Field == wf.FieldIPRemoteAddress {
+				a, isAddr := c.Value.(netip.Addr)
+				if !isAddr {
+					t.Errorf("%q names a remote of %T; want addresses", r.Name, c.Value)
+					continue
+				}
+				got = append(got, a)
+			}
+		}
+		if !slices.Equal(got, addrs) {
+			t.Errorf("%q goes to %v; want %v and nowhere else", r.Name, got, addrs)
+		}
+	}
+	for name := range want {
+		t.Errorf("there is no rule %q", name)
 	}
 }
 

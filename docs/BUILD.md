@@ -899,8 +899,16 @@ With a default route in `routes`, all traffic of the machine goes through
 the tunnel. Windows only, for now.
 
 1. On the hub, say what its clients may reach. The lists of the hub decide
-   for every packet that it forwards: `tuntap allow add 0.0.0.0/0` lets
-   everything of IPv4 pass, and a `deny add` wins over it.
+   for every packet that it forwards, by where it goes: `tuntap allow add
+   0.0.0.0/0` lets everything of IPv4 pass, and a `deny add` wins over it.
+   That takes in the network of the hub itself: its clients reach the
+   other machines there (a router, a printer), as the hub. Deny that
+   network on the hub when they should not (`tuntap deny add
+   192.168.1.0/24`). A client never reaches another client of the hub
+   through it, nor the hub's machine by its other addresses. The lists of
+   the hub do not ask who the client is: `deny add` of the address of a
+   client cuts it off from the hub, but not from the way to the internet
+   (S6-05, open). `tuntap peer remove` cuts it off from both.
 2. On the client, the same. The lists are on every machine, and with the
    default "deny" and an empty allow list a client passes nothing, also in
    a full tunnel.
@@ -921,12 +929,21 @@ What happens then:
 - **The network lock.** Rules in the Windows Filtering Platform stop what
   would go around the tunnel. They permit loopback traffic, the tunnel,
   the UDP that `tuntap.exe` sends to the address and the port of the hub
-  (and nothing else of the program), DHCP and the neighbour discovery of
-  IPv6, and block everything else, IPv4 and IPv6: 25 rules with a tunnel,
-  21 without. They go on before the adapter is made (without the tunnel,
-  21 rules), and again with the tunnel before the routes, so that nothing
-  goes around the tunnel while they are made, and nothing of Windows' own
-  leaves the machine when the adapter appears. A lock that cannot go on
+  (and nothing else of the program), DHCP (a request to the broadcast, or
+  to the servers of DHCPv6, and nowhere else) and the neighbour discovery
+  of IPv6, and block everything else, IPv4 and IPv6: 25 rules with a
+  tunnel, 21 without. They stop what the programs of the machine send and
+  take. What Windows forwards for others is not stopped: virtual machines
+  and WSL behind a translation of addresses of this machine (the Default
+  Switch of Hyper-V, WSL in NAT mode, Docker, the sharing of a
+  connection) and bridged ones. With the tunnel down and the kill switch
+  on, their traffic leaves by the network (S6-04, open). They go on
+  before the adapter is made (without the tunnel, 21 rules), and again
+  with the tunnel before the routes, so that nothing goes around the
+  tunnel while they are made, and nothing of Windows' own leaves the
+  machine when the adapter appears. The rules that stay are not there at
+  the start of Windows, before the firewall loads them: a few frames
+  leave in the first seconds (S6-14, low, open). A lock that cannot go on
   fails `tuntap up`, and the adapter is not made; a change of the lock
   that is refused changes nothing: the rules that were on still are, and
   the command says it. A change of the rules is one change of the

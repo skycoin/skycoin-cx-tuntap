@@ -93,9 +93,14 @@ const (
 )
 
 // linkLocal is fe80::/10, and the routers of it are asked at ff02::2.
+// The servers of DHCP are asked at the broadcast of IPv4, and for IPv6 at
+// ff02::1:2 and ff05::1:3 (RFC 8415, section 7.1).
 var (
 	linkLocal        = netip.MustParsePrefix("fe80::/10")
 	linkLocalRouters = netip.MustParseAddr("ff02::2")
+	broadcast        = netip.MustParseAddr("255.255.255.255")
+	dhcpServers6     = netip.MustParseAddr("ff02::1:2")
+	dhcpServers6Site = netip.MustParseAddr("ff05::1:3")
 )
 
 // session is what the lock does with one session on the firewall. It is
@@ -819,13 +824,23 @@ func makeRules(o Options) ([]*wf.Rule, error) {
 			address(wf.FieldIPLocalInterface, o.Tunnel))
 	}
 
+	// A request of DHCP goes to the broadcast and nowhere else, as in
+	// Tailscale and WireGuard (S6-03): with no address, a program that
+	// takes the port 68 could talk to the port 67 of any host of the
+	// internet around the tunnel. A lease is renewed by broadcast then
+	// (at T2, RFC 2131), and not at T1 to the server by its address.
 	add("DHCP request", weightKnown, true, false, false, true, wf.ActionPermit,
-		udp, port(wf.FieldIPLocalPort, 68), port(wf.FieldIPRemotePort, 67))
+		udp, port(wf.FieldIPLocalPort, 68), port(wf.FieldIPRemotePort, 67),
+		address(wf.FieldIPRemoteAddress, broadcast))
 	add("DHCP response", weightKnown, true, false, true, false, wf.ActionPermit,
 		udp, port(wf.FieldIPLocalPort, 68), port(wf.FieldIPRemotePort, 67))
+	// To the servers of DHCPv6 only (S6-03). Two conditions of one field
+	// are either of them, for the firewall.
 	add("DHCPv6 request", weightKnown, false, true, false, true, wf.ActionPermit,
 		udp, address(wf.FieldIPLocalAddress, linkLocal),
-		port(wf.FieldIPLocalPort, 546), port(wf.FieldIPRemotePort, 547))
+		port(wf.FieldIPLocalPort, 546), port(wf.FieldIPRemotePort, 547),
+		address(wf.FieldIPRemoteAddress, dhcpServers6),
+		address(wf.FieldIPRemoteAddress, dhcpServers6Site))
 	add("DHCPv6 response", weightKnown, false, true, true, false, wf.ActionPermit,
 		udp, address(wf.FieldIPLocalAddress, linkLocal),
 		port(wf.FieldIPLocalPort, 546), port(wf.FieldIPRemotePort, 547),

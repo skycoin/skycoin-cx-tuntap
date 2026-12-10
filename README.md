@@ -25,7 +25,7 @@ security review (S), and is closed only when both pass.
 | M3 | Allow / deny lists | closed (R3, S3 passed) |
 | M4 | CX manager | closed (R4, S4 passed; S4-01 deferred to before S10) |
 | M5 | The program of the tray (a desktop program; it was a web GUI first) | closed (R5, S5 passed on the two Windows machines; R5-D05's reading of the Wails packages and S5-17 are for M10 and the owner) |
-| M6 | Windows: one program (`tuntap`), and all system traffic | coded; R6 done on a reduced scope; waiting for S6 |
+| M6 | Windows: one program (`tuntap`), and all system traffic | closed (R6 passed on a reduced scope; S6 passed on the two Windows machines; S6-04, S6-05 and S6-07 are medium and open, for M10 and the owner) |
 | M7 | macOS | open |
 | M8 | Android | open |
 | M9 | Linux | open |
@@ -104,7 +104,7 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   throughput. See
   `docs/design/M5-desktop-gui.md`, `docs/reviews/R5.md` and
   `docs/reviews/S5.md`.
-- **One program, and all system traffic (M6, waiting for S6):**
+- **One program, and all system traffic (M6, closed):**
   `tuntap` is the window of the tray, the service and every command of the
   terminal; `tuntap-cli` and `tuntap-gui` are gone. On Windows it has no
   console, and a command writes to what it was given or to the console
@@ -124,8 +124,16 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   captures at the card of the client and on the card of the hub, R5
   against R6 in throughput, and `install`, a double-click, "start at
   sign-in" and `uninstall`. Not run: the internet over IPv6 through a hub
-  that has it. See `docs/design/M6-one-program.md` and
-  `docs/design/M6-all-traffic.md`.
+  that has it. S6 ran on the two machines at the desk on 2026-12-11: the
+  leak test with the tunnel down and the kill switch on (nothing but ARP,
+  DHCP and the neighbour discovery of IPv6 on the wire, IPv4 and IPv6),
+  and a crash with the kill switch on (nothing leaves until the tunnel
+  is up again). Three findings of it are medium and open: S6-04 (the
+  lock does not stop what Windows forwards for virtual machines and
+  WSL), S6-05 (a client that the hub's lists deny still has the way to
+  the internet) and S6-07 (the limits of the forwarder are not by
+  client). See `docs/design/M6-one-program.md`,
+  `docs/design/M6-all-traffic.md` and `docs/reviews/S6.md`.
 - On macOS and Linux `tuntap` has every command and says that the window
   does not run there yet (M7 and M9).
 

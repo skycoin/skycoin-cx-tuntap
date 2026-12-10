@@ -15,6 +15,12 @@
 - Changed after the fourth review of R6 (2026-12-10): every change of the
   rules of the lock is one change of the firewall, a transaction
   (section 5).
+- Changed at S6 (2026-12-11, docs/reviews/S6.md): a request of DHCP goes
+  to its servers only (section 5); a client is not carried to another
+  machine of the tunnel, a ping goes where TCP and UDP go, and the limits
+  of the forwarder count what is open (section 7).
+- After S6 (2026-12-11): what its run on the pair showed is at the end
+  of section 9, with how the captures have to be taken there.
 
 ## 1. What it is
 
@@ -95,8 +101,22 @@ tunnel, 21 without.
 | Weight | Permitted                                            |
 |--------|------------------------------------------------------|
 | 15     | loopback; the interface of the tunnel; the UDP that `tuntap.exe` sends to the address and the port of the hub |
-| 12     | DHCP, DHCPv6, the neighbour discovery of IPv6        |
+| 12     | DHCP (a request to 255.255.255.255), DHCPv6 (a request to ff02::1:2 or ff05::1:3), the neighbour discovery of IPv6 |
 | 0      | nothing else: blocked                               |
+
+A request of DHCP names where it goes, as in Tailscale and WireGuard
+(S6-03): before S6 it had no address, and a program that took the port 68
+could talk to the port 67 of any host around the tunnel. A lease is then
+renewed by broadcast, at T2, and not at T1 by the address of its server.
+
+What the rules do not stop (S6-04, open): they are in the layers where a
+program of this machine connects and takes a connection. What Windows
+forwards for others goes by other layers: virtual machines and WSL behind
+a translation of addresses of this machine, and bridged ones. With the
+tunnel up their traffic follows the routes into it; with the tunnel down
+and the kill switch on, it leaves by the network. Neither are there rules
+for the start of Windows, before the firewall has loaded the rules that
+stay (S6-14).
 
 The exception for the program is the connection to the hub and nothing
 else (R6-03): the application `tuntap.exe`, UDP, to the address of the
@@ -268,8 +288,11 @@ R6, to keep this relay and to add ping (R6-04).
   and everything else is dropped (`TestTheStackAnswersInNoNameButItsOwn`).
 - The lists of the hub decide, by the destination of the internet, as for
   every packet. What is refused is counted in `conns`.
-- Not sent: loopback, link-local, multicast, broadcast, and the addresses
-  of the hub itself.
+- Not sent: loopback, link-local, multicast, broadcast, the addresses
+  of the hub itself, and the networks of the tunnel (the routes of the
+  hub). Before S6 a client reached another client through the hub, which
+  dialed it from its own socket, by the adapter: the other client took
+  it for the hub (S6-01). A ping goes where TCP and UDP go (S6-08).
 - **Ping** (R6-04, `internal/forward/echo.go`). An echo request of IPv4
   from a client is sent on by the hub from a raw socket of ICMP, in the
   hub's own name and with an id of its own (0x8000 to 0xbfff). The
@@ -307,6 +330,10 @@ R6, to keep this relay and to add ping (R6-04).
   for a hub without IPv4: none was met.
 - Limits: 4096 flows, 128 connections being made at once, a dial that
   ends after 20 seconds, a UDP flow that is idle for 2 minutes is dropped.
+  A connection of TCP holds its place until it ends (before S6 only while
+  it was made, and what was refused kept its place: S6-06). The limits
+  are for all the clients together, not for each: one client can take
+  them all, and a connection of TCP has no idle time (S6-07, open).
 - The stack checks the checksums of what a client sends (the header of
   IPv4, TCP, UDP), as the stack of a system does with a packet from an
   adapter. The first version told it not to, because "WireGuard had
@@ -654,10 +681,56 @@ passed). The opt-in test against the real firewall was not run again
 for it: the change is in a path it does not take. What R6 left out of
 security is S6's (`docs/steps.txt`).
 
+**After S6, on 2026-12-11: the run of S6 on the pair.** The numbers
+are in `docs/reviews/S6.md`, the last section. What matters here:
+
+- The leak test with the lock on, the kill switch on, the tunnel down
+  and no process (the server killed): three runs, the last with IPv6
+  asked on purpose and a capture without any filter. On the wire: 14
+  frames of the client in six minutes, 10 ARP and 4 DHCP; inside, 36,
+  with the neighbour discovery of IPv6. The same requests with the lock
+  off: 542 frames on the wire.
+- A server killed while `kill-switch on` is asked: config.json is
+  written within 120 ms, and the change of the rules is committed
+  between 200 ms and 800 ms after the command began. That is the
+  interval of the paragraph "A server that dies while the kill switch
+  is turned on", with numbers. Asked 3 s before the
+  kill: with the kill switch on nothing left the client in 62 to 82 s
+  without a tunnel, through the restart of the service and a second try
+  at the adapter.
+- After a crash the service is back after 60 s (Windows restarts it so
+  from the third failure in a day), and the tunnel 2 s later, or 20 s
+  later when the first try at the adapter fails because the adapter of
+  the server before is still there (9 of 14 restarts). With the kill
+  switch off, the lock is off for two seconds between the two tries.
+- A restart of Windows with the kill switch on: the rules that stay are
+  not on for at least the first 19 seconds (S6-14).
+- S6-04 (a packet that the client forwards): only the control ran.
+
+**How the captures were taken**, for the next one who runs there. The
+client is a virtual machine bridged inside the hub, so there are three
+places, and the packet monitor takes one or two of them at a time:
+
+| Place | Component | What is seen | A frame of the client |
+| --- | --- | --- | --- |
+| The card of the hub | 15 on this hub | what the client puts on the wire; not what it sends to the hub itself | Tx, when the client is the sender |
+| The filter of VirtualBox that bridges it | 35 | what the client sends to the hub itself | Rx |
+| The card of the client, started by the task | `nics` | everything the client sends, also what the firewall then stops | Tx |
+
+At the card of the hub, Tx is also what the hub sends down to the
+client. So a frame is the client's only when the client is the sender:
+its address as the source, its address in an ARP, or a request of DHCP.
+A load on the client is needed: with an idle client the captures of the
+crash test showed nothing, whatever the lock did. The waiter of a run
+that locks the client needs many tries: SSH to a locked client fails,
+and the tries go fast while it is open. The clock of the machines is
+UTC + 3:30; the log of the service is in UTC.
+
 **Did not run:** a crash of the whole program in a change of the kill
 switch (the process that dies here is the test of the lock), the
 external capture with the tunnel down and the lock active, and the rest
-of the D3 review.
+of the D3 review. The two of the first ran at S6; the third was read
+there.
 
 ## 10. The vendored code (rule D3)
 

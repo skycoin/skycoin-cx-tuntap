@@ -36,6 +36,11 @@ var (
 	hub6    = netip.MustParseAddr("fd00::1")
 	client6 = netip.MustParseAddr("fd00::2")
 	dns6    = netip.MustParseAddr("2606:4700:4700::1111")
+	// Another client of the hub, of each family (S6-01).
+	other  = netip.MustParseAddr("10.10.0.3")
+	other6 = netip.MustParseAddr("fd00::3")
+	// tunnel is the networks of the tunnel: the routes of the hub.
+	tunnel = []netip.Prefix{netip.MustParsePrefix("10.10.0.0/24"), netip.MustParsePrefix("fd00::/64")}
 )
 
 const (
@@ -491,7 +496,8 @@ func makeRigLocal(t *testing.T, dial func(netip.AddrPort) (net.Conn, error),
 		raw: &fakeRaw{given: make(chan rawReply, 16), closed: make(chan struct{})}}
 	r.lists = &lists{Device: r.adapt}
 	d, err := New(r.lists, Options{
-		Local: local,
+		Local:  local,
+		Tunnel: tunnel,
 		ListenEcho: func(string, string) (net.PacketConn, error) {
 			r.opens++
 			if r.noEcho {
@@ -1054,11 +1060,13 @@ func TestNewNeedsTheLists(t *testing.T) {
 // TestForbiddenIsForNowhere: the addresses no client is sent to, as
 // destinationOf and forbidden see them.
 func TestForbiddenIsForNowhere(t *testing.T) {
-	d := &Device{opts: Options{Local: []netip.Addr{hub}, Own: func() ([]netip.Addr, error) {
-		return []netip.Addr{mine}, nil
-	}}}
+	d := &Device{opts: Options{Local: []netip.Addr{hub}, Tunnel: tunnel,
+		Own: func() ([]netip.Addr, error) { return []netip.Addr{mine}, nil }}}
+	// The machines of the tunnel are not reached by this way, whatever
+	// family the address is written in (S6-01).
 	for _, a := range []string{"127.0.0.1", "::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1",
-		"169.254.1.1", "fe80::1", "255.255.255.255", "192.0.2.99"} {
+		"169.254.1.1", "fe80::1", "255.255.255.255", "192.0.2.99",
+		"10.10.0.2", "10.10.0.3", "10.10.0.255", "::ffff:10.10.0.3", "fd00::3"} {
 		if !d.forbidden(netip.MustParseAddr(a)) {
 			t.Errorf("%s is not forbidden; want it", a)
 		}
@@ -1066,7 +1074,7 @@ func TestForbiddenIsForNowhere(t *testing.T) {
 	if !d.forbidden(netip.Addr{}) {
 		t.Errorf("no address is not forbidden; want it")
 	}
-	for _, a := range []string{"203.0.113.5", "2001:db8::5", "10.10.0.2"} {
+	for _, a := range []string{"203.0.113.5", "2001:db8::5", "192.168.1.10", "10.10.1.2"} {
 		if d.forbidden(netip.MustParseAddr(a)) {
 			t.Errorf("%s is forbidden; want it allowed", a)
 		}

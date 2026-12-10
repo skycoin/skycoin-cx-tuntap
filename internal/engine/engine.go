@@ -915,8 +915,11 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 		// not for the hub itself, or for another machine of the tunnel,
 		// goes on from here. The device sits above the lists, which say
 		// of a forwarded packet what they say of one of the hub itself.
+		// The routes of a hub are the networks of the tunnel: config.json
+		// refuses a default route on a hub. What a client sends there is
+		// for another machine of the tunnel, and does not go on (S6-01).
 		fwd, err = forward.New(flt, forward.Options{
-			Local: cfg.Addresses(), MTU: uint32(cfg.MTU),
+			Local: cfg.Addresses(), Tunnel: cfg.Routes, MTU: uint32(cfg.MTU),
 			Logf: e.log.Printf})
 		if err != nil {
 			err = fmt.Errorf("making the way to the internet for the "+

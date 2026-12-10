@@ -834,7 +834,7 @@ Windows: one program, and all system traffic
   note of part 2 is written and used, not reviewed by a second
   person first.
 
-  [ ] M6   Part 1, the one program: cmd/tuntap is the window program and
+  [x] M6   Part 1, the one program: cmd/tuntap is the window program and
            runs every command in a terminal (tuntap-cli and tuntap-gui
            become one program); "service start" and "sign-in [on|off]";
            install puts the program folder in the PATH of the machine.
@@ -900,6 +900,15 @@ Windows: one program, and all system traffic
            stayed; IPv6; the button of the kill switch in the window; the
            throughput. Both machines are as they were: state folders as
            before (by hash on the hub), no process, no rule, no task.
+           2026-12-11: M6 is closed. R6 passed on the owner's reduced
+           scope, with the checks of security left to S6, and S6 passed
+           after its run on the pair at the desk. For M10 and the owner:
+           S6-04, S6-05 and S6-07 (medium), S6-14 and the other lows
+           (docs/reviews/S6.md), and the internet over IPv6 through a
+           hub that has it. The two test machines were not put back as
+           they were at closing: the hub lost its address on the network
+           during the last check of S6 (docs/reviews/S6.md, "The
+           machines at the end" says what is on them and what to run).
   [x] R6   Tech and code review of M6 (reduced scope).
            2026-12-10: fail; findings and two-machine results are in
            docs/reviews/R6.md. Keep R6 open.
@@ -954,7 +963,7 @@ Windows: one program, and all system traffic
            2026-12-10, ninth review: complete for the owner's reduced
            scope. Cybersecurity checks were excluded. See
            docs/reviews/R6.md for the test results and remaining items.
-  [ ] S6   Security review of M6 (full).
+  [x] S6   Security review of M6 (full).
            Areas: the one program and the network lock, plus every
            area from S0 to S5.
            2026-12-11: the owner asks for S6 to run. R6 closed on a
@@ -986,6 +995,38 @@ Windows: one program, and all system traffic
              itself (design note, section 5).
            What R6 ran of the "Done when" of M6 is in section 9 of
            the design note; S6 says what that is worth.
+           2026-12-11: fail, on 2534302, by Claude (Opus 5.5) with
+           three second reviewers in fresh contexts. The code is read,
+           every area: one high (S6-01: a client reached every other
+           client of the hub, as the hub) and three medium (S6-02: one
+           ICMP message ended the hub's service; S6-03: the DHCP permit
+           of the lock went to any host; S6-06: the limit of the
+           forwarder's flows bounded nothing) are fixed in this change,
+           with tests; three medium are open for the owner (S6-04: the
+           lock does not stop what Windows forwards for virtual
+           machines and WSL; S6-05: a client the hub denies still has
+           its way to the internet; S6-07: the limits of the forwarder
+           are not by client). The fail is for what did not run: the
+           Windows machines were not reachable, so the leak test with
+           the tunnel down and the items above are still to run, with
+           the fix of S6-03. The run is in docs/reviews/S6.md, "For
+           the Windows run".
+           2026-12-11: pass, after the run on the pair at the desk by
+           the maintainer, at the owner's request (docs/reviews/S6.md,
+           the last section). On both machines, with the build of the
+           fixes: the Windows tests, the lock against the real firewall
+           too; S6-01 and S6-02 shown, before and after; the leak test
+           with the lock on, the kill switch on and the tunnel down,
+           three runs, IPv4 and IPv6: only ARP, DHCP and the neighbour
+           discovery of IPv6 on the wire; the server killed 14 times
+           while the switch was turned or settled: with the kill switch
+           on nothing leaves until the tunnel is up again; a restart of
+           the client with the kill switch on (S6-14 seen: 7 frames that
+           no rule permits in the first 19 seconds of Windows). Open for
+           the release or the owner's written acceptance: S6-04, S6-05
+           and S6-07 (medium). Still not run: the internet over IPv6
+           through a hub that has it; WSL on the client; the locked
+           phase of S6-04.
 
 macOS
 

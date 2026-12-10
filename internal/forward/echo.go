@@ -103,7 +103,10 @@ func isPortProtocol(protocol byte) bool {
 // packet is the whole packet of the client.
 func (d *Device) echoRequest(packet []byte) {
 	client, dst, id, seq, payload, ok := echoOf(packet, echoRequest)
-	if !ok {
+	if !ok || d.forbidden(dst) {
+		// Where TCP and UDP are not sent, a ping is not either (S6-08):
+		// the hub's own machine by another way than the tunnel, and
+		// another machine of the tunnel.
 		return
 	}
 	socket, ok := d.echoSocket()
@@ -172,10 +175,16 @@ func (d *Device) echoRead(socket net.PacketConn) {
 
 // echoReply gives an answer of the internet to the client that pinged.
 func (d *Device) echoReply(data []byte, from net.Addr) {
-	// Windows may give the header of IPv4 in front of the message: where
-	// it is, it is passed over.
+	// Go takes the header of IPv4 off what a raw socket reads, on Windows
+	// too (stripIPv4Header in package net). Where a header is still in
+	// front of the message, it is passed over, and only when it fits in
+	// what was read: the first byte may as well be the type of a message
+	// of ICMP, which anyone can send to the hub, and a length read from it
+	// was once taken as it was, and crashed the server (S6-02).
 	if len(data) >= 20 && data[0]>>4 == 4 {
-		data = data[int(data[0]&0x0f)*4:]
+		if header := int(data[0]&0x0f) * 4; header >= 20 && header <= len(data) {
+			data = data[header:]
+		}
 	}
 	id, seq, payload, ok := echoMessageOf(data, echoReply)
 	if !ok {
