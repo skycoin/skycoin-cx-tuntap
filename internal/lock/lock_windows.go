@@ -119,9 +119,10 @@ type session interface {
 	begin() error
 	commit() error
 	abort() error
-	// ended says whether this process ended the session. That is the one
-	// way a session is known to be gone: a change that fails, a rule
-	// that cannot be read, say nothing of the kind (R6-R01g).
+	// ended says whether the session is known to be gone: the firewall
+	// ended it and said so, or it was closed. A change that fails, a
+	// rule that cannot be read, say nothing of the kind (R6-R01g,
+	// R6-R01h).
 	ended() bool
 }
 
@@ -136,13 +137,9 @@ type session interface {
 type realSession struct {
 	*wf.Session
 	handle windows.Handle
-}
-
-// ended says whether the session was closed. The library keeps no handle
-// then.
-func (s realSession) ended() bool {
-	h, err := handleOf(s.Session)
-	return err == nil && h == 0
+	// aborted says that the firewall ended the session itself, and said
+	// so (R6-R01h).
+	aborted bool
 }
 
 var (
@@ -152,9 +149,82 @@ var (
 	transactionAbort0  = fwpuclnt.NewProc("FwpmTransactionAbort0")
 )
 
-func (s realSession) begin() error  { return call(transactionBegin0, uintptr(s.handle), 0) }
-func (s realSession) commit() error { return call(transactionCommit0, uintptr(s.handle)) }
-func (s realSession) abort() error  { return call(transactionAbort0, uintptr(s.handle)) }
+// errSessionAborted is what the firewall gives when it ended the session
+// itself. It is the one word of the firewall that a session is gone,
+// handle or no handle.
+var errSessionAborted = syscall.Errno(windows.FWP_E_SESSION_ABORTED)
+
+// of is what a call on the session gave.
+func (s *realSession) of(err error) error {
+	if errors.Is(err, errSessionAborted) {
+		s.aborted = true
+	}
+	return err
+}
+
+func (s *realSession) AddProvider(p *wf.Provider) error {
+	return s.of(s.Session.AddProvider(p))
+}
+
+func (s *realSession) DeleteProvider(id wf.ProviderID) error {
+	return s.of(s.Session.DeleteProvider(id))
+}
+
+func (s *realSession) AddSublayer(sl *wf.Sublayer) error {
+	return s.of(s.Session.AddSublayer(sl))
+}
+
+func (s *realSession) DeleteSublayer(id wf.SublayerID) error {
+	return s.of(s.Session.DeleteSublayer(id))
+}
+
+func (s *realSession) AddRule(r *wf.Rule) error {
+	return s.of(s.Session.AddRule(r))
+}
+
+func (s *realSession) DeleteRule(id wf.RuleID) error {
+	return s.of(s.Session.DeleteRule(id))
+}
+
+func (s *realSession) Rules() ([]*wf.Rule, error) {
+	rules, err := s.Session.Rules()
+	return rules, s.of(err)
+}
+
+func (s *realSession) Sublayers(providers ...wf.ProviderID) ([]*wf.Sublayer, error) {
+	sublayers, err := s.Session.Sublayers(providers...)
+	return sublayers, s.of(err)
+}
+
+func (s *realSession) Providers() ([]*wf.Provider, error) {
+	providers, err := s.Session.Providers()
+	return providers, s.of(err)
+}
+
+func (s *realSession) begin() error {
+	return s.of(call(transactionBegin0, uintptr(s.handle), 0))
+}
+
+func (s *realSession) commit() error {
+	return s.of(call(transactionCommit0, uintptr(s.handle)))
+}
+
+func (s *realSession) abort() error {
+	return s.of(call(transactionAbort0, uintptr(s.handle)))
+}
+
+// ended says whether the session is gone: the firewall ended it and said
+// so, or it was closed and the library keeps no handle.
+func (s *realSession) ended() bool {
+	return s.aborted || closedHandle(s.Session)
+}
+
+// closedHandle says whether the library closed the session: it keeps no
+// handle then.
+func closedHandle(s *wf.Session) bool {
+	h, err := handleOf(s)
+	return err == nil && h == 0
+}
 
 // call is one call on the interface of the firewall. What it gives that
 // is not zero is the error of Windows.
@@ -190,7 +260,7 @@ var newSession = func(dynamic bool) (session, error) {
 		s.Close()
 		return nil, err
 	}
-	return realSession{Session: s, handle: handle}, nil
+	return &realSession{Session: s, handle: handle}, nil
 }
 
 var (
@@ -292,13 +362,15 @@ func (Locker) Enable(o Options) (on bool, err error) {
 		return true, nil
 	}
 	if same && s.ended() {
-		// The session of the set of this process was ended, and with a
-		// dynamic one its rules. It is no longer the set of this
-		// process: what is on is what the firewall has, and the next
-		// call works from there (R6-R01e). Only an ended session is
-		// dropped: one whose rules cannot be read is kept, with its
-		// rules, and the next change is made in it or the teardown
-		// ends it. It is never left behind (R6-R01g).
+		// The session of the set of this process is gone (R6-R01e): a
+		// dynamic one took its rules. Its handle is released, so that
+		// this process uses it no more (R6-R01h), and the set is no
+		// longer the set of this process: what is on is what the
+		// firewall has, and the next call works from there. Only a
+		// session that is gone counts: one whose rules cannot be read
+		// is kept, with its rules, and the next change is made in it
+		// or the teardown ends it. It is never left behind (R6-R01g).
+		s.Close()
 		held = nil
 	}
 	return afterFailure(errors.Join(err, closeIt()))

@@ -941,6 +941,10 @@ Windows: one program, and all system traffic
            (R6-R01g: a session whose rules could not be read was taken
            for lost, and left behind). Only a session this process ended
            is lost now.
+           2026-12-10, after the seventh review: fail on one more
+           (R6-R01h: a session the firewall cancelled was used again).
+           The word of the firewall that it ended a session is taken
+           now, and the handle is released.
   [ ] S6   Security review of M6 (full).
            Areas: the one program and the network lock, plus every
            area from S0 to S5.

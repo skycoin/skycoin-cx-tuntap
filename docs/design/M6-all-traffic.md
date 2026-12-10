@@ -147,8 +147,12 @@ below.)
   it. A session counts as gone only when this process ended it
   (R6-R01g): one whose rules cannot be read is kept, with its rules. The
   next change is made in it, or the teardown ends it; it is never left
-  behind. Ended, it is no longer the set of this process: what is on is
-  read as it is, and the next request works from there.
+  behind. Gone it is no longer the set of this process: its handle is
+  released, what is on is read as it is, and the next request works from
+  there. Gone means one of two things: this process closed it, or the
+  firewall ended it and said so with `FWP_E_SESSION_ABORTED` (R6-R01h).
+  The library keeps its handle after that; the lock takes the word of
+  the firewall and not the handle.
 - **At the start of the server**, when config.json says the adapter
   stays down, the lock is off whatever the kill switch says (it keeps
   the lock only while the tunnel should be up): what a server that died
@@ -607,6 +611,16 @@ one whole set, also after a change that was not abandoned; the teardown
 ends the session and leaves nothing, after the fault and also while the
 rules cannot be read. The opt-in test against the real firewall was not
 run again: the change is in a path it does not take.
+
+After the seventh review (R6-R01h), the same day, the whole package
+again on the hub the same way (20 all passed): the firewall
+ends the session of the set of this process and says so, at the first
+call of a change and in the middle of one, with the kill switch off and
+on. The handle is released, what is on is read as it is (the rules of a
+set that stays are still there), and the same request again makes one
+whole set. The values of the results of the firewall are those the
+vendored `golang.org/x/sys/windows` names; `certutil -error` on the hub
+gave the same for `FWP_E_TXN_ABORTED`.
 
 **Did not run:** a crash of the whole program in a change of the kill
 switch (the process that dies here is the test of the lock), the

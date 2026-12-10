@@ -251,13 +251,15 @@ type fakeFirewall struct {
 }
 
 type fakeSession struct {
-	f        *fakeFirewall
-	dynamic  bool
-	open     bool
-	dead     bool
-	made     []any    // what a dynamic session made: a provider, a sublayer, a rule
-	txn      []func() // undoes, the last first, what the change that runs changed
-	cantRead bool     // its rules cannot be read, while it is open
+	f         *fakeFirewall
+	dynamic   bool
+	open      bool
+	dead      bool
+	made      []any    // what a dynamic session made: a provider, a sublayer, a rule
+	txn       []func() // undoes, the last first, what the change that runs changed
+	cantRead  bool     // its rules cannot be read, while it is open
+	cancelAt  int      // the call, from 1, at which the firewall ends the session
+	cancelled bool
 }
 
 var (
@@ -267,8 +269,26 @@ var (
 
 // step refuses a change when the session is gone. The caller has f.mu.
 func (s *fakeSession) step() error {
+	if s.cancelled {
+		return errSessionAborted
+	}
 	if s.dead || !s.open {
 		return errGone // as the firewall of Windows: a session that ended can do nothing
+	}
+	if s.cancelAt > 0 {
+		s.cancelAt--
+		if s.cancelAt == 0 {
+			// The firewall ends the session itself, and says so. The
+			// handle is still there: the session is open. What it did
+			// not commit is gone, and the rules of a dynamic session
+			// with it.
+			s.cancelled = true
+			s.roll()
+			if s.dynamic {
+				s.f.lose(s.made)
+			}
+			return errSessionAborted
+		}
 	}
 	return nil
 }
@@ -457,8 +477,8 @@ func (s *fakeSession) DeleteRule(id wf.RuleID) error {
 func (s *fakeSession) Rules() ([]*wf.Rule, error) {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
-	if s.dead || !s.open {
-		return nil, errGone
+	if err := s.step(); err != nil {
+		return nil, err
 	}
 	if s.cantRead {
 		return nil, errRefused
@@ -473,8 +493,8 @@ func (s *fakeSession) Rules() ([]*wf.Rule, error) {
 func (s *fakeSession) Sublayers(providers ...wf.ProviderID) ([]*wf.Sublayer, error) {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
-	if s.dead || !s.open {
-		return nil, errGone
+	if err := s.step(); err != nil {
+		return nil, err
 	}
 	var sublayers []*wf.Sublayer
 	for _, sl := range s.f.sublayers {
@@ -490,8 +510,8 @@ func (s *fakeSession) Sublayers(providers ...wf.ProviderID) ([]*wf.Sublayer, err
 func (s *fakeSession) Providers() ([]*wf.Provider, error) {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
-	if s.dead || !s.open {
-		return nil, errGone
+	if err := s.step(); err != nil {
+		return nil, err
 	}
 	var providers []*wf.Provider
 	for _, p := range s.f.providers {
@@ -503,16 +523,20 @@ func (s *fakeSession) Providers() ([]*wf.Provider, error) {
 // Close ends the session. A change that was not committed goes with it,
 // unless the firewall is broken (failAbort). A dynamic session takes what
 // it made along, as Windows does when the process ends.
-// ended says whether the session was ended.
+// ended says whether the session is gone.
 func (s *fakeSession) ended() bool {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
-	return !s.open
+	return s.cancelled || !s.open
 }
 
 func (s *fakeSession) Close() error {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
+	if s.cancelled {
+		s.open = false
+		return nil
+	}
 	if s.dead || !s.open {
 		return nil
 	}
@@ -781,6 +805,14 @@ func (f *fakeFirewall) read(n int, can bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sessions[n].cantRead = !can
+}
+
+// cancel makes the firewall end the n-th session of it (from 0) at its
+// next at-th call, as it does when it aborts a session: the handle stays.
+func (f *fakeFirewall) cancel(n, at int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sessions[n].cancelAt = at
 }
 
 // isDead says whether the process died in what ran.
@@ -1326,6 +1358,41 @@ func TestASetWhoseRulesCannotBeReadIsNotDropped(t *testing.T) {
 			}
 			if on, err := (Locker{}).Disable(); on || err != nil || !f.nothing() || f.openSessions() != 0 {
 				t.Errorf("%s: Disable says on %v, %v, and %d rules and %d objects are left, %d sessions open; want off, nothing, no session",
+					what, on, err, f.total(), f.objects(), f.openSessions())
+			}
+		}
+	}
+}
+
+// TestACancelledSessionIsReleasedAndNotUsedAgain (R6-R01h): the firewall
+// ends the session of the set this process has on, and says so, at the
+// first call of a change or in the middle of one. The handle is still
+// there and the session is open. That is a session gone, unlike one
+// whose rules cannot be read: the handle is released, what is on is read
+// as it is (the rules of a set that stays are still there), and the next
+// request, the same one, makes one whole set from there.
+func TestACancelledSessionIsReleasedAndNotUsedAgain(t *testing.T) {
+	for _, stay := range []bool{false, true} {
+		m := modeOf(stay)
+		for _, at := range []int{1, 10} {
+			what := fmt.Sprintf("stay %v, cancelled at call %d", stay, at)
+			f := newFakeFirewall()
+			install(t, f)
+			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub}); !on || err != nil {
+				t.Fatalf("%s: the first set: on %v, %v", what, on, err)
+			}
+			f.cancel(0, at)
+			on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub})
+			if !errors.Is(err, errSessionAborted) || on != f.covered() || on != stay {
+				t.Errorf("%s: the change says on %v, %v; want the word that the session is gone, and what the firewall has: on %v", what, on, err, stay)
+			}
+			if n := f.openSessions(); n != 0 {
+				t.Errorf("%s: %d sessions are still open after the change; want none: the handle that is stale is released", what, n)
+			}
+			// The same request again.
+			if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub}); !on || err != nil ||
+				!f.oneSet(m) || !f.whole() || !f.covered() || f.openSessions() != 1 {
+				t.Errorf("%s: asked again: Enable says on %v, %v; %d rules and %d objects are there, %d sessions open; want on, nothing, one whole set, one session",
 					what, on, err, f.total(), f.objects(), f.openSessions())
 			}
 		}
