@@ -237,7 +237,10 @@ type fakeFirewall struct {
 	failAbort        bool
 	breakOnAbortFail bool
 	failOpen         bool // the firewall cannot be opened
-	added            int
+	// wontEndAt is the number (from 0) of a session that the firewall
+	// will not end, from the moment it is made; -1 for none.
+	wontEndAt int
+	added     int
 	// least is the fewest rules there were just before one was taken
 	// off: the lock has no gap when that is never below a whole set.
 	least int
@@ -564,7 +567,7 @@ func (s *fakeSession) own(id any) {
 func newFakeFirewall() *fakeFirewall {
 	return &fakeFirewall{providers: map[wf.ProviderID]*wf.Provider{},
 		sublayers: map[wf.SublayerID]*wf.Sublayer{}, rules: map[wf.RuleID]*wf.Rule{},
-		least: 1 << 30}
+		least: 1 << 30, wontEndAt: -1}
 }
 
 // install makes the lock use f, and puts the lock of the process back at
@@ -578,7 +581,7 @@ func install(t *testing.T, f *fakeFirewall) {
 		if f.failOpen {
 			return nil, errRefused
 		}
-		s := &fakeSession{f: f, dynamic: dynamic, open: true}
+		s := &fakeSession{f: f, dynamic: dynamic, open: true, wontEnd: len(f.sessions) == f.wontEndAt}
 		f.sessions = append(f.sessions, s)
 		return s, nil
 	}
@@ -1505,6 +1508,28 @@ func TestWhatIsOnIsReadWhenTheRulesCannotEvenBeAskedFor(t *testing.T) {
 			t.Errorf("%d rules left, open again: Enable says on %v, %v; %d rules and %d objects are there; want on, nothing, one whole set",
 				c.left, on, err, f.total(), f.objects())
 		}
+	}
+}
+
+// TestTheSessionOfAReadingIsEndedToo: a change fails, what is on is
+// read, and the session of the reading will not end. That is said with
+// the rest, and the session is kept: the teardown ends it (R6, ninth
+// review).
+func TestTheSessionOfAReadingIsEndedToo(t *testing.T) {
+	f := newFakeFirewall()
+	install(t, f)
+	f.failAddAt = 5
+	f.wontEndAt = 1 // the session of the reading: the second one made
+	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true, Hub: hub}); on ||
+		!errors.Is(err, errRefused) || !strings.Contains(err.Error(), "would not end") {
+		t.Errorf("Enable says on %v, %v; want off, the refusal of the change, and that the session of the reading would not end", on, err)
+	}
+	if n := f.openSessions(); n != 1 {
+		t.Errorf("%d sessions are open; want the one that would not end", n)
+	}
+	f.ends(1, true)
+	if on, err := (Locker{}).Disable(); on || err != nil || !f.nothing() || f.openSessions() != 0 {
+		t.Errorf("Disable says on %v, %v, and %d sessions are open; want off, nothing, none", on, err, f.openSessions())
 	}
 }
 

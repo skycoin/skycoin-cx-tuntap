@@ -645,6 +645,15 @@ itself, once through the library) and the second close of a handle is a
 crash of the process in the firewall of Windows. The unit tests cannot
 see that; the live test can. It closes once now.
 
+After the ninth review R6 was closed, on the owner's reduced scope
+(2026-12-10). It left one thing for the maintainer: the error of a
+session of a reading that would not end was dropped. It is said with
+the rest now. The test of it (`TestTheSessionOfAReadingIsEndedToo`) and
+the other unit tests of the lock ran on the hub on 2026-12-11 (22, all
+passed). The opt-in test against the real firewall was not run again
+for it: the change is in a path it does not take. What R6 left out of
+security is S6's (`docs/steps.txt`).
+
 **Did not run:** a crash of the whole program in a change of the kill
 switch (the process that dies here is the test of the lock), the
 external capture with the tunnel down and the lock active, and the rest

@@ -564,13 +564,21 @@ func afterFailure(err error) (bool, error) {
 }
 
 // coverage reads from the firewall whether a whole lock of ours is on: a
-// block for every family and way, under a provider of ours.
-func coverage() (bool, error) {
+// block for every family and way, under a provider of ours. The session
+// of the reading ends with it. Would it not end, that is said with the
+// rest, and it is kept for the next change or the teardown (R6, ninth
+// review): no error is dropped.
+func coverage() (on bool, err error) {
 	s, err := newSession(false)
 	if err != nil {
 		return false, fmt.Errorf("opening the firewall of Windows: %w", err)
 	}
-	defer endSession(s)
+	on, err = covering(s)
+	return on, errors.Join(err, endSession(s))
+}
+
+// covering reads in a session whether a whole lock of ours is on.
+func covering(s session) (bool, error) {
 	rules, err := s.Rules()
 	if err != nil {
 		return false, fmt.Errorf("reading the rules of the firewall: %w", err)
