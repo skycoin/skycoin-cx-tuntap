@@ -48,9 +48,13 @@ var ErrUnsupported = errors.New("the network lock is not supported on this syste
 // rules that were on before still are, what was made of the new set is
 // taken off, and the error says it. They are never on twice.
 //
-// A set is made with its block first. What a server that died in a change
-// left is found again at the next call, and is gone when that returns
-// without a Left.
+// A set is made with its block first, one for each family and way. What
+// is on is said to be on only when each of the four has its block: part
+// of a lock is no lock. What a server that died in a change left is found
+// again at the next call, and is gone when that returns without a Left.
+//
+// A teardown that is refused is not a teardown: the set is put back whole,
+// and Disable gives the error.
 //
 // Disable takes every rule of tuntap off, also those that a server that
 // died left when the kill switch was on. It is asked for at "down", at

@@ -921,6 +921,11 @@ Windows: one program, and all system traffic
            open from R6-03 and R6-06: the external capture with the
            tunnel down and the lock active, and the rest of the D3
            review.
+           2026-12-10, after the third review: fail on two more of the
+           lock (R6-R01a: the session of a failed change ended before
+           its rules were taken off; R6-R01b: one block of four was said
+           to be a lock). Both are fixed, and a teardown that is refused
+           puts the set back whole. The lock tests ran on the hub.
   [ ] S6   Security review of M6 (full).
            Areas: the one program and the network lock, plus every
            area from S0 to S5.

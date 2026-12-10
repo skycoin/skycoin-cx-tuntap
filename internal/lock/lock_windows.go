@@ -24,11 +24,13 @@ import (
 // change as one. So a change is ordered by what a server that dies in
 // between leaves (R6-R01):
 //
-//   - A set is made with its block first, and no permit is ever there
-//     without the block of its family and way. A change that fails leaves
-//     the machine no more open than it was: a set that was on is still
-//     the lock, whole, and with none the block of the set that could not
-//     be made stays.
+//   - A set is made with its block first, one for each family and way,
+//     and no permit is ever there without the block of its family and
+//     way. A change that fails leaves the machine no more open than it
+//     was: a set that was on is still the lock, whole, and with none the
+//     four blocks of the set that could not be made stay. What is on is
+//     said to be on only when every family and way is blocked: part of a
+//     lock is no lock.
 //   - A new set is complete before the set it replaces goes.
 //   - What a server that died in between left is found again, by the
 //     provider it was made under. The set asked for is made whole, the
@@ -36,7 +38,9 @@ import (
 //     taken off is said (Left), and the next call takes it off, also one
 //     that asks for the same set again.
 //   - A set is taken off with its block first: a server that dies while
-//     the lock goes leaves the machine as it was before the lock.
+//     the lock goes leaves the machine as it was before the lock. A
+//     teardown that is refused is not a teardown: the blocks that went are
+//     put back, and the lock is on, whole, until it is asked off again.
 
 const (
 	providerName  = "tuntap"
@@ -142,8 +146,9 @@ type setOn struct {
 //
 // A change that fails leaves the machine no more open than it was: the
 // rules that were on still are, and nothing of the change (R6-R01). The
-// one exception is a set that stays, made where no set was on: its block
-// is left, and what is on is said to be not as asked.
+// one exception is a set that stays, made where no set was on: its four
+// blocks are left when all four were made, and what is on is said to be
+// not as asked. Were fewer made, they go too, and nothing is on.
 //
 // When the rules asked for are on and rules of before could not be taken
 // off, the error is a Left: the next call takes them off, also a call
@@ -176,16 +181,14 @@ func (Locker) Enable(o Options) (on bool, err error) {
 		left  []*wf.Rule // under the provider of the mode, and not the old set
 		stale []*wf.Rule // under the provider of the other mode
 		made  []func() error
-		// added is what this made, the block first. blockMade says
-		// whether a block of this is among it.
-		added     []*wf.Rule
-		blockMade bool
+		// added is what this made, the blocks first.
+		added []*wf.Rule
 		// complete is set when the new set is whole and is what this
 		// process has on. From then a Left is no failure: the undo must
 		// not take the new set off.
 		complete bool
 		// guarded says whether a set of before is the lock meanwhile: the
-		// old set, or what was left with a block.
+		// old set, or what was left that blocks every family and way.
 		guarded = old != nil
 		closeIt = func() error { return nil }
 	)
@@ -194,19 +197,21 @@ func (Locker) Enable(o Options) (on bool, err error) {
 		if err == nil || complete {
 			return
 		}
-		// The session of the change ends: it holds nothing from here on.
-		// What stayed in it stays without it.
-		errs := closeIt()
-		errs = errors.Join(errs, takeRules(s, ruleIDs(byAction(added, wf.ActionPermit))))
-		// Where a set of before is the lock, all of this goes, the block
+		errs := takeRules(s, ruleIDs(byAction(added, wf.ActionPermit)))
+		// Where a set of before is the lock, all of this goes, the blocks
 		// last: that set is whole, and nothing is besides it. Where none
-		// is, the block of a set that stays is left: half made, the set
-		// blocks too much and never too little.
-		stays := !guarded && want.stay && blockMade
+		// is, the blocks of a set that stays are left when all four were
+		// made: the machine is locked, and what is on is said to be not
+		// as asked. With fewer they go too: part of a lock is no lock.
+		stays := !guarded && want.stay && covers(added)
 		if !stays {
 			errs = errors.Join(errs, takeRules(s, ruleIDs(byAction(added, wf.ActionBlock))),
 				unmake(made))
 		}
+		// The session ends last. What it made ends with it only when the
+		// session is a dynamic one, and what stays needs it no longer;
+		// but a session that ended can take nothing off.
+		errs = errors.Join(errs, closeIt())
 		err = errors.Join(err, errs)
 		on = guarded || stays
 	}()
@@ -232,7 +237,7 @@ func (Locker) Enable(o Options) (on bool, err error) {
 	} else if stale, err = rulesOf(s, other.provider); err != nil {
 		return false, err
 	}
-	guarded = guarded || blocks(left) || blocks(stale)
+	guarded = guarded || covers(left, stale)
 
 	// The provider and the sublayer of the mode are made where they are
 	// not: a server that died may have made one and not the other.
@@ -265,7 +270,6 @@ func (Locker) Enable(o Options) (on bool, err error) {
 			return false, fmt.Errorf("making the rule %q: %w", r.Name, err)
 		}
 		added = append(added, r)
-		blockMade = blockMade || r.Action == wf.ActionBlock
 	}
 	complete = true
 	held = &setOn{s: s, mode: want, opts: o, rules: ruleIDs(added)}
@@ -342,9 +346,30 @@ func without(rules []*wf.Rule, ids []wf.RuleID) []*wf.Rule {
 	return rest
 }
 
-// blocks says whether there is a block among rules.
-func blocks(rules []*wf.Rule) bool {
-	return len(byAction(rules, wf.ActionBlock)) > 0
+// blockLayers are the layers a set blocks: both families, both ways. A
+// lock is on when each has a block.
+var blockLayers = []wf.LayerID{
+	wf.LayerALEAuthConnectV4, wf.LayerALEAuthConnectV6,
+	wf.LayerALEAuthRecvAcceptV4, wf.LayerALEAuthRecvAcceptV6,
+}
+
+// covers says whether among the rules there is a block for every family
+// and way.
+func covers(rules ...[]*wf.Rule) bool {
+	there := map[wf.LayerID]bool{}
+	for _, rs := range rules {
+		for _, r := range rs {
+			if r.Action == wf.ActionBlock {
+				there[r.Layer] = true
+			}
+		}
+	}
+	for _, layer := range blockLayers {
+		if !there[layer] {
+			return false
+		}
+	}
+	return true
 }
 
 // byAction is the rules with an action, in their order.
@@ -389,23 +414,48 @@ func (on *setOn) take() error {
 
 // takeSet takes off what there is of a mode: its rules, the block first,
 // then its sublayer and its provider. With nothing there it does nothing.
+//
+// When a block cannot be taken off, the set is neither whole nor off. The
+// blocks that went are put back, and the error says it: the lock is on,
+// whole, until it is asked off again. So what is on is never part of a
+// lock when this returns. (A server that dies in between is another
+// matter: the next call finds what it left.)
 func takeSet(s session, m mode) error {
 	rules, err := rulesOf(s, m.provider)
 	if err != nil {
 		return err
 	}
-	var ids []wf.RuleID
+	var blocks, rest []*wf.Rule
 	for _, r := range rules {
 		if r.Action == wf.ActionBlock {
-			ids = append(ids, r.ID)
+			blocks = append(blocks, r)
+		} else {
+			rest = append(rest, r)
 		}
 	}
-	for _, r := range rules {
-		if r.Action != wf.ActionBlock {
-			ids = append(ids, r.ID)
+	var (
+		gone []*wf.Rule // the blocks that went
+		errs []error
+	)
+	for _, r := range blocks {
+		if err := s.DeleteRule(r.ID); err != nil {
+			errs = append(errs, fmt.Errorf("taking a rule of tuntap off: %w", err))
+			continue
 		}
+		gone = append(gone, r)
 	}
-	errs := []error{takeRules(s, ids)}
+	if len(errs) > 0 {
+		for _, r := range gone {
+			// As it was made: under the provider, the sublayer and the
+			// way of its mode, whatever the reading of it left out.
+			r.Provider, r.Sublayer, r.Persistent = m.provider, m.sublayer, m.stay
+			if err := s.AddRule(r); err != nil {
+				errs = append(errs, fmt.Errorf("putting the block %q back: %w", r.Name, err))
+			}
+		}
+		return errors.Join(errs...)
+	}
+	errs = []error{takeRules(s, ruleIDs(rest))}
 	if sublayers, err := s.Sublayers(m.provider); err == nil {
 		for _, sublayer := range sublayers {
 			if err := s.DeleteSublayer(sublayer.ID); err != nil {

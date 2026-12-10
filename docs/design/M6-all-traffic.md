@@ -121,10 +121,12 @@ one, so one set is made complete before the other goes.)
   set complete under its own provider, then takes the other off.
 - **Refused half-way:** all that was made of the new set is taken off,
   the block last. The rules that were on still are, whole and alone, and
-  the error says it. Where no set was on, the block of a set that stays
-  is left, because nothing else is the lock, and `status` says "the
-  network lock is on, but not as asked". Half made, a set blocks too
-  much and never too little.
+  the error says it. Where no set was on, the four blocks of a set that
+  stays are left when all four were made, because nothing else is the
+  lock, and `status` says "the network lock is on, but not as asked".
+  When the refusal came among the blocks, they go too and nothing is on:
+  part of a lock is no lock, and is not said to be one. What is on is
+  said to be on only when every family and way is blocked.
 - **What a server that died left** is found by its provider at the next
   call. The provider and the sublayer are made only where they are not,
   the set asked for is made whole, the block first, and only then what
@@ -155,6 +157,18 @@ returns, with nothing besides. A cleanup that is refused is said as a
 The first version of this change took the new set off again after a
 change that was made and had only rules of before left: the test with a
 death after each change found it.
+
+The third review found two more (R6-R01a, R6-R01b), both fixed the same
+day. The rules of a change that failed are now taken off before its
+session ends: a session that ended can take nothing off, and the
+stand-in for the firewall refuses it as the firewall does. A teardown
+that is refused is not a teardown: the blocks that went are put back,
+and the lock is on, whole, until it is asked off again. The stand-in says
+whether every family and way is blocked, and the tests compare it with
+what `Enable` and `Disable` leave: on only when all four are, through a
+first set refused at its 1st, 3rd, 4th, 5th, 13th and last rule, a
+teardown refused at each of the four blocks, and a death after each one
+change of a teardown.
 
 Before R6 there was one provider, the old rules went before the new
 ones were made, and everything of `tuntap.exe` was permitted (R6-01,
@@ -546,6 +560,10 @@ went on twice, none after it went off, 7.2 s, and no task left. The
 runs of this section again with this program (a server killed while the
 kill switch is turned), the external capture with the tunnel down and
 the lock active, and the rest of the D3 review.
+
+After the third review (R6-R01a, R6-R01b), the same day: the tests of
+`internal/lock` passed on the hub (15). The opt-in test against the real
+firewall was not run again: the paths it takes did not change.
 
 ## 10. The vendored code (rule D3)
 
