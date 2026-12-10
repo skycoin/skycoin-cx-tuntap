@@ -937,6 +937,10 @@ Windows: one program, and all system traffic
            errors did not read the firewall). Both are fixed. The live
            test now has a process that dies while the kill switch is
            turned on, and the engine tests have the restart after it.
+           2026-12-10, after the sixth review: fail on one more
+           (R6-R01g: a session whose rules could not be read was taken
+           for lost, and left behind). Only a session this process ended
+           is lost now.
   [ ] S6   Security review of M6 (full).
            Areas: the one program and the network lock, plus every
            area from S0 to S5.

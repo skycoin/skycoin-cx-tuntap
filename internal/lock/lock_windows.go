@@ -119,6 +119,10 @@ type session interface {
 	begin() error
 	commit() error
 	abort() error
+	// ended says whether this process ended the session. That is the one
+	// way a session is known to be gone: a change that fails, a rule
+	// that cannot be read, say nothing of the kind (R6-R01g).
+	ended() bool
 }
 
 // realSession is a session of the library of the firewall, with the
@@ -132,6 +136,13 @@ type session interface {
 type realSession struct {
 	*wf.Session
 	handle windows.Handle
+}
+
+// ended says whether the session was closed. The library keeps no handle
+// then.
+func (s realSession) ended() bool {
+	h, err := handleOf(s.Session)
+	return err == nil && h == 0
 }
 
 var (
@@ -280,11 +291,14 @@ func (Locker) Enable(o Options) (on bool, err error) {
 		}
 		return true, nil
 	}
-	if same && !alive(s) {
-		// The session of the set of this process is gone, and with a
+	if same && s.ended() {
+		// The session of the set of this process was ended, and with a
 		// dynamic one its rules. It is no longer the set of this
 		// process: what is on is what the firewall has, and the next
-		// call works from there (R6-R01e).
+		// call works from there (R6-R01e). Only an ended session is
+		// dropped: one whose rules cannot be read is kept, with its
+		// rules, and the next change is made in it or the teardown
+		// ends it. It is never left behind (R6-R01g).
 		held = nil
 	}
 	return afterFailure(errors.Join(err, closeIt()))
@@ -366,12 +380,6 @@ func afterFailure(err error) (bool, error) {
 		return false, errors.Join(err, fmt.Errorf("whether the network lock is on is not known: %w", verr))
 	}
 	return on, err
-}
-
-// alive says whether a session can still be asked something.
-func alive(s session) bool {
-	_, err := s.Rules()
-	return err == nil
 }
 
 // coverage reads from the firewall whether a whole lock of ours is on: a

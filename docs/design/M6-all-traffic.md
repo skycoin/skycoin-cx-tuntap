@@ -144,9 +144,11 @@ below.)
   process** (R6-R01e): a dynamic one would take its rules with it. When
   even the abandoning of the change is refused, what it changed stays
   with the session, outside the system, until the next change abandons
-  it. Is the session gone with the fault, it is no longer the set of
-  this process: what is on is read as it is, and the next request works
-  from there.
+  it. A session counts as gone only when this process ended it
+  (R6-R01g): one whose rules cannot be read is kept, with its rules. The
+  next change is made in it, or the teardown ends it; it is never left
+  behind. Ended, it is no longer the set of this process: what is on is
+  read as it is, and the next request works from there.
 - **At the start of the server**, when config.json says the adapter
   stays down, the lock is off whatever the kill switch says (it keeps
   the lock only while the tunnel should be up): what a server that died
@@ -596,6 +598,15 @@ package again on the hub the same way (19, all passed; 20.0 s):
 - `Enable` with options that are not good, and with a firewall that
   cannot be opened, while a set of a server before is on: what is on is
   read, or said to be not known.
+
+After the sixth review (R6-R01g), the same day, the unit tests of
+`internal/lock` on the hub (18 passed): the session of the set of this
+process is open and its rules cannot be read, with the kill switch off
+and on. The set is kept with its session; a change after the fault is
+one whole set, also after a change that was not abandoned; the teardown
+ends the session and leaves nothing, after the fault and also while the
+rules cannot be read. The opt-in test against the real firewall was not
+run again: the change is in a path it does not take.
 
 **Did not run:** a crash of the whole program in a change of the kill
 switch (the process that dies here is the test of the lock), the

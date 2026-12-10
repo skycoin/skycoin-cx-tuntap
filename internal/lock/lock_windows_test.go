@@ -251,12 +251,13 @@ type fakeFirewall struct {
 }
 
 type fakeSession struct {
-	f       *fakeFirewall
-	dynamic bool
-	open    bool
-	dead    bool
-	made    []any    // what a dynamic session made: a provider, a sublayer, a rule
-	txn     []func() // undoes, the last first, what the change that runs changed
+	f        *fakeFirewall
+	dynamic  bool
+	open     bool
+	dead     bool
+	made     []any    // what a dynamic session made: a provider, a sublayer, a rule
+	txn      []func() // undoes, the last first, what the change that runs changed
+	cantRead bool     // its rules cannot be read, while it is open
 }
 
 var (
@@ -459,6 +460,9 @@ func (s *fakeSession) Rules() ([]*wf.Rule, error) {
 	if s.dead || !s.open {
 		return nil, errGone
 	}
+	if s.cantRead {
+		return nil, errRefused
+	}
 	var rules []*wf.Rule
 	for _, r := range s.f.rules {
 		rules = append(rules, r)
@@ -499,6 +503,13 @@ func (s *fakeSession) Providers() ([]*wf.Provider, error) {
 // Close ends the session. A change that was not committed goes with it,
 // unless the firewall is broken (failAbort). A dynamic session takes what
 // it made along, as Windows does when the process ends.
+// ended says whether the session was ended.
+func (s *fakeSession) ended() bool {
+	s.f.mu.Lock()
+	defer s.f.mu.Unlock()
+	return !s.open
+}
+
 func (s *fakeSession) Close() error {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
@@ -762,6 +773,14 @@ func (f *fakeFirewall) waysBlocked() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.blockKeys())
+}
+
+// read makes the n-th session of the firewall (from 0) able or unable to
+// read its rules: a fault of reading, with the session open.
+func (f *fakeFirewall) read(n int, can bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sessions[n].cantRead = !can
 }
 
 // isDead says whether the process died in what ran.
@@ -1252,6 +1271,64 @@ func TestAChangeThatFailsAndIsNotAbandoned(t *testing.T) {
 		// The fault clears: the next request works from what is there.
 		f.failAddAt, f.failAbort, f.breakOnAbortFail = 0, false, false
 		good(t, f, "after the session is gone and the fault clears")
+	}
+}
+
+// TestASetWhoseRulesCannotBeReadIsNotDropped (R6-R01g): the session of
+// the set this process has on is open, and its rules cannot be read: a
+// change in it fails. That is no confirmed loss. The set is kept, with
+// its session: a change that comes after the fault is made in it, and
+// the teardown ends it, also while the rules cannot be read. No session
+// is left behind.
+func TestASetWhoseRulesCannotBeReadIsNotDropped(t *testing.T) {
+	for _, stay := range []bool{false, true} {
+		m := modeOf(stay)
+		for _, c := range []struct {
+			name     string
+			notLeft  bool // the abandoning of the change is refused too
+			teardown bool
+			clear    bool // the fault clears first
+		}{
+			{"a change after the fault", false, false, true},
+			{"a change after one that was not abandoned", true, false, true},
+			{"the teardown after the fault", false, true, true},
+			{"the teardown while the rules cannot be read", false, true, false},
+		} {
+			what := fmt.Sprintf("stay %v, %s", stay, c.name)
+			f := newFakeFirewall()
+			install(t, f)
+			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub}); !on || err != nil {
+				t.Fatalf("%s: the first set: on %v, %v", what, on, err)
+			}
+			// The session of the set (the first one made) cannot read
+			// its rules; another session can.
+			f.read(0, false)
+			f.failAbort = c.notLeft
+			if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub}); !on || !errors.Is(err, errRefused) {
+				t.Errorf("%s: the change: on %v, %v; want on (read by another session), and the error of reading", what, on, err)
+			}
+			// The set is kept, with its session: not dropped as lost.
+			if n := f.openSessions(); n != 1 || !f.covered() || f.total() != withTunnel {
+				t.Errorf("%s: after it %d sessions are open, %d families and ways are blocked, %d rules are there; want the session of the set, open, all four blocked, the whole set",
+					what, n, f.waysBlocked(), f.total())
+			}
+			if c.clear {
+				f.read(0, true)
+				f.failAbort = false
+			}
+			if !c.teardown {
+				if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub}); !on || err != nil ||
+					!f.oneSet(m) || !f.whole() || !f.covered() || f.openSessions() != 1 {
+					t.Errorf("%s: Enable says on %v, %v; %d rules and %d objects are there, %d sessions open; want on, nothing, one whole set, one session",
+						what, on, err, f.total(), f.objects(), f.openSessions())
+				}
+				continue
+			}
+			if on, err := (Locker{}).Disable(); on || err != nil || !f.nothing() || f.openSessions() != 0 {
+				t.Errorf("%s: Disable says on %v, %v, and %d rules and %d objects are left, %d sessions open; want off, nothing, no session",
+					what, on, err, f.total(), f.objects(), f.openSessions())
+			}
+		}
 	}
 }
 
