@@ -25,7 +25,7 @@ security review (S), and is closed only when both pass.
 | M3 | Allow / deny lists | closed (R3, S3 passed) |
 | M4 | CX manager | closed (R4, S4 passed; S4-01 deferred to before S10) |
 | M5 | The program of the tray (a desktop program; it was a web GUI first) | closed (R5, S5 passed on the two Windows machines; R5-D05's reading of the Wails packages and S5-17 are for M10 and the owner) |
-| M6 | Windows: one program (`tuntap`), and all system traffic | coded; waiting for R6 and S6 |
+| M6 | Windows: one program (`tuntap`), and all system traffic | coded; R6 done on a reduced scope; waiting for S6 |
 | M7 | macOS | open |
 | M8 | Android | open |
 | M9 | Linux | open |
@@ -104,7 +104,7 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   throughput. See
   `docs/design/M5-desktop-gui.md`, `docs/reviews/R5.md` and
   `docs/reviews/S5.md`.
-- **One program, and all system traffic (M6, waiting for R6 and S6):**
+- **One program, and all system traffic (M6, waiting for S6):**
   `tuntap` is the window of the tray, the service and every command of the
   terminal; `tuntap-cli` and `tuntap-gui` are gone. On Windows it has no
   console, and a command writes to what it was given or to the console

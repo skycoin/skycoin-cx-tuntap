@@ -900,7 +900,7 @@ Windows: one program, and all system traffic
            stayed; IPv6; the button of the kill switch in the window; the
            throughput. Both machines are as they were: state folders as
            before (by hash on the hub), no process, no rule, no task.
-  [ ] R6   Tech and code review of M6.
+  [x] R6   Tech and code review of M6 (reduced scope).
            2026-12-10: fail; findings and two-machine results are in
            docs/reviews/R6.md. Keep R6 open.
            2026-12-10, later: the six findings are fixed, and each ran
@@ -951,9 +951,41 @@ Windows: one program, and all system traffic
            the next change or the teardown now. The live test found
            that the lock closed a session twice, which crashes the
            process; fixed.
+           2026-12-10, ninth review: complete for the owner's reduced
+           scope. Cybersecurity checks were excluded. See
+           docs/reviews/R6.md for the test results and remaining items.
   [ ] S6   Security review of M6 (full).
            Areas: the one program and the network lock, plus every
            area from S0 to S5.
+           2026-12-11: the owner asks for S6 to run. R6 closed on a
+           reduced scope, with the checks of security left out. They
+           are S6's. Each is in docs/reviews/R6.md; what ran on the
+           pair and how to run there is in
+           docs/design/M6-all-traffic.md, section 9.
+           - The leak test with the lock on and the tunnel down: a
+             capture of packets outside the client (playbook, M6,
+             "Done when"). The capture outside ran with the tunnel
+             up only (R6-03, R6-06).
+           - IPv6: the internet, and DNS, over IPv6 through a hub
+             that has it (R6-02).
+           - The whole program stopped while the kill switch is
+             turned, and its restart. The test of the lock and the
+             tests of the engine were stopped, not the service
+             (R6-R01c). The interval without a lock is in the design
+             note, section 6.
+           - The ways the lock fails, on a real firewall: a session
+             the firewall cancels, a session that will not end, a
+             teardown that is refused, rules that cannot be read.
+             Each ran against the stand-in for the firewall only
+             (R6-R01d to R6-R01i). No live firewall fault was
+             induced.
+           - The rest of the D3 review: the vendored code, gVisor
+             included (R6-06).
+           - To read: the lock finds the handle of the session of the
+             library by name, and makes the calls of the transaction
+             itself (design note, section 5).
+           What R6 ran of the "Done when" of M6 is in section 9 of
+           the design note; S6 says what that is worth.
 
 macOS
 
