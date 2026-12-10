@@ -931,6 +931,12 @@ Windows: one program, and all system traffic
            a lock; R6-R01d: a failed teardown was not read). Every
            change of the rules is now one change of the firewall, a
            transaction, and what is on is read after a failed change.
+           2026-12-10, after the fifth review: fail on two more
+           (R6-R01e: a change that failed and could not be abandoned
+           ended the session of the current rules; R6-R01f: two early
+           errors did not read the firewall). Both are fixed. The live
+           test now has a process that dies while the kill switch is
+           turned on, and the engine tests have the restart after it.
   [ ] S6   Security review of M6 (full).
            Areas: the one program and the network lock, plus every
            area from S0 to S5.

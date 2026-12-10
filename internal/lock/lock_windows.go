@@ -196,15 +196,16 @@ type setOn struct {
 	rules []wf.RuleID
 }
 
-// Enable is Locker.Enable. What is on when it returns is said. When a
-// change failed, it is read from the firewall, and when that cannot be
-// read either, it is said to be not known (R6-R01).
+// Enable is Locker.Enable. What is on when it returns is said. When
+// something failed, it is read from the firewall, and when that cannot
+// be read either, it is said to be not known (R6-R01). What this process
+// has on is not what is on: a set of a server before this one can be.
 func (Locker) Enable(o Options) (on bool, err error) {
 	mu.Lock()
 	defer mu.Unlock()
 	rules, err := makeRules(o)
 	if err != nil {
-		return held != nil, err
+		return afterFailure(err)
 	}
 	want, other := offMode, onMode
 	if o.Stay {
@@ -223,7 +224,7 @@ func (Locker) Enable(o Options) (on bool, err error) {
 		// another one cannot add to them.
 		s = old.s
 	} else if s, err = newSession(!want.stay); err != nil {
-		return old != nil, fmt.Errorf("opening the firewall of Windows: %w", err)
+		return afterFailure(fmt.Errorf("opening the firewall of Windows: %w", err))
 	} else {
 		closeIt = func() error { return s.Close() }
 	}
@@ -279,14 +280,14 @@ func (Locker) Enable(o Options) (on bool, err error) {
 		}
 		return true, nil
 	}
-	errs := []error{err, closeIt()}
-	// Nothing of the change is in the system. What is on is read, and
-	// not assumed.
-	if on, err = coverage(); err != nil {
-		on = false
-		err = fmt.Errorf("whether the network lock is on is not known: %w", err)
+	if same && !alive(s) {
+		// The session of the set of this process is gone, and with a
+		// dynamic one its rules. It is no longer the set of this
+		// process: what is on is what the firewall has, and the next
+		// call works from there (R6-R01e).
+		held = nil
 	}
-	return on, errors.Join(append(errs, err)...)
+	return afterFailure(errors.Join(err, closeIt()))
 }
 
 // Disable is Locker.Disable. on says whether a whole lock is still on
@@ -314,12 +315,7 @@ func (Locker) Disable() (on bool, err error) {
 		held = nil
 	}
 	if err := errors.Join(errs...); err != nil {
-		read, verr := coverage()
-		if verr != nil {
-			read = false
-			verr = fmt.Errorf("whether the network lock is on is not known: %w", verr)
-		}
-		return read, errors.Join(err, verr)
+		return afterFailure(err)
 	}
 	return false, nil
 }
@@ -329,9 +325,21 @@ func (Locker) Disable() (on bool, err error) {
 // at all when doer fails or the commit is refused. The error says which.
 // (A server that dies in between is the firewall's to undo: it drops what
 // was not committed when the session ends.)
+//
+// The session is left open, whatever went wrong: a session that holds the
+// rules of this process keeps them. When even the abandoning of the
+// change is refused, what the session changed stays with it, unseen by
+// the system, until the next change abandons it (R6-R01e).
 func change(s session, doer func() error) error {
 	if err := s.begin(); err != nil {
-		return fmt.Errorf("beginning the change of the firewall: %w", err)
+		errs := []error{fmt.Errorf("beginning the change of the firewall: %w", err)}
+		// A change of before may still be open in this session, from
+		// an abandoning that was refused. It is abandoned now (when
+		// there is none, that is nothing), and begun again.
+		s.abort()
+		if err := s.begin(); err != nil {
+			return errors.Join(append(errs, fmt.Errorf("beginning the change of the firewall again: %w", err))...)
+		}
 	}
 	err := doer()
 	if err == nil {
@@ -341,14 +349,29 @@ func change(s session, doer func() error) error {
 		err = fmt.Errorf("committing the change of the firewall: %w", err)
 	}
 	// Not made. What was changed so far is abandoned, as the firewall
-	// does with a change that was not committed. When that is refused
-	// too, the session ends, which does the same. What is on is read
-	// afterwards by the caller, and not assumed.
+	// does with a change that was not committed. What is on afterwards
+	// is read by the caller, and not assumed.
 	if aerr := s.abort(); aerr != nil {
-		s.Close()
 		return errors.Join(err, fmt.Errorf("abandoning the change of the firewall: %w", aerr))
 	}
 	return err
+}
+
+// afterFailure is what is on after err happened, read from the firewall.
+// When that cannot be read either, it is not known: off is said, and the
+// error says both (R6-R01d, R6-R01f).
+func afterFailure(err error) (bool, error) {
+	on, verr := coverage()
+	if verr != nil {
+		return false, errors.Join(err, fmt.Errorf("whether the network lock is on is not known: %w", verr))
+	}
+	return on, err
+}
+
+// alive says whether a session can still be asked something.
+func alive(s session) bool {
+	_, err := s.Rules()
+	return err == nil
 }
 
 // coverage reads from the firewall whether a whole lock of ours is on: a

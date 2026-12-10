@@ -136,7 +136,17 @@ below.)
   change failed, `Enable` and `Disable` read that; when it cannot be
   read, they say that it is not known. The engine keeps that for
   `status`: "the network lock is not off", or "the network lock is off,
-  but taking its rules off went wrong".
+  but taking its rules off went wrong". Also when `Enable` fails before
+  it asks anything of the firewall (R6-R01f): the options are not good,
+  or the firewall cannot be opened. What this process has on is not what
+  is on: a set of a server before this one can be.
+- **A change that failed never ends the session of the set of this
+  process** (R6-R01e): a dynamic one would take its rules with it. When
+  even the abandoning of the change is refused, what it changed stays
+  with the session, outside the system, until the next change abandons
+  it. Is the session gone with the fault, it is no longer the set of
+  this process: what is on is read as it is, and the next request works
+  from there.
 - **At the start of the server**, when config.json says the adapter
   stays down, the lock is off whatever the kill switch says (it keeps
   the lock only while the tunnel should be up): what a server that died
@@ -198,6 +208,18 @@ the switch is set again and that is made whole. A change of the rules
 that failed is not in the system: the rules are as they were, and so is
 config.json. Outside full-tunnel mode the file is written first too,
 and nothing is kept of a change that was not written.
+
+**A server that dies while the kill switch is turned on** (R6-R01c).
+config.json says on already, and the change of the rules was not
+committed; the rules that went with the server went with it. Until the
+server is back, no rule is on while the file says on: the request got
+no answer, and the machine is as without a lock. Windows starts the
+service again. The next server finds on and up, and puts the lock on
+first, staying, without the tunnel, and then with it
+(`TestAfterAServerDiedTurningTheKillSwitchOnTheNextOneLocksFirst`).
+Turning the switch off is the other way round: there the file says off,
+and a set that stays may be on until the next server, which takes it
+off.
 
 The tests are in `internal/engine/tunnel_test.go`, each with the tunnel
 up: the file cannot be written, and the lock is not asked; the lock says
@@ -556,6 +578,24 @@ In `TestTheLockOnThisMachine`:
   10 and 25 of a set that stays (the first four are the blocks), left
   nothing each time: 0 rules, 0 sublayers, 0 providers.
 - The lock on twice in each mode: 25 rules of ours; off: none. 10.5 s.
+
+After the fifth review (R6-R01e, R6-R01f), the same day, the whole
+package again on the hub the same way (19, all passed; 20.0 s):
+
+- A process that died turning the kill switch on while a set that goes
+  with the process was on, before rule 1, 2, 3, 4, 10 and 25 of the set
+  that stays, left nothing each time: 0 rules, 0 sublayers, 0 providers.
+  The change was not committed, and the rest went with the process. That
+  is the interval of section 6: config.json would say on, and no rule
+  is on until the server is back.
+- A change of the set of this process that fails and cannot be
+  abandoned: the session stays open and the set stays on; when the fault
+  clears, the next request has one whole set. When the session is gone
+  with the fault, what is on is read as it is, and the next request
+  works from there.
+- `Enable` with options that are not good, and with a firewall that
+  cannot be opened, while a set of a server before is on: what is on is
+  read, or said to be not known.
 
 **Did not run:** a crash of the whole program in a change of the kill
 switch (the process that dies here is the test of the lock), the

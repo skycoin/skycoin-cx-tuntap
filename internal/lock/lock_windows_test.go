@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -230,8 +231,13 @@ type fakeFirewall struct {
 	// refuseKey is a family and way whose block cannot be taken off.
 	refuseKey  string
 	failRemove bool
-	failAbort  bool
-	added      int
+	// failAbort refuses the abandoning of a change. With
+	// breakOnAbortFail the session is gone with it, as one whose
+	// transaction is stuck may be, and a dynamic one takes its rules.
+	failAbort        bool
+	breakOnAbortFail bool
+	failOpen         bool // the firewall cannot be opened
+	added            int
 	// least is the fewest rules there were just before one was taken
 	// off: the lock has no gap when that is never below a whole set.
 	least int
@@ -328,6 +334,12 @@ func (s *fakeSession) abort() error {
 	}
 	s.after()
 	if s.f.failAbort {
+		if s.f.breakOnAbortFail {
+			s.open, s.dead, s.txn = false, true, nil
+			if s.dynamic {
+				s.f.lose(s.made)
+			}
+		}
 		return errRefused
 	}
 	s.roll()
@@ -524,6 +536,9 @@ func install(t *testing.T, f *fakeFirewall) {
 	newSession = func(dynamic bool) (session, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.failOpen {
+			return nil, errRefused
+		}
 		s := &fakeSession{f: f, dynamic: dynamic, open: true}
 		f.sessions = append(f.sessions, s)
 		return s, nil
@@ -1178,6 +1193,101 @@ func TestWhatIsOnIsReadWhenTheFirewallIsBroken(t *testing.T) {
 	}
 }
 
+// TestAChangeThatFailsAndIsNotAbandoned (R6-R01e): a change of the set
+// this process has on fails, and the firewall refuses to abandon it.
+//
+// The session is left as it is: it holds the rules of this process, and
+// a dynamic one would take them with it if it ended. What is on is read,
+// and the set is still there. When the fault clears, the next request
+// abandons what was left and makes one whole set.
+//
+// And when the session is gone with the fault: then it is no longer the
+// set of this process. What is on is read, as it is, and the next
+// request works from there: one whole set, all four blocks.
+func TestAChangeThatFailsAndIsNotAbandoned(t *testing.T) {
+	for _, stay := range []bool{false, true} {
+		m := modeOf(stay)
+		good := func(t *testing.T, f *fakeFirewall, what string) {
+			t.Helper()
+			if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub}); !on || err != nil ||
+				!f.oneSet(m) || !f.whole() || !f.covered() || f.openSessions() != 1 {
+				t.Errorf("stay %v, %s: Enable says on %v, %v; %d rules and %d objects are there, %d sessions open; want on, nothing, one whole set with all four blocks, one session",
+					stay, what, on, err, f.total(), f.objects(), f.openSessions())
+			}
+		}
+
+		f := newFakeFirewall()
+		install(t, f)
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub}); !on || err != nil {
+			t.Fatalf("stay %v: the first set: on %v, %v", stay, on, err)
+		}
+		f.failAddAt, f.failAbort = withTunnel+9, true
+		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub}); !on || !errors.Is(err, errRefused) {
+			t.Fatalf("stay %v: the change that is not abandoned: on %v, %v; want on (read), and the refusal", stay, on, err)
+		}
+		if f.openSessions() != 1 || !f.covered() || f.of(m.provider) < withTunnel {
+			t.Errorf("stay %v: after it %d sessions are open, %d families and ways blocked, %d rules of ours; want the session of the set still open, all four blocked, the set still there",
+				stay, f.openSessions(), f.waysBlocked(), f.of(m.provider))
+		}
+		// The fault clears.
+		f.failAddAt, f.failAbort = 0, false
+		good(t, f, "after the fault clears")
+
+		// The session is gone with the fault.
+		f = newFakeFirewall()
+		install(t, f)
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub}); !on || err != nil {
+			t.Fatalf("stay %v: the first set again: on %v, %v", stay, on, err)
+		}
+		f.failAddAt, f.failAbort, f.breakOnAbortFail = withTunnel+9, true, true
+		on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub})
+		if !errors.Is(err, errRefused) || on != f.covered() {
+			t.Errorf("stay %v: the change whose session is gone: on %v, %v; want the refusal, and what the firewall has: on %v", stay, on, err, f.covered())
+		}
+		// A dynamic session took its rules; a persistent one left them.
+		if stay != f.covered() || f.openSessions() != 0 {
+			t.Errorf("stay %v: after it %d sessions are open and %d families and ways are blocked; want none, and %v",
+				stay, f.openSessions(), f.waysBlocked(), stay)
+		}
+		// The fault clears: the next request works from what is there.
+		f.failAddAt, f.failAbort, f.breakOnAbortFail = 0, false, false
+		good(t, f, "after the session is gone and the fault clears")
+	}
+}
+
+// TestWhatIsOnIsReadWhenTheRulesCannotEvenBeAskedFor (R6-R01f): a set
+// of a server before this one is on, and this process has none. Enable
+// fails before it changes anything: the options are not good, or the
+// firewall cannot be opened. What is on is read, or said to be not
+// known. It is never taken from what this process has.
+func TestWhatIsOnIsReadWhenTheRulesCannotEvenBeAskedFor(t *testing.T) {
+	for _, c := range []struct {
+		left int
+		on   bool
+	}{{withTunnel, true}, {3, false}} {
+		f := newFakeFirewall()
+		install(t, f)
+		f.leftByAnOlder(t, onMode, c.left)
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true}); on != c.on || err == nil {
+			t.Errorf("%d rules left, options not good: Enable says on %v, %v; want %v (read from the firewall), and the error", c.left, on, err, c.on)
+		}
+		f.failOpen = true
+		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: true, Hub: hub}); on ||
+			!errors.Is(err, errRefused) || !strings.Contains(err.Error(), "is not known") {
+			t.Errorf("%d rules left, firewall not opened: Enable says on %v, %v; want off, and that it is not known", c.left, on, err)
+		}
+		if f.total() != c.left {
+			t.Errorf("%d rules left, and %d are there after nothing was asked of the firewall", c.left, f.total())
+		}
+		// Open again: what stayed is replaced by one whole set.
+		f.failOpen = false
+		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: true, Hub: hub}); !on || err != nil || !f.oneSet(onMode) {
+			t.Errorf("%d rules left, open again: Enable says on %v, %v; %d rules and %d objects are there; want on, nothing, one whole set",
+				c.left, on, err, f.total(), f.objects())
+		}
+	}
+}
+
 // TestTheLibraryKeepsItsHandle: the library of the firewall still has
 // the handle of its session where the transaction is started.
 func TestTheLibraryKeepsItsHandle(t *testing.T) {
@@ -1230,13 +1340,21 @@ func TestHelperDiesInTheLock(t *testing.T) {
 	if err != nil || at == 0 {
 		t.Skip("it is started by TestTheLockOnThisMachine")
 	}
+	switching := os.Getenv("TUNTAP_LOCK_DIE_IN_SWITCH") == "1"
 	real := newSession
 	newSession = func(dynamic bool) (session, error) {
 		s, err := real(dynamic)
 		if err != nil {
 			return nil, err
 		}
+		if dynamic && switching {
+			return s, nil // the set that goes with the process is made whole first
+		}
 		return &dyingSession{session: s, at: at}, nil
+	}
+	if switching {
+		// The kill switch is turned on while the tunnel is up.
+		(Locker{}).Enable(Options{Tunnel: 7, Stay: false, Hub: hub})
 	}
 	(Locker{}).Enable(Options{Tunnel: 7, Stay: true, Hub: hub})
 	os.Exit(0) // not reached: it dies in the change
@@ -1308,19 +1426,33 @@ func TestTheLockOnThisMachine(t *testing.T) {
 		t.Fatalf("after a change that was abandoned: %d rules, %d sublayers, %d providers of ours; want none", n, sublayers, providers)
 	}
 
-	// A process that dies in the change of the lock leaves nothing of it.
-	for _, at := range []int{1, 2, 3, 4, 10, 25} {
-		cmd := exec.Command(os.Args[0], "-test.run", "^TestHelperDiesInTheLock$")
-		cmd.Env = append(os.Environ(), "TUNTAP_LOCK_DIE_AT="+strconv.Itoa(at))
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("the process that dies before rule %d: %v\n%s", at, err, out)
-		}
-		n, sublayers, providers := oursOnThisMachine(t)
-		t.Logf("RESULT: a process that died before rule %d of a set that stays left %d rules, %d sublayers, %d providers",
-			at, n, sublayers, providers)
-		if n != 0 || sublayers != 0 || providers != 0 {
-			t.Fatalf("a process that died before rule %d left %d rules, %d sublayers, %d providers of ours; want none: the change was not committed",
-				at, n, sublayers, providers)
+	// A process that dies in the change of the lock leaves nothing of it:
+	// in a first set that stays, and in turning the kill switch on while
+	// the tunnel is up (the rules that went with the process go with it,
+	// and the change was not committed).
+	for _, c := range []struct {
+		switching bool
+		at        []int
+	}{
+		{false, []int{1, 2, 3, 4, 10, 25}},
+		{true, []int{1, 2, 3, 4, 10, 25}},
+	} {
+		for _, at := range c.at {
+			cmd := exec.Command(os.Args[0], "-test.run", "^TestHelperDiesInTheLock$")
+			cmd.Env = append(os.Environ(), "TUNTAP_LOCK_DIE_AT="+strconv.Itoa(at))
+			if c.switching {
+				cmd.Env = append(cmd.Env, "TUNTAP_LOCK_DIE_IN_SWITCH=1")
+			}
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("the process that dies before rule %d (turning the kill switch on %v): %v\n%s", at, c.switching, err, out)
+			}
+			n, sublayers, providers := oursOnThisMachine(t)
+			t.Logf("RESULT: a process that died before rule %d (turning the kill switch on %v) left %d rules, %d sublayers, %d providers",
+				at, c.switching, n, sublayers, providers)
+			if n != 0 || sublayers != 0 || providers != 0 {
+				t.Fatalf("a process that died before rule %d (turning the kill switch on %v) left %d rules, %d sublayers, %d providers of ours; want none: the change was not committed, and the rest went with the process",
+					at, c.switching, n, sublayers, providers)
+			}
 		}
 	}
 

@@ -796,6 +796,27 @@ func TestTheStatusSaysWhatTheLockReadsWhenItCannotGoOff(t *testing.T) {
 	}
 }
 
+// TestAfterAServerDiedTurningTheKillSwitchOnTheNextOneLocksFirst: the
+// setting was saved and the change of the rules was not made, and the
+// rules that went with the server went with it (R6-R01c). The next
+// server finds config.json saying on and up: the lock goes on first,
+// staying, without the tunnel, and then with it.
+func TestAfterAServerDiedTurningTheKillSwitchOnTheNextOneLocksFirst(t *testing.T) {
+	cfg := fullTunnel(true)
+	cfg.Up = true
+	te := newTestEngine(t, cfg)
+	l := &fakeLock{} // nothing is on: the rules went with the server before
+	wire(te, l, newFinder())
+	runEngine(t, te)
+	waitFor(t, "the tunnel up", func() bool { return te.e.Status().State == api.StateUp })
+	if on := l.on(); len(on) != 2 || !on[0].Stay || on[0].Tunnel != 0 || !on[1].Stay {
+		t.Errorf("the lock was asked %v; want first staying, with no tunnel, then staying with it", on)
+	}
+	if st := te.e.Status(); !st.KillSwitch || !st.Lock || st.LockError != "" {
+		t.Errorf("the status says kill switch %v, lock %v, %q; want on, on, nothing", st.KillSwitch, st.Lock, st.LockError)
+	}
+}
+
 // TestTheServerTakesOffWhatWasLeftWhenTheTunnelStaysDown: a server that
 // died in a change may have left rules on. The next one finds them when
 // config.json says the adapter stays down: then the lock is off, whatever
