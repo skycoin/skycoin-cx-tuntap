@@ -976,4 +976,9 @@ address of IPv4 until 1.4 s before the engine of the firewall started,
 so it is IPv6 that shows the twins in force in this capture. S6-05
 was tried live: `tuntap deny add 10.10.0.2` on the hub stopped the
 client's pings of the hub, its name service and its pages at once, with
-the verdict `deny` in `conns`, and `deny remove` gave them back.
+the verdict `deny` in `conns`, and `deny remove` gave them back. Two
+fixes of S6-07 were tried live, to a listener on the Mac through the
+hub: of 600 connections that the client asked at once the first 502
+were made and the other 98 refused, and the client could open nothing
+more until they were closed; and a connection that carried no data was
+closed by the hub after 1800 seconds.

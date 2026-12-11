@@ -1080,7 +1080,11 @@ Windows: one program, and all system traffic
            and none that no rule permits (7 on 2026-12-11);
            S6-05 tried live: "deny add" of the client on the hub
            cut it off from the hub and from the internet at once,
-           and "deny remove" gave both back.
+           and "deny remove" gave both back;
+           S6-07 tried live: of 600 connections of the client the
+           first 502 were made and 98 refused (512 places for one
+           client), and a connection without data was closed by
+           the hub after 1800 s.
 
 macOS
 
