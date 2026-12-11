@@ -1064,7 +1064,9 @@ Windows: one program, and all system traffic
            (docs/reviews/S6.md, "After the close"). So far: the
            layout test of the lock, on the client;
            TestInstallAndUninstall with the steps of S4-12, on the
-           client, after two faults of the test were put right.
+           client, after two faults of the test were put right;
+           plain HTTP through the hub, three sites, each page the
+           same through the tunnel as on the hub's own line.
 
 macOS
 

@@ -949,4 +949,9 @@ one check at a time; `docs/reviews/S6.md` has each in its last part,
 "After the close". `TestInstallAndUninstall` ran on the client. Its step
 for an install that fails with no server running was made while the
 service ran, so the test was wrong and not the program: it makes both
-cases with the real service now, running and stopped.
+cases with the real service now, running and stopped. Plain HTTP goes
+through the hub: seven pairs of a page and an address, asked from the
+client through the tunnel and from the hub by its own line, gave the
+same at both, four of them 200 with the same bytes (three sites) and
+three no answer. `neverssl.com` does not answer on the hub's line
+either.
