@@ -131,10 +131,15 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   is up again). Of its three medium findings, S6-05 (a client that the
   hub's lists deny still had the way to the internet) and S6-07 (the
   limits of the hub were not by client, and a connection of TCP never
-  ended) are fixed, with tests. S6-04 is accepted in writing by the
-  owner: the lock does not stop what Windows forwards for others, so
-  **WSL, Docker and virtual machines on a client are not supported
-  yet**. See `docs/design/M6-one-program.md`,
+  ended) are fixed, with tests. On 2026-12-12 the low findings of S6
+  were fixed too (S6-10 to S6-17): the lock stands at three places, so a
+  connection made before it went on is cut; the same program run as
+  another account is let through nowhere; with the kill switch on,
+  rules are in force from the first packet of Windows; and `status`
+  says what the firewall has. S6-04 is accepted in writing by the
+  owner, so **WSL, Docker and virtual machines on a client are not
+  supported yet**. What was shown and what was not is in
+  `docs/reviews/S6.md`, its last part. See `docs/design/M6-one-program.md`,
   `docs/design/M6-all-traffic.md` and `docs/reviews/S6.md`.
 - On macOS and Linux `tuntap` has every command and says that the window
   does not run there yet (M7 and M9).

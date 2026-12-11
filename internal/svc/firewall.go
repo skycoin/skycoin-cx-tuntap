@@ -12,11 +12,14 @@ package svc
 // other network of the machine. The rule lets what arrives on that adapter
 // come in. What arrives there has passed WireGuard and the filter, which
 // stands before the adapter. The engine makes the rule after the adapter
-// came up, and uninstall takes it away.
+// came up, and takes it away when the adapter goes: at "down", when the
+// server stops, and at a start with the tunnel down (S4-12). Uninstall
+// takes both away.
 //
 // On Windows each is one inbound rule, named as the service, and the rule
 // of the tunnel with " tunnel" after that name. Nothing is logged of a
 // packet that passes, and nothing else is opened: the rule of a hub is one
 // protocol and one port, and the rule of the tunnel is for the adapter of
-// the tunnel only.
+// the tunnel only. A rule with the name that another program made goes
+// before ours is made, so there is one, and it is ours (S4-11).
 type Firewall struct{}

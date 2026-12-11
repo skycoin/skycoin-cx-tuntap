@@ -18,6 +18,9 @@ import (
 
 // The kinds that tuntap meets, from wtypes.h.
 const (
+	// vtEmpty is VT_EMPTY: nothing. A rule that is for every adapter gives
+	// its interfaces so (seen on Windows 10, 2026-12-12): it names none.
+	vtEmpty   = 0
 	vtBSTR    = 8      // VT_BSTR: a string as COM passes it (bstr)
 	vtVariant = 12     // VT_VARIANT: a variant in a variant
 	vtArray   = 0x2000 // VT_ARRAY: with another kind, an array of it
@@ -91,9 +94,12 @@ func newVariantArray(items []string) (uintptr, error) {
 // that hold one string each. A string, and an array of strings, are read
 // too, as the documentation of the firewall says the property holds them
 // ("an array of strings"), for a rule that somebody made by hand; neither
-// was seen in a run. Anything else is an error that says the kind.
+// was seen in a run. Nothing is no adapter: a rule for every one of them.
+// Anything else is an error that says the kind.
 func (v *variant) strings() ([]string, error) {
 	switch v.kind {
+	case vtEmpty:
+		return nil, nil
 	case vtBSTR:
 		return []string{bstrToString(bstr(pointerOf(v.value)))}, nil
 	case vtArray | vtBSTR:

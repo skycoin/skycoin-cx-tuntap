@@ -1042,6 +1042,23 @@ Windows: one program, and all system traffic
            WSL or a virtual machine on the client. Both machines are as
            they were (state folders by hash, no process, no rule, no
            task).
+           2026-12-12: at the owner's request, everything open in
+           M6 is fixed: S6-10 to S6-17 and lose6, and S4-11 and
+           S4-12 (docs/reviews/S6.md and docs/reviews/S4.md, their
+           last parts). The lock stands at three places (a
+           connection made before it is cut; Windows forwards
+           nothing while it is on), has the highest weight, a
+           condition on the user for the way to the hub, twins for
+           the start of Windows with the kill switch on, and its
+           state is read from the firewall. The rule of the tunnel
+           goes with its adapter. Shown on the pair with the
+           program: the live test of the lock; the leak test (13
+           frames in six and a half minutes under the lock, 9 of
+           ARP and 4 of DHCP, 0 of any other kind); what goes
+           through the hub. Not shown: a restart with the twins, a
+           packet forwarded under the new block, and
+           TestInstallAndUninstall on Windows. Both machines are
+           as they were again.
 
 macOS
 

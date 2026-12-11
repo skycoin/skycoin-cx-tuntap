@@ -405,6 +405,10 @@ type fakeFirewall struct {
 	adapters  []string
 	tunnelErr error  // what AllowTunnel gives
 	onTunnel  func() // called by AllowTunnel before it answers
+	// gone is how often the rule of the tunnel was taken away, and
+	// goneRefused what RemoveTunnelRule gives.
+	gone        int
+	goneRefused error
 }
 
 func (f *fakeFirewall) AllowHub(port uint16) error {
@@ -429,6 +433,20 @@ func (f *fakeFirewall) RemoveRule() error {
 	defer f.mu.Unlock()
 	f.removals++
 	return f.removeErr
+}
+
+func (f *fakeFirewall) RemoveTunnelRule() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gone++
+	return f.goneRefused
+}
+
+// tunnelGone is how often the rule of the tunnel was taken away.
+func (f *fakeFirewall) tunnelGone() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.gone
 }
 
 func (f *fakeFirewall) asked() []uint16 {

@@ -28,6 +28,16 @@
   by client, a connection of TCP has an idle time, its buffers are
   smaller and its data is not taken in fragments of IP (S6-07, section
   7).
+- After S6, at the owner's request (2026-12-12, "Fix ALL open things"):
+  the lock stands at three places and has twins for the start of
+  Windows, the exception to the hub is for one account, and the state of
+  the lock is read from the firewall (section 5); the rule of the tunnel
+  goes with its adapter (section 5); under a lock that stays the hub is
+  not looked for by name (section 8); the forwarder sends to no
+  broadcast address, asks the addresses of the hub again, keeps a way to
+  IPv6 that failed by address, and its flows of UDP begin with small
+  buffers (section 7). What was shown on the machines, and what was not,
+  is in section 11.
 
 ## 1. What it is
 
@@ -101,9 +111,11 @@ the lock stops it.
 ## 5. The lock (Windows)
 
 Rules in the Windows Filtering Platform, with `github.com/tailscale/wf`,
-after Tailscale's `wf/firewall.go`. In the layers that authorize a
-connection and a received packet, for IPv4 and for IPv6: 25 rules with a
-tunnel, 21 without.
+after Tailscale's `wf/firewall.go`. At three places, for IPv4 and for
+IPv6 (`place`, `lock_windows.go`): where a connection is authorized (made
+by a program of this machine, or received from another), where the
+packets of a connection go by, and where Windows forwards a packet of
+another machine. 52 rules with a tunnel, 44 without.
 
 | Weight | Permitted                                            |
 |--------|------------------------------------------------------|
@@ -116,16 +128,27 @@ A request of DHCP names where it goes, as in Tailscale and WireGuard
 could talk to the port 67 of any host around the tunnel. A lease is then
 renewed by broadcast, at T2, and not at T1 by the address of its server.
 
+The blocks are at the three places (2026-12-12). Where the packets go
+by, a connection that a program made while the lock was off is cut when
+the lock goes on, as one made after it is refused (S6-17). Where Windows
+forwards, there is no permit: a client forwards nothing, so Windows
+forwards nothing while the lock is on.
+
 What the rules do not stop (S6-04, accepted in writing by the owner on
 2026-12-11: WSL, Docker and virtual machines on a client are not supported
-yet): they are in the layers where a program of this machine connects and
-takes a connection. What Windows
-forwards for others goes by other layers: virtual machines and WSL behind
-a translation of addresses of this machine, and bridged ones. With the
-tunnel up their traffic follows the routes into it; with the tunnel down
-and the kill switch on, it leaves by the network. Neither are there rules
-for the start of Windows, before the firewall has loaded the rules that
-stay (S6-14).
+yet) is a virtual machine that is bridged: it goes by the link layer,
+with its own address on the network, and the lock has no rule there. So
+it does not go through the tunnel. Before 2026-12-12 the rules were only
+where a program of this machine connects and takes a connection, and
+Windows forwarded for others.
+
+With the kill switch on, the rules that need no tunnel have a twin that
+is in force from the first packet of Windows (S6-14): the rules that stay
+are loaded when the filtering engine starts, and a capture of a restart
+showed 19 seconds before that. A twin is in force until then. It is never
+one that stays (the firewall refuses a rule that is both), and it is made
+only under the provider and the sublayer of the kill switch, which stay.
+With the tunnel there are 23 twins.
 
 The exception for the program is the connection to the hub and nothing
 else (R6-03): the application `tuntap.exe`, UDP, to the address of the
@@ -135,6 +158,19 @@ up by the name service of the system, which the lock stops. Every
 change of the rules is one change of the firewall, a transaction
 (changed after the fourth review of R6): a server that dies in it
 leaves the rules as they were before it.
+
+The exception is for the program as one account runs it (2026-12-12,
+S6-10): both rules that permit it have a condition on the user, the
+account that the program has when it puts the lock on. A normal user can
+start `tuntap.exe` without elevation and put code into it; the same
+program under another account is let through nowhere, not to the hub.
+
+The sublayer has the highest weight there is (65535), as WireGuard's
+(S6-11). The rules are read by provider, with the calls of the firewall
+itself, and the twins are read too (S6-15, `read_windows.go`): the
+library lists every rule of the system and does not show a twin under a
+provider and a layer. `Locker.State` says what the firewall has, of both
+modes, and `status` says it (S6-12, section 8).
 
 The lock has two modes, each with a provider and a sublayer of its own:
 
@@ -310,6 +346,24 @@ R6, to keep this relay and to add ping (R6-04).
   hub). Before S6 a client reached another client through the hub, which
   dialed it from its own socket, by the adapter: the other client took
   it for the hub (S6-01). A ping goes where TCP and UDP go (S6-08).
+- Not sent by its name only (2026-12-12, S6-16): the addresses of the hub
+  outside the tunnel and the broadcast addresses of the networks of its
+  adapters are asked for every 30 s, and again at most once a second
+  while the asking fails. The last answer is not gone by until two
+  minutes after it, and then nothing is sent to an address that may be
+  the hub's own or a broadcast. A flow of UDP listens on a port of its
+  own, never on the client's port, so it cannot hold a port that a
+  service of the hub needs. Its two buffers begin at 8 KiB and double
+  when a datagram does not fit, to 64 KiB: 200 flows that carry nothing
+  take 4.1 MB, where they took 27 MB. A way to the IPv6 internet that
+  failed is kept by address (`lose6`): one address that is down over
+  IPv6 is not the whole way. With two addresses lost at once the way is
+  lost for every client for a minute, as before. (`TestAClientSendsToNoBroadcast`,
+  `TestAFlowOfUDPTakesNoPortOfTheHub`,
+  `TestTheAddressesOfTheHubAreAskedAgainWhenTheAskingFails`,
+  `TestAWayToIPv6ThatFailedIsKeptByAddress`,
+  `TestTheBuffersOfAFlowOfUDPAreSmallAtFirst`, and two more of the
+  datagrams of a flow.)
 - **Ping** (R6-04, `internal/forward/echo.go`). An echo request of IPv4
   from a client is sent on by the hub from a raw socket of ICMP, in the
   hub's own name and with an id of its own (0x8000 to 0xbfff). The
@@ -444,13 +498,17 @@ Found on a machine at R6, and fixed: the stack answered a ping of IPv6
 in the name of the internet (section 7); a hub could not answer the
 address of IPv6 of its client for want of a route (section 3).
 
-Known, not built: after a crash with the kill switch on, a client whose
-hub is named in `endpoint` (`hub.example.com:51820`) cannot look the
-name up when the service starts again: the lock stops the name service.
-So the tunnel does not come back by itself; `tuntap down` and `tuntap up`
-bring it back. With the address of the hub in `endpoint` there is no
-name to look up, and the tunnel comes back. A remembered last address
-of the hub would close this.
+Built on 2026-12-12 (S6-13): with the kill switch on, after a crash or
+a restart of Windows the lock is on and it stops the name service. A
+client whose hub is named in `endpoint` (`hub.example.com:51820`) does
+not look the name up then: the hub is the address that the engine kept,
+and when the engine kept none, the address that the rules that stay
+permit (`Locker.State`). So the tunnel comes back by itself at the start
+of the server and after the transport stopped by itself. The address is
+as good as the rules: `tuntap down` takes the lock off, and `tuntap up`
+looks the name up again. With the kill switch off the name is always
+looked up, and when the rules cannot be read, too. Until 2026-12-12 the
+tunnel did not come back by itself under a lock that stays.
 
 ## 9. The runs after R6
 
@@ -743,7 +801,9 @@ are in `docs/reviews/S6.md`, the last section. What matters here:
   the server before is still there (9 of 14 restarts). With the kill
   switch off, the lock is off for two seconds between the two tries.
 - A restart of Windows with the kill switch on: the rules that stay are
-  not on for at least the first 19 seconds (S6-14).
+  not on for at least the first 19 seconds (S6-14). Since 2026-12-12 the
+  twins are in force from the first packet; a restart was not captured
+  again with them (section 11).
 - S6-04 (a packet that the client forwards): shown. Locked as after a
   crash with the kill switch on, the client sent 109 echo requests of
   the hub out to the internet in 80 s, and 102 were answered. With the
@@ -846,3 +906,40 @@ fails without the fix).
 segment, the processors of the options of the extension headers of IPv6,
 `pkg/buffer/chunk.go`, and all that is not on the path (`pkg/state`,
 `pkg/sync`, `pkg/cpuid`, `pkg/log`, ...).
+
+## 11. After S6: what changed on 2026-12-12
+
+The owner asked for everything that was open to be fixed. What was open
+in S6 was S6-10 to S6-17 and `lose6`; from S4, S4-11 and S4-12, which the
+playbook gives to M6. The findings and their tests are in
+`docs/reviews/S6.md` ("The close of 2026-12-12") and `docs/reviews/S4.md`
+(its last part).
+
+**The rule of the tunnel goes with its adapter (S4-11, S4-12).** The
+rule `tuntap tunnel` of Windows Firewall is made when the adapter comes
+up, and it goes when the adapter goes: at `tuntap down`, when the service
+stops, and at a start of the server that finds the tunnel down. So no
+rule is left for an adapter that is not there, and the next `up` makes it
+anew. A rule with the name of ours that was there (one made by hand for
+every adapter, which the reader before refused: its value for the
+adapters is empty; or two with one name, where the firewall gives only
+the last one added) is taken away before ours is made, and the firewall
+is asked each time whether one is still there: its `Remove` says nothing
+for a name that is not there. `uninstall` takes the rules of the firewall
+and those of the network lock off before anything else goes, each
+although the other cannot, and although the adapter cannot be taken
+away. An `install` that fails takes the rule of the tunnel off again,
+unless a server of tuntap runs on the machine.
+
+**A full tunnel with no hub.** A client in full tunnel whose config has
+no peer has no hub to be made to. `up` says so at once, and it is not
+tried again. Before, it looked for the hub for five minutes and held the
+one lock of operations meanwhile, so that `peer add` got no answer.
+
+**What was shown on the two machines** is in `docs/reviews/S6.md`, its
+last part: the live test of the lock; the leak test with the program
+(13 frames left the locked client in six and a half minutes, 9 of ARP
+and 4 of DHCP); what goes through the hub. **What was not:** a restart
+with the twins (S6-14), a packet that the client forwards under the new
+block, `TestInstallAndUninstall` on Windows, and the hub by name under a
+lock that stays (S6-13).

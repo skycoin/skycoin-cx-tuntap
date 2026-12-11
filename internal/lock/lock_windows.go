@@ -8,8 +8,10 @@ import (
 	"net/netip"
 	"os"
 	"reflect"
+	"strings"
 	"sync"
 	"syscall"
+	"unsafe"
 
 	"github.com/tailscale/wf"
 	"golang.org/x/sys/windows"
@@ -25,9 +27,9 @@ import (
 // of the Windows Filtering Platform: nothing of it is in the system until
 // it is committed, and then all of it is. So (R6-R01):
 //
-//   - A set is on only whole, with a block for every family and way.
-//     What is on is said to be on only when a reading of the firewall
-//     finds those four blocks.
+//   - A set is on only whole, with a block for every family and way, at
+//     every place of the lock (see place). What is on is said to be on
+//     only when a reading of the firewall finds those ten blocks.
 //   - A change that is refused changes nothing: the rules that were on
 //     still are, whole.
 //   - A server that dies in a change leaves the rules as they were before
@@ -37,12 +39,19 @@ import (
 //     set asked for is made and what was left goes, together.
 
 const (
-	providerName  = "tuntap"
-	sublayerName  = "tuntap"
-	sessionName   = "tuntap network lock"
-	sessionTell   = "rules that stop traffic from going around the tunnel"
-	sublayerTell  = "permits and blocks of tuntap"
-	sublayerDepth = 0
+	providerName = "tuntap"
+	sublayerName = "tuntap"
+	sessionName  = "tuntap network lock"
+	sessionTell  = "rules that stop traffic from going around the tunnel"
+	sublayerTell = "permits and blocks of tuntap"
+
+	// sublayerDepth is the weight of our sublayer: the highest there is,
+	// as WireGuard's. Sublayers are taken by weight, the highest first,
+	// and a permit of another product in a sublayer above ours could
+	// outrank the lock (S6-11). A sublayer of another weight, from a
+	// version before this, is made again in the change that puts the
+	// lock on (Enable).
+	sublayerDepth = 0xffff
 )
 
 // The identifiers of our providers and sublayers are fixed, so that what a
@@ -84,6 +93,61 @@ type mode struct {
 	stay     bool
 }
 
+// A rule of the lock stands at a place of the firewall, for a family and
+// a way.
+type place uint8
+
+const (
+	// atConnect is where a connection is made: by a program of this
+	// machine, or by another machine to it. Only there can a rule name a
+	// program and its user.
+	atConnect place = iota
+	// atTransport is where every packet of a connection goes by. The
+	// blocks are there too (S6-17): a connection that was made while the
+	// lock was off is cut when the lock goes on, as one made after it is
+	// refused. What is permitted there is asked where the connection is
+	// made; the permits are at both places, and at this one they name no
+	// program and no user.
+	atTransport
+	// atForward is where Windows forwards a packet of another machine: a
+	// virtual machine, WSL, or a machine behind this one (S6-04). A
+	// client forwards nothing. A rule there names no way: a forwarded
+	// packet is in at one card and out at another.
+	atForward
+)
+
+// layerAt is the layer of a place, for a family and a way.
+func layerAt(v4, outbound bool, at place) wf.LayerID {
+	switch at {
+	case atForward:
+		if v4 {
+			return wf.LayerIPForwardV4
+		}
+		return wf.LayerIPForwardV6
+	case atTransport:
+		if v4 {
+			if outbound {
+				return wf.LayerOutboundTransportV4
+			}
+			return wf.LayerInboundTransportV4
+		}
+		if outbound {
+			return wf.LayerOutboundTransportV6
+		}
+		return wf.LayerInboundTransportV6
+	}
+	if v4 {
+		if outbound {
+			return wf.LayerALEAuthConnectV4
+		}
+		return wf.LayerALEAuthRecvAcceptV4
+	}
+	if outbound {
+		return wf.LayerALEAuthConnectV6
+	}
+	return wf.LayerALEAuthRecvAcceptV6
+}
+
 // The weights of our rules. Windows takes the rule with the highest weight
 // that matches first, in these numbers from 0 to 15.
 const (
@@ -113,7 +177,9 @@ type session interface {
 	DeleteSublayer(wf.SublayerID) error
 	AddRule(*wf.Rule) error
 	DeleteRule(wf.RuleID) error
-	Rules() ([]*wf.Rule, error)
+	// Rules is every rule the firewall has under one provider of ours,
+	// the rules for the start of Windows too.
+	Rules(provider wf.ProviderID) ([]*wf.Rule, error)
 	Sublayers(providers ...wf.ProviderID) ([]*wf.Sublayer, error)
 	Providers() ([]*wf.Provider, error)
 	Close() error
@@ -255,11 +321,16 @@ func (s *realSession) DeleteRule(id wf.RuleID) error {
 	return s.of(s.Session.DeleteRule(id))
 }
 
-func (s *realSession) Rules() ([]*wf.Rule, error) {
+// Rules is every rule the firewall has under a provider, the twins for
+// the start of Windows too: a change works with them (read_windows.go).
+// They are listed by the calls of the firewall itself, on the handle of
+// the session: the library lists every rule of the system too, and fails
+// on one it cannot read.
+func (s *realSession) Rules(provider wf.ProviderID) ([]*wf.Rule, error) {
 	if err := s.gone(); err != nil {
 		return nil, err
 	}
-	rules, err := s.Session.Rules()
+	rules, err := rulesEverywhere(s.handle, provider)
 	return rules, s.of(err)
 }
 
@@ -343,12 +414,17 @@ var (
 	// ending are sessions of this process that would not end when they
 	// should have. The next change or the teardown ends them: none is
 	// left behind (R6-R01i).
-	ending []session
+	ending []closer
 )
+
+// closer is all that is kept of a session that would not end.
+type closer interface {
+	Close() error
+}
 
 // endSession ends a session of this process. One that will not end is
 // kept for the next change or the teardown (R6-R01i).
-func endSession(s session) error {
+func endSession(s closer) error {
 	if err := s.Close(); err != nil {
 		ending = append(ending, s)
 		return fmt.Errorf("a session of tuntap would not end: %w", err)
@@ -361,7 +437,7 @@ func endSession(s session) error {
 func endWhatIsLeft() error {
 	var (
 		errs []error
-		stay []session
+		stay []closer
 	)
 	for _, s := range ending {
 		if err := s.Close(); err != nil {
@@ -427,9 +503,24 @@ func (Locker) Enable(o Options) (on bool, err error) {
 				return fmt.Errorf("making the provider of tuntap: %w", err)
 			}
 		}
-		if there, err := hasSublayer(s, want); err != nil {
+		// A sublayer of another weight (0, from a version before
+		// S6-11) is made again. Its rules go first, the permits and then
+		// the blocks: the firewall refuses to delete a sublayer that has
+		// a rule. They are the rules that the change replaces, so nothing
+		// is lost: all of it is in the system only when it is committed.
+		sublayer, err := sublayerOf(s, want)
+		if err != nil {
 			return err
-		} else if !there {
+		}
+		if sublayer != nil && sublayer.Weight != sublayerDepth {
+			err := errors.Join(takeRules(s, ruleIDs(ofAction(left, wf.ActionPermit))),
+				takeRules(s, ruleIDs(ofAction(left, wf.ActionBlock))), s.DeleteSublayer(want.sublayer))
+			if err != nil {
+				return fmt.Errorf("making the sublayer of tuntap anew: %w", err)
+			}
+			sublayer, left = nil, nil
+		}
+		if sublayer == nil {
 			if err := s.AddSublayer(&wf.Sublayer{ID: want.sublayer, Name: sublayerName,
 				Description: sublayerTell, Weight: sublayerDepth, Provider: want.provider,
 				Persistent: want.stay}); err != nil {
@@ -439,7 +530,10 @@ func (Locker) Enable(o Options) (on bool, err error) {
 		// The rules, the block first. They are in the system only with
 		// all the rest of the change, when it is committed.
 		for _, r := range rules {
-			r.Provider, r.Sublayer, r.Persistent = want.provider, want.sublayer, want.stay
+			// A twin for the start of Windows is never one that stays:
+			// the firewall refuses a rule that is both.
+			r.Provider, r.Sublayer = want.provider, want.sublayer
+			r.Persistent = want.stay && !r.BootTime
 			if err := s.AddRule(r); err != nil {
 				return fmt.Errorf("making the rule %q: %w", r.Name, err)
 			}
@@ -574,43 +668,143 @@ func afterFailure(err error) (bool, error) {
 // rest, and it is kept for the next change or the teardown (R6, ninth
 // review): no error is dropped.
 func coverage() (on bool, err error) {
-	s, err := newSession(false)
-	if err != nil {
-		return false, fmt.Errorf("opening the firewall of Windows: %w", err)
-	}
-	on, err = covering(s)
-	return on, errors.Join(err, endSession(s))
+	state, err := readState()
+	return state.On, err
 }
 
-// covering reads in a session whether a whole lock of ours is on.
-func covering(s session) (bool, error) {
-	rules, err := s.Rules()
-	if err != nil {
-		return false, fmt.Errorf("reading the rules of the firewall: %w", err)
+// reader is what a reading of the firewall needs of a session: the rules
+// of ours, and an end.
+type reader interface {
+	Rules(provider wf.ProviderID) ([]*wf.Rule, error)
+	Close() error
+}
+
+var (
+	engineOpen0    = fwpuclnt.NewProc("FwpmEngineOpen0")
+	authnServiceNT = 10 // RPC_C_AUTHN_WINNT: the user of this process
+)
+
+// openReader is a session on the firewall that was opened for a reading
+// only, by the call of the firewall itself.
+type openReader struct {
+	handle windows.Handle
+}
+
+func (r *openReader) Rules(provider wf.ProviderID) ([]*wf.Rule, error) {
+	return rulesUnder(r.handle, provider)
+}
+
+func (r *openReader) Close() error {
+	if r.handle == 0 {
+		return nil
 	}
-	var ours []*wf.Rule
+	err := call(engineClose0, uintptr(r.handle))
+	r.handle = 0
+	return err
+}
+
+// newReader opens a session on the firewall for a reading. It is not the
+// session of the library (newSession): that one lists every layer of the
+// system before it answers, and the state is read often, by "status" and
+// by the server while the tunnel is up (S6-12).
+var newReader = func() (reader, error) {
+	var handle windows.Handle
+	if err := call(engineOpen0, 0, uintptr(authnServiceNT), 0, 0, uintptr(unsafe.Pointer(&handle))); err != nil {
+		return nil, err
+	}
+	return &openReader{handle: handle}, nil
+}
+
+// readState is what the firewall has of the lock, read in a session of
+// its own. The session ends with the reading. Would it not end, that is
+// said with the rest, and it is kept for the next change or the teardown
+// (R6, ninth review): no error is dropped.
+func readState() (state State, err error) {
+	r, err := newReader()
+	if err != nil {
+		return state, fmt.Errorf("opening the firewall of Windows: %w", err)
+	}
+	state, err = stateOf(r)
+	return state, errors.Join(err, endSession(r))
+}
+
+// stateOf reads in a session what the firewall has of the lock.
+func stateOf(s reader) (State, error) {
+	stays, err := rulesOf(s, onMode.provider)
+	if err != nil {
+		return State{}, err
+	}
+	goes, err := rulesOf(s, offMode.provider)
+	if err != nil {
+		return State{}, err
+	}
+	// A set that stays is said when it is whole; one of the other mode
+	// can be there for a moment with it, while they are changed.
+	switch {
+	case covers(stays):
+		return State{On: true, Stays: true, Hub: hubOf(stays)}, nil
+	case covers(goes):
+		return State{On: true, Hub: hubOf(goes)}, nil
+	}
+	return State{}, nil
+}
+
+// State is Locker.State.
+func (Locker) State() (State, error) {
+	return readState()
+}
+
+// hubOf is the way to the hub that a set permits, read from its rule for
+// the program: the address and the port of the hub. None when the set is
+// not ours, or is older than the rule.
+func hubOf(rules []*wf.Rule) netip.AddrPort {
 	for _, r := range rules {
-		if r.Provider == offMode.provider || r.Provider == onMode.provider {
-			ours = append(ours, r)
+		if r.Action != wf.ActionPermit || !strings.Contains(r.Name, hubRule) ||
+			(r.Layer != wf.LayerALEAuthConnectV4 && r.Layer != wf.LayerALEAuthConnectV6) {
+			continue
+		}
+		var (
+			addr  netip.Addr
+			port  uint16
+			found bool
+		)
+		for _, c := range r.Conditions {
+			switch c.Field {
+			case wf.FieldIPRemoteAddress:
+				if a, is := c.Value.(netip.Addr); is {
+					addr = a
+				}
+			case wf.FieldIPRemotePort:
+				if p, is := c.Value.(uint16); is {
+					port, found = p, true
+				}
+			}
+		}
+		if found && addr.IsValid() {
+			return netip.AddrPortFrom(addr, port)
 		}
 	}
-	return covers(ours), nil
+	return netip.AddrPort{}
 }
 
-// blockLayers are the layers a set blocks: both families, both ways. A
-// lock is on when each has a block.
+// blockLayers are the layers a set blocks: both families, both ways, at
+// every place. A lock is on when each has a block.
 var blockLayers = []wf.LayerID{
 	wf.LayerALEAuthConnectV4, wf.LayerALEAuthConnectV6,
 	wf.LayerALEAuthRecvAcceptV4, wf.LayerALEAuthRecvAcceptV6,
+	wf.LayerOutboundTransportV4, wf.LayerOutboundTransportV6,
+	wf.LayerInboundTransportV4, wf.LayerInboundTransportV6,
+	wf.LayerIPForwardV4, wf.LayerIPForwardV6,
 }
 
-// covers says whether among the rules there is a block for every family
-// and way.
+// covers says whether among the rules there is a block for every family,
+// way and place. A rule for the start of Windows only is no block: it is
+// in force until the filtering engine has started, and no more.
 func covers(rules ...[]*wf.Rule) bool {
 	there := map[wf.LayerID]bool{}
 	for _, rs := range rules {
 		for _, r := range rs {
-			if r.Action == wf.ActionBlock {
+			if r.Action == wf.ActionBlock && !r.BootTime {
 				there[r.Layer] = true
 			}
 		}
@@ -637,18 +831,19 @@ func hasProvider(s session, id wf.ProviderID) (bool, error) {
 	return false, nil
 }
 
-// hasSublayer says whether the firewall has the sublayer of a mode.
-func hasSublayer(s session, m mode) (bool, error) {
+// sublayerOf is the sublayer of a mode as the firewall has it, and nil
+// when it has none.
+func sublayerOf(s session, m mode) (*wf.Sublayer, error) {
 	sublayers, err := s.Sublayers(m.provider)
 	if err != nil {
-		return false, fmt.Errorf("looking for the sublayer of tuntap: %w", err)
+		return nil, fmt.Errorf("looking for the sublayer of tuntap: %w", err)
 	}
 	for _, sl := range sublayers {
 		if sl.ID == m.sublayer {
-			return true, nil
+			return sl, nil
 		}
 	}
-	return false, nil
+	return nil, nil
 }
 
 // takeOff takes off what there is of a mode: its rules, the block first,
@@ -659,18 +854,8 @@ func takeOff(s session, m mode) error {
 	if err != nil {
 		return err
 	}
-	var ids []wf.RuleID
-	for _, r := range rules {
-		if r.Action == wf.ActionBlock {
-			ids = append(ids, r.ID)
-		}
-	}
-	for _, r := range rules {
-		if r.Action != wf.ActionBlock {
-			ids = append(ids, r.ID)
-		}
-	}
-	errs := []error{takeRules(s, ids)}
+	errs := []error{takeRules(s, ruleIDs(ofAction(rules, wf.ActionBlock))),
+		takeRules(s, ruleIDs(ofAction(rules, wf.ActionPermit)))}
 	if sublayers, err := s.Sublayers(m.provider); err == nil {
 		for _, sublayer := range sublayers {
 			if err := s.DeleteSublayer(sublayer.ID); err != nil {
@@ -715,36 +900,101 @@ func ruleIDs(rules []*wf.Rule) []wf.RuleID {
 	return ids
 }
 
+// ofAction is the rules that have an action.
+func ofAction(rules []*wf.Rule, action wf.Action) []*wf.Rule {
+	var some []*wf.Rule
+	for _, r := range rules {
+		if r.Action == action {
+			some = append(some, r)
+		}
+	}
+	return some
+}
+
 // rulesOf is every rule Windows has under a provider of ours.
-func rulesOf(s session, provider wf.ProviderID) ([]*wf.Rule, error) {
-	rules, err := s.Rules()
+func rulesOf(s reader, provider wf.ProviderID) ([]*wf.Rule, error) {
+	rules, err := s.Rules(provider)
 	if err != nil {
 		return nil, fmt.Errorf("reading the rules of the firewall: %w", err)
 	}
-	var ours []*wf.Rule
-	for _, r := range rules {
-		if r.Provider == provider {
-			ours = append(ours, r)
-		}
+	return rules, nil
+}
+
+// hubRule names the rules that let the program's own connection to the
+// hub through. They are also read, from the firewall (hubOf): that is how
+// the address of the hub is found again under the lock (S6-13).
+const hubRule = "of the program to the hub"
+
+// userSID is the account of the user this program runs as. It is asked of
+// the token of the process, and is another in the tests when no token
+// can be asked.
+var userSID = func() (string, error) {
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY, &token); err != nil {
+		return "", err
 	}
-	return ours, nil
+	defer token.Close()
+	u, err := token.GetTokenUser()
+	if err != nil {
+		return "", err
+	}
+	return u.User.Sid.String(), nil
+}
+
+// executable is the path of this program, and is another in the tests.
+var executable = os.Executable
+
+// oursOnly is the condition on the user for the exception to the hub
+// (S6-10): the connection is the program's as this user runs it, and not
+// any process of tuntap.exe. A normal user can start one without the
+// rights of an administrator and put code into it; the server runs as
+// SYSTEM. The firewall has a security descriptor as the value, and it
+// matches when the token of the program may match a filter by it (CC):
+// here the account of this user, and no one else.
+func oursOnly() (*wf.Match, error) {
+	sid, err := userSID()
+	if err != nil {
+		return nil, fmt.Errorf("finding the user of this program: %w", err)
+	}
+	sd, err := windows.SecurityDescriptorFromString("D:(A;;CC;;;" + sid + ")")
+	if err != nil {
+		return nil, fmt.Errorf("making the right of this program for the firewall: %w", err)
+	}
+	return &wf.Match{Field: wf.FieldALEUserID, Op: wf.MatchTypeEqual, Value: sd}, nil
 }
 
 // makeRules is every rule of the lock, in the order in which they are
 // made: the block first, then what is permitted, the most before the rest
 // (see Enable). Each has an identifier of its own.
+//
+// A set has its blocks at the three places, and its permits where the
+// connection is made and where its packets go by. With the kill switch
+// on, the rules that need no tunnel have a twin for the start of Windows
+// where the packets go by and where they are forwarded (S6-14): the rules
+// that stay are loaded when the filtering engine starts, and a capture of
+// a restart showed 19 seconds before that. A twin is in force from the
+// first packet until then, and it is never one that stays: the firewall
+// refuses a rule that is both. It takes a twin only under a provider and a
+// sublayer that stay, which is what the kill switch makes.
 func makeRules(o Options) ([]*wf.Rule, error) {
 	if !o.Hub.IsValid() || o.Hub.Addr().Zone() != "" {
 		return nil, errors.New("the lock needs the address and the port of the hub: " +
 			"the program itself is let through for that one connection, and for nothing else")
 	}
-	exe, err := os.Executable()
+	exe, err := executable()
 	if err != nil {
 		return nil, fmt.Errorf("finding the path of this program: %w", err)
+	}
+	if pathTooLong(exe) {
+		return nil, errors.New("the path of this program is too long for the firewall of Windows: " + exe)
 	}
 	appID, err := wf.AppID(exe)
 	if err != nil {
 		return nil, fmt.Errorf("finding how the firewall names %s: %w", exe, err)
+	}
+	ours, err := oursOnly()
+	if err != nil {
+		return nil, err
 	}
 	udp := &wf.Match{Field: wf.FieldIPProtocol, Op: wf.MatchTypeEqual, Value: wf.IPProtoUDP}
 	port := func(field wf.FieldID, number int) *wf.Match {
@@ -768,23 +1018,31 @@ func makeRules(o Options) ([]*wf.Rule, error) {
 		Value: wf.ConditionFlagIsLoopback}
 
 	var rs []*wf.Rule
-	add := func(name string, weight uint64, ipv4, ipv6, inbound, outbound bool,
+	// add makes a rule for each family and way there, at a place. A twin
+	// for the start of Windows (boot) is made only where the packets go
+	// by and where they are forwarded: no connection is made then, as no
+	// program runs.
+	add := func(at place, boot bool, name string, weight uint64, ipv4, ipv6, inbound, outbound bool,
 		action wf.Action, conditions ...*wf.Match) {
-		for _, family := range []struct {
+		if boot && at == atConnect {
+			return
+		}
+		type way struct {
 			there bool
 			name  string
-			out   wf.LayerID
-			in    wf.LayerID
-		}{
-			{ipv4, "IPv4", wf.LayerALEAuthConnectV4, wf.LayerALEAuthRecvAcceptV4},
-			{ipv6, "IPv6", wf.LayerALEAuthConnectV6, wf.LayerALEAuthRecvAcceptV6},
-		} {
-			for _, way := range []struct {
-				there bool
-				name  string
-				layer wf.LayerID
-			}{{outbound, "outbound", family.out}, {inbound, "inbound", family.in}} {
-				if !family.there || !way.there {
+		}
+		outIn := []way{{outbound, "outbound"}, {inbound, "inbound"}}
+		forward := []way{{true, "forward"}}
+		for _, family := range []struct {
+			there, v4 bool
+			name      string
+		}{{ipv4, true, "IPv4"}, {ipv6, false, "IPv6"}} {
+			ways := outIn
+			if at == atForward {
+				ways = forward
+			}
+			for _, w := range ways {
+				if !family.there || !w.there {
 					continue
 				}
 				id, err := windows.GenerateGUID()
@@ -795,32 +1053,61 @@ func makeRules(o Options) ([]*wf.Rule, error) {
 				// are those of the mode the set is made for (Enable).
 				rs = append(rs, &wf.Rule{
 					ID:         wf.RuleID(id),
-					Name:       fmt.Sprintf("%s %s %s (%s)", verb(action), way.name, name, family.name),
-					Layer:      way.layer,
+					Name:       fmt.Sprintf("%s %s %s (%s)", verb(action), w.name, name, family.name),
+					Layer:      layerAt(family.v4, w.name != "inbound", at),
 					Weight:     weight,
 					Conditions: conditions,
 					Action:     action,
+					BootTime:   boot,
 				})
 			}
 		}
 	}
 
-	// The block comes first: it is made before the permits (see Enable).
-	add("that is not allowed", weightRest, true, true, true, true, wf.ActionBlock)
+	// The blocks come first, at the three places: they are made before
+	// the permits (see Enable). Where a packet is forwarded there is no
+	// permit (S6-04): a client forwards nothing, so Windows forwards
+	// nothing. WSL, Docker and virtual machines on a client are not
+	// supported (BUILD.md).
+	// Where the packets go by, and where they are forwarded, the blocks
+	// come in twice with the kill switch on: a twin is in force at the
+	// start of Windows too.
+	add(atConnect, false, "that is not allowed", weightRest, true, true, true, true, wf.ActionBlock)
+	add(atTransport, false, "that is not allowed", weightRest, true, true, true, true, wf.ActionBlock)
+	add(atForward, false, "that is not allowed", weightRest, true, true, true, true, wf.ActionBlock)
+	if o.Stay {
+		add(atTransport, true, "that is not allowed", weightRest, true, true, true, true, wf.ActionBlock)
+		add(atForward, true, "that is not allowed", weightRest, true, true, true, true, wf.ActionBlock)
+	}
 
-	add("on loopback", weightOurs, true, true, true, true, wf.ActionPermit, loopback)
+	// permit is what goes through: where the connection is made, with
+	// more named there, and where its packets go by. With twin, the rule
+	// has one for the start of Windows where the packets go by. The
+	// tunnel is the only one without: there is none then.
+	permit := func(twin bool, name string, weight uint64, ipv4, ipv6, inbound, outbound bool,
+		more []*wf.Match, conditions ...*wf.Match) {
+		add(atConnect, false, name, weight, ipv4, ipv6, inbound, outbound, wf.ActionPermit,
+			append(append([]*wf.Match{}, conditions...), more...)...)
+		add(atTransport, false, name, weight, ipv4, ipv6, inbound, outbound, wf.ActionPermit, conditions...)
+		if twin && o.Stay {
+			add(atTransport, true, name, weight, ipv4, ipv6, inbound, outbound, wf.ActionPermit, conditions...)
+		}
+	}
+
+	permit(true, "on loopback", weightOurs, true, true, true, true, nil, loopback)
 	// The program itself is let through for one connection only: its UDP
 	// to the hub, at the address and the port the transport was given.
 	// Not for anything else it might send, and in both ways: the hub's
-	// answers come back to it.
+	// answers come back to it. And it is this user's program (S6-10).
 	hub, hubPort := o.Hub.Addr().Unmap(), o.Hub.Port()
-	add("of the program to the hub", weightOurs, hub.Is4(), !hub.Is4(), true, true,
-		wf.ActionPermit, address(wf.FieldALEAppID, appID), udp,
+	permit(true, hubRule, weightOurs, hub.Is4(), !hub.Is4(), true, true,
+		[]*wf.Match{address(wf.FieldALEAppID, appID), ours}, udp,
 		address(wf.FieldIPRemoteAddress, hub), port(wf.FieldIPRemotePort, int(hubPort)))
 	// With no tunnel (0) there is nothing to let through: the tunnel is
-	// not up, and the lock is on because it should be (kill switch).
+	// not up, and the lock is on because it should be (kill switch). A
+	// twin needs none: there is no tunnel at the start of Windows.
 	if o.Tunnel != 0 {
-		add("on the tunnel", weightOurs, true, true, true, true, wf.ActionPermit,
+		permit(false, "on the tunnel", weightOurs, true, true, true, true, nil,
 			address(wf.FieldIPLocalInterface, o.Tunnel))
 	}
 
@@ -829,32 +1116,35 @@ func makeRules(o Options) ([]*wf.Rule, error) {
 	// takes the port 68 could talk to the port 67 of any host of the
 	// internet around the tunnel. A lease is renewed by broadcast then
 	// (at T2, RFC 2131), and not at T1 to the server by its address.
-	add("DHCP request", weightKnown, true, false, false, true, wf.ActionPermit,
+	permit(true, "DHCP request", weightKnown, true, false, false, true, nil,
 		udp, port(wf.FieldIPLocalPort, 68), port(wf.FieldIPRemotePort, 67),
 		address(wf.FieldIPRemoteAddress, broadcast))
-	add("DHCP response", weightKnown, true, false, true, false, wf.ActionPermit,
+	permit(true, "DHCP response", weightKnown, true, false, true, false, nil,
 		udp, port(wf.FieldIPLocalPort, 68), port(wf.FieldIPRemotePort, 67))
 	// To the servers of DHCPv6 only (S6-03). Two conditions of one field
 	// are either of them, for the firewall.
-	add("DHCPv6 request", weightKnown, false, true, false, true, wf.ActionPermit,
+	permit(true, "DHCPv6 request", weightKnown, false, true, false, true, nil,
 		udp, address(wf.FieldIPLocalAddress, linkLocal),
 		port(wf.FieldIPLocalPort, 546), port(wf.FieldIPRemotePort, 547),
 		address(wf.FieldIPRemoteAddress, dhcpServers6),
 		address(wf.FieldIPRemoteAddress, dhcpServers6Site))
-	add("DHCPv6 response", weightKnown, false, true, true, false, wf.ActionPermit,
+	permit(true, "DHCPv6 response", weightKnown, false, true, true, false, nil,
 		udp, address(wf.FieldIPLocalAddress, linkLocal),
 		port(wf.FieldIPLocalPort, 546), port(wf.FieldIPRemotePort, 547),
 		address(wf.FieldIPRemoteAddress, linkLocal))
-	add("neighbour discovery: router solicitation", weightKnown, false, true, false, true,
-		wf.ActionPermit, neighbour(133, linkLocalRouters)...)
-	add("neighbour discovery: router advertisement", weightKnown, false, true, true, false,
-		wf.ActionPermit, neighbour(134, linkLocal)...)
-	add("neighbour discovery: neighbour solicitation", weightKnown, false, true, true, true,
-		wf.ActionPermit, neighbour(135, nil)...)
-	add("neighbour discovery: neighbour advertisement", weightKnown, false, true, true, true,
-		wf.ActionPermit, neighbour(136, nil)...)
-	add("neighbour discovery: redirect", weightKnown, false, true, true, false,
-		wf.ActionPermit, neighbour(137, linkLocal)...)
+	// The type and the code of ICMP are told as a port of each way where
+	// the packets go by too (measured on Windows 10): the type is the
+	// local one, in and out.
+	permit(true, "neighbour discovery: router solicitation", weightKnown, false, true, false, true, nil,
+		neighbour(133, linkLocalRouters)...)
+	permit(true, "neighbour discovery: router advertisement", weightKnown, false, true, true, false, nil,
+		neighbour(134, linkLocal)...)
+	permit(true, "neighbour discovery: neighbour solicitation", weightKnown, false, true, true, true, nil,
+		neighbour(135, nil)...)
+	permit(true, "neighbour discovery: neighbour advertisement", weightKnown, false, true, true, true, nil,
+		neighbour(136, nil)...)
+	permit(true, "neighbour discovery: redirect", weightKnown, false, true, true, false, nil,
+		neighbour(137, linkLocal)...)
 	return rs, nil
 }
 

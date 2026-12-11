@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
 
@@ -26,6 +27,9 @@ type LockController interface {
 	// what the firewall has when something went wrong.
 	Enable(lock.Options) (bool, error)
 	Disable() (bool, error)
+	// State is what the firewall has of the lock, read from it. It fails
+	// when the firewall cannot be read.
+	State() (lock.State, error)
 }
 
 // Finder finds where an endpoint is: the address and port the transport
@@ -60,12 +64,27 @@ func hubEndpoint(cfg state.Config) string {
 
 // wayTo finds where the hub is, before the routes of a full tunnel are
 // set. It gives every address of the hub: each is kept outside the tunnel.
-func (e *Engine) wayTo(ctx context.Context, cfg state.Config) (pinned,
-	[]netip.Addr, error) {
+//
+// With staying, the lock of before may be on: with the kill switch on it
+// stays from a crash or a restart of Windows until the tunnel is up again,
+// and it stops the name service. The name of the hub cannot be looked up
+// then, and nothing is asked of it: the address is taken from the rules,
+// which permit the program's connection to the hub (S6-13). It fails
+// closed until then, as before.
+func (e *Engine) wayTo(ctx context.Context, cfg state.Config, staying bool) (
+	pinned, []netip.Addr, error) {
 	endpoint := hubEndpoint(cfg)
 	if endpoint == "" {
-		return pinned{}, nil, fmt.Errorf("the tunnel has no hub to be made to: " +
-			"a client has one peer with an endpoint")
+		return pinned{}, nil, fmt.Errorf("%w: a client has one peer with an endpoint",
+			errNoHub)
+	}
+	if staying {
+		if at, err := e.hubInTheRules(); err != nil {
+			e.log.Printf("the rules of the lock cannot be read, so the hub is "+
+				"looked for by its name: %v", err)
+		} else if at.IsValid() {
+			return pinned{name: endpoint, at: at}, []netip.Addr{at.Addr().Unmap()}, nil
+		}
 	}
 	at, all, err := e.opts.Find(ctx, endpoint)
 	if err != nil {
@@ -73,6 +92,27 @@ func (e *Engine) wayTo(ctx context.Context, cfg state.Config) (pinned,
 			"tunnel has a route to everything: %w", err)
 	}
 	return pinned{name: endpoint, at: at}, all, nil
+}
+
+// errNoHub marks the error of a full tunnel with no hub to be made to.
+// Trying again cannot change it: a peer is added through the API, and "up"
+// is asked again after. Retrying held the one lock of operations for the
+// whole time of the retries, and "peer add" got no answer (seen on a
+// machine, 2026-12-12).
+var errNoHub = errors.New("the tunnel has no hub to be made to")
+
+// hubInTheRules is the hub as a lock that stays permits it, and is not
+// valid when none is on. The address is only as good as the rules: it is
+// changed by "down" and "up", which look the name up again.
+func (e *Engine) hubInTheRules() (netip.AddrPort, error) {
+	state, err := e.opts.Lock.State()
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	if !state.On || !state.Stays {
+		return netip.AddrPort{}, nil
+	}
+	return state.Hub, nil
 }
 
 // asPinned gives the peers with the endpoint of the hub as it was found.
@@ -151,7 +191,7 @@ func (e *Engine) SetKillSwitch(ctx context.Context, on bool) error {
 	// as it always did: nothing is changed while it is looked for.
 	if dev == nil && on && shouldUp && !pin.valid() {
 		var err error
-		if pin, _, err = e.wayTo(ctx, cfg); err != nil {
+		if pin, _, err = e.wayTo(ctx, cfg, on); err != nil {
 			return fmt.Errorf("%w: the kill switch is not changed", err)
 		}
 	}
@@ -248,7 +288,7 @@ func (e *Engine) lockOn(cfg state.Config, dev tun.Device, hub netip.AddrPort) er
 		}
 	}
 	e.mu.Lock()
-	e.locked, e.lockErr = on, said
+	e.locked, e.lockErr, e.seen = on, said, lockSeen{}
 	e.mu.Unlock()
 	switch {
 	case err != nil:
@@ -275,7 +315,7 @@ func (e *Engine) lockOn(cfg state.Config, dev tun.Device, hub netip.AddrPort) er
 func (e *Engine) lockOff() {
 	on, err := e.opts.Lock.Disable()
 	e.mu.Lock()
-	e.locked, e.lockErr = on, ""
+	e.locked, e.lockErr, e.seen = on, "", lockSeen{}
 	switch {
 	case err == nil:
 	case on:
@@ -292,4 +332,158 @@ func (e *Engine) lockOff() {
 	default:
 		e.log.Printf("the network lock is off")
 	}
+}
+
+// askAtMost is the longest the watcher waits before it asks the firewall
+// again, after the firewall did not answer or the lock could not be put
+// on again.
+const askAtMost = time.Minute
+
+// errAsking says that the firewall is being asked and has not answered.
+var errAsking = errors.New("the firewall of Windows is being asked, and has not answered yet")
+
+// lockSeen is one reading of the firewall: what it has of the lock, or why
+// it could not say, and when.
+type lockSeen struct {
+	state lock.State
+	err   error
+	at    time.Time
+}
+
+// readLock is what the firewall has of the lock, for "status" (S6-12). The
+// caller has mu.
+//
+// The reading of the watcher is taken while it is fresh: it is asked again
+// every askEvery. Else the firewall is asked, and "status" waits for that,
+// but never long: the firewall of Windows may be stopped or hung, and the
+// status is asked often. Only one asking is made at a time; the goroutine
+// of one that did not answer in time ends by itself.
+func (e *Engine) readLock() (lock.State, error) {
+	if e.watching && time.Since(e.seen.at) < readingStaleFor {
+		return e.seen.state, e.seen.err
+	}
+	if e.asking {
+		return lock.State{}, errAsking
+	}
+	e.asking = true
+	e.mu.Unlock()
+	state, err := inTime(e.opts.Lock.State, answeringWithin)
+	e.mu.Lock()
+	e.asking = false
+	e.seen = lockSeen{state: state, err: err, at: time.Now()}
+	return state, err
+}
+
+// inTime is what ask gave, when it answered within howLong.
+func inTime(ask func() (lock.State, error), howLong time.Duration) (lock.State, error) {
+	type answer struct {
+		state lock.State
+		err   error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		state, err := ask()
+		got <- answer{state, err}
+	}()
+	select {
+	case a := <-got:
+		return a.state, a.err
+	case <-time.After(howLong):
+		return lock.State{}, errors.New("the firewall of Windows did not answer in time")
+	}
+}
+
+// lockedOn says whether the engine has the lock on.
+func (e *Engine) lockedOn() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.locked
+}
+
+// watchLock asks the firewall from time to time whether the lock is still
+// on, as long as the engine has it on (S6-12). The firewall can take its
+// rules off without the engine: when its engine (the Base Filtering
+// Engine) is restarted it ends the sessions, and the rules of a kill
+// switch that is off go with the session. Found off, the lock is put on
+// again. The rules are gone for as long as that takes, and "status" says
+// what the firewall has meanwhile (readLock).
+//
+// Nothing is asked while the engine has the lock off. When the firewall
+// does not answer, or the lock cannot be put on again, the next asking
+// is later, and later again, up to askAtMost.
+//
+// The goroutine ends when the server stops, and Run waits for it (rule C3).
+func (e *Engine) watchLock(ctx context.Context) {
+	defer e.watchers.Done()
+	defer func() {
+		e.mu.Lock()
+		e.watching = false
+		e.mu.Unlock()
+	}()
+	e.mu.Lock()
+	e.watching = true
+	e.mu.Unlock()
+	wait := e.askEvery
+	for {
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		if !e.lockedOn() {
+			wait = e.askEvery
+			continue
+		}
+		state, err := e.opts.Lock.State()
+		e.mu.Lock()
+		known := e.seen.err == nil
+		e.seen = lockSeen{state: state, err: err, at: time.Now()}
+		e.mu.Unlock()
+		switch {
+		case err != nil:
+			// Said once when it begins to be not known; "status" says
+			// it all the while.
+			if known {
+				e.log.Printf("whether the network lock is on is not known: %v", err)
+			}
+		case state.On:
+			wait = e.askEvery
+			continue
+		case e.lockAgain():
+			wait = e.askEvery
+			continue
+		}
+		// The firewall does not answer, or the lock could not be put on:
+		// asked again later each time, up to a minute.
+		wait = min(2*wait, askAtMost)
+	}
+}
+
+// lockAgain puts the lock on when the firewall has it off while the engine
+// has it on. It says whether the lock is on again. Like any change of the
+// rules it has opMu, and it does not wait for one: a change that runs
+// puts the rules on itself, or off on purpose. What the lock is given
+// again is what it had: the config, the adapter and the hub.
+func (e *Engine) lockAgain() bool {
+	if !e.opMu.TryLock() {
+		return false
+	}
+	defer e.opMu.Unlock()
+	e.mu.Lock()
+	cfg, dev, pin, on := e.cfg, e.dev, e.pin, e.locked
+	e.mu.Unlock()
+	if !on {
+		return true // a change that ran put it off on purpose
+	}
+	if !pin.at.IsValid() {
+		e.log.Printf("the firewall has the network lock off while it should be " +
+			"on, and the hub is not known to put it on again: \"tuntap down\" and " +
+			"\"tuntap up\" do")
+		return false
+	}
+	e.log.Printf("the firewall has the network lock off while it should be on: " +
+		"putting it on again")
+	return e.lockOn(cfg, dev, pin.at) == nil
 }

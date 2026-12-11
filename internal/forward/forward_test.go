@@ -480,6 +480,9 @@ type rig struct {
 	raw    *fakeRaw
 	opens  int
 	noEcho bool // the system gives no socket of ICMP
+	// listens is where the sockets of the flows of UDP were asked to
+	// listen (S6-16).
+	listens []net.UDPAddr
 }
 
 // makeRig builds the forwarder over the adapter of a test. dial is what
@@ -544,8 +547,15 @@ func (r *rig) start(t *testing.T, lists Lists, dial func(netip.AddrPort) (net.Co
 			}
 			return dial(addr)
 		},
-		ListenPacket: func(string, *net.UDPAddr) (net.PacketConn, error) { return r.udp, nil },
-		Own:          func() ([]netip.Addr, error) { return []netip.Addr{mine}, nil },
+		ListenPacket: func(_ string, at *net.UDPAddr) (net.PacketConn, error) {
+			r.dialMu.Lock()
+			r.listens = append(r.listens, *at)
+			r.dialMu.Unlock()
+			return r.udp, nil
+		},
+		Own: func() ([]netip.Addr, error) { return []netip.Addr{mine}, nil },
+		// The hub of a test is in no network with more than 24 bits of mask.
+		Broadcasts: func() ([]netip.Addr, error) { return nil, nil },
 		// The hub of a test has a way to the IPv6 internet.
 		Way6: func() error { return nil },
 		Logf: func(format string, args ...any) {
@@ -1095,6 +1105,7 @@ func TestForbiddenIsForNowhere(t *testing.T) {
 	// family the address is written in (S6-01).
 	for _, a := range []string{"127.0.0.1", "::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1",
 		"169.254.1.1", "fe80::1", "255.255.255.255", "192.0.2.99",
+		"192.168.1.255", "10.255.255.255", "::ffff:192.168.1.255",
 		"10.10.0.2", "10.10.0.3", "10.10.0.255", "::ffff:10.10.0.3", "fd00::3"} {
 		if !d.forbidden(netip.MustParseAddr(a)) {
 			t.Errorf("%s is not forbidden; want it", a)

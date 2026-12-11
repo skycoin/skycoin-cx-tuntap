@@ -27,6 +27,11 @@ import (
 // and keeps whether its rules are on, as the real lock does. When a change
 // is refused (err, always; refusals, a number of times), they stay on as
 // they were.
+//
+// State says what the firewall has (rulesOn), as the real lock reads it,
+// and not what the engine did: a test takes the rules off behind the
+// engine's back (rulesOn), or makes the firewall unreadable (stateErr).
+// reads counts the readings.
 type fakeLock struct {
 	mu        sync.Mutex
 	enabled   []lock.Options
@@ -37,6 +42,8 @@ type fakeLock struct {
 	offSays   *bool // what Disable says of the rules when it fails; nil: as they are
 	behind    error // made, and a session of the rules of before would not end
 	rulesOn   bool
+	stateErr  error
+	reads     int
 	tellOrder func(string)
 }
 
@@ -79,6 +86,20 @@ func (l *fakeLock) note(what string) {
 	if l.tellOrder != nil {
 		l.tellOrder(what)
 	}
+}
+
+func (l *fakeLock) State() (lock.State, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.reads++
+	if l.stateErr != nil {
+		return lock.State{}, l.stateErr
+	}
+	if !l.rulesOn || len(l.enabled) == 0 {
+		return lock.State{}, nil
+	}
+	last := l.enabled[len(l.enabled)-1]
+	return lock.State{On: true, Stays: last.Stay, Hub: last.Hub}, nil
 }
 
 func (l *fakeLock) on() []lock.Options {

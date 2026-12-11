@@ -24,6 +24,9 @@
 // own machine at that address, and the machine's other addresses are
 // refused here.
 //
+// A client sends to no broadcast of the hub's networks, and a flow of UDP
+// takes none of the ports of the hub (S6-16).
+//
 // No client takes what is for the others (S6-07): the limits are by
 // client as well as for all together. What a connection of TCP may hold
 // is bounded too: its buffers are small, its data is not taken in
@@ -105,6 +108,10 @@ type Options struct {
 	// Own gives the addresses of the machine of the hub outside the
 	// tunnel. The default asks the interfaces.
 	Own func() ([]netip.Addr, error)
+	// Broadcasts gives the last address of each network of the machine of
+	// the hub: a directed broadcast, to which nothing is sent for a client
+	// (S6-16). The default asks the interfaces.
+	Broadcasts func() ([]netip.Addr, error)
 	// Way6 says what keeps this hub from the IPv6 internet: an error
 	// when there is no way. The default asks the system for a route to
 	// an address of it, as a socket does that connects and sends nothing.
@@ -150,12 +157,28 @@ const (
 	// 1 MiB and grow to 4 (S6-07).
 	rcvBuf  = 128 << 10
 	mostBuf = 1 << 20
-	// ownFor is how long the addresses of the machine are good.
-	ownFor = 30 * time.Second
+	// udpLeast is how large the buffer of a way of a flow of UDP is at
+	// first, and udpMost the most it grows to. A flow usually carries far
+	// less: with two of 64 KiB from its start, maxFlows of them held half
+	// a GiB (S6-07). A datagram that fills the buffer is taken for one
+	// that was cut: it is not sent on, and the buffer doubles.
+	udpLeast = 8192
+	udpMost  = 64 * 1024
+	// ownFor is how long the addresses of the machine are good, ownAgain
+	// how soon they are asked for again when the asking fails, and
+	// ownStaleFor how long past ownFor the last answer is still gone by
+	// when the asking fails (S6-16).
+	ownFor      = 30 * time.Second
+	ownAgain    = time.Second
+	ownStaleFor = 2 * time.Minute
 	// way6For is how long the answer of Way6 is good, and way6Lost is
 	// how long no connection of IPv6 is made after one was not.
 	way6For  = 30 * time.Second
 	way6Lost = time.Minute
+	// fewLost6 is how many addresses of the IPv6 internet that were not
+	// reached at once take the way there as lost for all of them (see
+	// lose6).
+	fewLost6 = 2
 	// unreachable6 is what a router says that has no route (RFC 4443):
 	// the message of ICMPv6 "destination unreachable", with its code.
 	unreachable6 = 1
@@ -220,8 +243,15 @@ type Device struct {
 
 	mu        sync.Mutex
 	upstreams map[io.Closer]struct{}
-	own       []netip.Addr
-	ownAt     time.Time
+	// own are the addresses of the machine outside the tunnel, asked for
+	// at ownAt and last asked for at ownAskedAt; casts are the directed
+	// broadcasts of its networks, asked for with them.
+	own, casts []netip.Addr
+	ownAt      time.Time
+	ownAskedAt time.Time
+	// lost6 are the addresses of the IPv6 internet that a connection to
+	// was not made, and until when (see lose6).
+	lost6 map[netip.Addr]time.Time
 	// way6 is whether the hub had a way to the IPv6 internet when it was
 	// last asked, at way6At; until way6LostUntil none is tried.
 	way6          bool
@@ -272,6 +302,9 @@ func New(lists Lists, o Options) (*Device, error) {
 	}
 	if d.opts.Own == nil {
 		d.opts.Own = ownAddresses
+	}
+	if d.opts.Broadcasts == nil {
+		d.opts.Broadcasts = broadcastAddresses
 	}
 	if d.opts.Way6 == nil {
 		d.opts.Way6 = way6OfTheSystem
@@ -565,10 +598,11 @@ func (d *Device) toInternet(packet []byte) {
 	if !ok {
 		return
 	}
-	if !dst.IsGlobalUnicast() || d.inTunnel(dst) {
+	if !dst.IsGlobalUnicast() || broadcast(dst, nil) || d.inTunnel(dst) {
 		// For nobody in particular, or for nowhere (a broadcast, the
 		// loopback, a link-local address): nothing is asked of the
-		// internet, and the lists do not count it as passed. On a machine
+		// internet, and the lists do not count it as passed. Go takes a
+		// directed broadcast of IPv4 for a unicast address (S6-16). On a machine
 		// of the test of M6 the table of the hub showed the discovery
 		// packets of a client as passed. For another machine of the
 		// tunnel: a hub does not carry its clients to each other (S6-01).
@@ -577,7 +611,7 @@ func (d *Device) toInternet(packet []byte) {
 	if fragment, udp := fragmentOf(packet); fragment && !udp {
 		return
 	}
-	if protocol == ipv6.ProtocolNumber && d.noWay6() {
+	if protocol == ipv6.ProtocolNumber && d.noWay6(dst) {
 		d.unreachable6(packet)
 		return
 	}
@@ -683,22 +717,19 @@ func less(counts map[netip.Addr]int, addr netip.Addr) {
 	counts[addr]--
 }
 
-// forbidden says whether a client is not sent there: to nowhere, to the
-// hub's own machine by another way than the tunnel, to another machine of
-// the tunnel (S6-01).
+// forbidden says whether a client is not sent there: to nowhere, to a
+// broadcast, to the hub's own machine by another way than the tunnel, to
+// another machine of the tunnel (S6-01).
 func (d *Device) forbidden(dst netip.Addr) bool {
-	switch {
-	case !dst.IsValid() || dst.Zone() != "" || dst.IsUnspecified() || dst.IsLoopback() ||
+	if !dst.IsValid() || dst.Zone() != "" || dst.IsUnspecified() || dst.IsLoopback() ||
 		dst.IsMulticast() || dst.IsLinkLocalUnicast() || !dst.IsGlobalUnicast() ||
-		d.inTunnel(dst):
+		d.inTunnel(dst) {
 		return true
 	}
-	for _, own := range d.ownNow() {
-		if own == dst {
-			return true
-		}
-	}
-	return false
+	own, casts, known := d.ownNow()
+	// Not known, and the last answer too old to go by: nothing is sent
+	// on, for the address may be the hub's own (S6-16).
+	return !known || broadcast(dst, casts) || slices.Contains(own, dst)
 }
 
 // inTunnel says whether dst is in a network of the tunnel (Options.Tunnel).
@@ -714,46 +745,86 @@ func (d *Device) inTunnel(dst netip.Addr) bool {
 	return false
 }
 
-// ownNow is the addresses of the machine outside the tunnel, asked for at
-// most once in ownFor.
-func (d *Device) ownNow() []netip.Addr {
+// ownNow is the addresses of the machine outside the tunnel and the
+// directed broadcasts of its networks, and whether they are known well
+// enough to go by them. They are asked for at most once in ownFor, and
+// once in ownAgain while the asking fails; the last answer is gone by for
+// ownStaleFor past that, and then by nothing (S6-16): a machine may have
+// got another address since, and what may be the hub's own is not sent to.
+func (d *Device) ownNow() (own, casts []netip.Addr, known bool) {
 	d.mu.Lock()
-	own, at := d.own, d.ownAt
+	own, casts, at, askedAt := d.own, d.casts, d.ownAt, d.ownAskedAt
 	d.mu.Unlock()
-	if time.Since(at) < ownFor {
-		return own
+	now := time.Now()
+	if now.Sub(at) < ownFor {
+		return own, casts, true
+	}
+	known = now.Sub(at) < ownFor+ownStaleFor
+	if now.Sub(askedAt) < ownAgain {
+		return own, casts, known
 	}
 	asked, err := d.opts.Own()
-	if err != nil {
-		d.opts.Logf("forward: the addresses of this machine are not known: %v", err)
-		return own
+	var askedCasts []netip.Addr
+	if err == nil && d.opts.Broadcasts != nil {
+		if askedCasts, err = d.opts.Broadcasts(); err != nil {
+			asked = nil // one answer of the two is none
+		}
 	}
-	var clean []netip.Addr
+	d.mu.Lock()
+	d.ownAskedAt = time.Now()
+	if err != nil {
+		d.mu.Unlock()
+		d.limitedLog("forward: the addresses of this machine are not known: %v", err)
+		return own, casts, known
+	}
+	var clean, cleanCasts []netip.Addr
 	for _, a := range asked {
 		a = a.WithZone("").Unmap()
 		if a.IsValid() && !slices.Contains(d.opts.Local, a) && !slices.Contains(clean, a) {
 			clean = append(clean, a)
 		}
 	}
-	d.mu.Lock()
-	d.own, d.ownAt = clean, time.Now()
+	for _, a := range askedCasts {
+		if a = a.WithZone("").Unmap(); a.IsValid() && !slices.Contains(cleanCasts, a) {
+			cleanCasts = append(cleanCasts, a)
+		}
+	}
+	d.own, d.casts, d.ownAt = clean, cleanCasts, time.Now()
 	d.mu.Unlock()
-	return clean
+	return clean, cleanCasts, true
 }
 
-// noWay6 says whether a packet of IPv6 cannot go to the internet from
-// this hub. The system is asked at most once in way6For. After a
-// connection of IPv6 was not made, the way is taken as lost for a while
-// whether or not there is a route: the hub may have one and nothing
-// behind it, and one address of the internet may be down over IPv6 and
-// up over IPv4.
-func (d *Device) noWay6() bool {
+// broadcast says whether dst is a broadcast of a network: what is sent
+// there goes to every machine of it, as a socket of UDP does with
+// SO_BROADCAST, which Go sets. Go takes a directed broadcast of IPv4 for
+// a unicast address (S6-16). The last address of a network of 256
+// addresses or more ends in 255; that of a network of the hub with more
+// bits in its mask is in casts.
+func broadcast(dst netip.Addr, casts []netip.Addr) bool {
+	dst = dst.Unmap()
+	if !dst.Is4() {
+		return false
+	}
+	return dst.As4()[3] == 255 || slices.Contains(casts, dst)
+}
+
+// noWay6 says whether a packet of IPv6 to dst cannot go to the internet
+// from this hub. The system is asked at most once in way6For. After a
+// connection of IPv6 was not made, the way to that address is taken as
+// lost for a while whether or not there is a route: the hub may have one
+// and nothing behind it, and one address of the internet may be down over
+// IPv6 and up over IPv4 (see lose6).
+func (d *Device) noWay6(dst netip.Addr) bool {
 	d.mu.Lock()
-	lost := time.Now().Before(d.way6LostUntil)
+	now := time.Now()
+	lost := now.Before(d.way6LostUntil) || now.Before(d.lost6[dst])
 	at, way := d.way6At, d.way6
 	d.mu.Unlock()
-	if lost || time.Since(at) < way6For {
-		return lost || !way
+	if lost {
+		return true
+	}
+	if time.Since(at) < way6For {
+		return !way
 	}
 	err := d.opts.Way6()
 	way = err == nil
@@ -770,12 +841,30 @@ func (d *Device) noWay6() bool {
 	return !way
 }
 
-// lose6 takes the way to the IPv6 internet as lost: a connection of IPv6
-// was not made.
-func (d *Device) lose6() {
+// lose6 takes the way over the IPv6 internet to addr as lost for a while:
+// a connection to it was not made. It is kept by address (S6-16): that
+// one address is down over IPv6 does not take the way to every other as
+// lost for every client. With fewLost6 of them lost at once the way is
+// taken as lost for all, as it was: a hub that reaches none of them is
+// not tried, and times out, for each.
+func (d *Device) lose6(addr netip.Addr) {
 	d.mu.Lock()
-	d.way6LostUntil = time.Now().Add(way6Lost)
-	d.mu.Unlock()
+	defer d.mu.Unlock()
+	now := time.Now()
+	for a, until := range d.lost6 {
+		if now.After(until) {
+			delete(d.lost6, a)
+		}
+	}
+	if d.lost6 == nil {
+		d.lost6 = map[netip.Addr]time.Time{}
+	}
+	if len(d.lost6) >= fewLost6-1 {
+		d.way6LostUntil = now.Add(way6Lost)
+		clear(d.lost6)
+		return
+	}
+	d.lost6[addr] = now.Add(way6Lost)
 }
 
 // way6OfTheSystem asks the system for the way to the IPv6 internet: a
@@ -871,6 +960,40 @@ func ownAddresses() ([]netip.Addr, error) {
 		}
 	}
 	return addrs, nil
+}
+
+// broadcastAddresses is the last address of every network of IPv4 of the
+// interfaces of this machine: the one a datagram goes to every machine of
+// the network from.
+func broadcastAddresses() ([]netip.Addr, error) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, err
+	}
+	var casts []netip.Addr
+	for _, iface := range ifaces {
+		list, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range list {
+			net4, ok := addr.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ones, _ := net4.Mask.Size()
+			ip4 := net4.IP.To4()
+			if ones < 1 || ones > 32 || ip4 == nil {
+				continue
+			}
+			mask := uint32(0xffffffff) << (32 - ones)
+			last := (binary.BigEndian.Uint32(ip4) & mask) | ^mask
+			b := make([]byte, 4)
+			binary.BigEndian.PutUint32(b, last)
+			casts = append(casts, netip.AddrFrom4([4]byte(b)))
+		}
+	}
+	return casts, nil
 }
 
 // dialOfTheSystem dials as the system does.
@@ -1038,7 +1161,7 @@ func (d *Device) pipe(client *gonet.TCPConn, dst netip.AddrPort) {
 	if err != nil {
 		d.limitedLog("forward: the internet is not reached for %s: %v", dst, err)
 		if dst.Addr().Is6() && !dst.Addr().Is4In6() {
-			d.lose6()
+			d.lose6(dst.Addr())
 		}
 		return
 	}
@@ -1152,17 +1275,14 @@ func (d *Device) relayUDP(client net.PacketConn, src, dst netip.AddrPort) {
 	if dst.Addr().Is6() {
 		family = &net.UDPAddr{IP: net.IPv6zero}
 	}
-	// The port of the client is kept where it is free: what the internet
-	// answers to a port that sent to it.
-	listen := *family
-	listen.Port = int(src.Port())
-	backend, err := d.opts.ListenPacket(network("udp", dst.Addr()), &listen)
+	// The socket takes the port that the system gives, and never that of
+	// the client: a client would say which port of the hub is taken, and
+	// could take one that a service of the hub needs, or read what the
+	// internet sends to it (S6-16).
+	backend, err := d.opts.ListenPacket(network("udp", dst.Addr()), family)
 	if err != nil {
-		listen.Port = 0
-		if backend, err = d.opts.ListenPacket(network("udp", dst.Addr()), &listen); err != nil {
-			d.limitedLog("forward: no socket for the UDP flow from %s to %s: %v", src, dst, err)
-			return
-		}
+		d.limitedLog("forward: no socket for the UDP flow from %s to %s: %v", src, dst, err)
+		return
 	}
 	if !d.track(backend) {
 		return
@@ -1187,19 +1307,19 @@ func (d *Device) relayUDP(client net.PacketConn, src, dst netip.AddrPort) {
 	done := make(chan struct{}, 2)
 	// Each way reads into a buffer of its own (S6-09): with one for both,
 	// what one way read could be written over by the other before it was
-	// sent.
+	// sent. Each is small at first (see udpLeast).
 	go func() {
 		defer func() {
 			backend.SetDeadline(time.Now())
 			done <- struct{}{}
 		}()
-		buf := make([]byte, 64*1024)
+		fromClient := datagrams{conn: client, buf: make([]byte, udpLeast)}
 		for {
-			n, _, err := client.ReadFrom(buf)
+			data, _, err := fromClient.read()
 			if err != nil {
 				return
 			}
-			if _, err := backend.WriteTo(buf[:n], to); err != nil {
+			if _, err := backend.WriteTo(data, to); err != nil {
 				return
 			}
 			extend()
@@ -1210,9 +1330,9 @@ func (d *Device) relayUDP(client net.PacketConn, src, dst netip.AddrPort) {
 			client.SetDeadline(time.Now())
 			done <- struct{}{}
 		}()
-		buf := make([]byte, 64*1024)
+		fromInternet := datagrams{conn: backend, buf: make([]byte, udpLeast)}
 		for {
-			n, addr, err := backend.ReadFrom(buf)
+			data, addr, err := fromInternet.read()
 			if err != nil {
 				return
 			}
@@ -1225,7 +1345,7 @@ func (d *Device) relayUDP(client net.PacketConn, src, dst netip.AddrPort) {
 			if !ok || a.Unmap() != dst.Addr() || got.Port != int(dst.Port()) {
 				continue
 			}
-			if _, err := client.WriteTo(buf[:n], from); err != nil {
+			if _, err := client.WriteTo(data, from); err != nil {
 				return
 			}
 			extend()
@@ -1233,6 +1353,30 @@ func (d *Device) relayUDP(client net.PacketConn, src, dst netip.AddrPort) {
 	}()
 	<-done
 	<-done
+}
+
+// datagrams reads one way of a flow of UDP. The buffer is small at first
+// and doubles when a datagram does not fit it, up to udpMost. A datagram
+// that fills the buffer is taken for one that was cut, which a read says
+// nothing of: it is not sent on, as a datagram of UDP is lost.
+type datagrams struct {
+	conn net.PacketConn
+	buf  []byte
+}
+
+// read gives the next datagram to send on, good until the next read, and
+// where it came from.
+func (d *datagrams) read() ([]byte, net.Addr, error) {
+	for {
+		n, addr, err := d.conn.ReadFrom(d.buf)
+		if err != nil {
+			return nil, nil, err
+		}
+		if n < len(d.buf) || len(d.buf) >= udpMost {
+			return d.buf[:n], addr, nil
+		}
+		d.buf = make([]byte, min(2*len(d.buf), udpMost))
+	}
 }
 
 // File, MTU, Name, Events and BatchSize are those of the adapter, as its

@@ -305,8 +305,15 @@ macOS (M7) and Linux (M9) do not run yet; the program says so.
    in on the adapter `tuntap` that has no rule. The rule lets what the
    filter passed come in on that adapter, and on no other network of the
    machine. It is made anew, and on, whenever the adapter comes up, also
-   when it was taken away or switched off by hand. `uninstall` removes
-   both rules.
+   when it was taken away or switched off by hand. It goes with the
+   adapter: at `tuntap down`, when the service stops, and at a start of
+   the server that finds the tunnel down, so that no rule is left for an
+   adapter that is not there. A rule with the name of ours that another
+   program made goes before ours is made, a rule for every adapter too,
+   and so do two rules with one name. `uninstall` removes both rules, and
+   the rules of the network lock, before anything else goes, and
+   although the adapter cannot be taken away. An `install` that fails
+   removes them too, unless a server of tuntap runs on the machine.
 
    An `install` over a service that runs stops the service and starts it
    again, so that the new program is the one that runs.
@@ -936,34 +943,37 @@ What happens then:
 - **The network lock.** Rules in the Windows Filtering Platform stop what
   would go around the tunnel. They permit loopback traffic, the tunnel,
   the UDP that `tuntap.exe` sends to the address and the port of the hub
-  (and nothing else of the program), DHCP (a request to the broadcast, or
-  to the servers of DHCPv6, and nowhere else) and the neighbour discovery
-  of IPv6, and block everything else, IPv4 and IPv6: 25 rules with a
-  tunnel, 21 without. They stop what the programs of the machine send and
-  take. **WSL, Docker and virtual machines on a client are not supported
-  yet.** What Windows forwards for others is not stopped: virtual machines
-  and WSL behind a translation of addresses of this machine (the Default
+  (and nothing else of the program, and only as the account that put the
+  lock on runs it), DHCP (a request to the broadcast, or to the servers
+  of DHCPv6, and nowhere else) and the neighbour discovery of IPv6, and
+  block everything else, IPv4 and IPv6: 52 rules with a tunnel, 44
+  without. They stop what the programs of the machine send and take, at
+  three places: where a connection is made, where the packets of a
+  connection go by, and where Windows forwards a packet of another
+  machine. So a connection that a program made before the lock went on
+  is cut when the lock goes on. **WSL, Docker and virtual machines on a
+  client are not supported yet.** While the lock is on, Windows forwards
+  nothing for a virtual machine or a WSL behind this machine (the Default
   Switch of Hyper-V, WSL in NAT mode, Docker, the sharing of a
-  connection) and bridged ones. With the tunnel down and the kill switch
-  on, their traffic leaves by the network (S6-04, shown on the pair at
-  S6 with a packet that the client forwards; the owner accepted it in
-  writing on 2026-12-11). The rules go on before the adapter is made
-  (without the tunnel, 21 rules), and again with the tunnel before the
-  routes, so that nothing goes around the tunnel while they are made, and
-  nothing of Windows' own leaves the machine when the adapter appears. The
-  rules that stay are not there at
-  the start of Windows, before the firewall loads them: a few frames
-  leave in the first seconds (S6-14, low, open). A connection that a
-  program made before the lock went on keeps going outside the tunnel
-  until it ends, with `down` before `up`, after a crash with the kill
-  switch off, or at the start of Windows: the rules are where a
-  connection is made (S6-17, low, open). A lock that cannot go on
+  connection), and one that is bridged goes by the network with its own
+  address, around the tunnel: the lock has no rule at the link layer
+  (S6-04; the owner accepted it in writing on 2026-12-11). The rules go
+  on before the adapter is made (44 rules), and again with the tunnel
+  before the routes, so that nothing goes around the tunnel while they
+  are made, and nothing of Windows' own leaves the machine when the
+  adapter appears. With the kill switch on, 23 of the rules have a twin
+  that is in force from the first packet of Windows, until the firewall
+  has loaded the rules that stay (S6-14). A lock that cannot go on
   fails `tuntap up`, and the adapter is not made; a change of the lock
   that is refused changes nothing: the rules that were on still are, and
   the command says it. A change of the rules is one change of the
   firewall, so a server that dies in it leaves the rules as they were
-  before it. `tuntap status` shows `Full tunnel: on` and `Lock: on`,
-  and `Lock: on, but: ...` when the rules are on and not as asked.
+  before it. `tuntap status` shows `Full tunnel: on` and `Lock: on` as
+  the firewall has them: the server asks the firewall every 2 s while
+  the lock is on, puts the rules on again when they are gone, and says
+  `lock_error: whether the network lock is on is not known: ...` when it
+  cannot be read. `Lock: on, but: ...` is shown when the rules are on
+  and not as asked.
 - **Two addresses.** A machine can have an address of IPv4 and one of IPv6
   in the tunnel (`address6` or `address4` in `config.json`; for a peer,
   `tuntap peer add <public-key> 10.10.0.3,fd00::3`). Traffic of both
@@ -1402,6 +1412,14 @@ be made"** (from `tuntap status`). The adapter is up, but Windows
 Firewall lets nothing come in on it: nothing reaches this machine
 through the tunnel, whatever the lists say. As below, the Windows
 Firewall service must run. `tuntap down` and `up` try again.
+
+**"the firewall rule of the tunnel could not be taken away"** (from
+`tuntap down`, or from the server when it stopped: the adapter is down,
+or goes on being down). A rule named `tuntap tunnel` is still in Windows
+Firewall. It matches no interface while the adapter is away, and the
+next `up` takes every rule with its name away and makes the rule anew.
+As above, the Windows Firewall service must run. `tuntap status` shows
+a warning when a start of the server could not take it away.
 
 **"Warning: the firewall rule of a hub could not be taken away"** (from
 `tuntap status`, on a machine that is a client now). A rule of the

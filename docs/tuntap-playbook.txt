@@ -718,10 +718,19 @@ nothing leaves until the tunnel is up again. The three medium findings
 of S6 are closed by the owner's decisions of 2026-12-11, in writing
 (docs/reviews/S6.md, the last part of its last section): S6-05 and S6-07
 are fixed, with tests; S6-04 is accepted, and WSL, Docker and virtual
-machines on a client are not supported yet. For M10 and the owner:
-S6-14 (low: no rule is there in the first seconds of Windows), S6-17
-(low: a connection made before the lock goes on keeps going outside the
-tunnel), and the internet over IPv6 through a hub that has it.
+machines on a client are not supported yet.
+2026-12-12, at the owner's request ("Fix ALL open things"): the low
+findings of S6 are fixed too, S6-10 to S6-17 and lose6, and from S4 the
+two that the playbook gives to M6, S4-11 and S4-12 (docs/reviews/S6.md
+and docs/reviews/S4.md, their last parts). Shown on the pair with the
+program: the lock cuts a connection made before it, lets the same
+program as another account through nowhere, and has its twins for the
+start of Windows in the firewall; the leak test leaves 13 frames in six
+and a half minutes under the lock, 9 of ARP and 4 of DHCP. Not shown: a
+restart with the twins (S6-14), and a packet that the client forwards
+under the new block. For M10 and the owner: the internet over IPv6
+through a hub that has it, and the findings of S4 and S5 that other
+milestones own.
 
 Read first: Tailscale wf/firewall.go and
 wgengine/router/osrouter/router_windows.go. Eddie

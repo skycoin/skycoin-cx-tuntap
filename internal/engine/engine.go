@@ -81,14 +81,17 @@ type TransportMaker func(private key.Private, port uint16) (transport.Transport,
 // came up (a hub makes the rule, a client takes it away). And the rule of
 // the tunnel (R2-02): Windows Firewall lets nothing come in on the adapter
 // of the tunnel that has no rule. The engine makes it after the adapter
-// came up, on a hub as on a client. On Windows it is svc.Firewall; on other
-// systems a hub needs no rule.
+// came up, on a hub as on a client, and takes it away when the adapter
+// goes (S4-12). On Windows it is svc.Firewall; on other systems a hub needs
+// no rule.
 type HubFirewall interface {
 	AllowHub(port uint16) error
 	RemoveRule() error
 	// AllowTunnel makes the rule that lets what arrives on the adapter come
 	// in. What arrives there has passed the filter.
 	AllowTunnel(adapter string) error
+	// RemoveTunnelRule takes the rule of the tunnel away.
+	RemoveTunnelRule() error
 }
 
 // Options says what the engine uses.
@@ -161,6 +164,16 @@ var (
 // adapter up at any time.
 const minUpBeforeRestart = time.Minute
 
+// askTheFirewall is how often the server asks the firewall whether the
+// lock is still on while it has it on (watchLock). A reading older than
+// readingStaleFor says nothing of now: a change may have happened since,
+// and "status" asks again (S6-12).
+const (
+	askTheFirewall  = 2 * time.Second
+	readingStaleFor = 3 * askTheFirewall
+	answeringWithin = 2 * time.Second // what "status" gives the firewall to answer
+)
+
 // Engine owns the adapter and its transport, and answers the API. It is
 // the backend of api.Server.
 //
@@ -209,6 +222,16 @@ type Engine struct {
 	locked  bool
 	lockErr string
 	apart   string
+	// seen is what the firewall had of the lock when it was asked last,
+	// and when (S6-12), while the watcher asks (watching). asking says
+	// that the firewall is being asked and has not answered: no second
+	// asking is started then.
+	seen     lockSeen
+	asking   bool
+	watching bool
+	// askEvery is how often the firewall is asked (askTheFirewall); the
+	// tests make it short.
+	askEvery time.Duration
 	// public is the public key of this machine. Zero when the private
 	// key could not be read.
 	public  key.Key
@@ -287,6 +310,7 @@ func New(opts Options) (*Engine, error) {
 		apiRetry:     apiPolicy,
 		permanent:    device.Permanent,
 		restartAfter: minUpBeforeRestart,
+		askEvery:     askTheFirewall,
 		cx:           cx,
 	}, nil
 }
@@ -305,6 +329,10 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 	e.mu.Lock()
 	e.runCtx = ctx
 	e.mu.Unlock()
+	// The firewall is asked from time to time whether the lock is still
+	// on (S6-12). The goroutine ends with ctx, and Run waits for it.
+	e.watchers.Add(1)
+	go e.watchLock(ctx)
 
 	e.opMu.Lock()
 	loaded, loadErr := e.opts.Store.Load()
@@ -327,9 +355,12 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 	// port: the rule of the hub is taken away before the API answers,
 	// also when the adapter stays down. A hub's rule is made after its
 	// adapter came up, so that a port is not opened for a hub that
-	// cannot listen.
-	if loadErr != nil || loaded.Role != state.RoleHub {
-		e.firewallRule(loaded)
+	// cannot listen. And with the tunnel down, the rule of the tunnel
+	// goes too: it is for an adapter that is not there, and one that a
+	// server which died left is not left to match one that is made with
+	// the name (S4-12).
+	if loadErr != nil || loaded.Role != state.RoleHub || !loaded.Up {
+		e.firewallRule(loaded, loadErr != nil || !loaded.Up)
 	}
 
 	started := make(chan struct{})
@@ -560,6 +591,19 @@ func (e *Engine) Status() api.Status {
 	e.reread()
 	e.mu.Lock()
 	cfg, dev, tr := e.cfg, e.dev, e.tr
+	// Whether the lock is on is what the firewall has, and not what this
+	// process put on (S6-12): the reading of the watcher when it is
+	// fresh, and else one of now.
+	lock, lockError := e.locked, e.lockWords()
+	if e.locked {
+		state, err := e.readLock()
+		if err != nil {
+			lockError = strings.TrimSpace(lockError + "; whether the network lock is on is not known: " +
+				err.Error())
+		} else {
+			lock = state.On
+		}
+	}
 	st := api.Status{
 		Version:    version.Version,
 		State:      api.StateDown,
@@ -573,8 +617,8 @@ func (e *Engine) Status() api.Status {
 		FullTunnel: cfg.FullTunnel(),
 		KillSwitch: cfg.KillSwitch,
 		DNS:        []string{},
-		Lock:       e.locked,
-		LockError:  e.lockWords(),
+		Lock:       lock,
+		LockError:  lockError,
 	}
 	for _, server := range cfg.Servers() {
 		st.DNS = append(st.DNS, server.String())
@@ -805,7 +849,8 @@ func (e *Engine) retry(ctx context.Context, policy retryPolicy,
 		// minutes before it says so.
 		var port *transport.PortError
 		if e.permanent(err) || errors.As(err, &port) || errors.Is(err, errLock) ||
-			errors.Is(err, state.ErrInvalid) || errors.Is(err, errPrivateKey) ||
+			errors.Is(err, errNoHub) || errors.Is(err, state.ErrInvalid) ||
+			errors.Is(err, errPrivateKey) ||
 			time.Since(begin) >= policy.budget {
 			return nil, nil, nil, err
 		}
@@ -856,7 +901,7 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 		// after the routes, the name of the hub would be looked up through
 		// a tunnel that is not made yet.
 		var found error
-		if pin, outside, found = e.wayTo(ctx, cfg); found != nil {
+		if pin, outside, found = e.wayTo(ctx, cfg, cfg.KillSwitch); found != nil {
 			found = fmt.Errorf("%w: the tunnel cannot be made to the hub "+
 				"with a route to everything", found)
 			if cerr := tr.Close(); cerr != nil {
@@ -1061,12 +1106,19 @@ func (e *Engine) takeDown(leaving bool) error {
 	e.mu.Lock()
 	dev, cfg, tr, fwd := e.dev, e.cfg, e.tr, e.fwd
 	locked := e.locked
-	e.dev, e.flt, e.fwd, e.tr, e.warning, e.pin = nil, nil, nil, nil, "", pinned{}
-	e.mu.Unlock()
 	// The lock goes after the routes: nothing goes around the tunnel
 	// while they are still on the adapter. Without an adapter there are
 	// no routes, and the lock is still as the kill switch left it.
 	keep := locked && !leaving && cfg.KillSwitch
+	// The hub as it was found goes with the lock. It stays while a lock
+	// that stays is on: the next "up" finds the hub by it, as the name
+	// cannot be looked up under the lock (S6-13).
+	pin := pinned{}
+	if keep {
+		pin = e.pin
+	}
+	e.dev, e.flt, e.fwd, e.tr, e.warning, e.pin = nil, nil, nil, nil, "", pin
+	e.mu.Unlock()
 	if dev == nil {
 		if locked && !keep {
 			return e.release()
@@ -1074,6 +1126,8 @@ func (e *Engine) takeDown(leaving bool) error {
 		return nil
 	}
 	err := takeAway(dev, cfg, tr, e.opts.Network, !stopped(tr), fwd)
+	// The rule of the tunnel goes with the adapter (S4-12).
+	err = errors.Join(err, e.tunnelRuleAway())
 	if locked && !keep {
 		err = errors.Join(err, e.release())
 	}
@@ -1109,13 +1163,24 @@ func (e *Engine) stopAdapter() {
 	e.mu.Unlock()
 }
 
-// firewallRule makes the firewall say what cfg needs at a start, while the
-// adapter is not up: the UDP port of a hub open, and no rule of ours when
-// this machine is not a hub. So a rule does not stay after a hub is made a
-// client, and a client is not left with a port that another program could
-// listen on. The caller has opMu.
-func (e *Engine) firewallRule(cfg state.Config) {
-	e.warnOf(e.hubRule(cfg))
+// firewallRule makes the firewall say what it needs at a start, while the
+// adapter is not up: no rule of the tunnel (S4-12), and no rule of a hub
+// when this machine is not a hub. So a rule does not stay after a hub is
+// made a client, and a client is not left with a port that another program
+// could listen on. A hub's rule is made after its adapter came up, so that
+// a port is not opened for a hub that cannot listen; with the tunnel up at
+// the start both rules are made then, and nothing is asked now. What goes
+// wrong is a warning: it is tried again at the next start or "up". The
+// caller has opMu.
+func (e *Engine) firewallRule(cfg state.Config, tunnelDown bool) {
+	var errs []error
+	if tunnelDown {
+		errs = append(errs, e.tunnelRuleAway())
+	}
+	if cfg.Role != state.RoleHub {
+		errs = append(errs, e.hubRule(cfg))
+	}
+	e.warnOf(errs...)
 }
 
 // tunnelRule makes the rule that lets what the filter passed come in on the
@@ -1128,6 +1193,21 @@ func (e *Engine) tunnelRule() error {
 	if err := e.opts.Firewall.AllowTunnel(e.adapter); err != nil {
 		return fmt.Errorf("the firewall rule for the tunnel adapter %q could "+
 			"not be made: %w", e.adapter, err)
+	}
+	return nil
+}
+
+// tunnelRuleAway takes the rule of the tunnel away: the adapter it is for
+// goes, or is not there. A rule that stays would be for whatever is made
+// with the name of the adapter (S4-12). What goes wrong is said, and tried
+// again at the next start or "up". The caller has opMu.
+func (e *Engine) tunnelRuleAway() error {
+	if e.opts.Firewall == nil {
+		return nil
+	}
+	if err := e.opts.Firewall.RemoveTunnelRule(); err != nil {
+		return fmt.Errorf("the firewall rule of the tunnel could not be "+
+			"taken away: %w", err)
 	}
 	return nil
 }

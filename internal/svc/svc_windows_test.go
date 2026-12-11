@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sys/windows/svc/eventlog"
 	"golang.org/x/sys/windows/svc/mgr"
 
+	"github.com/skycoin/tuntap/internal/device"
 	"github.com/skycoin/tuntap/internal/state"
 	"github.com/skycoin/tuntap/internal/wintuntest"
 )
@@ -200,9 +201,12 @@ func TestInstallAndUninstall(t *testing.T) {
 	nothingToDo := func(string) (bool, error) { return true, nil }
 	addToPath, removeFromPath = nothingToDo, nothingToDo
 	bringSignInTo = func(string) error { return nil }
+	// What stands in for whether a server of tuntap runs, and for taking
+	// the adapter away, is put back at the end too (S4-12).
 	t.Cleanup(func() {
 		addToPath, removeFromPath = AddProgramFolderToPath, RemoveProgramFolderFromPath
 		bringSignInTo = moveSignInTaskTo
+		runsHere, removeTheDevice = serverRunsHere, device.Remove
 	})
 
 	install("install")
@@ -285,11 +289,38 @@ func TestInstallAndUninstall(t *testing.T) {
 	if err := s.Delete(); err != nil {
 		t.Fatalf("marking the service for deletion: %v", err)
 	}
+	// S4-12. The rules of the firewall are made before the service is. An
+	// install that fails after that leaves none with nothing listening
+	// behind it: no server of tuntap runs, the service being stopped.
+	addRuleByHand(t, tunnelRuleName, anyProtocol)
 	err = Install(InstallOptions{ExePath: exe})
 	if !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) ||
 		!strings.Contains(err.Error(), "updating the service") {
 		t.Fatalf("install over a service that is marked for deletion gives %v; "+
 			"want the error of the update", err)
+	}
+	if _, found := theRuleNamed(t, tunnelRuleName, true); found {
+		t.Errorf("after an install that failed with no server of tuntap running, "+
+			"the rule %q is still there; want it taken off again", tunnelRuleName)
+	}
+	t.Logf("RESULT S4-12: an install that failed with no server of tuntap running took the rule %q off again",
+		tunnelRuleName)
+	// With a server of tuntap running, the rules stay: it listens behind
+	// them.
+	addRuleByHand(t, tunnelRuleName, anyProtocol)
+	runsHere = func() (bool, error) { return true, nil }
+	err = Install(InstallOptions{ExePath: exe})
+	runsHere = serverRunsHere
+	if !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) {
+		t.Fatalf("install over a service that is marked for deletion gives %v; "+
+			"want the error of the update", err)
+	}
+	if _, found := theRuleNamed(t, tunnelRuleName, true); !found {
+		t.Errorf("with a server of tuntap running, an install that failed took the rule %q "+
+			"away; want it left: the server listens behind it", tunnelRuleName)
+	}
+	if err := (Firewall{}).RemoveTunnelRule(); err != nil {
+		t.Fatal(err)
 	}
 	t.Logf("RESULT R1-04: over a service that is marked for deletion, "+
 		"install says: %v", err)
@@ -322,6 +353,34 @@ func TestInstallAndUninstall(t *testing.T) {
 	// Uninstalling again is no error.
 	if err := Uninstall(); err != nil {
 		t.Fatalf("the second uninstall gave %v", err)
+	}
+
+	// S4-12. An uninstall that cannot take the adapter away has taken the
+	// rules off first: nothing of the firewall stays for a program that is
+	// gone, whatever is left of the adapter.
+	install("install, for an uninstall that fails at the adapter")
+	installed = true
+	addRuleByHand(t, tunnelRuleName, anyProtocol)
+	removeTheDevice = func(string) error { return errors.New("the adapter is in use") }
+	err = Uninstall()
+	removeTheDevice = device.Remove
+	if err == nil || !strings.Contains(err.Error(), "the adapter is in use") {
+		t.Fatalf("an uninstall that cannot take the adapter away gives %v; want that error", err)
+	}
+	installed = false // the service is gone, as far as uninstall went
+	if _, found := theRuleNamed(t, tunnelRuleName, true); found {
+		t.Errorf("the rule %q is still there after an uninstall that could not take the adapter away; "+
+			"want the rules off first", tunnelRuleName)
+	}
+	if left, err := m.OpenService(Name); !errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		left.Close()
+		t.Errorf("after that uninstall the service is still there (%v)", err)
+	}
+	t.Logf("RESULT S4-12: an uninstall that could not take the adapter away took the rule %q off, and the service",
+		tunnelRuleName)
+	// And once more, it ends well.
+	if err := Uninstall(); err != nil {
+		t.Fatal(err)
 	}
 }
 

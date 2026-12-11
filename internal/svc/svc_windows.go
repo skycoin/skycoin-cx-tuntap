@@ -133,6 +133,15 @@ func install(opts InstallOptions) (err error) {
 	if err := firewallFor(cfg); err != nil {
 		return err
 	}
+	// When the install fails from here on and no server of tuntap runs,
+	// the rules go again: no port stays open with nothing listening behind
+	// it, and no rule lets what nothing filtered come in (S4-12). A server
+	// of before, which the failure left running, keeps them: it listens.
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, rulesUnlessServerRuns())
+		}
+	}()
 
 	// A service has no console: what goes wrong before there is a log
 	// file goes to the event log. The source is made once: a second
@@ -237,15 +246,57 @@ func install(opts InstallOptions) (err error) {
 	return nil
 }
 
-// What install and uninstall do with the PATH, and what install does for the
-// sign-in task. Tests stand in for them.
+// What install and uninstall do with the PATH, what install does for the
+// sign-in task, whether a server of tuntap runs (for the rules of the
+// firewall when an install fails), and how the adapter is taken away at an
+// uninstall. Tests stand in for them.
 var (
-	addToPath      = AddProgramFolderToPath
-	removeFromPath = RemoveProgramFolderFromPath
+	addToPath       = AddProgramFolderToPath
+	removeFromPath  = RemoveProgramFolderFromPath
+	runsHere        = serverRunsHere
+	removeTheDevice = device.Remove
 	// bringSignInTo makes the task of the sign-in anew for this program when
 	// it starts another program of the folder (an older tuntap-gui.exe).
 	bringSignInTo = moveSignInTaskTo
 )
+
+// serverRunsHere says whether a server of tuntap runs on this machine: the
+// service has a process.
+func serverRunsHere() (runs bool, err error) {
+	m, err := mgr.Connect()
+	if err != nil {
+		return false, fmt.Errorf("reaching the service control manager: %w", err)
+	}
+	defer func() {
+		err = closeError(err, "the connection to the service control manager",
+			m.Disconnect())
+	}()
+	s, err := m.OpenService(Name)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("opening the service: %w", err)
+	}
+	defer func() { err = closeError(err, "the service", s.Close()) }()
+	st, err := s.Query()
+	if err != nil {
+		return false, err
+	}
+	return serviceRuns(st), nil
+}
+
+// rulesUnlessServerRuns takes both rules of the firewall away when no
+// server of tuntap runs: a rule is for a server that listens behind it.
+// When that cannot be said, they go all the same: a rule too few is made at
+// the next start, and one with nothing behind it stays until then.
+func rulesUnlessServerRuns() error {
+	runs, err := runsHere()
+	if err == nil && runs {
+		return nil
+	}
+	return errors.Join(err, (Firewall{}).RemoveRules())
+}
 
 // moveSignInTaskTo makes the task of the sign-in anew for exe when it starts
 // another program from the folder of the programs: that is what the task of
@@ -338,26 +389,29 @@ func uninstall() (err error) {
 		}
 	}
 
-	// With the service gone the adapter is gone too: it exists only
-	// while the server runs. One that a crash left is removed now.
-	if err := device.Remove(device.Name); err != nil {
+	// The rules go with the service, and first of what is left. The ones
+	// of the firewall: no port stays open for a program that is not there,
+	// and no rule lets what it let pass come in. The ones of the network
+	// lock that stay (the kill switch on) (M6): no rule of ours is left in
+	// the system. Each goes although the other cannot, and although the
+	// adapter cannot be taken away (S4-12).
+	var errs []error
+	errs = append(errs, (Firewall{}).RemoveRules())
+	if _, err := (lock.Locker{}).Disable(); err != nil {
+		errs = append(errs, fmt.Errorf("the service is gone, but the rules of "+
+			"the network lock could not all be taken off: %w", err))
+	}
+	if err := errors.Join(errs...); err != nil {
 		return err
 	}
-	// And the firewall rules go with the service: no port stays open for
-	// a program that is not there, and no rule lets what it let pass come
-	// in.
-	if err := (Firewall{}).RemoveRules(); err != nil {
+	// With the service gone the adapter is gone too: it exists only
+	// while the server runs. One that a crash left is removed now.
+	if err := removeTheDevice(device.Name); err != nil {
 		return err
 	}
 	if err := eventlog.Remove(Name); err != nil &&
 		!errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
 		return fmt.Errorf("removing %s as a source of the event log: %w", Name, err)
-	}
-	// And the rules of the network lock that stay (the kill switch on) go
-	// with it (M6): no rule of ours is left in the system.
-	if _, err := (lock.Locker{}).Disable(); err != nil {
-		return fmt.Errorf("the service is gone, but the rules of the network "+
-			"lock could not all be taken off: %w", err)
 	}
 	// And the task that starts tuntap at sign-in goes with the service:
 	// there is nothing left for it to control.
