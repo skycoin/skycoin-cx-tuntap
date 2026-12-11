@@ -905,10 +905,7 @@ Windows: one program, and all system traffic
            after its run on the pair at the desk. For M10 and the owner:
            S6-04, S6-05 and S6-07 (medium), S6-14 and the other lows
            (docs/reviews/S6.md), and the internet over IPv6 through a
-           hub that has it. The two test machines were not put back as
-           they were at closing: the hub lost its address on the network
-           during the last check of S6 (docs/reviews/S6.md, "The
-           machines at the end" says what is on them and what to run).
+           hub that has it. Both machines are as they were.
   [x] R6   Tech and code review of M6 (reduced scope).
            2026-12-10: fail; findings and two-machine results are in
            docs/reviews/R6.md. Keep R6 open.
@@ -1022,11 +1019,14 @@ Windows: one program, and all system traffic
            while the switch was turned or settled: with the kill switch
            on nothing leaves until the tunnel is up again; a restart of
            the client with the kill switch on (S6-14 seen: 7 frames that
-           no rule permits in the first 19 seconds of Windows). Open for
-           the release or the owner's written acceptance: S6-04, S6-05
-           and S6-07 (medium). Still not run: the internet over IPv6
-           through a hub that has it; WSL on the client; the locked
-           phase of S6-04.
+           no rule permits in the first 19 seconds of Windows); S6-04
+           shown by a packet that the client forwards (109 left the
+           locked client for the internet in 80 s). Open for the release
+           or the owner's written acceptance: S6-04, S6-05 and S6-07
+           (medium). Still not run: the internet over IPv6 through a hub
+           that has it; WSL or a virtual machine on the client. Both
+           machines are as they were (state folders by hash, no
+           process, no rule, no task).
 
 macOS
 

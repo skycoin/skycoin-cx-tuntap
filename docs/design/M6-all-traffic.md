@@ -705,7 +705,10 @@ are in `docs/reviews/S6.md`, the last section. What matters here:
   switch off, the lock is off for two seconds between the two tries.
 - A restart of Windows with the kill switch on: the rules that stay are
   not on for at least the first 19 seconds (S6-14).
-- S6-04 (a packet that the client forwards): only the control ran.
+- S6-04 (a packet that the client forwards): shown. Locked as after a
+  crash with the kill switch on, the client sent 109 echo requests of
+  the hub out to the internet in 80 s, and 102 were answered. With the
+  tunnel up they go into the tunnel, and are dropped there.
 
 **How the captures were taken**, for the next one who runs there. The
 client is a virtual machine bridged inside the hub, so there are three

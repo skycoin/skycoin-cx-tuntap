@@ -937,7 +937,8 @@ What happens then:
   and WSL behind a translation of addresses of this machine (the Default
   Switch of Hyper-V, WSL in NAT mode, Docker, the sharing of a
   connection) and bridged ones. With the tunnel down and the kill switch
-  on, their traffic leaves by the network (S6-04, open). They go on
+  on, their traffic leaves by the network (S6-04, open; shown on the
+  pair at S6, with a packet that the client forwards). They go on
   before the adapter is made (without the tunnel, 21 rules), and again
   with the tunnel before the routes, so that nothing goes around the
   tunnel while they are made, and nothing of Windows' own leaves the
