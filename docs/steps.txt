@@ -1077,7 +1077,10 @@ Windows: one program, and all system traffic
            S6-14: a restart of the client with the twins is
            captured at the card of the hub: 39 frames of the
            client, all ARP, neighbour discovery, DHCP and DHCPv6,
-           and none that no rule permits (7 on 2026-12-11).
+           and none that no rule permits (7 on 2026-12-11);
+           S6-05 tried live: "deny add" of the client on the hub
+           cut it off from the hub and from the internet at once,
+           and "deny remove" gave both back.
 
 macOS
 

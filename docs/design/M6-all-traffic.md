@@ -973,4 +973,7 @@ wire: neighbour discovery, ARP, one request of DHCP and one of DHCPv6.
 No mDNS, no LLMNR, no reset of TCP and no report of multicast listeners
 left it, and the SYNs of the Mac got no answer. The client had no
 address of IPv4 until 1.4 s before the engine of the firewall started,
-so it is IPv6 that shows the twins in force in this capture.
+so it is IPv6 that shows the twins in force in this capture. S6-05
+was tried live: `tuntap deny add 10.10.0.2` on the hub stopped the
+client's pings of the hub, its name service and its pages at once, with
+the verdict `deny` in `conns`, and `deny remove` gave them back.
