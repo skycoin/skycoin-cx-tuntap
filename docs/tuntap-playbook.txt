@@ -728,7 +728,8 @@ program as another account through nowhere, and has its twins for the
 start of Windows in the firewall; the leak test leaves 13 frames in six
 and a half minutes under the lock, 9 of ARP and 4 of DHCP. Not shown: a
 restart with the twins (S6-14), and a packet that the client forwards
-under the new block. For M10 and the owner: the internet over IPv6
+under the new block. (Run later the same day, one check at a time:
+docs/reviews/S6.md, "After the close".) For M10 and the owner: the internet over IPv6
 through a hub that has it, and the findings of S4 and S5 that other
 milestones own.
 

@@ -803,7 +803,9 @@ are in `docs/reviews/S6.md`, the last section. What matters here:
 - A restart of Windows with the kill switch on: the rules that stay are
   not on for at least the first 19 seconds (S6-14). Since 2026-12-12 the
   twins are in force from the first packet; a restart was not captured
-  again with them (section 11).
+  again with them (section 11). It was captured later that day: of the
+  39 frames that the client put on the wire, none was of a kind that no
+  rule permits (`docs/reviews/S6.md`, "After the close").
 - S6-04 (a packet that the client forwards): shown. Locked as after a
   crash with the kill switch on, the client sent 109 echo requests of
   the hub out to the internet in 80 s, and 102 were answered. With the
@@ -964,4 +966,11 @@ stopped Windows (0xEF). The rules of the lock were taken off by another
 process instead, twice, with the kill switch off: the server said "the
 firewall has the network lock off while it should be on: putting it on
 again", and the firewall had all 52 again at the next reading, about 2
-seconds later.
+seconds later. S6-14: a restart of the client with the kill switch on
+and the twins was captured at the card of the hub. From the start of
+Windows to the lock of the server (40 s) the client put 38 frames on the
+wire: neighbour discovery, ARP, one request of DHCP and one of DHCPv6.
+No mDNS, no LLMNR, no reset of TCP and no report of multicast listeners
+left it, and the SYNs of the Mac got no answer. The client had no
+address of IPv4 until 1.4 s before the engine of the firewall started,
+so it is IPv6 that shows the twins in force in this capture.

@@ -1073,7 +1073,11 @@ Windows: one program, and all system traffic
            S6-12: the engine of the firewall cannot be restarted
            on the client (ending its process stopped Windows,
            0xEF), so the rules were taken off from outside, twice,
-           and the server put all 52 on again in about 2 s.
+           and the server put all 52 on again in about 2 s;
+           S6-14: a restart of the client with the twins is
+           captured at the card of the hub: 39 frames of the
+           client, all ARP, neighbour discovery, DHCP and DHCPv6,
+           and none that no rule permits (7 on 2026-12-11).
 
 macOS
 
