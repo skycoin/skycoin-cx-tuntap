@@ -958,4 +958,10 @@ either. S6-13 is shown after a crash: with the hub given by a name of
 the internet and the kill switch on, the server was killed twice, and
 Windows started it again; the name was not to be had (asked: not found),
 and the tunnel was up again 9 seconds after the kill, by the address in
-the rules.
+the rules. For S6-12 the engine of the firewall cannot be restarted on
+the client: Windows gives no right to stop it, and ending its process
+stopped Windows (0xEF). The rules of the lock were taken off by another
+process instead, twice, with the kill switch off: the server said "the
+firewall has the network lock off while it should be on: putting it on
+again", and the firewall had all 52 again at the next reading, about 2
+seconds later.
