@@ -902,8 +902,11 @@ Windows: one program, and all system traffic
            before (by hash on the hub), no process, no rule, no task.
            2026-12-11: M6 is closed. R6 passed on the owner's reduced
            scope, with the checks of security left to S6, and S6 passed
-           after its run on the pair at the desk. For M10 and the owner:
-           S6-04, S6-05 and S6-07 (medium), S6-14 and the other lows
+           after its run on the pair at the desk. Later the same day the
+           owner closed the three medium findings of S6, in writing:
+           S6-04 accepted (WSL, Docker and virtual machines on a client
+           are not supported yet), S6-05 and S6-07 fixed, with tests.
+           For M10 and the owner: S6-14 and the other lows
            (docs/reviews/S6.md), and the internet over IPv6 through a
            hub that has it. Both machines are as they were.
   [x] R6   Tech and code review of M6 (reduced scope).
@@ -1021,12 +1024,24 @@ Windows: one program, and all system traffic
            the client with the kill switch on (S6-14 seen: 7 frames that
            no rule permits in the first 19 seconds of Windows); S6-04
            shown by a packet that the client forwards (109 left the
-           locked client for the internet in 80 s). Open for the release
-           or the owner's written acceptance: S6-04, S6-05 and S6-07
-           (medium). Still not run: the internet over IPv6 through a hub
-           that has it; WSL or a virtual machine on the client. Both
-           machines are as they were (state folders by hash, no
-           process, no rule, no task).
+           locked client for the internet in 80 s). Open then for the
+           release or the owner's written acceptance: S6-04, S6-05 and
+           S6-07 (medium). 2026-12-11, later: the owner decided, in
+           writing. S6-04 is accepted: WSL, Docker and virtual machines
+           on a client are not supported yet (BUILD.md, the README).
+           S6-05 is fixed: a forwarded packet is asked of the lists at
+           both of its ends, so deny add of a client cuts it off from
+           the hub and from the internet; a deny alone counts at the
+           client's end. S6-07 is fixed: limits by client (16 being
+           made, 512 places, 128 pings), a connection of TCP closed
+           after 30 minutes without data, buffers of 128 KiB that grow
+           to 1 MiB, no fragments of TCP. Seven tests, each failing
+           without its fix; the test programs of the forwarder and the
+           filter passed on the hub. Not tried live on the pair. Still
+           not run: the internet over IPv6 through a hub that has it;
+           WSL or a virtual machine on the client. Both machines are as
+           they were (state folders by hash, no process, no rule, no
+           task).
 
 macOS
 

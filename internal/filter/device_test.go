@@ -272,6 +272,65 @@ func connLines(conns []Conn) []string {
 	return out
 }
 
+// TestADeniedClientIsForwardedNothing (S6-05): a packet that a hub
+// forwards is asked of the lists at both of its ends. A client whose
+// address is in the deny list gets nothing through the hub, to the
+// internet or back from it, and what it tried is in the table as denied.
+// At the client's end only a deny counts: with the default "deny", a
+// client is forwarded what its packets may reach, though its own address
+// is in no allow list.
+func TestADeniedClientIsForwardedNothing(t *testing.T) {
+	const web, elsewhere = "203.0.113.5", "203.0.113.6"
+	d, _ := newFilter(t, 1, Rules{Default: Deny, Allow: rules("0.0.0.0/0"), Deny: rules(client)})
+	defer d.Close()
+	for _, c := range []struct {
+		name   string
+		packet []byte
+		dir    Direction
+		want   bool
+	}{
+		{"of the denied client, going out", ping(web, client), Out, false},
+		{"to the denied client, coming back", ping(client, web), In, false},
+		{"of another client, going out", ping(web, otherMachine), Out, true},
+		{"to another client, coming back", ping(otherMachine, web), In, true},
+	} {
+		if got := d.Forwarded(c.packet, c.dir); got != c.want {
+			t.Errorf("Forwarded said %v of the packet %s; want %v", got, c.name, c.want)
+		}
+	}
+	want := []string{
+		"allow in icmp 203.0.113.5 -> 10.10.0.3 type 8 code 0 1 pkts 28 B",
+		"allow out icmp 10.10.0.3 -> 203.0.113.5 type 8 code 0 1 pkts 28 B",
+		"deny in icmp 203.0.113.5 -> 10.10.0.2 type 8 code 0 1 pkts 28 B",
+		"deny out icmp 10.10.0.2 -> 203.0.113.5 type 8 code 0 1 pkts 28 B",
+	}
+	if got := connLines(d.Conns()); !slices.Equal(got, want) {
+		t.Errorf("the table is\n got %v\nwant %v", got, want)
+	}
+
+	// A deny of a network of the tunnel denies its clients too, and with
+	// the default "allow" as with "deny".
+	for _, r := range []Rules{
+		{Default: Deny, Allow: rules("0.0.0.0/0"), Deny: rules("10.10.0.0/24")},
+		{Default: Allow, Deny: rules(client)},
+	} {
+		d.SetRules(r)
+		if d.Forwarded(ping(web, client), Out) || d.Forwarded(ping(client, web), In) {
+			t.Errorf("a denied client is forwarded with %v; want nothing", r)
+		}
+	}
+
+	// Only what may be reached is asked of the allow list: the client's
+	// address is in none, and what goes to the one address allowed passes.
+	d.SetRules(Rules{Default: Deny, Allow: rules(web)})
+	if !d.Forwarded(ping(web, client), Out) || !d.Forwarded(ping(client, web), In) {
+		t.Errorf("a client that is not denied is forwarded nothing to %s; want it forwarded", web)
+	}
+	if d.Forwarded(ping(elsewhere, client), Out) || d.Forwarded(ping(client, elsewhere), In) {
+		t.Errorf("a client is forwarded to %s, which is not allowed; want nothing", elsewhere)
+	}
+}
+
 func TestAFilterWithNoRulePassesNothing(t *testing.T) {
 	// The zero value of Rules: the default is deny and the lists are
 	// empty. Nothing passes, in either direction.

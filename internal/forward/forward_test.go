@@ -464,11 +464,14 @@ func (f *fakeUDP) waitWrote() bool {
 
 // rig is everything a test of the forwarder needs.
 type rig struct {
-	t      *testing.T
-	adapt  *adapter
-	lists  *lists
-	d      *Device
-	udp    *fakeUDP
+	t     *testing.T
+	adapt *adapter
+	lists *lists
+	d     *Device
+	udp   *fakeUDP
+	// real is the filter of package filter around the adapter, where a
+	// test has it in place of lists (makeRigFiltered).
+	real   *filter.Device
 	dialMu sync.Mutex
 	dials  []netip.AddrPort
 	logMu  sync.Mutex
@@ -491,11 +494,38 @@ func makeRig(t *testing.T, dial func(netip.AddrPort) (net.Conn, error)) *rig {
 func makeRigLocal(t *testing.T, dial func(netip.AddrPort) (net.Conn, error),
 	local []netip.Addr) *rig {
 	t.Helper()
-	r := &rig{t: t, adapt: newAdapter(),
+	r := newRig(t)
+	r.lists = &lists{Device: r.adapt}
+	r.start(t, r.lists, dial, local)
+	return r
+}
+
+// makeRigFiltered is makeRig with the filter of package filter around the
+// adapter, as on a hub, with rules as its lists. The lists of a test write
+// down what they are asked; these are the real ones (S6-05).
+func makeRigFiltered(t *testing.T, rules filter.Rules) *rig {
+	t.Helper()
+	r := newRig(t)
+	real, err := filter.New(r.adapt, rules)
+	if err != nil {
+		t.Fatalf("making the filter: %v", err)
+	}
+	r.real = real
+	r.start(t, real, nil, []netip.Addr{hub})
+	return r
+}
+
+func newRig(t *testing.T) *rig {
+	return &rig{t: t, adapt: newAdapter(),
 		udp: &fakeUDP{given: make(chan reply, 16), closed: make(chan struct{})},
 		raw: &fakeRaw{given: make(chan rawReply, 16), closed: make(chan struct{})}}
-	r.lists = &lists{Device: r.adapt}
-	d, err := New(r.lists, Options{
+}
+
+// start makes the forwarder over lists, and closes it with the test.
+func (r *rig) start(t *testing.T, lists Lists, dial func(netip.AddrPort) (net.Conn, error),
+	local []netip.Addr) {
+	t.Helper()
+	d, err := New(lists, Options{
 		Local:  local,
 		Tunnel: tunnel,
 		ListenEcho: func(string, string) (net.PacketConn, error) {
@@ -533,7 +563,6 @@ func makeRigLocal(t *testing.T, dial func(netip.AddrPort) (net.Conn, error),
 			t.Errorf("closing the forwarder: %v", err)
 		}
 	})
-	return r
 }
 
 // from writes what came from a client.

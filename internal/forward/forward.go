@@ -12,9 +12,10 @@
 // The device sits above the lists of the filter: WireGuard reads and
 // writes it. What goes to the internet is checked by the lists as a packet
 // of a program of the hub itself would be: by where it goes when it goes
-// out, and by where it comes from when it comes back. So the lists of the
-// hub say what its clients may reach, and "deny add" stops it for every
-// one of them.
+// out, and by where it comes from when it comes back. And it is asked of
+// the client too: "deny add" of the address of a client stops it for that
+// client, on its way to the internet and back (S6-05).
+// So the lists of the hub say what its clients may reach.
 //
 // TCP and UDP cross a hub, and so does a ping of IPv4 (R6-04, echo.go).
 // A ping of IPv6 does not: Windows gives no raw socket for it. And a
@@ -22,6 +23,11 @@
 // address in the tunnel, and nowhere else. A client reaches the hub's
 // own machine at that address, and the machine's other addresses are
 // refused here.
+//
+// No client takes what is for the others (S6-07): the limits are by
+// client as well as for all together. What a connection of TCP may hold
+// is bounded too: its buffers are small, its data is not taken in
+// fragments of IP, and it ends when nothing crosses it for a while.
 //
 // Where the hub has no way to the IPv6 internet, what a client sends
 // there is answered "no route to destination", as by a router that has
@@ -103,6 +109,9 @@ type Options struct {
 	// when there is no way. The default asks the system for a route to
 	// an address of it, as a socket does that connects and sends nothing.
 	Way6 func() error
+	// TCPIdle is how long a connection of TCP lives without data in
+	// either way. The default is half an hour.
+	TCPIdle time.Duration
 	// Logf logs what goes wrong. nil logs nothing.
 	Logf func(format string, args ...any)
 }
@@ -112,20 +121,35 @@ const (
 	// queueSize is how many packets wait in each way. What comes beyond
 	// is dropped: TCP asks again, and UDP loses a packet.
 	queueSize = 256
-	// maxInFlight is how many connections of TCP are being made at once.
+	// maxInFlight is how many connections of TCP are being made at once,
+	// for all the clients together, and maxMaking how many for one
+	// client. Without the second, 128 SYNs that were never acknowledged
+	// held every place for the time a handshake may take, and no other
+	// client was answered (S6-07).
 	maxInFlight = 128
+	maxMaking   = 16
 	// maxFlows is how many connections of TCP and flows of UDP are open
-	// at once, for all the clients together: the clients cannot use the
-	// whole of the hub. One client can take every place of this and of
-	// maxInFlight; the limits are not by client (S6-07, open).
-	maxFlows = 4096
+	// at once, for all the clients together, and maxOfClient how many
+	// for one client: no client takes what is for the others (S6-07).
+	maxFlows    = 4096
+	maxOfClient = 512
 	// dialTimeout is how long the hub tries to reach the internet for a
 	// connection.
 	dialTimeout = 20 * time.Second
+	// tcpIdle is how long a connection of TCP lives without data. Only
+	// data counts, and not a packet that says nothing: a connection that
+	// is kept alive, and carries nothing, ends too. Without it, one of a
+	// client that went away never ended, and held its place (S6-07).
+	tcpIdle = 30 * time.Minute
 	// udpIdle is how long a flow of UDP lives without a packet, and
 	// dnsIdle for one to a DNS server, which is asked once.
 	udpIdle = 2 * time.Minute
 	dnsIdle = 30 * time.Second
+	// rcvBuf is the size of the buffers of a connection of TCP in the
+	// stack, and mostBuf the most they grow to. The stack's own are of
+	// 1 MiB and grow to 4 (S6-07).
+	rcvBuf  = 128 << 10
+	mostBuf = 1 << 20
 	// ownFor is how long the addresses of the machine are good.
 	ownFor = 30 * time.Second
 	// way6For is how long the answer of Way6 is good, and way6Lost is
@@ -141,8 +165,16 @@ const (
 	// with what it carries of the packet fits in it.
 	hopLimit    = 64
 	minimumMTU6 = 1280
-	// protoICMP6 is the next header of ICMPv6.
-	protoICMP6 = 58
+	// protoUDP, protoFragment6 and protoICMP6 are the numbers of UDP, of
+	// the header of a fragment of IPv6, and of ICMPv6 (RFC 8200).
+	protoUDP       = 17
+	protoFragment6 = 44
+	protoICMP6     = 58
+	// flagMore is the bit of the header of IPv4 that says a packet has
+	// more fragments, and offsetMask the field that says where a fragment
+	// starts, in pieces of 8 bytes.
+	flagMore   = 0x2000
+	offsetMask = 0x1fff
 	// failLogEvery is how often a failure to reach the internet is
 	// logged: one line in that time, and not one per packet.
 	failLogEvery = 10 * time.Second
@@ -196,10 +228,14 @@ type Device struct {
 	way6At        time.Time
 	way6LostUntil time.Time
 	held          map[netip.Addr]int // for how many connections the stack owns an address
-	closed        bool
-	workers       sync.WaitGroup
-	closeOnce     sync.Once
-	closeErr      error
+	// making is how many connections each client is making, and ofClient
+	// how many connections and flows each one has open (S6-07).
+	making    map[netip.Addr]int
+	ofClient  map[netip.Addr]int
+	closed    bool
+	workers   sync.WaitGroup
+	closeOnce sync.Once
+	closeErr  error
 
 	echo echoRelay // the pings of the clients, under mu
 }
@@ -224,6 +260,7 @@ func New(lists Lists, o Options) (*Device, error) {
 		toPeers: make(chan []byte, queueSize), fromTUN: make(chan []byte, queueSize),
 		pumpDone: make(chan struct{}), lost: make(chan struct{}),
 		upstreams: map[io.Closer]struct{}{},
+		making:    map[netip.Addr]int{}, ofClient: map[netip.Addr]int{},
 	}
 	if d.opts.Dial == nil {
 		d.opts.Dial = dialOfTheSystem
@@ -238,6 +275,9 @@ func New(lists Lists, o Options) (*Device, error) {
 	}
 	if d.opts.Way6 == nil {
 		d.opts.Way6 = way6OfTheSystem
+	}
+	if d.opts.TCPIdle == 0 {
+		d.opts.TCPIdle = tcpIdle
 	}
 	if d.opts.ListenEcho == nil {
 		d.opts.ListenEcho = net.ListenPacket
@@ -281,7 +321,19 @@ func New(lists Lists, o Options) (*Device, error) {
 		return nil, err
 	}
 	d.st.SetRouteTable(routes)
-	tcpForwarder := tcp.NewForwarder(d.st, 0, maxInFlight, d.acceptTCP)
+	// The buffers of a connection are smaller than the stack's own (S6-07):
+	// what one holds is bounded, and so is what maxFlows of them hold.
+	for _, option := range []tcpip.SettableTransportProtocolOption{
+		&tcpip.TCPReceiveBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: rcvBuf, Max: mostBuf},
+		&tcpip.TCPSendBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: rcvBuf, Max: mostBuf},
+	} {
+		if err := said(d.st.SetTransportProtocolOption(tcp.ProtocolNumber, option)); err != nil {
+			d.st.Destroy()
+			cancel()
+			return nil, fmt.Errorf("the size of the buffers of TCP: %v", err)
+		}
+	}
+	tcpForwarder := tcp.NewForwarder(d.st, rcvBuf, maxInFlight, d.acceptTCP)
 	d.st.SetTransportProtocolHandler(tcp.ProtocolNumber, tcpForwarder.HandlePacket)
 	udpForwarder := udp.NewForwarder(d.st, d.acceptUDP)
 	d.st.SetTransportProtocolHandler(udp.ProtocolNumber, udpForwarder.HandlePacket)
@@ -475,11 +527,39 @@ func (d *Device) isLocal(packet []byte) bool {
 	return slices.Contains(d.opts.Local, dst)
 }
 
+// fragmentOf says whether the packet is a fragment of a larger packet of
+// IP, and whether what it carries is UDP. A packet that is whole, and only
+// marked as one (RFC 8200, section 4.5), is not a fragment.
+//
+// A segment of TCP never needs a fragment: the stack of the hub says how
+// large it may be, and the stack of the client keeps to it. Sent in
+// pieces of a few bytes, with holes in what was sent, it cost the hub
+// many times what TCP charges for it: a packet for every piece, and
+// charged by its bytes of data alone (S6-07). So only UDP goes on in
+// fragments: a datagram larger than the packet of the tunnel is sent so,
+// and by the byte.
+func fragmentOf(packet []byte) (fragment, udp bool) {
+	switch {
+	case len(packet) >= 20 && packet[0]>>4 == 4:
+		field := binary.BigEndian.Uint16(packet[6:8])
+		return field&(flagMore|offsetMask) != 0, packet[9] == protoUDP
+	case len(packet) >= 48 && packet[0]>>4 == 6 && packet[6] == protoFragment6:
+		// The header of a fragment follows the header of IPv6: its next
+		// header, a byte kept, where the fragment starts and whether more
+		// come, and its identification.
+		field := binary.BigEndian.Uint16(packet[42:44])
+		return field>>3 != 0 || field&1 != 0, packet[40] == protoUDP
+	}
+	return false, false
+}
+
 // toInternet gives a packet of a client to the stack, when the lists let
 // it go where it goes. Only TCP and UDP go there: the stack has nothing
 // else. A ping of IPv4 goes on by the relay, and the rest is dropped. (The
 // stack took an echo request of ICMPv6 for any address, and answered it
-// in the name of the internet: found on a machine at R6.)
+// in the name of the internet: found on a machine at R6.) Only UDP goes
+// there in fragments of IP: a connection of TCP is not made of them (see
+// fragmentOf).
 func (d *Device) toInternet(packet []byte) {
 	dst, protocol, ok := destinationOf(packet)
 	if !ok {
@@ -492,6 +572,9 @@ func (d *Device) toInternet(packet []byte) {
 		// of the test of M6 the table of the hub showed the discovery
 		// packets of a client as passed. For another machine of the
 		// tunnel: a hub does not carry its clients to each other (S6-01).
+		return
+	}
+	if fragment, udp := fragmentOf(packet); fragment && !udp {
 		return
 	}
 	if protocol == ipv6.ProtocolNumber && d.noWay6() {
@@ -546,13 +629,58 @@ func addrPort(a tcpip.Address, port uint16) (netip.AddrPort, bool) {
 	return netip.AddrPortFrom(addr.Unmap(), port), true
 }
 
-// enter counts a connection or a flow, and says whether there is room.
-func (d *Device) enter() bool {
-	if d.flows.Add(1) <= maxFlows {
-		return true
+// enter counts a connection or a flow for its client, and says whether
+// there is room: for all the clients together, and for that one (S6-07).
+// leave gives the place back.
+func (d *Device) enter(client netip.Addr) bool {
+	if d.flows.Add(1) > maxFlows {
+		d.flows.Add(-1)
+		return false
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.ofClient[client] >= maxOfClient {
+		d.flows.Add(-1)
+		return false
+	}
+	d.ofClient[client]++
+	return true
+}
+
+func (d *Device) leave(client netip.Addr) {
 	d.flows.Add(-1)
-	return false
+	d.mu.Lock()
+	less(d.ofClient, client)
+	d.mu.Unlock()
+}
+
+// beginHandshake counts a connection that is being made for its client,
+// and says whether this one may be made: one client makes at most
+// maxMaking at once. endHandshake gives the place back.
+func (d *Device) beginHandshake(client netip.Addr) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.making[client] >= maxMaking {
+		return false
+	}
+	d.making[client]++
+	return true
+}
+
+func (d *Device) endHandshake(client netip.Addr) {
+	d.mu.Lock()
+	less(d.making, client)
+	d.mu.Unlock()
+}
+
+// less takes one off what is counted for addr, and forgets addr when
+// nothing is.
+func less(counts map[netip.Addr]int, addr netip.Addr) {
+	if counts[addr] <= 1 {
+		delete(counts, addr)
+		return
+	}
+	counts[addr]--
 }
 
 // forbidden says whether a client is not sent there: to nowhere, to the
@@ -841,8 +969,22 @@ func (d *Device) release(a netip.Addr) {
 // make (see tcp.Forwarder).
 func (d *Device) acceptTCP(r *tcp.ForwarderRequest) {
 	id := r.ID()
-	dst, ok := addrPort(id.LocalAddress, id.LocalPort)
-	if !ok || !d.enter() {
+	dst, okDst := addrPort(id.LocalAddress, id.LocalPort)
+	who, okWho := addrPort(id.RemoteAddress, id.RemotePort)
+	if !okDst || !okWho {
+		r.Complete(true) // says no with a reset
+		return
+	}
+	// This is counted until the handshake ends, however it ends: a place
+	// of maxInFlight is held for all that time (S6-07).
+	if !d.beginHandshake(who.Addr()) {
+		// Not answered, and not refused either: the client sends its SYN
+		// again, and gets a place when one is free.
+		r.Complete(false)
+		return
+	}
+	defer d.endHandshake(who.Addr())
+	if !d.enter(who.Addr()) {
 		r.Complete(true) // says no with a reset
 		return
 	}
@@ -852,7 +994,7 @@ func (d *Device) acceptTCP(r *tcp.ForwarderRequest) {
 	piped := false
 	defer func() {
 		if !piped {
-			d.flows.Add(-1)
+			d.leave(who.Addr())
 		}
 	}()
 	if d.forbidden(dst.Addr()) {
@@ -881,13 +1023,13 @@ func (d *Device) acceptTCP(r *tcp.ForwarderRequest) {
 	d.workers.Add(1)
 	go func() {
 		defer d.workers.Done()
-		defer d.flows.Add(-1)
+		defer d.leave(who.Addr())
 		d.pipe(gonet.NewTCPConn(&wq, ep), dst)
 	}()
 }
 
 // pipe joins the client's connection to one to the internet, and ends
-// when both sides do.
+// when both sides do, or when nothing crosses it for TCPIdle.
 func (d *Device) pipe(client *gonet.TCPConn, dst netip.AddrPort) {
 	defer client.Close()
 	ctx, cancel := context.WithTimeout(d.ctx, dialTimeout)
@@ -907,16 +1049,24 @@ func (d *Device) pipe(client *gonet.TCPConn, dst netip.AddrPort) {
 		d.untrack(upstream)
 		upstream.Close()
 	}()
+	// Only data keeps the connection: a packet that carries none, as one
+	// that asks whether the other is still there, does not (S6-07).
+	idle := time.AfterFunc(d.opts.TCPIdle, func() {
+		client.Close()
+		upstream.Close()
+	})
+	defer idle.Stop()
+	touch := func() { idle.Reset(d.opts.TCPIdle) }
 	done := make(chan struct{}, 2)
 	go func() {
-		if _, err := io.Copy(upstream, client); err != nil {
+		if _, err := io.Copy(upstream, carrying{client, touch}); err != nil {
 			d.closeRead(upstream)
 		}
 		closeWrite(upstream)
 		done <- struct{}{}
 	}()
 	go func() {
-		if _, err := io.Copy(client, upstream); err != nil {
+		if _, err := io.Copy(client, carrying{upstream, touch}); err != nil {
 			client.CloseRead()
 		}
 		client.CloseWrite()
@@ -924,6 +1074,20 @@ func (d *Device) pipe(client *gonet.TCPConn, dst netip.AddrPort) {
 	}()
 	<-done
 	<-done
+}
+
+// carrying is a connection that says when data was read from it.
+type carrying struct {
+	io.Reader
+	read func()
+}
+
+func (c carrying) Read(b []byte) (int, error) {
+	n, err := c.Reader.Read(b)
+	if n > 0 {
+		c.read()
+	}
+	return n, err
 }
 
 // closeWrite says that nothing more comes, and closeRead that nothing more
@@ -947,33 +1111,33 @@ func (d *Device) acceptUDP(r *udp.ForwarderRequest) bool {
 	id := r.ID()
 	dst, okDst := addrPort(id.LocalAddress, id.LocalPort)
 	src, okSrc := addrPort(id.RemoteAddress, id.RemotePort)
-	if !okDst || !okSrc || !d.enter() {
+	if !okDst || !okSrc || !d.enter(src.Addr()) {
 		return true
 	}
 	if d.forbidden(dst.Addr()) {
 		// The place it took is given back (S6-06): kept, 4096 packets
 		// to a forbidden address took every place for good.
-		d.flows.Add(-1)
+		d.leave(src.Addr())
 		return true
 	}
 	// A flow has no handshake: its packets come to the socket that is made
 	// for it here only while the stack owns the address. So it is held for
 	// the life of the flow.
 	if d.hold(dst.Addr()) != nil {
-		d.flows.Add(-1)
+		d.leave(src.Addr())
 		return true
 	}
 	var wq waiter.Queue
 	ep, err := r.CreateEndpoint(&wq)
 	if err != nil {
 		d.release(dst.Addr())
-		d.flows.Add(-1)
+		d.leave(src.Addr())
 		return true
 	}
 	d.workers.Add(1)
 	go func() {
 		defer d.workers.Done()
-		defer d.flows.Add(-1)
+		defer d.leave(src.Addr())
 		defer d.release(dst.Addr())
 		d.relayUDP(gonet.NewUDPConn(&wq, ep), src, dst)
 	}()

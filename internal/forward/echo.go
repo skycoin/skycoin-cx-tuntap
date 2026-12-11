@@ -24,9 +24,12 @@ import (
 
 // The limits of the relay.
 const (
-	// maxEchoFlows is how many pings are open at once. A ping is a
-	// client, the id its ping uses, and what it pings.
-	maxEchoFlows = 1024
+	// maxEchoFlows is how many pings are open at once, for all the
+	// clients together. A ping is a client, the id its ping uses, and
+	// what it pings. maxEchoOfClient is how many for one client: no
+	// client takes the room of the others (S6-07).
+	maxEchoFlows    = 1024
+	maxEchoOfClient = 128
 	// echoIdle is how long a ping lives without a request: a ping waits
 	// a few seconds for its answer.
 	echoIdle = 10 * time.Second
@@ -69,12 +72,13 @@ type echoKey struct {
 // echoRelay sends the pings of clients on and their answers back. It is
 // under the mutex of the device.
 type echoRelay struct {
-	socket  net.PacketConn
-	refused bool                 // the system gave no socket: said once
-	flows   map[uint16]*echoFlow // by the id the hub uses
-	ids     map[echoKey]uint16
-	next    uint16
-	swept   time.Time
+	socket   net.PacketConn
+	refused  bool                 // the system gave no socket: said once
+	flows    map[uint16]*echoFlow // by the id the hub uses
+	ids      map[echoKey]uint16
+	ofClient map[netip.Addr]int // how many pings each client has open
+	next     uint16
+	swept    time.Time
 }
 
 // isPing says whether a packet is one the relay takes: ICMP of IPv4.
@@ -211,6 +215,7 @@ func (d *Device) rememberEcho(client netip.Addr, id uint16, dst netip.Addr) (uin
 	if r.flows == nil {
 		r.flows = map[uint16]*echoFlow{}
 		r.ids = map[echoKey]uint16{}
+		r.ofClient = map[netip.Addr]int{}
 	}
 	if time.Since(r.swept) >= echoSweepEvery {
 		r.sweep()
@@ -220,7 +225,7 @@ func (d *Device) rememberEcho(client netip.Addr, id uint16, dst netip.Addr) (uin
 		r.flows[ours].at = time.Now()
 		return ours, true
 	}
-	if len(r.flows) >= maxEchoFlows {
+	if len(r.flows) >= maxEchoFlows || r.ofClient[client] >= maxEchoOfClient {
 		return 0, false
 	}
 	for range echoIDLast - echoIDFirst + 1 {
@@ -234,6 +239,7 @@ func (d *Device) rememberEcho(client netip.Addr, id uint16, dst netip.Addr) (uin
 		if _, taken := r.flows[ours]; !taken {
 			r.flows[ours] = &echoFlow{client: client, id: id, dst: dst, at: time.Now()}
 			r.ids[key] = ours
+			r.ofClient[client]++
 			return ours, true
 		}
 	}
@@ -260,6 +266,7 @@ func (r *echoRelay) sweep() {
 		if time.Since(flow.at) >= echoIdle {
 			delete(r.flows, ours)
 			delete(r.ids, echoKey{flow.client, flow.id, flow.dst})
+			less(r.ofClient, flow.client)
 		}
 	}
 }

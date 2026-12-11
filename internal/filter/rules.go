@@ -178,6 +178,15 @@ func (rs *ruleSet) verdict(remote netip.Addr) Verdict {
 	return Allow
 }
 
+// denied says whether a rule of the deny list names addr, whatever the
+// default and the allow list say.
+func (rs *ruleSet) denied(addr netip.Addr) bool {
+	if !addr.IsValid() || addr.Zone() != "" {
+		return false
+	}
+	return listed(rs.deny, addr.Unmap())
+}
+
 // listed says whether a rule of list has addr. An IPv4 rule has IPv4
 // addresses only, and an IPv6 rule IPv6 addresses.
 func listed(list []netip.Prefix, addr netip.Addr) bool {

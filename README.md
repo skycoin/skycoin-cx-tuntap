@@ -25,7 +25,7 @@ security review (S), and is closed only when both pass.
 | M3 | Allow / deny lists | closed (R3, S3 passed) |
 | M4 | CX manager | closed (R4, S4 passed; S4-01 deferred to before S10) |
 | M5 | The program of the tray (a desktop program; it was a web GUI first) | closed (R5, S5 passed on the two Windows machines; R5-D05's reading of the Wails packages and S5-17 are for M10 and the owner) |
-| M6 | Windows: one program (`tuntap`), and all system traffic | closed (R6 passed on a reduced scope; S6 passed on the two Windows machines; S6-04, S6-05 and S6-07 are medium and open, for M10 and the owner) |
+| M6 | Windows: one program (`tuntap`), and all system traffic | closed (R6 passed on a reduced scope; S6 passed on the two Windows machines; of its three medium findings S6-05 and S6-07 are fixed, and S6-04 is accepted in writing by the owner) |
 | M7 | macOS | open |
 | M8 | Android | open |
 | M9 | Linux | open |
@@ -128,11 +128,13 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   leak test with the tunnel down and the kill switch on (nothing but ARP,
   DHCP and the neighbour discovery of IPv6 on the wire, IPv4 and IPv6),
   and a crash with the kill switch on (nothing leaves until the tunnel
-  is up again). Three findings of it are medium and open: S6-04 (the
-  lock does not stop what Windows forwards for virtual machines and
-  WSL), S6-05 (a client that the hub's lists deny still has the way to
-  the internet) and S6-07 (the limits of the forwarder are not by
-  client). See `docs/design/M6-one-program.md`,
+  is up again). Of its three medium findings, S6-05 (a client that the
+  hub's lists deny still had the way to the internet) and S6-07 (the
+  limits of the hub were not by client, and a connection of TCP never
+  ended) are fixed, with tests. S6-04 is accepted in writing by the
+  owner: the lock does not stop what Windows forwards for others, so
+  **WSL, Docker and virtual machines on a client are not supported
+  yet**. See `docs/design/M6-one-program.md`,
   `docs/design/M6-all-traffic.md` and `docs/reviews/S6.md`.
 - On macOS and Linux `tuntap` has every command and says that the window
   does not run there yet (M7 and M9).

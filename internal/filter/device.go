@@ -146,10 +146,31 @@ func (d *Device) Write(bufs [][]byte, offset int) (int, error) {
 // as a packet of a program of the hub would be, and counted like one: by
 // where it goes when it goes out (Out), by where it comes from when it
 // comes back (In).
+//
+// The client is asked too (S6-05): a packet is asked of both of its ends,
+// and a client whose address is in the deny list is forwarded nothing,
+// whichever way. So "deny add" of the address of a client on a hub cuts
+// it off from the hub and from the internet. At the client's end only a
+// deny counts: the default and the allow list say what may be reached,
+// and not who may ask, so that a hub whose default is "deny" forwards as
+// it did for the clients it does not deny. The packet is counted once,
+// with the verdict it got.
 func (d *Device) Forwarded(packet []byte, dir Direction) bool {
 	set, now := d.rules.Load(), time.Now()
 	var p Packet
-	return d.passes(&p, packet, dir, set, now)
+	if err := p.Parse(packet); err != nil {
+		return false // not in the table: nothing is known of it (see passes)
+	}
+	remote, client := p.Dst, p.Src
+	if dir == In {
+		remote, client = p.Src, p.Dst
+	}
+	verdict := set.verdict(remote)
+	if set.denied(client) {
+		verdict = Deny
+	}
+	d.table.add(&p, dir, verdict, now)
+	return verdict == Allow
 }
 
 // passes says whether a packet goes on, and counts it in the connection

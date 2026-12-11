@@ -21,6 +21,13 @@
   of the forwarder count what is open (section 7).
 - After S6 (2026-12-11): what its run on the pair showed is at the end
   of section 9, with how the captures have to be taken there.
+- After S6, by the decisions of the owner (2026-12-11): WSL, Docker and
+  virtual machines on a client are not supported yet (S6-04, accepted in
+  writing; section 5); the lists of the hub are asked of both ends of a
+  packet it forwards (S6-05, section 7); the limits of the forwarder are
+  by client, a connection of TCP has an idle time, its buffers are
+  smaller and its data is not taken in fragments of IP (S6-07, section
+  7).
 
 ## 1. What it is
 
@@ -109,8 +116,10 @@ A request of DHCP names where it goes, as in Tailscale and WireGuard
 could talk to the port 67 of any host around the tunnel. A lease is then
 renewed by broadcast, at T2, and not at T1 by the address of its server.
 
-What the rules do not stop (S6-04, open): they are in the layers where a
-program of this machine connects and takes a connection. What Windows
+What the rules do not stop (S6-04, accepted in writing by the owner on
+2026-12-11: WSL, Docker and virtual machines on a client are not supported
+yet): they are in the layers where a program of this machine connects and
+takes a connection. What Windows
 forwards for others goes by other layers: virtual machines and WSL behind
 a translation of addresses of this machine, and bridged ones. With the
 tunnel up their traffic follows the routes into it; with the tunnel down
@@ -286,8 +295,16 @@ R6, to keep this relay and to add ping (R6-04).
   machine at R6: `ping 2606:4700:4700::1111` from a client had replies
   in 3 ms, from a hub without IPv6). A ping of IPv4 goes by the relay,
   and everything else is dropped (`TestTheStackAnswersInNoNameButItsOwn`).
-- The lists of the hub decide, by the destination of the internet, as for
-  every packet. What is refused is counted in `conns`.
+- The lists of the hub decide for every packet it forwards, as for every
+  packet: by where it goes when it goes to the internet, and by where it
+  comes from when it comes back. And they are asked of the client too
+  (S6-05): a packet whose client is in the deny list does not go on,
+  whichever way, so `deny add` of the address of a client cuts it off
+  from the hub and from the internet. Only a deny counts at that end: the
+  default and the allow list say what may be reached, and a hub whose
+  default is "deny" forwards for its clients as before. What is refused
+  is counted in `conns`, once, as denied. (`TestADeniedClientIsForwardedNothing`,
+  with the real filter, in `internal/forward`, and in `internal/filter`.)
 - Not sent: loopback, link-local, multicast, broadcast, the addresses
   of the hub itself, and the networks of the tunnel (the routes of the
   hub). Before S6 a client reached another client through the hub, which
@@ -300,8 +317,8 @@ R6, to keep this relay and to add ping (R6-04).
   pinged, with the checksums its machine checks. The lists are asked of
   the request when it leaves and of the answer when it comes, as of any
   packet. An answer from anywhere but the address that was pinged is
-  not given on. At most 1024 pings at once, and one that is idle for 10
-  seconds is forgotten. A ping of IPv6 does not cross a hub: Windows
+  not given on. At most 1024 pings at once, 128 for one client (S6-07),
+  and one that is idle for 10 seconds is forgotten. A ping of IPv6 does not cross a hub: Windows
   gives no raw socket for it. Where the system gives no socket at all,
   the ping is dropped, as before, and the log says it once.
 - The internet is dialed when a client's connection is real (its handshake
@@ -331,9 +348,31 @@ R6, to keep this relay and to add ping (R6-04).
 - Limits: 4096 flows, 128 connections being made at once, a dial that
   ends after 20 seconds, a UDP flow that is idle for 2 minutes is dropped.
   A connection of TCP holds its place until it ends (before S6 only while
-  it was made, and what was refused kept its place: S6-06). The limits
-  are for all the clients together, not for each: one client can take
-  them all, and a connection of TCP has no idle time (S6-07, open).
+  it was made, and what was refused kept its place: S6-06). And by
+  client (S6-07, fixed on 2026-12-11 at the decision of the owner): one
+  client makes at most 16 connections at once, holds 512 places and 128
+  pings. A SYN beyond is not answered, and not refused: the client sends
+  it again when there is room. Before, 128 SYNs that were never
+  acknowledged, from one client, held every place for the time a
+  handshake may take.
+- A connection of TCP that carries no data for 30 minutes is closed on
+  both sides (`Options.TCPIdle`). Only data counts: a packet that says
+  nothing, as one that asks whether the other is still there, does not
+  keep it. Before, a connection of a client that went away never ended,
+  and held its place. (`TestAConnectionOfTCPIsClosedWhenItIsIdle`.)
+- The buffers of a connection in the stack are 128 KiB and grow to 1 MiB,
+  to receive and to send, where the stack's own are 1 MiB and grow to 4.
+  (`TestTheBuffersOfAConnectionAreSmall`.)
+- Only UDP goes on in fragments of IP (`fragmentOf`). A segment of TCP is
+  never one: the stack of the hub says how large it may be. Sent in
+  pieces of a few bytes, with holes in what was sent, it cost the hub a
+  packet for every piece, and TCP charged it by its bytes of data alone.
+  (`TestOnlyUDPCrossesInFragments`.) Nothing of IPv6 went on in fragments
+  before, and nothing does: the stack takes UDP only right after the
+  header of IPv6.
+- Not changed: one dial of IPv6 that fails takes the way to the IPv6
+  internet as lost for every client for a minute (above). It is asked of
+  the system again then.
 - The stack checks the checksums of what a client sends (the header of
   IPv4, TCP, UDP), as the stack of a system does with a packet from an
   adapter. The first version told it not to, because "WireGuard had
@@ -708,7 +747,16 @@ are in `docs/reviews/S6.md`, the last section. What matters here:
 - S6-04 (a packet that the client forwards): shown. Locked as after a
   crash with the kill switch on, the client sent 109 echo requests of
   the hub out to the internet in 80 s, and 102 were answered. With the
-  tunnel up they go into the tunnel, and are dropped there.
+  tunnel up they go into the tunnel, and are dropped there. The owner
+  accepted S6-04 in writing on 2026-12-11: WSL, Docker and virtual
+  machines on a client are not supported yet (`BUILD.md`, the README).
+- S6-05 and S6-07 are fixed on the same day, at the decision of the
+  owner (section 7). Each of their tests fails without its fix, on the
+  Mac, and all pass there under the race detector. The test programs of
+  the forwarder and the filter, made for Windows on the Mac, ran on the
+  hub (Windows 10 19045.6466): 36 tests of the forwarder and those of the
+  filter passed, and were taken off it after. The fixes were not tried
+  live on the pair.
 
 **How the captures were taken**, for the next one who runs there. The
 client is a virtual machine bridged inside the hub, so there are three

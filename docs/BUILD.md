@@ -906,9 +906,16 @@ the tunnel. Windows only, for now.
    network on the hub when they should not (`tuntap deny add
    192.168.1.0/24`). A client never reaches another client of the hub
    through it, nor the hub's machine by its other addresses. The lists of
-   the hub do not ask who the client is: `deny add` of the address of a
-   client cuts it off from the hub, but not from the way to the internet
-   (S6-05, open). `tuntap peer remove` cuts it off from both.
+   the hub are asked of both ends of a packet it forwards: `deny add` of
+   the address of a client cuts it off from the hub and from the
+   internet, and `conns` shows what it sent as denied. The default and
+   the allow list say what may be reached, and are not asked of the
+   client itself: a hub whose default is "deny" forwards for its clients
+   as before (S6-05, fixed). `tuntap peer remove` takes the client off
+   the hub altogether. The hub keeps each client to 16 connections being
+   made, 512 open connections and flows, and 128 pings at once, and it
+   closes a connection of TCP that carries no data for 30 minutes and a
+   flow of UDP after 2 minutes without a packet (S6-07, fixed).
 2. On the client, the same. The lists are on every machine, and with the
    default "deny" and an empty allow list a client passes nothing, also in
    a full tunnel.
@@ -933,16 +940,18 @@ What happens then:
   to the servers of DHCPv6, and nowhere else) and the neighbour discovery
   of IPv6, and block everything else, IPv4 and IPv6: 25 rules with a
   tunnel, 21 without. They stop what the programs of the machine send and
-  take. What Windows forwards for others is not stopped: virtual machines
+  take. **WSL, Docker and virtual machines on a client are not supported
+  yet.** What Windows forwards for others is not stopped: virtual machines
   and WSL behind a translation of addresses of this machine (the Default
   Switch of Hyper-V, WSL in NAT mode, Docker, the sharing of a
   connection) and bridged ones. With the tunnel down and the kill switch
-  on, their traffic leaves by the network (S6-04, open; shown on the
-  pair at S6, with a packet that the client forwards). They go on
-  before the adapter is made (without the tunnel, 21 rules), and again
-  with the tunnel before the routes, so that nothing goes around the
-  tunnel while they are made, and nothing of Windows' own leaves the
-  machine when the adapter appears. The rules that stay are not there at
+  on, their traffic leaves by the network (S6-04, shown on the pair at
+  S6 with a packet that the client forwards; the owner accepted it in
+  writing on 2026-12-11). The rules go on before the adapter is made
+  (without the tunnel, 21 rules), and again with the tunnel before the
+  routes, so that nothing goes around the tunnel while they are made, and
+  nothing of Windows' own leaves the machine when the adapter appears. The
+  rules that stay are not there at
   the start of Windows, before the firewall loads them: a few frames
   leave in the first seconds (S6-14, low, open). A connection that a
   program made before the lock went on keeps going outside the tunnel

@@ -714,12 +714,14 @@ checks of security left to S6. S6 passed after its run on the pair at
 the desk (docs/reviews/S6.md, the last section): the leak test with the
 lock on and the tunnel down shows only ARP, DHCP and the discovery of
 IPv6 on the wire, IPv4 and IPv6; after a crash with the kill switch on
-nothing leaves until the tunnel is up again. For M10 and the owner:
-S6-04, S6-05 and S6-07 (medium: fixed before the release or accepted in
-writing; S6-05 is the owner's choice), S6-14 (low: no rule is there in
-the first seconds of Windows), S6-17 (low: a connection made before the
-lock goes on keeps going outside the tunnel), and the internet over IPv6
-through a hub that has it.
+nothing leaves until the tunnel is up again. The three medium findings
+of S6 are closed by the owner's decisions of 2026-12-11, in writing
+(docs/reviews/S6.md, the last part of its last section): S6-05 and S6-07
+are fixed, with tests; S6-04 is accepted, and WSL, Docker and virtual
+machines on a client are not supported yet. For M10 and the owner:
+S6-14 (low: no rule is there in the first seconds of Windows), S6-17
+(low: a connection made before the lock goes on keeps going outside the
+tunnel), and the internet over IPv6 through a hub that has it.
 
 Read first: Tailscale wf/firewall.go and
 wgengine/router/osrouter/router_windows.go. Eddie
