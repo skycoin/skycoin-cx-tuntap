@@ -1066,7 +1066,10 @@ Windows: one program, and all system traffic
            TestInstallAndUninstall with the steps of S4-12, on the
            client, after two faults of the test were put right;
            plain HTTP through the hub, three sites, each page the
-           same through the tunnel as on the hub's own line.
+           same through the tunnel as on the hub's own line;
+           S6-13, the hub by name with the kill switch on: the
+           server was killed twice, and the tunnel came back by
+           itself while the name could not be looked up.
 
 macOS
 

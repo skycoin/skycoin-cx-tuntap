@@ -954,4 +954,8 @@ through the hub: seven pairs of a page and an address, asked from the
 client through the tunnel and from the hub by its own line, gave the
 same at both, four of them 200 with the same bytes (three sites) and
 three no answer. `neverssl.com` does not answer on the hub's line
-either.
+either. S6-13 is shown after a crash: with the hub given by a name of
+the internet and the kill switch on, the server was killed twice, and
+Windows started it again; the name was not to be had (asked: not found),
+and the tunnel was up again 9 seconds after the kill, by the address in
+the rules.
