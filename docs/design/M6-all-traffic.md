@@ -989,4 +989,8 @@ closed by the hub after 1800 seconds. The block where Windows forwards
 was tried with the packets of S6-04: with no lock the client forwarded
 the hub's echo requests (41 in, 41 out), and locked as after a crash it
 took 80 in and let none out; none of the hub's 80 pings was answered,
-where 102 of 110 were on 2026-12-11.
+where 102 of 110 were on 2026-12-11. Still not shown after these
+checks: the internet over IPv6 through a hub that has it (the hub at
+the desk has IPv6 switched off on its card), WSL or a virtual machine on
+a client (not supported), and the engine of the firewall itself
+restarted. Both machines were put back as they were.

@@ -1088,6 +1088,12 @@ Windows: one program, and all system traffic
            the block where Windows forwards, with a packet: locked
            as after a crash the client took in 80 echo requests of
            the hub and let none out (109 out on 2026-12-11).
+           Still not shown: IPv6 through a hub that has it (the
+           hub at the desk has none), WSL or a virtual machine on
+           a client (not supported), and the engine of the
+           firewall itself restarted. Both machines are as they
+           were again, by the hashes written down before the run;
+           the client keeps the dump of the stop error.
 
 macOS
 
