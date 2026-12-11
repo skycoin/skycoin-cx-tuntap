@@ -1084,7 +1084,10 @@ Windows: one program, and all system traffic
            S6-07 tried live: of 600 connections of the client the
            first 502 were made and 98 refused (512 places for one
            client), and a connection without data was closed by
-           the hub after 1800 s.
+           the hub after 1800 s;
+           the block where Windows forwards, with a packet: locked
+           as after a crash the client took in 80 echo requests of
+           the hub and let none out (109 out on 2026-12-11).
 
 macOS
 

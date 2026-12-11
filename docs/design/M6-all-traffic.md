@@ -812,6 +812,10 @@ are in `docs/reviews/S6.md`, the last section. What matters here:
   tunnel up they go into the tunnel, and are dropped there. The owner
   accepted S6-04 in writing on 2026-12-11: WSL, Docker and virtual
   machines on a client are not supported yet (`BUILD.md`, the README).
+  Since 2026-12-12 the lock has a block where Windows forwards, and the
+  same check, made again that day, has 80 echo requests coming in and
+  none going out in the 80 s (`docs/reviews/S6.md`, "After the
+  close").
 - S6-05 and S6-07 are fixed on the same day, at the decision of the
   owner (section 7). Each of their tests fails without its fix, on the
   Mac, and all pass there under the race detector. The test programs of
@@ -981,4 +985,8 @@ fixes of S6-07 were tried live, to a listener on the Mac through the
 hub: of 600 connections that the client asked at once the first 502
 were made and the other 98 refused, and the client could open nothing
 more until they were closed; and a connection that carried no data was
-closed by the hub after 1800 seconds.
+closed by the hub after 1800 seconds. The block where Windows forwards
+was tried with the packets of S6-04: with no lock the client forwarded
+the hub's echo requests (41 in, 41 out), and locked as after a crash it
+took 80 in and let none out; none of the hub's 80 pings was answered,
+where 102 of 110 were on 2026-12-11.
