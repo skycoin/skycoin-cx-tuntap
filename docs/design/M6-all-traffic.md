@@ -943,3 +943,10 @@ and 4 of DHCP); what goes through the hub. **What was not:** a restart
 with the twins (S6-14), a packet that the client forwards under the new
 block, `TestInstallAndUninstall` on Windows, and the hub by name under a
 lock that stays (S6-13).
+
+**After the close, the same day.** What was not shown is run on the pair,
+one check at a time; `docs/reviews/S6.md` has each in its last part,
+"After the close". `TestInstallAndUninstall` ran on the client. Its step
+for an install that fails with no server running was made while the
+service ran, so the test was wrong and not the program: it makes both
+cases with the real service now, running and stopped.

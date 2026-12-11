@@ -1059,6 +1059,12 @@ Windows: one program, and all system traffic
            packet forwarded under the new block, and
            TestInstallAndUninstall on Windows. Both machines are
            as they were again.
+           2026-12-12, later: at the owner's request, what was not
+           shown is run on the pair, one check at a time
+           (docs/reviews/S6.md, "After the close"). So far: the
+           layout test of the lock, on the client;
+           TestInstallAndUninstall with the steps of S4-12, on the
+           client, after two faults of the test were put right.
 
 macOS
 

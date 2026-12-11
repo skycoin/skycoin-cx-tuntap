@@ -171,6 +171,12 @@ func TestStateName(t *testing.T) {
 // deletion refuses any change. install says that. It closes what it opened,
 // too: the service is gone once this test closes its own handle of it. A
 // handle that stayed open would keep it there.
+//
+// And it shows what S4-12 asks of the two ways to fail. An install that
+// fails leaves the rules of the firewall while a server of tuntap runs, and
+// takes them off when none does: both with the real service, running and
+// stopped. An uninstall that cannot take the adapter away has taken the
+// rules off first.
 func TestInstallAndUninstall(t *testing.T) {
 	if os.Getenv("TUNTAP_SERVICE_TEST") == "" {
 		t.Skip("it runs only when TUNTAP_SERVICE_TEST is set: it installs the service")
@@ -201,12 +207,13 @@ func TestInstallAndUninstall(t *testing.T) {
 	nothingToDo := func(string) (bool, error) { return true, nil }
 	addToPath, removeFromPath = nothingToDo, nothingToDo
 	bringSignInTo = func(string) error { return nil }
-	// What stands in for whether a server of tuntap runs, and for taking
-	// the adapter away, is put back at the end too (S4-12).
+	// What stands in for taking the adapter away is put back at the end
+	// too (S4-12). Whether a server of tuntap runs is asked of Windows, as
+	// install asks it: nothing stands in for that.
 	t.Cleanup(func() {
 		addToPath, removeFromPath = AddProgramFolderToPath, RemoveProgramFolderFromPath
 		bringSignInTo = moveSignInTaskTo
-		runsHere, removeTheDevice = serverRunsHere, device.Remove
+		removeTheDevice = device.Remove
 	})
 
 	install("install")
@@ -289,9 +296,11 @@ func TestInstallAndUninstall(t *testing.T) {
 	if err := s.Delete(); err != nil {
 		t.Fatalf("marking the service for deletion: %v", err)
 	}
-	// S4-12. The rules of the firewall are made before the service is. An
-	// install that fails after that leaves none with nothing listening
-	// behind it: no server of tuntap runs, the service being stopped.
+	// S4-12. The rules of the firewall are made before the service is, and
+	// an install that fails after that asks whether a server of tuntap
+	// runs. Here one does: the service that the install above started, which
+	// the failed update left running. It listens behind its rules, so they
+	// stay.
 	addRuleByHand(t, tunnelRuleName, anyProtocol)
 	err = Install(InstallOptions{ExePath: exe})
 	if !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) ||
@@ -299,38 +308,54 @@ func TestInstallAndUninstall(t *testing.T) {
 		t.Fatalf("install over a service that is marked for deletion gives %v; "+
 			"want the error of the update", err)
 	}
-	if _, found := theRuleNamed(t, tunnelRuleName, true); found {
-		t.Errorf("after an install that failed with no server of tuntap running, "+
-			"the rule %q is still there; want it taken off again", tunnelRuleName)
-	}
-	t.Logf("RESULT S4-12: an install that failed with no server of tuntap running took the rule %q off again",
-		tunnelRuleName)
-	// With a server of tuntap running, the rules stay: it listens behind
-	// them.
-	addRuleByHand(t, tunnelRuleName, anyProtocol)
-	runsHere = func() (bool, error) { return true, nil }
-	err = Install(InstallOptions{ExePath: exe})
-	runsHere = serverRunsHere
-	if !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) {
-		t.Fatalf("install over a service that is marked for deletion gives %v; "+
-			"want the error of the update", err)
+	t.Logf("RESULT R1-04: over a service that is marked for deletion, "+
+		"install says: %v", err)
+	if st := mustState(t, s); st.State != svc.Running {
+		t.Errorf("the service is %s after an install that failed at its update; "+
+			"want it left running", stateName(st.State))
 	}
 	if _, found := theRuleNamed(t, tunnelRuleName, true); !found {
 		t.Errorf("with a server of tuntap running, an install that failed took the rule %q "+
 			"away; want it left: the server listens behind it", tunnelRuleName)
+	} else {
+		t.Logf("RESULT S4-12: with the service running, an install that failed left the rule %q",
+			tunnelRuleName)
 	}
-	if err := (Firewall{}).RemoveTunnelRule(); err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("RESULT R1-04: over a service that is marked for deletion, "+
-		"install says: %v", err)
-	// install said so and returned. It must have closed its handle: the
-	// service is gone once this one is closed, and only then.
+	// With no server of tuntap running, the rules go: nothing listens
+	// behind them. The service is stopped for it, and is still there, marked
+	// for deletion, as long as the handle of this test is open. (The server
+	// takes its rule of the tunnel off when it stops: the one made by hand
+	// after that is what the install finds.)
 	stopTheService(t, s)
+	addRuleByHand(t, tunnelRuleName, anyProtocol)
+	err = Install(InstallOptions{ExePath: exe})
+	if !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) {
+		t.Fatalf("install over a stopped service that is marked for deletion gives %v; "+
+			"want the error of the update", err)
+	}
+	if _, found := theRuleNamed(t, tunnelRuleName, true); found {
+		t.Errorf("after an install that failed with no server of tuntap running, "+
+			"the rule %q is still there; want it taken off again", tunnelRuleName)
+		if err := (Firewall{}).RemoveTunnelRule(); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		t.Logf("RESULT S4-12: with the service stopped, an install that failed took the rule %q off again",
+			tunnelRuleName)
+	}
+	// install said so and returned, twice. It must have closed its handles:
+	// the service is gone once the one of this test is closed, and only
+	// then. Windows takes it away a moment after that, when the process of
+	// the service has ended too (37 ms on a machine of the review): so it
+	// is waited for. A handle that stayed open would keep it there for as
+	// long as this test runs.
 	s.Close()
-	if _, err := m.OpenService(Name); !errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
-		t.Errorf("the service is still there after the last handle of it was "+
-			"closed (%v): a handle of it was left open", err)
+	if after, gone := serviceGoneWithin(m, 10*time.Second); !gone {
+		t.Fatalf("the service is still there %v after the last handle of it was "+
+			"closed: a handle of it was left open", after)
+	} else {
+		t.Logf("RESULT R1-04: the service was gone %v after its last handle was closed",
+			after.Round(time.Millisecond))
 	}
 	installed = false
 
@@ -417,6 +442,26 @@ func checkSettings(t *testing.T, s *mgr.Service, exe string) {
 	}
 	if actions, err := s.RecoveryActions(); err != nil || len(actions) != len(recoveryActions) {
 		t.Errorf("Windows has %d recovery actions (%v), want %d", len(actions), err, len(recoveryActions))
+	}
+}
+
+// serviceGoneWithin waits until Windows has the service no more, at most
+// limit, and says how long that took. It closes every handle that it
+// opens: one left open would keep the service there.
+func serviceGoneWithin(m *mgr.Mgr, limit time.Duration) (time.Duration, bool) {
+	began := time.Now()
+	for {
+		s, err := m.OpenService(Name)
+		if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+			return time.Since(began), true
+		}
+		if err == nil {
+			s.Close()
+		}
+		if time.Since(began) > limit {
+			return time.Since(began), false
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

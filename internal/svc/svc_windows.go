@@ -247,13 +247,11 @@ func install(opts InstallOptions) (err error) {
 }
 
 // What install and uninstall do with the PATH, what install does for the
-// sign-in task, whether a server of tuntap runs (for the rules of the
-// firewall when an install fails), and how the adapter is taken away at an
-// uninstall. Tests stand in for them.
+// sign-in task, and how the adapter is taken away at an uninstall. Tests
+// stand in for them.
 var (
 	addToPath       = AddProgramFolderToPath
 	removeFromPath  = RemoveProgramFolderFromPath
-	runsHere        = serverRunsHere
 	removeTheDevice = device.Remove
 	// bringSignInTo makes the task of the sign-in anew for this program when
 	// it starts another program of the folder (an older tuntap-gui.exe).
@@ -291,7 +289,7 @@ func serverRunsHere() (runs bool, err error) {
 // When that cannot be said, they go all the same: a rule too few is made at
 // the next start, and one with nothing behind it stays until then.
 func rulesUnlessServerRuns() error {
-	runs, err := runsHere()
+	runs, err := serverRunsHere()
 	if err == nil && runs {
 		return nil
 	}
