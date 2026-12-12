@@ -1,7 +1,7 @@
 # The tunnel over SSH: the second transport
 
-Written 2026-12-12, with the code. It is not security-reviewed yet
-(section 9).
+Written 2026-12-12, with the code. Its security review was made on
+2026-12-12 and 13 (section 9).
 
 ## 1. What it is, and when to use it
 
@@ -124,10 +124,25 @@ What a machine on the way sees: that the connection is SSH, that the
 program is tuntap, and the hint, which is different every time and names
 nobody. It does not see the public key of either machine.
 
+*(2026-12-12, later, while the manual for the review was written: it
+sees one thing more. SSH sends the host key before the connection is
+encrypted, and the host key of a pair is the same in every connection
+of that pair. So a machine on the way can tell that the same client
+connects again, also from another network. It cannot say which machine
+that is: the host key is not the public key of a machine, and is made of
+a secret that it does not have. WireGuard does not show that much.
+Manual, P2.)*
+
 A hint can be sent again by who recorded it. The hub then shows the host
 key of that pair, and takes no key from the sender: it has no user key.
 So who recorded a connection can learn later that the hub still has that
 peer, and nothing more. The hub keeps no list of the hints it has seen.
+
+*(2026-12-12, later, measured with a test: each such try also writes one
+line in the log of the hub, "the handshake with the peer ... failed",
+and nothing holds their number. 50 tries gave 50 lines; tries without a
+hint are held to one line a minute. The log is two files of 1 MiB.
+Manual, P1.)*
 
 ## 5. The packets
 
@@ -190,20 +205,39 @@ A TCP port that the internet reaches is tried by many machines. The hub:
 
 ## 9. What it does not do, and what is open
 
-- **No security review yet.** The WireGuard transport is a library that
+- **The security review is done: 2026-12-13.** The code was read on
+  2026-12-12, and the checks by hand of the manual were made on the
+  pair on 2026-12-12 and 13
+  (`docs/reviews/S-SSH.md`). The WireGuard transport is a library that
   many people read. This one is ours: the making of the keys, the hint
-  and the framing are new, and nobody but the author has read them. Use
-  it knowing that. The review is the next step for it (README).
+  and the framing are new. A second reader has read them now, with the
+  library where a machine that is no peer reaches it, and found no high
+  fault. Two medium ones are open. SSH-01: a machine that is no peer
+  leaves two goroutines and about 16 KB in a hub for good with every
+  failed handshake, and nothing bounds the number of them. On the real
+  hub, on 2026-12-12: 35 to 43 KB for each failed handshake that comes
+  to its end, 14 MB after 1,000 tries, and nothing given back but by a
+  restart of the service. SSH-02: who has the private key of a client
+  can stand in for its hub (P3, below). **The record passes.** Every
+  check of A5 holds, and nothing goes around the lock: under it, in 215
+  s with the tunnel up, in 27 s without a process and in 120 s without
+  the service, the client put on its card only the tunnel (TCP to the
+  hub), ARP, DHCP and the discovery of neighbours. Both machines were
+  put back as they were, by SHA-256.
 - **A line that loses packets** makes it stall (section 1). It was not
   measured on such a line.
 - **It does not hide.** The first line says `SSH-2.0-tuntap`, and the
   server gives no shell: who looks sees that it is no ordinary SSH
   server.
 - **Whether a program of another account can take the TCP port** of a
-  hub that is up was not tried. For the UDP port of WireGuard the
-  program asks Windows for the port exclusively; the listener here is an
-  ordinary one of Go. Such a program could not answer as the hub: it has
-  no key of a pair.
+  hub that is up: no. Tried on Windows on 2026-12-12: a listener of an
+  account that is no administrator, with `ExclusiveAddressUse = $false`,
+  did not start on the port of the hub. That a program that binds the
+  port first keeps the hub from listening while it runs is by reading
+  only, and `SO_EXCLUSIVEADDRUSE` on the listener is proposed (S-SSH,
+  SSH-07). For the UDP port of WireGuard the program asks Windows for
+  the port exclusively; the listener here is an ordinary one of Go. Such
+  a program could not answer as the hub: it has no key of a pair.
 - **It does not find a way through NAT.** One of the two machines must
   be reached at an address and a TCP port, as the hub is. That is as
   with WireGuard here.
@@ -213,6 +247,60 @@ A TCP port that the internet reaches is tried by many machines. The hub:
   both: who has it has the machine, with either transport.
 - **One connection per peer**, and all packets of a peer wait behind one
   another in it.
+
+Added on 2026-12-12, later, with the manual for the review
+(`docs/reviews/S-manual-SSH-and-CX.md`), which has more:
+
+- **Who has the private key of a client can stand in for its hub.**
+  Both machines of a pair can make both SSH keys of the pair. So the key
+  of one machine is enough to show the other the host key it expects.
+  With WireGuard a stolen client key does not let the thief be the hub.
+  He must still get the connection of the client. Tried on 2026-12-12:
+  the client took the thief for its hub, and a packet of the client
+  came to the thief. Medium (S-SSH, SSH-02): fixed before the release,
+  or accepted by the owner in writing. The fix proposed: a host key of
+  the hub that is not made of the secret of the pair, and that the
+  client has in its config.
+- **One machine with IPv6 may hold every place of the handshake:** the 4
+  places of one address are counted by the whole address. Tried on
+  2026-12-12: eight addresses hold all 32, and no client connects anew
+  while they are held. Low (S-SSH, SSH-06).
+- **The parsers of this package are fuzzed** since the review:
+  `FuzzReadHint`, `FuzzEnds` and `FuzzWhole`, in `fuzz_test.go`, an
+  hour each on 2026-12-12; nothing found (S-SSH, A6).
+- **What else the review found** (S-SSH). The host key of a pair goes in
+  clear and is the same in every connection of the pair, so a machine
+  on the way can link the connections of one client, also from another
+  network (P2, low). Section 4 says that the hint "names nobody": that
+  is true of the hint and not of the connection. It goes away with the
+  fix of SSH-02. A hint that a machine recorded is shown the host key of
+  the pair every time, and makes one line in the log of the hub for
+  each try, with no limit (P1, low). A machine that is no peer can put a
+  line of 286 KB in that log (low). A try of a machine that is no peer
+  costs about a millisecond of processor time on the build machine, with
+  both ends in one process (P5, measured). The port offers
+  `curve25519-sha256@libssh.org` beside `curve25519-sha256`, which the
+  library adds, and the list of MACs of the library, which is never
+  negotiated with our two ciphers: the list that A5-1 of the manual
+  expects should say so. Four known faults of the standard library of Go
+  1.27.4 are fixed in Go 1.27.5, and none is reached from outside the
+  machine.
+
+Added on 2026-12-13, with the run on the pair (S-SSH, "Attacks tried"):
+
+- **The tunnel is one connection of TCP, and a renew of the lease ends
+  it.** `ipconfig /renew` on the client cut the tunnel for 1 to 13
+  seconds: Windows aborts the connection when the address is set again,
+  and the service dials again. Under the lock nothing left the card
+  meanwhile. With WireGuard the tunnel is UDP and stayed. The renewal by
+  itself at half of the lease was not tried (SSH-11, low).
+- **`status` says for up to three minutes that a peer is online** after
+  its connection ended: online is "heard in the last three minutes",
+  and the transport knows the end at once but does not say it (SSH-10,
+  low). Seen when the hub was down for a minute: "Online: yes, handshake
+  46 s ago", and a ping through the tunnel lost.
+- **The tests of the lock ran on the client** (Windows 10), built for
+  Windows from the commit read: 33 pass, 4 skip.
 
 ## 10. The vendored code (rule D3)
 

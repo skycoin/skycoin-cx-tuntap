@@ -201,6 +201,12 @@ None is the default.
 Nothing else can be asked: not the kill switch, not another CX instance,
 not a file.
 
+**Until two findings of the security review are fixed (section 9,
+2026-12-13), `tunnel` and `peers` are not to be given to a program on a
+client that is in, or can be put in, a full tunnel.** As built today, the
+`down` of a program takes the network lock off although the kill switch
+is on (CXT-06), and with `peers` a program changes the hub (CXT-08).
+
 **How a program asks.** It prints a line that begins with `@tuntap ` on
 its standard output, as `@tuntap deny add 10.10.0.9`. The server reads
 the output of every process already. The line goes to the log of the
@@ -631,3 +637,50 @@ not used. Before the install the three folders of tuntap were copied to
 there written down in `out\before.txt`; `jobs\restore.ps1` in that
 folder puts a machine back and compares.
 
+**2026-12-13: the security review of these parts is done, on the code
+and on the two machines.** A second reader went through events, control
+and the start from another machine from the manual
+(`docs/reviews/S-manual-SSH-and-CX.md`), on 2026-12-12, and through the
+18 fixes of S4, S5 and S6 that nobody had read again: every finding is
+closed by reading, and the tests pass. Then, on 2026-12-12 and 13, the
+eleven checks by hand were made on the Windows pair, with a build of the
+commit read. The record is `docs/reviews/S-CX-tunnel.md`. **It fails on
+two high findings**, both found in a full tunnel with the kill switch
+on, and both in the control of section 5:
+
+- **CXT-06.** With the word `tunnel`, a program asks `down`, and the
+  network lock goes although the kill switch is on. Everything then
+  leaves by the card. The `down` of the control is the `down` of an
+  administrator (`internal/engine/cxcontrol.go:94`), and for an
+  administrator the lock goes: he asked to leave the tunnel.
+- **CXT-08.** With `tunnel` and `peers`, a program takes the place of
+  the hub: it asks `down`, `peer remove`, `peer add` with a key and an
+  endpoint of its own, and `up`. The rule that refuses another endpoint
+  while the adapter is up in a full tunnel
+  (`internal/engine/peers.go:219`) is not asked while the adapter is
+  down. From then on the only way out of the client is a tunnel to the
+  endpoint of the program.
+
+Both are to be fixed before the release. Until they are, a client that
+is in, or can be put in, a full tunnel should have no CX instance with
+the word `tunnel`, and none with `peers`. Section 5 says "Nothing else
+can be asked: not the kill switch": that is true of the commands, and
+not of what the word `tunnel` does today; section 5 changes with the
+fix. Six low findings are open. One was found in the run, CXT-07: a
+program of any account that holds `config.json` open to read makes a
+change that is saved fail, and nothing is left apart.
+
+The two decisions of the manual are in the record. One word of an
+administrator is enough for `conns`. And it is right that a program with
+a word is not asked each time, because the administrator says yes to
+the command that gives the word; but the window should show that an
+instance has a word, and today it shows nothing of the words of
+control, of the kinds of events, nor of the peers that may start the
+instance (CXT-01). That matters more now: the two words that go around
+the lock are given where the window says nothing of them.
+
+What else the run showed: under the lock, a CX program with `net`
+reaches its hub in the tunnel and nothing by the card; the other ten
+checks of part B hold. The tests of the lock ran on the client (33
+pass). Both machines were put back as they were, by SHA-256, and
+nothing of the run is left on them.

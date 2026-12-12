@@ -46,7 +46,8 @@ needed, and from then on no internet connection.
   A machine is still known by its public key, and nothing else is set.
   Everything else is the same. WireGuard stays the default and the one
   to prefer: a tunnel over TCP stalls on a bad line, and this transport
-  has had no security review yet.
+  has two medium findings open from its security review of 2026-12-13
+  ([`docs/reviews/S-SSH.md`](docs/reviews/S-SSH.md)).
 - **Allow and deny lists.** A filter sits around the adapter and decides
   for every packet by the address of the other end. The deny list wins
   over the allow list, and an address in neither gets the default, which
@@ -237,7 +238,7 @@ switched on for one instance, by an administrator:
 |--------------------|-----------------------|
 | `-enable net` | Sockets. What it sends to an address of the tunnel goes through the tunnel, and the lists decide. |
 | `-events tunnel,peers,conns` | A line on its input when the tunnel goes up or down, a peer comes or goes, a connection is first seen or gone. |
-| `-control status,lists,peers,tunnel` | It may ask the server for what the words say, as `@tuntap deny add 10.10.0.9`. |
+| `-control status,lists,peers,tunnel` | It may ask the server for what the words say, as `@tuntap deny add 10.10.0.9`. On a client in a full tunnel, do not give `tunnel` or `peers` yet: see Security. |
 | `-remote 10.10.0.2` or `-remote any` | These peers, or every peer, may start and stop it from their machine. |
 
 **From a client, on the hub.** On the hub the administrator says who
@@ -336,17 +337,34 @@ This is work that is planned, most of it for the release (M10).
 - **Runs that were not made:** Windows 11 with Memory Integrity on, a
   current Windows 11 for the later parts, ARM64, and the internet over
   IPv6 through a hub that has it.
-- **The review of the newest CX parts.** Events, control and the start
-  from another machine were built and run on two machines on
-  2026-12-12. Their code review and security review are still to come,
+- **The fixes of the security review of the newest CX parts.** Events,
+  control and the start from another machine were built and run on two
+  machines on 2026-12-12. Their security review is done (2026-12-13):
+  the code on 2026-12-12, and the checks by hand on the two machines on
+  2026-12-12 and 13
+  ([`docs/reviews/S-CX-tunnel.md`](docs/reviews/S-CX-tunnel.md)). **It
+  fails on two high findings, and they block the release.** In a full
+  tunnel with the kill switch on, a CX program with the word `tunnel`
+  takes the network lock off by asking `down` (CXT-06); and with `tunnel`
+  and `peers` it takes the place of the hub, so that everything of the
+  client goes to an endpoint of its own (CXT-08). Both are to be fixed.
+  Until they are, no CX instance on a client that is in, or can be put
+  in, a full tunnel should have the word `tunnel`, and none the word
+  `peers`. Six low findings are open. The code review is still to come,
   and so is a run with more than one client.
-- **The review of the tunnel over SSH.** It was built and run on two
-  machines on 2026-12-12 (split tunnel, full tunnel with the kill
-  switch). Its code review and its security review are still to come:
-  how its keys are made is our own design
-  ([`docs/design/SSH-transport.md`](docs/design/SSH-transport.md)). It
-  was not run over the internet, on a line that loses packets, or with
-  more than one client.
+- **The security review of the tunnel over SSH is done (2026-12-13).**
+  It was built and run on two machines on 2026-12-12 (split tunnel, full
+  tunnel with the kill switch), and reviewed on the code and on the two
+  machines ([`docs/reviews/S-SSH.md`](docs/reviews/S-SSH.md)). The record
+  passes: no high finding, and the lock lets nothing around it. Two
+  medium findings are open, to be fixed before the release or accepted
+  in writing: a machine that is no peer can leave memory in a hub with
+  every failed handshake, and a stolen key of a client lets the thief be
+  the hub of that client, which WireGuard does not. Its code review is
+  still to come. The design is in
+  [`docs/design/SSH-transport.md`](docs/design/SSH-transport.md). The
+  transport was not run over the internet, on a line that loses packets,
+  or with more than one client.
 - **The low findings** of the reviews that are still open
   ([`docs/reviews/`](docs/reviews)).
 - **A user guide, an admin guide, `SECURITY.md`,** and one file with all
@@ -386,14 +404,20 @@ every step in [`docs/steps.txt`](docs/steps.txt).
 - A CX program is code from others. It runs outside the path of the
   packets, under an account of low rights, and gets the network, events,
   control or a start from another machine only when an administrator
-  gives it to that instance.
+  gives it to that instance. Two high findings of the security review
+  are open (2026-12-13), on a client in a full tunnel: a program with
+  the word `tunnel` takes the network lock off although the kill switch
+  is on, and with `tunnel` and `peers` it takes the place of the hub.
+  They are to be fixed before the release
+  ([`docs/reviews/S-CX-tunnel.md`](docs/reviews/S-CX-tunnel.md)).
 - A hub opens one UDP port; with the tunnel over SSH it is one TCP
   port, and no UDP port. A machine that lets a peer start a CX
   program opens one TCP port, on its address in the tunnel only, and
   only while a program is open to somebody.
 - The tunnel over SSH takes a connection only from a machine that has
-  the private key of a peer, gives no shell and no forwarding, and has
-  not been through a security review yet.
+  the private key of a peer, and gives no shell and no forwarding. Its
+  security review of 2026-12-13 found no high fault and two medium ones
+  that are open ([`docs/reviews/S-SSH.md`](docs/reviews/S-SSH.md)).
 
 Every milestone had a security review, and the findings with what was
 done about each are in [`docs/reviews/`](docs/reviews). A `SECURITY.md`

@@ -1390,6 +1390,50 @@ Hardening and release
            run over the internet and on a line that loses packets,
            and more than one client. It is in the README under
            "Still to come".
+           Later the same day, at the owner's request: the security
+           review of the tunnel over SSH and of the CX parts that no
+           review had read, from the manual
+           docs/reviews/S-manual-SSH-and-CX.md. Two records:
+           docs/reviews/S-SSH.md (the tunnel over SSH) and
+           docs/reviews/S-CX-tunnel.md (the CX parts, and the 18 fixes
+           of S4, S5 and S6 that nobody had read again: every finding
+           closed by reading, and the tests that run on macOS pass; the
+           tests that need Windows were not run).
+           The code was read in full; the tests ran with 1 and 2
+           processors and under the race detector; three fuzz tests were
+           added for the parsers of the transport (fuzz_test.go) and
+           ran an hour each, nothing found; the vendor tree was proven
+           again (2,687 files alike); govulncheck ran (nothing in
+           x/crypto; four known faults of the standard library of Go
+           1.27.4, fixed in 1.27.5). No high finding. Two medium ones
+           are open, both in S-SSH: SSH-01, a machine that is no peer
+           leaves goroutines and memory in a hub with every failed
+           handshake; and SSH-02, who has the private key of a client
+           can stand in for its hub. The code reviews of these parts are
+           still to come.
+           2026-12-13: the same review on the two Windows machines,
+           the hub and the client, reached by SSH, with a build of
+           the commit read. Every check by hand of the manual was
+           made: A5-1 to A5-14 of S-SSH, and the eleven of part B
+           of S-CX-tunnel, with five runs that locked the client (a
+           task as SYSTEM, and a task that ends the lock first).
+           S-SSH passes: the lock lets nothing around it, on the
+           card of the client and on the wire; SSH-01 was shown on
+           the real hub (35 to 43 KB left for good with each failed
+           handshake of a stranger). S-CX-tunnel fails on two high
+           findings, CXT-06 and CXT-08: in a full tunnel with the
+           kill switch on, a CX program with the word tunnel takes
+           the network lock off by asking down; and with tunnel and
+           peers it takes the place of the hub, so that everything
+           of the client goes to an endpoint of its own. Both block
+           the release. Also found in the run: CXT-07 (low; a
+           reader of config.json makes a change that is saved
+           fail), SSH-10 and SSH-11 (low; status says online for
+           three minutes after a connection ended; a renew of the
+           lease ends the tunnel for some seconds). The tests of
+           the lock ran on the client (33 pass). Both machines were
+           put back as they were, by SHA-256, and nothing of the run
+           is left on them.
   [ ] R10  Tech and code review of M10. Every "done when" list from
            M1 to M9 is run again on the release build.
            Also on the Windows test machines, from R1 and S1: an
