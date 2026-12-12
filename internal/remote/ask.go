@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"time"
 
@@ -34,6 +35,10 @@ func (e *AnswerError) Error() string { return e.Said }
 // ErrRefused is the answer of a machine that does not do it; it does not
 // say why. An *AnswerError is what went wrong with a command that the
 // machine took.
+//
+// When the machine answered, Ask returns after that machine closed the
+// connection (ended): the place of this connection is free there then,
+// and the next request of this machine is not refused for it.
 func Ask(conn net.Conn, own key.Private, asked key.Key, req Request) (Result, error) {
 	if err := validRequest(req); err != nil {
 		return Result{}, err
@@ -59,6 +64,7 @@ func Ask(conn net.Conn, own key.Private, asked key.Key, req Request) (Result, er
 		return Result{}, fmt.Errorf("the machine answered what is no line of the remote start: %w", err)
 	}
 	if first.Refused {
+		ended(conn, r)
 		return Result{}, ErrRefused
 	}
 	askedNumber, err := bytesOf(first.Number, numberSize)
@@ -86,6 +92,7 @@ func Ask(conn net.Conn, own key.Private, asked key.Key, req Request) (Result, er
 		return Result{}, gone(err)
 	}
 	if bytes.Equal(line, refusedLine) {
+		ended(conn, big)
 		return Result{}, ErrRefused
 	}
 	// Everything else is taken only with the proof.
@@ -101,6 +108,7 @@ func Ask(conn net.Conn, own key.Private, asked key.Key, req Request) (Result, er
 	if err != nil || !hmac.Equal(proof, proveAnswer(k, number, askedNumber, line)) {
 		return Result{}, ErrNoProof
 	}
+	ended(conn, big)
 	var answer answerLine
 	if err := decode(line, &answer); err != nil {
 		return Result{}, fmt.Errorf("the answer of the machine is no answer of the remote start: %w", err)
@@ -112,6 +120,27 @@ func Ask(conn net.Conn, own key.Private, asked key.Key, req Request) (Result, er
 		answer.Lines = answer.Lines[len(answer.Lines)-MaxLines:]
 	}
 	return Result{Instances: answer.Instances, Lines: answer.Lines}, nil
+}
+
+// closeWait is how long the asker waits, after the answer, for the
+// machine that was asked to close the connection.
+const closeWait = 2 * time.Second
+
+// ended waits until the machine that answered closed the connection, for
+// closeWait at most. That machine counts a connection until the
+// goroutine of the connection ended, a moment after the answer was
+// sent, and it frees the place before it closes the connection. Without
+// this wait the next request of this machine could come while the place
+// was still taken, and with two such places (MaxConnsOfOne) the machine
+// would close it unanswered: the tests of the engine did so on a machine
+// with one or two processors. What is read here is thrown away, and a
+// machine that does not close is not waited for longer, as its answer is
+// there already.
+func ended(conn net.Conn, r io.Reader) {
+	if err := conn.SetReadDeadline(time.Now().Add(closeWait)); err != nil {
+		return
+	}
+	_, _ = io.CopyN(io.Discard, r, MaxRequest)
 }
 
 // gone says that the machine did not answer.

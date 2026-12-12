@@ -338,22 +338,54 @@ func TestAProgramThatDoesNotReadKeepsNobodyWaiting(t *testing.T) {
 	tm.add(tm.instance("deaf", "deaf.cx", toldOf(EventTunnel)))
 	tm.start("deaf")
 
-	// Far more than its queue and the pipe of the system hold together.
-	const lines = 200000
 	line := ev(EventTunnel, "event tunnel up, and some more words to fill the pipe with")
+	tell := func(lines int) {
+		for n := 0; n < lines; n++ {
+			tm.m.Events(all, nil, []Event{line})
+		}
+	}
+	// lost is how many lines did not fit since the last one that did.
+	lost := func() uint64 {
+		tm.m.mu.Lock()
+		defer tm.m.mu.Unlock()
+		return tm.m.instances["deaf"].proc.input.lost
+	}
 	started := time.Now()
 	tm.m.Events(all, []Event{line}, nil)
-	for n := 1; n < lines; n++ {
-		tm.m.Events(all, nil, []Event{line})
+
+	// First the pipe of the system fills. Until it is full a line fits
+	// now and then, when the goroutine that writes took lines from the
+	// queue, and the count begins again: how often is a matter of when
+	// that goroutine runs (with one processor the count was a quarter of
+	// the lines, and the test failed on it). The pipe is full when every
+	// line of a row is lost twice over, though the goroutine had the
+	// time between the two rows to write.
+	const row = 2000
+	full := 0
+	for rows := 0; full < 2; rows++ {
+		if rows == 1000 {
+			t.Fatalf("after %d lines a line still fits: the program reads, or its pipe has no end", rows*row)
+		}
+		had := lost()
+		tell(row)
+		if lost() == had+row {
+			full++
+		} else {
+			full = 0
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
+
+	// Now far more than the queue and the pipe hold together: every one
+	// is dropped and counted, and none is waited for.
+	const lines = 200000
+	had := lost()
+	tell(lines)
 	if took := time.Since(started); took > 5*time.Second {
 		t.Errorf("telling %d lines to a program that does not read took %v", lines, took)
 	}
-	tm.m.mu.Lock()
-	lost := tm.m.instances["deaf"].proc.input.lost
-	tm.m.mu.Unlock()
-	if lost < lines/2 {
-		t.Errorf("%d of %d lines are counted as lost, want most of them", lost, lines)
+	if got := lost() - had; got != lines {
+		t.Errorf("%d of %d lines are counted as lost, want every one", got, lines)
 	}
 
 	// The goroutine that writes is in its write now. The stop ends it.

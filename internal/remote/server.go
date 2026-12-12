@@ -127,6 +127,9 @@ func (s *Server) Close() {
 func (s *Server) handle(conn net.Conn, from netip.Addr) {
 	defer s.handlers.Done()
 	defer func() {
+		// The place is free before the connection is closed, in this
+		// order: the asker waits for the close (ended, in ask.go), and
+		// its next request finds the place free.
 		s.mu.Lock()
 		delete(s.conns, conn)
 		s.mu.Unlock()

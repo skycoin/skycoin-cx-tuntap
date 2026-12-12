@@ -533,6 +533,25 @@ CX manager
                are as they were: 11 of 11 files and 13 of 13 rights
                the same on each, no service, no adapter, no task and
                no folder of the runs (the design note, section 9).
+               2026-12-12, later: the check of the CI on Ubuntu
+               failed on a test of the remote start. From 2026-12-10
+               (15:19 UTC) until this run no job of the CI had
+               started (a matter of the account at GitHub, not of
+               the code), so this was its first run of these tests.
+               Two tests depended on when a
+               goroutine runs, and failed with one or two processors.
+               (1) A request that came at once after another could
+               find both places of its address still taken on the
+               machine that was asked: the asker now waits until that
+               machine closed the connection, and the place is freed
+               before the close (internal/remote). (2) The test of a
+               program that reads nothing counted the lines lost
+               since the last one that fit, which is a matter of
+               timing: it now fills the pipe first, and then every
+               line must be counted as lost; the program is not
+               changed (internal/cxmgr). Every test passes three
+               times with one and with two processors, and the three
+               packages under the race detector.
   [x] R4   Tech and code review of M4.
            2026-12-08: the review is in docs/reviews/R4.md, by Codex:
            pass after fixes. R4-01 (medium; S4-02) is fixed in

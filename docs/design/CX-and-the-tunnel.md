@@ -431,6 +431,22 @@ waits 30 seconds for the answer, since a stop takes up to five. `logs`
 gives the last 50 lines, and at most 200 with `-lines`; an answer is at
 most 256 KiB, and a log that is longer loses its oldest lines.
 
+*Requests one after another (2026-12-12, after the first check of the
+CI on Ubuntu).* The machine that is asked counts a connection until the
+goroutine of the connection ended, which is a moment after the answer
+was sent. A machine that asked again at once could find its two places
+still taken, and the request was closed without a line. A test of the
+engine did so on the runner of the CI: with one processor every time,
+with two about one time in ten, and on the two Windows machines never,
+as a request through the tunnel takes longer than that moment. Now the
+asker returns only after the other machine closed the connection, and
+that machine frees the place before it closes: a request of a row is
+never counted with the one before it. The asker waits two seconds at
+most for the close, as it has its answer already. The limits are as
+they were. The test is
+`TestRequestsOfOneMachineOneAfterAnotherAreAllTaken`; without the wait
+it fails every time.
+
 *What is refused.* One answer, whatever the reason: the address is of
 no peer; the key is not that peer's; the proof is wrong; there is no
 instance of the name; it is a run; it is not open to this peer. `list`

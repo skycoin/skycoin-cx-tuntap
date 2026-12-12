@@ -762,6 +762,49 @@ func TestTheServerHoldsTheConnectionsToTheLimits(t *testing.T) {
 	}
 }
 
+// TestRequestsOfOneMachineOneAfterAnotherAreAllTaken: the machine counts
+// a connection until its goroutine ended, a moment after the answer was
+// sent, and it takes two connections of one address at once. The asker
+// waits until the machine closed the connection, so no request of a row
+// is closed unanswered for the place of the one before it. The Ubuntu
+// check of the CI found this on 2026-12-12: with one or two processors
+// the third request of a row was not taken.
+func TestRequestsOfOneMachineOneAfterAnotherAreAllTaken(t *testing.T) {
+	m := newMachines(t)
+	m.hub.do = func(_ netip.Addr, req Request) (Result, error) {
+		switch req.Name {
+		case "closed":
+			return Result{}, Refuse("the instance is open to nobody")
+		case "running":
+			return Result{}, errors.New("the instance runs already")
+		}
+		return Result{}, nil
+	}
+	names := []string{"worker", "closed", "running"}
+	for n := 0; n < 90; n++ {
+		name := names[n%len(names)]
+		_, err := m.ask(t, Request{Command: CommandStart, Name: name})
+		var said *AnswerError
+		switch {
+		case name == "worker" && err != nil,
+			name == "closed" && !errors.Is(err, ErrRefused),
+			name == "running" && !errors.As(err, &said):
+			t.Fatalf("the request %d, for %q, gave %v", n, name, err)
+		}
+	}
+	// A machine that is no peer is refused at its first line, and the
+	// same holds for it.
+	for n := 0; n < 30; n++ {
+		if _, err := Ask(m.ln.dial(t, otherAddr), m.client, m.hub.private.Public(),
+			Request{Command: CommandList}); !errors.Is(err, ErrRefused) {
+			t.Fatalf("the request %d of a machine that is no peer gave %v", n, err)
+		}
+	}
+	if did := m.hub.did(); len(did) != 90 {
+		t.Errorf("the host was asked %d times, want 90", len(did))
+	}
+}
+
 // TestManyRefusalsAreAFewLinesOfTheLog: a peer cannot fill the log of the
 // machine with what it is refused.
 func TestManyRefusalsAreAFewLinesOfTheLog(t *testing.T) {
