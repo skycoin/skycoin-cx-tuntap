@@ -154,11 +154,10 @@ The service of tuntap (the server needs administrator rights too):
   uninstall             stop the service and remove it
 
 `, Name, Name, Name, Name, Name, Name)
+	// The usage of the commands ends with what every command needs: the
+	// rights of an administrator. It is not said a second time here.
 	cli.Usage(w)
 	fmt.Fprint(w, `
-Every command needs administrator rights, like everything that opens the
-local socket of the service.
-
 In cmd, a program without a console is not waited for: the prompt comes
 back at once. "start /wait tuntap <command>" waits, and gives the exit code.
 In PowerShell, "tuntap <command> | Out-Host" waits, and $LASTEXITCODE has
