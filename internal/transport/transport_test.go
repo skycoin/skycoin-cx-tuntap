@@ -41,3 +41,23 @@ func TestAPortErrorIsOneSentence(t *testing.T) {
 		})
 	}
 }
+
+// TestAPortErrorNamesItsProtocol: the port of WireGuard is a UDP port and
+// the port of the transport on SSH a TCP port, and the sentence says
+// which: an administrator looks for the other program by it.
+func TestAPortErrorNamesItsProtocol(t *testing.T) {
+	said := errors.New("listen tcp :51820: bind: address already in use")
+	err := error(&PortError{Port: 51820, TCP: true, Err: said})
+	want := "cannot listen on the TCP port 51820: listen tcp :51820: bind: " +
+		"address already in use. Another program may have the port; give " +
+		"the hub another port in config.json"
+	if got := err.Error(); got != want {
+		t.Fatalf("the error says\n  %q\nand want is\n  %q", got, want)
+	}
+	if !errors.Is(err, said) {
+		t.Fatalf("errors.Is does not find what the system said in %q", err)
+	}
+	if udp := (&PortError{Port: 51820, Err: said}).Error(); !strings.Contains(udp, "the UDP port 51820") {
+		t.Errorf("without TCP the error says %q; want the UDP port", udp)
+	}
+}
