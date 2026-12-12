@@ -1159,6 +1159,9 @@ Open with the boss (proposal, section 14):
   - CX: what the programs should do with the tunnel, graphics
     libraries, CX on Android, CX source in our repo. Needed before
     M4.
+    2026-12-12: the owner asked for every use of section 10 of the
+    proposal, and for a start of a program from another machine:
+    docs/design/CX-and-the-tunnel.md. The other three stay open.
   - Licence of the project. Needed before the first code is reused
     from Tailscale or wireguard-go.
   - cgo for the GUI on macOS and Linux (added with M5). Wails v3 needs

@@ -1,0 +1,213 @@
+# CX and the tunnel: design note
+
+- Date: 2026-12-12. Author: the M6 maintainer.
+- Status: written before the code, at the owner's request of the same
+  day ("start implementing 1 to 4 and remote. One by one."). The boss has
+  not answered question 7 of the proposal (which of the four uses of CX
+  he needs); the owner asked for all four, and for one more that the
+  proposal does not have. Each part is one change, and what was shown of
+  it is written under it here, with its date.
+- Windows only, as everything of CX until M7 and M9. Nothing here is
+  different code on another system, but nothing here ran on one.
+
+## 1. What it is about
+
+The proposal (section 10) asks how a CX program should use the tunnel,
+and gives four uses:
+
+1. Supervised only, with no link to the network.
+2. Its own network traffic goes through the tunnel.
+3. It receives events from the server.
+4. It controls tuntap, as the CLI does.
+
+M4 built the first. This note is for the other three, and for a fifth
+thing that the owner asked for:
+
+5. A machine asks another machine of the tunnel to start a CX program
+   there: the client asks the hub.
+
+One thing stays out, as the boss wrote in his first message: "main path
+doesn't goes through cx". No packet waits for a CX program, in none of
+the five. A CX program that decides who may pass does it with 3 and 4
+together: it is told of a connection, and it changes the lists. The
+filter does the work, and the change holds from the next packets on.
+
+Rule C2 stays as it is: `internal/cxmgr` and the packet path
+(`internal/device`, `internal/filter`, `internal/transport`) import
+nothing from each other, and the test of the rule is not changed.
+
+Everything new is off until an administrator switches it on for one
+instance, in `config.json` or with `cx add`. An instance without the
+new settings runs as it did in M4.
+
+## 2. Use 1: supervised only
+
+Built in M4 (`docs/design/M4-cx-manager.md`). The server starts, stops,
+restarts and logs a program. The program gets no packet and no event, and
+its input is empty. Nothing to do.
+
+## 3. Use 2: the program's own traffic
+
+A CX program opens sockets with the library `net` of CX (`sys/net`),
+when its instance has `net` in `enable`. Its process is a process of the
+machine as any other, so Windows sends what it sends where the routes
+say: to an address of the tunnel through the adapter, and with a full
+tunnel everything through the hub. The lists decide what passes, as for
+every program.
+
+So this part is a proof and not new code in the server: two programs in
+CX, one that listens and one that connects, run by the service under the
+account of CX (S4-01), first on one machine and then on two, through the
+tunnel. What the proof finds is fixed with it.
+
+What is not made: a setting that keeps a program to the tunnel only. It
+would be a rule of the firewall for each process. It is not asked for.
+
+## 4. Use 3: events
+
+**The setting.** An instance has `events`, a list of the kinds it is
+told of. None is the default.
+
+| Kind | The lines |
+| --- | --- |
+| `tunnel` | `event tunnel up`, `event tunnel down` |
+| `peers` | `event peer online <address>`, `event peer offline <address>` |
+| `conns` | `event conn open <verdict> <direction> <protocol> <source> <source port> <destination> <destination port>`, and the same with `close` |
+
+**How a program gets them.** As lines on its standard input, which the
+server holds already. A CX program reads a line with `os.InputLineRead`.
+A line is plain text, its words with one space between them, and no
+longer than 512 bytes. The address of a peer is its address in the
+tunnel. A port is 0 where the protocol has none.
+
+When a process starts, the first lines say how things are: the tunnel,
+and each peer that is online. After that a line comes for each change. A
+connection is told when it is first seen and when it leaves the table;
+those that were there before the process started are not told.
+
+**Where they come from.** Not from the packet path. One goroutine of the
+engine looks once a second at what `status` and `conns` read (the state
+of the adapter, the handshakes of the peers, the connection table) and
+sends what is different from the second before. It only runs while a
+running instance wants events. So an event comes up to a second after
+the fact, and a connection that came and went within one second, and
+left the table, may not be told at all. The table keeps a connection for
+minutes, so that is rare.
+
+**A slow program.** Each process has a queue of 256 lines and one
+goroutine that writes them. The server never waits for a program: when
+the queue is full, the event is dropped and counted, and the next line
+that fits is `event lost <n>`. No copy of a packet is ever sent: an
+event names addresses and ports, as `conns` does, and no content.
+
+## 5. Use 4: control
+
+**The setting.** An instance has `control`, a list of what it may ask.
+None is the default.
+
+| Word | What the program may ask |
+| --- | --- |
+| `status` | `status`, `peer list`, `allow list`, `deny list` |
+| `lists` | `allow add <rule>`, `allow remove <rule>`, `deny add <rule>`, `deny remove <rule>` |
+| `peers` | `peer add <public key> <address> [endpoint]`, `peer remove <public key>` |
+| `tunnel` | `up`, `down` |
+
+Nothing else can be asked: not the kill switch, not another CX instance,
+not a file.
+
+**How a program asks.** It prints a line that begins with `@tuntap ` on
+its standard output, as `@tuntap deny add 10.10.0.9`. The server reads
+the output of every process already. The line goes to the log of the
+instance as every line does, so `cx logs` shows what the program asked.
+For an instance without `control` it is a line of output and no more.
+
+**The answer** is one line on the standard input of the program:
+
+- `ok`, or `ok` and what was asked for, as the rules of a list;
+- `refused` and the reason: the instance may not ask this;
+- `error` and the reason: it is no command, or the command failed.
+
+Answers and events share the input. An answer never begins with
+`event`.
+
+**The limits.** A command is one line of at most 1024 bytes. A process
+may ask 10 times a second, and 20 at once; more is refused. The commands
+of a process are done one after another, by one goroutine of the
+manager, and at most 16 wait. Every command is in the log of the server,
+with the name of the instance and what came of it.
+
+**What it does not open.** The local API stays closed to the process
+(S4-01): it has no handle of the pipe and cannot open one. The words
+are checked by the server, in the process of the server. A program
+cannot give itself a word: `config.json` is closed to it.
+
+## 6. The remote start
+
+**The setting.** An instance has `remote`, a list of addresses in the
+tunnel. A peer with one of these addresses may start, stop and restart
+the instance, and read its state and its log. None is the default. A
+run of `cx run` is never open to another machine: only an instance that
+the administrator of this machine saved.
+
+**The listener.** While the tunnel is up and at least one instance has
+`remote`, the server listens on TCP, on the address of this machine in
+the tunnel and on no other, at the port `cx.remote_port` of
+`config.json` (51821 when it is not given). It is the first port besides
+the UDP port of a hub that the program opens. The rule of the tunnel in
+Windows Firewall lets it in on the adapter only, and the lists of the
+filter say which peer reaches it.
+
+**Who asks.** The administrator of the other machine types
+`tuntap cx remote <address> list|start|stop|restart|logs [name]`. His
+CLI asks his own server over the local socket, as every command does,
+and his server asks this machine through the tunnel.
+
+**The proof.** That a request comes from an address of the tunnel says
+which machine sent it, and no more: every program on that machine can
+open a connection through the tunnel. So the request must come from the
+server of that machine, which alone has its private key.
+
+1. The asker sends its public key. The answer is a number that is used
+   once (32 random bytes), kept for 30 seconds.
+2. The asker sends the command with a proof: HMAC-SHA256 over the
+   number, the command, the name and the count of lines. The key of the
+   HMAC is made from the secret that the two machines share by their
+   keys of WireGuard (X25519 of the own private key and the other's
+   public key), with HKDF-SHA256 and the two public keys, under a label
+   of this use.
+
+The machine that is asked checks, in this order: the connection comes
+from the address of a peer of `config.json`; the public key is that
+peer's; the number is one it gave to this address and is not used; the
+proof; the instance is a saved one and names the address in `remote`.
+What is refused is refused with one answer, whatever the reason, so that
+a peer does not learn which instances there are.
+
+**The limits.** A request is at most 4 KiB, an answer of `logs` at most
+200 lines. Eight connections at once, ten seconds for each, 64 numbers
+alive at once and 4 for one address. No `.cx` file is sent: a peer runs
+what the administrator of this machine put in his folder and saved as an
+instance, with the arguments he gave it. Every request is in the log of
+the server, with the address it came from.
+
+## 7. config.json
+
+Each part adds one field to an instance, and the remote start one to
+`cx`. A file of an older version has none of them and is read with
+none. As the playbook says (section 5.5), each change of the file is a
+new version with its step: 6 with `events`, 7 with `control`, 8 with
+`remote` and `cx.remote_port`.
+
+## 8. For the security review
+
+- A program with `control` changes the lists or the peers of the
+  machine. It is the administrator who gives it the word, for one
+  instance. The program is still code from others.
+- The remote start lets another machine start a program here. What it
+  can start is fixed by the administrator of this machine.
+- The proof of the remote start uses the keys of WireGuard for a second
+  purpose. The label and the two public keys go into the key of the
+  HMAC, so that it is good for nothing else.
+- Events tell a program who talks to whom, as `conns` tells an
+  administrator. The kind `conns` is the one to give with care.
+- macOS and Linux: not run. The account of CX there is M7 and M9.

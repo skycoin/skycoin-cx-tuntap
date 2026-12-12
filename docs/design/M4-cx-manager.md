@@ -8,6 +8,9 @@
   libraries, source vs. binaries in our repo). The note starts from
   "supervised only" (proposal, section 10, use 1) and the core of the
   official release.
+- 2026-12-12: the owner asked for the other three uses, and for a start
+  of a program from another machine. They are in
+  `docs/design/CX-and-the-tunnel.md`.
 
 ## 1. Where the manager sits
 

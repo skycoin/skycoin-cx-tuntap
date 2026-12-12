@@ -460,6 +460,13 @@ CX manager
                operator-supplied binary; CX tunnel use and graphics
                libraries; R2-07 (per-system code outside section 5.3
                packages).
+               2026-12-12: the owner asked for all four uses of
+               the proposal (section 10), and for one more: a
+               machine asks another to start a CX program there.
+               The note is docs/design/CX-and-the-tunnel.md,
+               written before the code. Use 1 is what M4 built;
+               each of the others is one change, noted here as it
+               is made.
   [x] R4   Tech and code review of M4.
            2026-12-08: the review is in docs/reviews/R4.md, by Codex:
            pass after fixes. R4-01 (medium; S4-02) is fixed in
