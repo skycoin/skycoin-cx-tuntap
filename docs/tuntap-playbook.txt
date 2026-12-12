@@ -1007,10 +1007,51 @@ S<n> is the security review gate of milestone M<n>.
     [ ] No API call returns a private key.
 
   Transport and keys (from M2)
-    [ ] No cryptography of our own. wireguard-go is used unchanged.
+    [ ] No cipher, hash or key exchange of our own. What is ours is
+        the making of the keys and of the hint of a pair, and the gate
+        of a handshake: X25519, HKDF-SHA256, HMAC-SHA256 and Ed25519,
+        each of Go's library. That making is read line by line in a
+        security review, and the parsers of the transport are fuzzed.
+        wireguard-go and golang.org/x/crypto/ssh are used unchanged
+        (vendor proven, rule D3).
+        (Changed on 2026-12-13, as the security review of the tunnel
+        over SSH proposed: docs/reviews/S-SSH.md, P9. The line was "No
+        cryptography of our own. wireguard-go is used unchanged.", and
+        with the second transport that was no longer true. The making
+        of the host key was changed after that review, for its finding
+        SSH-02, and nobody but the author has read the new one: this
+        line is not ticked for the tunnel over SSH until a reviewer
+        has.)
     [ ] Keys come from the system's random source.
     [ ] The key file has the strictest permissions.
     [ ] Peers are accepted only by their public key.
+
+  Transport on SSH (added on 2026-12-13; proposed by S-SSH, A8, and
+  two lines more for what its fixes made)
+    [ ] Only the key of the pair is taken. No password, no shell, no
+        command, no forwarding.
+    [ ] A machine that is no peer gets no answer and no key exchange.
+        One that sends a recorded hint again learns no key of a pair,
+        and holds no place and no memory for longer than the handshake.
+    [ ] Only the machine with the private key of the hub can show the
+        host key that a client takes: a key of a client does not make
+        it (SSH-02).
+    [ ] The keys of a pair are apart from every other use of the keys
+        of the machines.
+    [ ] The lock lets the program reach its hub over TCP, and nothing
+        else.
+    [ ] The parsers of the transport were fuzzed, and their fuzz tests
+        are in the tree.
+    [ ] A failed handshake leaves nothing behind in a machine that
+        listens (SSH-01).
+    [ ] The library was read where a machine that is no peer reaches
+        it, and its known faults were checked by name (A7).
+    [ ] The log of the hub says of a machine that is no peer one short
+        line a minute, and nobody outside can make a line long (SSH-05).
+    [ ] The port offers what the design note says, name for name, and
+        a test reads it from the port (SSH-09).
+    [ ] The hub and its clients have a build of the same making of the
+        keys.
 
   Filter (from M3)
     [ ] The parser was fuzzed and never reads outside the packet.

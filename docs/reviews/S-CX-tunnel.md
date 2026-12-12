@@ -336,3 +336,64 @@ when working in that area").
 lock, and to a hub that a program chose. They block the gate. The rest
 of part B holds, by the run or by reading; part C is closed. The record
 passes when both are fixed and their tests are in the tree.
+
+## After the review: the findings are fixed (2026-12-13)
+
+**Written by the author of the code, not by the reviewer.** Nothing
+above was changed: the findings, the decision ("Fail") and the limits
+are as the reviewer wrote them, and "Open" there is how it was on the
+day of the review. This part says what was made of each finding. **The
+reviewer has not read these fixes**, and the decision is the reviewer's
+or the owner's to change, not this part's.
+
+The owner asked for it in writing on 2026-12-13 ("after fix and do what
+it wants, commit all things too").
+
+### What was made
+
+| Finding | Made | As the record proposed? | Test |
+| --- | --- | --- | --- |
+| CXT-06 (high) | The `down` of the control is not the `down` of an administrator any more (`internal/engine/engine.go`, `down`; `cxcontrol.go`). With the lock on and the kill switch on, the adapter goes down and the rules stay, as when the service dies. `config.json` keeps "the tunnel is to be up", so it is up again after a start of the machine; an administrator's `tuntap down` is the one way out of the tunnel. The answer to the program says that the lock stays, and the log has two lines: that the CX program of the instance asked, by its name, and that the lock stays. Without the kill switch, or with no lock on, it is as `tuntap down` | Yes | `TestAProgramWithTheWordTunnelKeepsTheLock`: a client in a full tunnel with the kill switch on, `down` through the control: the lock was not taken off, the answer says that it stays, `config.json` says `Up`; then the `down` of an administrator takes it off. `TestTheDownOfAProgramIsADownWithoutTheKillSwitch` |
+| CXT-08 (high) | The first half: the control refuses `peer add` and `peer remove` on a machine that is no hub, with the adapter up or down, and also when the role cannot be read. The word `peers` stays for a hub | **The first half yes. The second half was not made**: that `cx add` and `cx run` refuse `tunnel` and `peers` for one instance, with the test `TestAnInstanceHasNotTunnelAndPeers`. The record gives it as the measure "until then"; the control refuses now on every client, whatever its words. On a hub a program may have both: a hub has no hub to lose. If the reviewer wants it besides, it is a few lines in `state` | `TestAProgramCannotChangeTheHubOfAClient`: `peer remove` and `peer add` through the control are `refused` on a client, with the adapter up and with it down, in a full tunnel and in a split one, and `config.json` is the same; after the `up` of the program the tunnel is the one to the hub. On a hub they are done as before (`TestAProgramAsksWhatTheCLIAsks`) |
+| CXT-01 | The bridge gives the page `control`, `events` and `remote` of an instance. The window prints them under the log of a program, as three notes. The box that asks yes to `cx start` and `cx restart` says what the instance may ask, which events it is told and who may start it from another machine; when the service does not say, the box says that it does not know | Yes. **Not seen with the eye**: the window was not opened after the change | `TestThePageIsToldWhatAnInstanceMayAsk`, `TestTheBoxOfAStartSaysWhenTheServiceDoesNotAnswer` (the bridge), `TestTheNotesUnderAProgramSayWhatItMayAsk` (the assets) |
+| CXT-02 | `serve` looks at `a.in.done` first, in every turn, and once more after it took a command | Yes | `TestACommandThatWaitsIsNotDoneAfterTheStop`. Without the fix it fails |
+| CXT-03 | A program reads the reason only of what the engine refuses for what was asked: the answers 400, 404 and 409 of the API, which are made of what the program sent. Every other failure is "the server could not do it; the log of the server says why", and the log has the reason | Nearly: one fixed sentence for every failure of the machine, not one per kind | `TestNoAnswerOfTheControlNamesAFile` |
+| CXT-04 | "also one that is added later", in the help of `cx open` and `cx add` and in BUILD.md | Yes | none |
+| CXT-05 | One making for every key of the secret of a pair, in `internal/key` (`Secret`, `Derive`): the salt `tuntap pair secret 1`, the use in the info. The proof of the remote start has the use `cx remote 2: proof`; the secret is cleared after use. **The key of the proof is another one now: both machines need the same build for `cx remote`** | Yes | Vectors made without Go, for the machines of RFC 7748: `internal/key/pair_test.go`, `TestTheKeyOfTheProofIsTheOneOfTheVector` (`internal/remote`), `TestTheKeysOfAPairAreTheOnesOfTheVectors` (`internal/transport/ssh`) |
+| CXT-07 | The rename of a save is tried again when it is refused as it is for a file that is held open: five times, in 0.8 s in all. Then the error, as before, and the old file is whole | Yes | `TestAChangeIsSavedWhenAReaderIsThereForAMoment`, `TestAReaderThatStaysFailsTheChangeAndLeavesTheFileWhole`, and with a real reader on Windows `TestAChangeIsSavedWhileAProgramReadsTheFile` |
+
+The log names who asked for a change from here on: "asked through the
+API", which only an administrator reaches, or "asked by the CX program
+of the instance ...". The
+documents that said "do not give `tunnel` or `peers` to a program on a
+client in a full tunnel" say now what the two words do (BUILD.md, "A
+program that asks the server"; the design note, sections 5 and 9).
+
+### What ran
+
+On the build machine (macOS), 2026-12-13: every test of the project at
+1 and 2 processors, the packages that were changed under the race
+detector, and `go run ./tools/check`, which also builds and vets for
+Windows.
+
+On the client of the pair (Windows 10), 2026-12-13, with test programs
+built on the Mac for Windows, at 1 and 2 processors: the packages of
+the engine, `internal/state`, `internal/key`, `internal/remote`, and
+`internal/cxmgr` without its one test that reads the source tree. All
+pass. The installed program was not touched, and the test programs were
+removed.
+
+### What is open
+
+1. **The reviewer has not read the fixes**, and the two that were high
+   are among them.
+2. **Nothing was run on the pair with the installed program.** The
+   record asks for one thing there: after the `down` of a program, the
+   probes by the card are refused with 10013. That run locks the client,
+   and it was not made. What stands for it is the test of the engine,
+   with the lock of the tests.
+3. **The window was not seen** with the notes and the new box (CXT-01).
+   The tests of the box of the consent that need Windows
+   (`internal/desktop`) were built and vetted for Windows, and not run.
+4. `TestAnInstanceHasNotTunnelAndPeers` is not in the tree (above).
+

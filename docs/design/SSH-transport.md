@@ -3,6 +3,13 @@
 Written 2026-12-12, with the code. Its security review was made on
 2026-12-12 and 13 (section 9).
 
+**The findings of that review were fixed on 2026-12-13, and section 12
+says what was changed.** Where a section below says something else than
+section 12 about the keys, about a machine that is no peer, or about who
+is online, section 12 is how the program is now; each such place has a
+note. Sections 1 to 11 are kept as they were written, for the record of
+the review.
+
 ## 1. What it is, and when to use it
 
 tuntap moves the packets of its adapter between the machines through a
@@ -41,6 +48,11 @@ Then `tuntap down` and `tuntap up` on each. A file without the line has
 - A machine on SSH and a machine on WireGuard do not hear each other:
   one speaks TCP, the other UDP. `tuntap status` then shows the peer as
   not online.
+- *(2026-12-13.)* Both machines need a program built from the change of
+  2026-12-13 or later, or both an older one: the keys of a connection
+  are made in another way since then (section 12), and an old and a new
+  machine do not connect. The log of the client then says that the
+  connection ended, or that the host key is not the peer's.
 
 `tuntap status` says which one a machine uses:
 
@@ -75,6 +87,11 @@ A peer has one connection. When a second one of the same peer comes in
 newer one stays and the older is closed.
 
 ## 4. The keys
+
+*(2026-12-13: this section is how the keys were made until the fixes of
+the review. That a peer is its public key and that `config.json` has
+nothing new still holds. The host key, the hint, the salt and the cipher
+are as section 12.1 says now.)*
 
 **A peer is its public key, as with WireGuard. `config.json` has nothing
 new for SSH: no host keys, no user names, no `known_hosts`.**
@@ -175,6 +192,9 @@ peer is "online" by the same rule as with WireGuard: heard in the last 3
 minutes. So the status still says "online" for up to 3 minutes after a
 connection ended; the log says at once that it ended.
 
+*(2026-12-13: no longer. A peer whose connection has ended is not
+online, from that moment; section 12.4.)*
+
 ## 7. What a hub does with machines that are no peers
 
 A TCP port that the internet reaches is tried by many machines. The hub:
@@ -184,6 +204,9 @@ A TCP port that the internet reaches is tried by many machines. The hub:
   from one address: one more is closed at once;
 - lets a connection try 3 keys;
 - says in the log once a minute, at most, how many were refused.
+
+*(2026-12-13: more than that now, and the places are counted by network
+and not by address; section 12.2.)*
 
 ## 8. What follows in the rest of the program
 
@@ -325,6 +348,11 @@ only Ed25519 keys and the two key exchanges and two ciphers of section
 4; its code for passwords, certificates, agents, key files, RSA and
 DSA is compiled and not used.
 
+*(2026-12-13: `ssh.FixedHostKey` is not called any more: the client
+compares the host key itself, to say in its own words when it is not the
+peer's. The library is given one cipher. It is still unchanged, and no
+module is new; section 12.)*
+
 ## 11. What ran
 
 **On the build machine (macOS), 2026-12-12.** The tests of the package
@@ -380,3 +408,250 @@ transport from. The tests ran again after both.
 more than one client on a hub on real machines (the tests have two); a
 full tunnel of IPv6 over SSH; days of use. macOS and Linux build and
 pass the tests; no service runs there yet (M7).
+
+## 12. After the security review: what was changed (2026-12-13)
+
+The review (`docs/reviews/S-SSH.md`) passed with two medium findings and
+nine low ones. All but one are fixed here, on 2026-12-13; the one that
+is not is the version of Go (12.6). **The reviewer has not read these
+fixes.** The making of the host key (12.1) is new, and is not the fix
+that the record proposes: it needs a reader before the release.
+
+### 12.1 The keys, as they are now
+
+A peer is still its public key, and `config.json` still has nothing for
+SSH.
+
+Every key that tuntap makes of the secret of a pair is made in one way
+now (`internal/key`, `Derive`): HKDF-SHA256 with the salt `tuntap pair
+secret 1`, and as info the name of the use, a zero byte, and what the
+key is bound to. The proof of a start of a CX instance from another
+machine is made so too (CXT-05). Here the info ends with the public key
+of the machine that listens and the public key of the machine that
+dials:
+
+| Key | Use | What it is for |
+|-----|-----|----------------|
+| user key (Ed25519) | `ssh transport 2: user key` | The machine that dials signs with it. The machine that listens takes this key and no other |
+| hint key (32 bytes) | `ssh transport 2: hint` | The MAC of the hint |
+| host base (32 bytes) | `ssh transport 2: host key` | One half of what the host key of a connection is made of. By itself it is no key |
+
+**The host key is of one connection, and only the hub can show it.**
+The machine that dials makes a fresh key of X25519 for each connection
+and sends its public half in the hint. The host key (Ed25519) is made
+with the use `ssh transport 2: host key of a connection` of two secrets,
+one after the other: X25519 of that fresh key and the key of the machine
+that listens, and the host base of the pair. The info has both public
+keys and the fresh public key.
+
+- The machine that dials computes the first secret with the fresh
+  private key, which it made a moment before and gives to nobody.
+- The machine that listens computes it with its own private key.
+- Nobody else can. Who has the private key of a **client** has every key
+  of the table, and so is that client, as with WireGuard. He does not
+  have the fresh private key of a connection of the real client, nor the
+  private key of the hub. So he cannot show the host key that the client
+  waits for, and the client ends the connection: "the machine there
+  showed a host key that is not the peer's". That closes SSH-02. Who has
+  the private key of a **hub** is that hub, with either transport.
+- The host key is another one in every connection. SSH sends it before
+  the connection is encrypted, as before, and it says nothing now: a
+  machine on the way cannot tell two connections of one client as one
+  (SSH-04).
+
+The record proposed another fix for SSH-02: a host key of the hub of
+its own, written into the `config.json` of every client. That one needs
+no reading of new code, and it needs a second key to be carried to every
+client by hand. The fix made here keeps "a peer is its public key". It
+uses nothing but X25519, HKDF-SHA256 and Ed25519 of Go's library, as the
+keys of section 4 did, but **how they are put together is ours, and
+nobody but the author has read it**. The owner can still choose the
+other fix.
+
+**The hint** is now the fresh public key and its MAC:
+
+    SSH-2.0-tuntap 5c1e…(64 hex digits, the fresh key)…77b0…(32 hex digits)
+
+The MAC is HMAC-SHA256 of the fresh public key under the hint key, cut
+to 16 bytes. A fresh key with which every machine would have the same
+secret (a point of low order) is refused, as such a public key of a peer
+is.
+
+**The cipher is AES-256-GCM, and no other.** ChaCha20-Poly1305 is not
+offered any more. The reason is the gate of 12.2: it counts packets, so
+it must see where a packet ends, and AES-GCM leaves the length of a
+packet in clear where ChaCha20-Poly1305 encrypts it. What that costs: a
+processor without instructions for AES computes AES slowly, and Go's
+code for such a processor is not written to take the same time for
+every key. Every 64-bit processor of a PC of the last ten years has the
+instructions. The keys of a connection are made new after 1 GiB each
+way, as before: the transport names that number, because the library
+left to itself waits 64 GiB with AES-GCM.
+
+What the port of a hub offers (SSH-09; A5-1 of the manual expected a
+shorter list), read from the port by a test, name for name:
+
+| What | The names |
+|------|-----------|
+| key exchanges | `mlkem768x25519-sha256`, `curve25519-sha256`, `curve25519-sha256@libssh.org`, `kex-strict-s-v00@openssh.com` |
+| host key | `ssh-ed25519` |
+| cipher, both ways | `aes256-gcm@openssh.com` |
+| MAC, both ways | `hmac-sha2-256-etm@openssh.com` |
+| compression | `none` |
+
+The third key exchange is the second under its older name, and the
+library adds it. The fourth is no exchange: it says that the hub keeps
+to the strict order of the packets of an exchange (the answer to the
+attack called Terrapin), and the library adds it too. The MAC is sent
+because SSH has a place for it, and is never used, because AES-GCM has
+its own; before this change the library sent all it has there, with
+HMAC-SHA1 among them, and now one is named. The port offers all of this
+only to a machine with the hint of a peer.
+
+Test vectors for all of it are in the tests (`internal/key`,
+`internal/transport/ssh`, `internal/remote`), for the two machines of
+RFC 7748. They were made without Go: X25519 as the RFC writes it and
+HKDF as RFC 5869 writes it, from the HMAC and SHA-256 of Python alone.
+
+### 12.2 A machine that is no peer
+
+- **A first line with the hint of no peer ends the connection there.**
+  The hub sends not one byte: no version line, no key exchange, no host
+  key made for the moment. Nothing of the SSH library is reached by such
+  a machine, and it costs the hub no exchange. A scanner sees a port
+  that is open and says nothing. (Before: section 4, "a host key that is
+  made for that moment".)
+- **A hint that was seen on the way can be sent again.** It is a fresh
+  key and its MAC, and the hub cannot tell that it came before. Such a
+  machine gets a key exchange, sees a host key that it saw already, and
+  is refused: it has no user key. That is held to a number: when 10
+  handshakes with the hint of one peer have failed from one network in a
+  minute, one more is closed at its first line until the minute is over.
+  A handshake counts from its beginning, as one that failed until it has
+  ended well, so the number holds also when many begin in one moment.
+  The hub keeps this count for 1,024 peers and networks; who comes from
+  more networks than that shares one count with all the rest.
+  A client that is not let in dials at most 7 times in a minute, so it
+  does not reach the number by itself. A machine on the network of a
+  client that sends a recorded hint of that client ten times a minute
+  can so keep the client out; it could not before. That is the price of
+  the limit that the record asks for (SSH-03), and it is small: who
+  stands there can cut the client's line anyway.
+- **The gate (SSH-01).** The library reads a connection in a goroutine
+  of its own and puts each packet after the key exchange on a queue of
+  16. When a handshake gave up with more packets than that on the way,
+  the reader stayed in the hub for good, with a second goroutine and the
+  memory of the connection: 35 to 43 KB on the real hub, with every try
+  of a machine with no key. Now the library reads through a gate
+  (`gate.go`) while a handshake is made. The gate hands it at most 12
+  packets after the key exchange, where a handshake of this program has
+  5, and ends the connection at one more. So the queue is never full,
+  and the reader ends with the connection. The gate also ends a packet
+  that is longer than any of a handshake: 16 KiB before the key
+  exchange has ended, 4 KiB after. The library is not changed.
+- **The places** of the handshakes are 32 in all and 4 of one network:
+  an address of IPv4, a /64 of IPv6 (SSH-06). Eight addresses of one
+  /64 held all 32 before.
+- **The log** has one line a minute of the machines that are no peers,
+  and one a minute of the failed handshakes with the hint of one peer
+  from one network, and of those 20 lines a minute in all, from however
+  many networks they come; the twentieth says that no more are said in
+  that minute. What it says of the reason is a short text of this
+  program for each kind of failure, and at most 200 bytes of an error
+  of no kind, with every character that is not plain to read as its
+  number: nothing that the other machine sent is in the line as it
+  came. The log of a client is held so too: the machine at the endpoint
+  of its hub may be another one. And the log of the server takes no
+  line longer than 4,096 bytes from anywhere (SSH-05).
+
+### 12.3 The port of a hub on Windows
+
+The listener sets `SO_EXCLUSIVEADDRUSE` before it takes the port
+(SSH-07). By the table of Microsoft no second program takes the port
+then, whatever it sets and whatever its account. When another program
+has the port first, the hub says so at its start ("cannot listen on the
+TCP port ...") and does not listen next to it.
+
+Tried on Windows 10 on 2026-12-13, with the test
+`TestThePortOfTheListenerIsItsOwn`, in a test program and with one
+account: a second socket with `SO_REUSEADDR` did not get the port of the
+listener, and with the port taken first the transport said so and did
+not start. On that Windows the second socket was refused without the
+option too, so the run does not tell the two apart there; the option is
+what Microsoft gives its word for. With a program of another account,
+and with the installed hub, it was not tried.
+
+### 12.4 Who is online
+
+The transport knows at once that a connection has ended, and says it
+now. `tuntap status` shows a peer as not online from that moment,
+whenever it was last heard, and a CX program with the events of the
+peers reads `event peer offline` then (SSH-10). "The last handshake"
+still says when the peer was last heard. With WireGuard nothing changes:
+there the last handshake is all that is known.
+
+### 12.5 A renew of the lease (SSH-11)
+
+The tunnel over SSH is one connection of TCP. When Windows sets the
+address of the card again (`ipconfig /renew`), it ends that connection,
+and the client dials again: 1 to 13 seconds without a tunnel on the
+pair. Under the lock nothing leaves the card meanwhile. `status` says
+"not online" in those seconds now (12.4). The renewal that Windows makes
+by itself at half of the lease was not tried.
+
+### 12.6 What is open
+
+- **Go 1.27.5 (SSH-08).** The record asks for it, for four known faults
+  of the standard library that are not reached from outside the machine.
+  The owner has said that the project builds with Go 1.27.4 and no
+  network; a `go.mod` that asks for 1.27.5 would not build there. So
+  nothing was changed, and it is the owner's to decide.
+- **The report to the authors of the library.** The fault behind SSH-01
+  is in `golang.org/x/crypto/ssh` (a reader that cannot end when the
+  handshake has ended). The record asks that it be reported with its
+  test. That is a message to people outside the project, and it is not
+  sent.
+- **A second reader** for 12.1 and for `gate.go`.
+- **A run on the pair** of the program with these changes. The tests
+  that need Windows ran on the client (below). The program itself, as
+  the installed service, with a hub and a client, was not run again:
+  the pictures and the table of section 11 are of the program before
+  the fixes.
+- New keys in a connection of AES-256-GCM are shown by a test with a
+  small number (`TestTheTunnelLivesThroughNewKeys`: 9 key exchanges, and
+  every packet as it was sent). 3 GB each way on the pair, as P7 of the
+  manual had it with ChaCha20-Poly1305, were not sent again.
+
+### 12.7 What ran (2026-12-13)
+
+On the build machine: every test of the project, at 1 and 2 processors,
+and the changed packages under the race detector; `go run ./tools/check`
+passes. The tests that the record names are in the tree:
+
+| Finding | Test |
+|---------|------|
+| SSH-01 | `TestAFailedHandshakeLeavesNothingBehind` (the test of the appendix of the record; its machine has the hint of a peer now, or it would not come past its first line). With the gate off for one run it fails as in the record: "20 of 20 failed handshakes left a reader behind". With the gate: none. Also `TestTheGateHandsOnFewPacketsAfterTheKeys`, `FuzzGate` |
+| SSH-02, SSH-04 | `TestAStolenClientKeyIsNotTheHub`: the thief with the private key of the client is not taken for its hub, and the log of the client says that the host key is not the peer's; the same machine with the private key of the hub is the hub. `TestTheHostKeyOfAConnectionIsOfTheMachineThatListens`, `TestTheKeysOfAPairAreTheOnesOfTheVectors` |
+| SSH-03 | `TestAHintThatIsSentAgainGetsFewKeyExchangesAndOneLine`: of 100 tries with a recorded hint, 10 get a key exchange, and the log has one line. `TestTheNumberOfFailedHandshakesIsHeldAlsoWhenManyBeginAtOnce`, `TestTheRecordsOfFailedHandshakesAreHeldToANumber` |
+| SSH-05 | `TestAStrangerMakesTheLogSayOneShortLine`, `TestTheLogSaysAShortTextOfThisProgram`, and `TestALineOfTheServerIsNotLongerThanALine` in `internal/state` |
+| SSH-06 | `TestThePlacesAreCountedByNetwork` |
+| SSH-07 | `TestThePortOfTheListenerIsItsOwn` (Windows) |
+| SSH-09 | `TestThePortOffersWhatTheDesignNoteSays`: the table of 12.1, read from the port |
+| SSH-10 | `TestAPeerWhoseConnectionEndedIsNotOnline` in `internal/engine`, `TestStatusSaysAtOnceThatAConnectionEnded` |
+
+The fuzz tests: `FuzzGate` is new, for the gate, and `FuzzReadHint` was
+changed for the new hint. The four fuzz tests of the package ran on 2026-12-13
+and found nothing: `FuzzGate` 12 minutes (45.7 million inputs),
+`FuzzReadHint` 6 minutes (26.5 million), `FuzzEnds` and `FuzzWhole` 3
+minutes each (16.1 and 15.0 million).
+
+On Windows 10 (the client of the pair), with test programs built on the
+Mac: the package of the transport at 1 and 2 processors, 25 rounds; and
+once each the packages of the engine, `internal/state`, `internal/key`,
+`internal/remote`, and `internal/cxmgr` without its one test that reads
+the source tree. All pass. Nothing of the installed program was touched,
+and the test programs were removed. The first run there found a fault
+of the fix of SSH-03 that the build machine had not shown in 600 runs
+(an eleventh key exchange before the tenth was counted); it is fixed,
+and the record says how (`docs/reviews/S-SSH.md`, its last part).
+

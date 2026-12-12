@@ -45,7 +45,9 @@ Under the sign are four tabs.
 
 Each peer has a line: its address in the tunnel, what it is, when it
 made its last handshake, and how much went to it and came from it. A
-peer is "heard" when it made a handshake in the last 3 minutes.
+peer is "heard" when it made a handshake in the last 3 minutes. With
+the tunnel over SSH a peer whose connection has ended is not heard,
+from that moment.
 
 The card "This machine" has what the other machine needs for its own
 `peer add`: the address, the network and the public key, with "Copy".

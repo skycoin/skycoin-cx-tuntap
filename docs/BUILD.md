@@ -505,7 +505,8 @@ or `"ssh"`, and with SSH on a hub `tcp_port`, the TCP port it listens
 on; `udp_port` is 0 with SSH, and `tcp_port` is left out where there is
 none.
 Since 2026-12-12 also `online`, which is true when the peer made a
-handshake in the last 3 minutes, and, on a hub only, `use`: for each
+handshake in the last 3 minutes (and, with the tunnel over SSH, its
+connection has not ended since), and, on a hub only, `use`: for each
 address of the client `address`, `forwarded` (the hub forwards for it),
 `denied_by` (the rule of the deny list that stops it, when one does),
 `hub` (it may reach the hub itself), `by` ("deny", "allow" or "default")
@@ -522,7 +523,7 @@ and `peer list -json` print them as the API sends them. There is no field for a 
     C:\Program Files\tuntap\cx\                 the .cx programs (admin-writable only)
     %ProgramData%\tuntap\config.json            the configuration, with peers, lists and CX instances
     %ProgramData%\tuntap\private.key            the private key of this machine
-    %ProgramData%\tuntap\tuntap.log             the log: two files of 1 MiB at most
+    %ProgramData%\tuntap\tuntap.log             the log: two files of 1 MiB at most, a line 4,096 bytes at most
     %ProgramData%\tuntap\cx\<name>.log          per-instance CX log: two files of 1 MiB at most
     %ProgramData%\tuntap\cx\<name>\             per-instance CX sandbox folder
     %ProgramData%\tuntap-gui\                   the log of the program of the tray
@@ -699,8 +700,8 @@ cx
   out), `control` (what the program may ask the server: `status`,
   `lists`, `peers`, `tunnel`; none when left out), and `remote` (the
   peers that may start and stop the instance from their machine: up to
-  16 addresses in the tunnel, or `"any"` alone for every peer; nobody
-  when left out). `tuntap cx add`, `cx remove`, `cx open` and
+  16 addresses in the tunnel, or `"any"` alone for every peer, also one
+  that is added later; nobody when left out). `tuntap cx add`, `cx remove`, `cx open` and
   `cx close` update `config.json`; hand edits apply at the next start
   of the server.
   `remote_port` (can be left out) is the TCP port at which the server
@@ -901,7 +902,9 @@ machines. WireGuard is the first and the default; it sends UDP. The
 second carries the same packets in an SSH connection, which is TCP. It
 is for a network that lets no UDP pass. **Use WireGuard when you can:**
 a tunnel over TCP stalls on a line that loses packets, and the
-transport on SSH has had no security review yet.
+transport on SSH is ours: its security review is done (2026-12-13), and
+the fixes of its findings, with a new making of the host key, have had
+no second reader yet.
 
 To use it, on the hub and on every client:
 
@@ -921,7 +924,15 @@ What is different then:
   over TCP, and not over UDP.
 - A client whose connection ended dials again by itself: after a
   second, then after longer waits, 30 seconds at most. The log says
-  when a connection ended and when it is back.
+  when a connection ended and when it is back. `tuntap status` says
+  "not online" from the moment a connection ended.
+- **The hub and its clients need the same build of tuntap**, from the
+  change of 2026-12-13 on: the keys of a connection are made in another
+  way since then, and a machine with an older program and one with a
+  newer do not connect over SSH. Over WireGuard they do.
+- A hub answers nothing on its TCP port to a machine that is no peer of
+  it: the connection is closed after its first line. `ssh` and
+  `ssh-keyscan` against the port get an empty answer.
 
 What is the same: the keys (a peer is its public key, and nothing new
 is written anywhere), `peer add` and `peer remove`, the lists, the full
@@ -1019,7 +1030,8 @@ the tunnel. Windows only, for now.
    rules, what the clients may reach through the hub, and a table of the
    clients, each with "online" or "offline", whether it may use the hub
    and whether it may reach the hub itself. A client is online when it
-   made a handshake in the last 3 minutes; "may use the hub" says what
+   made a handshake in the last 3 minutes (with the tunnel over SSH:
+   and its connection has not ended since); "may use the hub" says what
    the lists allow, also for a client that is away. `tuntap peer list`
    and the Lists tab of the window show the same. With `-json` the list
    commands print the rules alone. `tuntap peer remove` takes the client off
@@ -1243,17 +1255,35 @@ when the answer is `ok`, and with 1 when it is not:
 | --- | --- |
 | `status` | `status`, `peer list`, `allow list`, `deny list` |
 | `lists` | `allow add <rule>`, `allow remove <rule>`, `deny add <rule>`, `deny remove <rule>` |
-| `peers` | `peer add <public key> <address> [endpoint]`, `peer remove <public key>` |
+| `peers` | `peer add <public key> <address> [endpoint]`, `peer remove <public key>`: **on a hub only** |
 | `tunnel` | `up`, `down` |
 
 Each command does what the command of `tuntap` with the same words does,
-and `config.json` is written as for it. The answer is one of three:
+and `config.json` is written as for it, with two things apart (from
+2026-12-13, the fixes of the security review):
+
+- **The `down` of a program is not the `down` of an administrator.** In
+  a full tunnel with the kill switch on, the adapter goes down and the
+  network lock **stays**: nothing leaves the machine until the tunnel is
+  up again, as when the hub is away. The answer says so: `ok the tunnel
+  is down, and the network lock stays, as the kill switch says: ...`.
+  `config.json` still says that the tunnel is to be up, so after a start
+  of the machine it is. Only `tuntap down` of an administrator leaves
+  the tunnel and takes the lock off. Without the kill switch, or in a
+  split tunnel, there is no lock to keep, and a program's `down` is as
+  `tuntap down`.
+- **A program changes the peers of a hub alone.** On a client, `peer
+  add` and `peer remove` are `refused`, also with the word `peers`: the
+  one peer of a client is its hub, and who changes it sends everything
+  of the client somewhere else.
+
+The answer is one of three:
 
 | The answer begins with | What it says |
 | --- | --- |
 | `ok` | It is done. After it comes what was asked for: `state=… role=… address=… peers=<count> online=<count>` for `status`; the count and the rules for a list, as `ok 2 10.10.0.0/24 10.10.0.9/32`; the count and `<public key>,<address>,<online or offline>` of each peer for `peer list`. |
-| `refused` | The instance may not ask this: its `control` has not the word. Nothing was done. Also when the program asks too fast. |
-| `error` | It is no command of the table, or the command failed. The reason follows, as `tuntap` would say it. |
+| `refused` | The instance may not ask this: its `control` has not the word, or it asks for the peers on a machine that is no hub. Nothing was done. Also when the program asks too fast. |
+| `error` | It is no command of the table, or the command failed. The reason follows, as `tuntap` would say it, when the fault is in what was asked (a rule that is no address, a peer that is there already). For every other failure the answer is `error the server could not do it; the log of the server says why`: a program is not told the paths and the faults of the machine. |
 
 Nothing else can be asked: not the kill switch, not `key`, not another
 CX instance, not a file. A command is one line of at most 1024 bytes,
@@ -1261,9 +1291,12 @@ and an answer one of at most 4096; a list that is longer is cut after a
 whole rule, and the count in front is that of all. A program may ask 20
 times at once and 10 times a second after that. Its commands are done
 one after another, and each is in the log of the server with what came
-of it, as `cx guard: asked "deny add 10.10.0.9": ok`. A program that
-has `-events` too reads answers and events on the same input: an event
-begins with `event`, and an answer never does.
+of it, as `cx guard: asked "deny add 10.10.0.9": ok`. The line of the
+change itself names who asked: `deny add: asked by the CX program of the
+instance "guard"`, where a command of an administrator has `asked
+through the API`. A command that waits when its instance is stopped is
+not done. A program that has `-events` too reads answers and events on
+the same input: an event begins with `event`, and an answer never does.
 
 A program with `lists`, `peers` or `tunnel` changes what the machine
 lets through. The word is given by an administrator, for one instance,
@@ -1357,7 +1390,11 @@ What to know:
   another program.
 - Before the window changes anything, tuntap asks in a box of its own,
   "tuntap asks before a change", with the command that would run: Yes
-  makes the change, No does not. What only shows something is not asked
+  makes the change, No does not. For `cx start` and `cx restart` the box
+  also says what the instance may do while it runs, without being asked
+  again: what its program may ask tuntap to do, which events it is told,
+  and which peers may start and stop it from their machine. The same is
+  under the log of an instance in the tab Programs. What only shows something is not asked
   about, and the menu of the tray is not. A line that is no command is
   not asked about either (from 2026-12-12): nothing of it would be run,
   and the window says how the command is used. The page of the window runs
@@ -1691,16 +1728,35 @@ router, a firewall), or the endpoint is wrong. The client goes on
 dialing; the line is written once for a failure that repeats. "...
 was connected, and the connection ended" is the same for a connection
 that was there. When the hub is reached and does not have this client
-as a peer, the reason is "ssh: handshake failed: ssh: host key
-mismatch": the hub showed a key that is not the one of the pair. When
-the hub is on WireGuard, nothing listens on its TCP port, and the
-reason is a timeout or a refused connection.
+as a peer, the reason is "the connection ended": the hub closes the
+connection of a machine that is no peer of it and says nothing. The
+same is seen when the two machines have builds of tuntap from before
+and after 2026-12-13. When the hub is on WireGuard, nothing listens on
+its TCP port, and the reason is a timeout or a refused connection.
+
+**"... the machine there showed a host key that is not the peer's: it
+does not have the private key of the peer, so it is not the peer"** (in
+the log of a client, as the reason of the line above). Something
+answered at the endpoint of the hub that is not the hub: the endpoint
+names another machine, or a machine on the way answers in its place.
+The client sent it nothing of the tunnel, and dials again. Check the
+endpoint and the public key of the hub in `config.json`.
 
 **"ssh: connections of machines that are no peers of this machine were
-refused"** (in the log of a hub, with the tunnel over SSH; once a
+closed: ..."** (in the log of a hub, with the tunnel over SSH; once a
 minute at most). Something that is not a client of this hub asked its
 TCP port: a scanner of the internet, or a client that the hub does not
-have as a peer (`tuntap peer list`). It got nothing.
+have as a peer (`tuntap peer list`). It got nothing, not one byte.
+
+**"ssh: handshakes with the hint of the peer ... from ... failed: ...
+After 10 in a minute, one more is closed at once"** (in the log of a
+hub, with the tunnel over SSH; once a minute at most for a peer and a
+network). A machine began a connection as that client does and did not
+end it: it has no key of the client. One such line now and then is a
+client on a bad line. Many, minute after minute, is a machine that
+sends again what it recorded of the client; it gets nothing by it. While
+it goes on, the real client is not let in from the same network either,
+until the minute is over.
 
 **"the MTU ... is above 1984"** (from `tuntap up`). On Windows the
 transport carries IP packets of at most 1984 bytes. Give the adapter a

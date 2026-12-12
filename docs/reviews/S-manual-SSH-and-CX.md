@@ -13,6 +13,14 @@ below were built after the last security review (S6).
 (playbook, 8.3). The author's own doubts are in section 2, so that the
 reviewer starts where the author is least sure.
 
+*(2026-12-13: the review was made from this manual, and its findings
+were fixed the same day. The manual is of the program before the fixes,
+and is kept as the reviewer had it. Where the program is different now,
+a note of that date says so: A5-1, A5-2, A5-8 and the appendix. The
+line numbers of part A are those of the commit that was read. The two
+records say what was changed: `S-SSH.md` and `S-CX-tunnel.md`, each in
+its last part.)*
+
 Contents:
 
 1. What is reviewed
@@ -190,11 +198,23 @@ otherwise. Write down what was seen for each.
   `aes256-gcm@openssh.com` alone;
 - at the end `Permission denied (publickey)`. No prompt for a password.
 
+*(2026-12-13: after the fixes this command shows nothing of it. `ssh`
+sends no hint of a peer, and the hub closes such a connection after its
+first line, with no answer. What the port offers to a machine with the
+hint of a peer is in the design note, section 12.1, and the test
+`TestThePortOffersWhatTheDesignNoteSays` reads it from the port: the
+cipher is `aes256-gcm@openssh.com` alone, and
+`curve25519-sha256@libssh.org` is in the key exchanges, as the review
+found (SSH-09).)*
+
 **A5-2. A machine that is no peer learns no key.** Run twice:
 
     ssh-keyscan -p 51820 -t ed25519 203.0.113.7
 
 The two keys must be different.
+
+*(2026-12-13: after the fixes it must show no key at all, both times:
+the hub answers nothing to a machine that is no peer.)*
 
 **A5-3. A connection that says nothing.** Open a connection and send
 nothing (`nc 203.0.113.7 51820`). The hub sends nothing, and closes it
@@ -247,6 +267,12 @@ On the hub count the lines "the handshake with the peer" in
 at once that the connection ended. The client is not connected again:
 its log says "host key mismatch". A ping through the tunnel does not
 answer. Add the peer again: connected by itself.
+
+*(2026-12-13: after the fixes the log of the client says "the
+connection ended": the hub closes the connection of a machine that is
+no peer of it and shows no key. And `tuntap status` on the client says
+"not online" at once, where it said "online" for three minutes
+(SSH-10).)*
 
 **A5-9. New keys after 1 GB (P7).** Send 3 GB through the tunnel in one
 connection, each way. The log of neither machine says that the
@@ -460,6 +486,11 @@ Put this in `internal/transport/ssh/zz_review_test.go`, run it, and
 delete it. It ran on 2026-12-12 on the build machine: the host key of
 the pair 50 times of 50, 50 lines in the log; without a hint 1 line for
 52 tries.
+
+*(2026-12-13: this test is of the code before the fixes and does not
+build with the code of today: a pair has no host key of its own any
+more. What it measured is held now by a test that stays in the tree,
+`TestAHintThatIsSentAgainGetsFewKeyExchangesAndOneLine`.)*
 
     go test ./internal/transport/ssh -run TestReviewAHintThatIsSentAgain -count=1 -v
 

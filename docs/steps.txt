@@ -1434,6 +1434,51 @@ Hardening and release
            the lock ran on the client (33 pass). Both machines were
            put back as they were, by SHA-256, and nothing of the run
            is left on them.
+           2026-12-13, later, at the owner's request: the findings of
+           both records are fixed, all but one, and each record has a
+           last part that says what was made, by which test, and what
+           differs from what it proposed. The reviewer has not read
+           the fixes.
+           S-CX-tunnel: CXT-06, the down of a CX program leaves the
+           network lock on while the kill switch is on, and
+           config.json still says up; CXT-08, a program changes the
+           peers of a hub alone, and on a client peer add and peer
+           remove are refused; CXT-01, the window and the box of a
+           start say what an instance may ask; CXT-02, -03, -04, -05,
+           -07 as proposed. Not made: that cx add refuses tunnel and
+           peers for one instance, which the record gives as the
+           measure until the control refuses.
+           S-SSH: SSH-01, a first line without the hint of a peer
+           ends the connection with no answer, and the library reads
+           a handshake through a gate that hands it 12 packets at
+           most, so no reader is left behind; for the gate the cipher
+           is AES-256-GCM alone. SSH-02 and SSH-04, in another way
+           than proposed: the host key is of one connection, made of
+           a fresh key in the hint and the key of the hub, so only
+           the hub can show it and config.json has still nothing for
+           SSH; this making is new and ours, and needs a reader.
+           SSH-03, 10 failed handshakes a minute with the hint of
+           one peer from one network, and 20 lines a minute in the
+           log of all of them. SSH-05, -06, -07, -09, -10, -11 as
+           proposed. Not made: SSH-08, Go 1.27.5, because the project
+           is held to Go 1.27.4 without a network: the owner decides.
+           Not sent: the report of the fault of the library to its
+           authors. The lines of the checklist are in the playbook,
+           8.2.
+           The hub and its clients need the same build from here on,
+           for the tunnel over SSH and for cx remote: the keys are
+           made in another way.
+           Ran: every test at 1 and 2 processors, the changed
+           packages under the race detector, tools/check; four fuzz
+           tests (the gate 12 minutes, the hint 6, the two of the
+           frames 3 each), nothing found; and on the client of the
+           pair, with test programs built for Windows, the packages
+           of the transport (25 rounds), the engine, state, key,
+           remote and cxmgr. That run found a fault of the fix of
+           SSH-03, which is fixed. Not run: the program with the
+           fixes as the installed service on the pair, so no check by
+           hand of the records was made again, and the window was
+           not seen.
   [ ] R10  Tech and code review of M10. Every "done when" list from
            M1 to M9 is run again on the release build.
            Also on the Windows test machines, from R1 and S1: an
