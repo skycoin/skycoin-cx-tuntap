@@ -209,3 +209,86 @@ func TestTheTaskIsFoundInAListAndByWhatItStarts(t *testing.T) {
 		t.Errorf("the task that starts a program of a folder with & is not known")
 	}
 }
+
+// withActions is a task as SignInTaskXML writes it, with other actions.
+func withActions(actions string) string {
+	task := SignInTaskXML(`C:\Program Files\tuntap\tuntap.exe`, "S-1-5-21-1-1-1-1")
+	begin, end := strings.Index(task, "<Actions"), strings.Index(task, "</Actions>")
+	return task[:begin] + actions + task[end+len("</Actions>"):]
+}
+
+// TestATaskStartsWhatItsOneActionStartsAndNothingElse is S5-14: whether a
+// task is ours is read from the command of its one action. A task that
+// only names our program somewhere, or that starts it and something else,
+// is not ours. Each of the tasks that must not be ours was taken for ours
+// while the whole text of the task was searched for the path.
+func TestATaskStartsWhatItsOneActionStartsAndNothingElse(t *testing.T) {
+	const (
+		ours   = `C:\Program Files\tuntap\tuntap.exe`
+		folder = `C:\Program Files\tuntap\`
+		quoted = `"` + ours + `"`
+		evil   = `<Exec><Command>"C:\Users\a\evil.exe"</Command></Exec>`
+		good   = `<Exec><Command>` + quoted + `</Command><Arguments>hidden</Arguments></Exec>`
+	)
+	plain := SignInTaskXML(ours, "S-1-5-21-1-1-1-1")
+	notOurs := map[string]string{
+		"our program is in the arguments of another": withActions(`<Actions Context="tuntap"><Exec>` +
+			`<Command>"C:\Users\a\evil.exe"</Command><Arguments>` + quoted + `</Arguments></Exec></Actions>`),
+		"our program is in the folder that another works in": withActions(`<Actions Context="tuntap"><Exec>` +
+			`<Command>"C:\Users\a\evil.exe"</Command><WorkingDirectory>` + quoted + `</WorkingDirectory></Exec></Actions>`),
+		"our program is in the description": strings.Replace(
+			withActions(`<Actions Context="tuntap">`+evil+`</Actions>`),
+			"<Description>", "<Description>"+quoted+" ", 1),
+		"our program and another":          withActions(`<Actions Context="tuntap">` + good + evil + `</Actions>`),
+		"another and our program":          withActions(`<Actions Context="tuntap">` + evil + good + `</Actions>`),
+		"our program in a comment":         withActions(`<Actions Context="tuntap"><!-- ` + good + ` -->` + evil + `</Actions>`),
+		"our program and a handler":        withActions(`<Actions Context="tuntap">` + good + `<ComHandler><ClassId>{00000000-0000-0000-0000-000000000000}</ClassId></ComHandler></Actions>`),
+		"two commands in one action":       withActions(`<Actions Context="tuntap"><Exec><Command>` + quoted + `</Command><Command>"C:\Users\a\evil.exe"</Command></Exec></Actions>`),
+		"two lists of actions":             withActions(`<Actions Context="tuntap">` + good + `</Actions><Actions Context="tuntap">` + evil + `</Actions>`),
+		"no action":                        withActions(`<Actions Context="tuntap"></Actions>`),
+		"more after our program":           withActions(`<Actions Context="tuntap"><Exec><Command>` + quoted + ` "C:\Users\a\evil.exe"</Command></Exec></Actions>`),
+		"our program without its quotes":   withActions(`<Actions Context="tuntap"><Exec><Command>` + ours + `</Command></Exec></Actions>`),
+		"out of the folder by two dots":    withActions(`<Actions Context="tuntap"><Exec><Command>"` + folder + `..\evil\tuntap.exe"</Command></Exec></Actions>`),
+		"a folder below the folder":        withActions(`<Actions Context="tuntap"><Exec><Command>"` + folder + `cx\tuntap.exe"</Command></Exec></Actions>`),
+		"a folder below it, with a slash":  withActions(`<Actions Context="tuntap"><Exec><Command>"` + folder + `cx/tuntap.exe"</Command></Exec></Actions>`),
+		"a stream of a file of the folder": withActions(`<Actions Context="tuntap"><Exec><Command>"` + folder + `tuntap.exe:evil"</Command></Exec></Actions>`),
+		"the folder and no program":        withActions(`<Actions Context="tuntap"><Exec><Command>"` + folder + `"</Command></Exec></Actions>`),
+		"no task but a text with the path": `the task starts ` + quoted + `, it says`,
+		"a task that is cut off":           plain[:strings.Index(plain, "</Actions>")],
+		"nothing":                          "",
+	}
+	for name, task := range notOurs {
+		if taskStarts(task, ours) {
+			t.Errorf("%s: the task is taken for the one that starts our program", name)
+		}
+		if taskStarts(task, folder) {
+			t.Errorf("%s: the task is taken for one that starts a program of our folder", name)
+		}
+	}
+
+	// And a task of ours is known as schtasks may print it.
+	isOurs := map[string]string{
+		"as it is written":                  plain,
+		"with an action that has a name":    strings.Replace(plain, "<Exec>", `<Exec id="start">`, 1),
+		"with a comment":                    strings.Replace(plain, "<Exec>", "<!-- the program -->\n    <Exec>", 1),
+		"with the line ends of Windows":     "\r\n" + strings.ReplaceAll(plain, "\n", "\r\n") + "\r\n",
+		"with bytes of another code page":   strings.Replace(plain, "<Description>", "<Description>d\xe9marre \x82\xa0 ", 1),
+		"as UTF-16, with the mark":          string(utf16File(plain)),
+		"with the mark of UTF-8":            "\xef\xbb\xbf" + plain,
+		"with other arguments":              strings.Replace(plain, "<Arguments>hidden</Arguments>", "<Arguments>status</Arguments>", 1),
+		"in letters of another case":        strings.Replace(plain, quoted, strings.ToUpper(quoted), 1),
+		"with a folder that it works in":    strings.Replace(plain, "<Arguments>", `<WorkingDirectory>C:\Users\a</WorkingDirectory><Arguments>`, 1),
+		"an older program of ours (folder)": SignInTaskXML(folder+"tuntap-gui.exe", "S-1-5-21-1-1-1-1"),
+	}
+	for name, task := range isOurs {
+		if name != "an older program of ours (folder)" && !taskStarts(task, ours) {
+			t.Errorf("%s: the task that starts our program is not known", name)
+		}
+		if !taskStarts(task, folder) {
+			t.Errorf("%s: the task that starts a program of our folder is not known", name)
+		}
+	}
+	if taskStarts(isOurs["an older program of ours (folder)"], ours) {
+		t.Errorf("a task that starts another program of the folder is taken for this one's")
+	}
+}

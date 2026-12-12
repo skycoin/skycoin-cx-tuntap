@@ -280,6 +280,10 @@ asking. So it is made only when `tuntap-gui` is in
 `C:\Program Files\tuntap`, where only administrators can change the
 files (`ErrNotInProgramFolder` anywhere else). A task with the name of
 ours that starts another program is an error: it is not ours to change.
+It is neither taken away nor written over. What a task starts is the
+command of its one action, read from the XML of the task; a task that
+names our program anywhere else, or that does more than start it, is not
+ours (S5-14).
 `tuntap-server uninstall` takes the task away with the service.
 
 **This changes a setting of the machine.** The owner agreed to the

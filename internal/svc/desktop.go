@@ -1,8 +1,10 @@
 package svc
 
 import (
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -203,19 +205,80 @@ func taskListHas(list, name string) bool {
 	return strings.Contains("\n"+list, "\n"+`"`+name+`"`)
 }
 
+// taskCommand is what the task that "schtasks /Query /XML" printed
+// starts, as the task writes it: the command of its one action. It says
+// no for a task that does anything else: more than one action, an action
+// that is not a program, or a text that is no task at all.
+//
+// The task is read as the XML it is. What it says anywhere else, in its
+// description or in the arguments of its command, is not what it starts
+// (S5-14).
+func taskCommand(task string) (string, bool) {
+	var doc struct {
+		XMLName xml.Name
+		Actions []struct {
+			// Each is every action of the task, of whatever kind.
+			Each []struct {
+				XMLName xml.Name
+				Command []string `xml:"Command"`
+			} `xml:",any"`
+		} `xml:"Actions"`
+	}
+	d := xml.NewDecoder(strings.NewReader(readableTask(task)))
+	// The task says UTF-16, as its file is. Here it is text already.
+	d.CharsetReader = func(_ string, text io.Reader) (io.Reader, error) { return text, nil }
+	if err := d.Decode(&doc); err != nil {
+		return "", false
+	}
+	if doc.XMLName.Local != "Task" || len(doc.Actions) != 1 || len(doc.Actions[0].Each) != 1 {
+		return "", false
+	}
+	action := doc.Actions[0].Each[0]
+	if action.XMLName.Local != "Exec" || len(action.Command) != 1 {
+		return "", false
+	}
+	return action.Command[0], true
+}
+
+// readableTask is what schtasks printed, as text that can be read as XML.
+// schtasks prints in the code page of the machine, so a byte that is not
+// ASCII may be no UTF-8: it becomes "?". Nothing that XML gives a meaning,
+// and nothing of a path of ours, is such a byte. Printed as UTF-16, with
+// the mark that says so, it is read as that.
+func readableTask(task string) string {
+	if strings.HasPrefix(task, "\xff\xfe") {
+		units := make([]uint16, 0, len(task)/2)
+		for n := 2; n+1 < len(task); n += 2 {
+			units = append(units, uint16(task[n])|uint16(task[n+1])<<8)
+		}
+		task = string(utf16.Decode(units))
+	}
+	task = strings.TrimPrefix(task, "\xef\xbb\xbf")
+	return strings.TrimSpace(strings.ToValidUTF8(task, "?"))
+}
+
 // taskStarts says whether the task that "schtasks /Query /XML" printed
-// starts with the path, in the quotes of the command of a task. What is
-// looked for is ASCII, so it is found whatever code page schtasks printed
-// the rest in.
+// starts the path, and nothing else (taskCommand). The path is in quotes
+// in the command of a task of ours, and Windows takes no notice of the
+// case of its letters.
 //
 // path is the program, for the task that is ours: then the command is
 // that and nothing more. Or it is a folder that ends with its separator,
-// for a task that starts any program of that folder: then the command
-// begins with it.
+// for a task that starts any program of that folder: then the command is
+// a file of that folder, and of no folder below or above it.
 func taskStarts(task, path string) bool {
-	quoted := `"` + xmlText(path)
-	if !strings.HasSuffix(path, `\`) {
-		quoted += `"`
+	command, ok := taskCommand(task)
+	if !ok {
+		return false
 	}
-	return strings.Contains(strings.ToLower(task), strings.ToLower(quoted))
+	if !strings.HasSuffix(path, `\`) {
+		return strings.EqualFold(command, `"`+path+`"`)
+	}
+	begin := `"` + path
+	if len(command) <= len(begin) || !strings.EqualFold(command[:len(begin)], begin) {
+		return false
+	}
+	name, end := command[len(begin):len(command)-1], command[len(command)-1:]
+	return end == `"` && name != "" && name != "." && name != ".." &&
+		!strings.ContainsAny(name, `\/:"`)
 }

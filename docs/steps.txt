@@ -824,6 +824,9 @@ The program of the tray (a web GUI first)
            govulncheck ran against vuln.go.dev itself: no
            vulnerability. Open for M10: S5-17 (medium, the owner's),
            S5-11 and S5-13 to S5-16 (low).
+           2026-12-12: S5-14 is fixed: a task is ours by the
+           command of its one action, and a task of the name that
+           is not ours is not written over.
 
 Windows: one program, and all system traffic
 

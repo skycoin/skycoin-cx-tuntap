@@ -126,6 +126,20 @@ func setSignIn(on bool) error {
 			"task would start it with the rights of an administrator at "+
 			"every sign-in", ErrNotInProgramFolder, dir, folder)
 	}
+	// A task with the name of ours is made anew only when it is ours: it
+	// starts a program of the folder of the programs, this one or the one
+	// of a version before (moveSignInTaskTo). Another task with the name
+	// is not ours to change, and "/F" would put ours in its place without
+	// a word (S5-14).
+	task, there, err := signInTask()
+	if err != nil {
+		return err
+	}
+	if there && !taskStarts(task, folder+string(filepath.Separator)) {
+		return fmt.Errorf("the task %s is there, but does not start a program "+
+			"of %s. It is not ours to change: take it away in the Task "+
+			"Scheduler first, if tuntap should start at sign-in", SignInTask, folder)
+	}
 	sid, err := taskUser()
 	if err != nil {
 		return err
