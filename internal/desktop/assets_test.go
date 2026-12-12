@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -256,5 +257,52 @@ func TestTheToastOfARemovedProgramSaysWhetherItWasKept(t *testing.T) {
 	if !strings.Contains(remove, "was run once") || !strings.Contains(remove, "from config.json.") {
 		t.Errorf("cxRemove does not say both, for a program that was run once and for one that is kept:\n%s",
 			remove)
+	}
+}
+
+// TestThePageCutsACopyToWhatTheProgramTakes is the page's part of S5-16:
+// the page copies at most what the bridge takes (maxCopyBytes) and what
+// one call carries without being cut into pieces, which the program
+// refuses (policy.go). A longer text is cut by the page, and a copy that
+// fails is said.
+func TestThePageCutsACopyToWhatTheProgramTakes(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+	if want := fmt.Sprintf("const COPY_MAX = %d * 1024;", maxCopyBytes/1024); !strings.Contains(text, want) {
+		t.Errorf("app.js does not say %q: the page and the bridge take another size of text", want)
+	}
+	// The runtime of Wails cuts a call of more than 524288 characters into
+	// pieces (runtime.js, CHUNK_THRESHOLD). What the page lets a copy be,
+	// with room for the word of the run and the names, is under that.
+	const piece = 524288
+	var call int
+	if at := strings.Index(text, "const CALL_MAX = "); at < 0 {
+		t.Fatal("app.js has no CALL_MAX")
+	} else if _, err := fmt.Sscanf(text[at:], "const CALL_MAX = %d;", &call); err != nil {
+		t.Fatalf("CALL_MAX of app.js is not a number: %v", err)
+	}
+	if room := piece - call; room < 2048 || call < piece/2 {
+		t.Errorf("CALL_MAX is %d: it leaves %d characters of a call of %d for the rest", call, room, piece)
+	}
+	start := strings.Index(text, "function copy(text, what) {")
+	if start < 0 {
+		t.Fatal("app.js has no function copy(text, what)")
+	}
+	end := strings.Index(text[start:], "\n    }\n")
+	if end < 0 {
+		t.Fatal("the function copy of app.js has no end")
+	}
+	copyFn := text[start : start+end]
+	for _, want := range []string{
+		"const part = tail(text);",          // the text is cut first
+		"live.call('copy', { text: part })", // and only the part is sent
+		"}, (err) => {",                     // a call that fails is said
+	} {
+		if !strings.Contains(copyFn, want) {
+			t.Errorf("the function copy of app.js has no %q:\n%s", want, copyFn)
+		}
 	}
 }

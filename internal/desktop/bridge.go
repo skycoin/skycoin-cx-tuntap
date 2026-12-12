@@ -14,6 +14,7 @@ import (
 
 	"github.com/skycoin/tuntap/internal/api"
 	"github.com/skycoin/tuntap/internal/cli"
+	"github.com/skycoin/tuntap/internal/cxmgr"
 	"github.com/skycoin/tuntap/internal/ipc"
 	"github.com/skycoin/tuntap/internal/sign"
 	"github.com/skycoin/tuntap/internal/version"
@@ -44,6 +45,30 @@ const cliTimeout = 2 * time.Minute
 
 // logLines is how many lines of the log of a program the window is given.
 const logLines = 1000
+
+// The limits of a call of the page (S5-16). The page has the word of the
+// run, and through "cli" the powers of the CLI, so these are no wall
+// against it. They keep a page that goes wrong from making the program
+// read, hold or hand on more than the window ever needs.
+const (
+	// maxWatchedLogs is how many logs the page may look at at once. The
+	// window shows one, in the sheet of a program. Each one is read from
+	// the service once a second (Poll).
+	maxWatchedLogs = 4
+	// maxCLIBytes is how long a command of the CLI may be, all its words
+	// together. The longest that the service takes is "cx add" with 16384
+	// bytes of arguments for the program (cxmgr.MaxArgsTotal).
+	maxCLIBytes = 64 << 10
+	// maxCopyBytes is the most text that goes to the clipboard at once.
+	// It is what one call of the page can carry: the runtime of Wails
+	// cuts a longer call into pieces, and the program refuses pieces
+	// (policy.go). The page cuts a longer text itself (app.js, COPY_MAX).
+	maxCopyBytes = 512 << 10
+	// maxCallBytes is how long the arguments of any call may be. The
+	// longest that the window makes is a copy of maxCopyBytes, and JSON
+	// makes a text at most six times as long.
+	maxCallBytes = 6*maxCopyBytes + 1024
+)
 
 // BridgeName is the name under which the page calls the bridge. It is the
 // Call of pageBridge, and not of Bridge: Wails binds every exported method
@@ -179,6 +204,10 @@ func (b *Bridge) Call(token, name, args string) (string, error) {
 	if subtle.ConstantTimeCompare([]byte(token), []byte(b.token)) != 1 {
 		return "", errors.New("this is not the page that the program opened")
 	}
+	if len(args) > maxCallBytes {
+		return "", fmt.Errorf("%w: they are %d bytes, and a call has at most %d",
+			errArgs, len(args), maxCallBytes)
+	}
 	var nothing struct{}
 	switch name {
 	case "snapshot":
@@ -190,6 +219,9 @@ func (b *Bridge) Call(token, name, args string) (string, error) {
 		var w watch
 		if err := decode(args, &w); err != nil {
 			return "", err
+		}
+		if err := w.check(); err != nil {
+			return "", err // and what the page looked at before stays
 		}
 		b.mu.Lock()
 		b.watched = w
@@ -256,6 +288,10 @@ func (b *Bridge) Call(token, name, args string) (string, error) {
 		}
 		if err := decode(args, &c); err != nil {
 			return "", err
+		}
+		if len(c.Text) > maxCopyBytes {
+			return b.answer(failed{Error: fmt.Sprintf("The text is %d bytes, and at most "+
+				"%d are copied at once. Nothing is copied.", len(c.Text), maxCopyBytes)})
 		}
 		if err := b.hooks.Copy(c.Text); err != nil {
 			b.hooks.Logf("copy: %v", err)
@@ -350,6 +386,16 @@ func (b *Bridge) runCLI(args string) (string, error) {
 		return "", errors.New("the call gives the command twice")
 	case a.Line != "":
 		argv = splitLine(a.Line)
+	}
+	// A command that is too long is not run, and is answered as the CLI
+	// answers what is no command: with the code 2, and why.
+	size := len(a.Line)
+	for _, word := range a.Argv {
+		size += len(word) + 1
+	}
+	if size > maxCLIBytes {
+		return b.answer(cliResult{Code: 2, Err: fmt.Sprintf("tuntap: the command is %d "+
+			"bytes long, and at most %d are run.\n", size, maxCLIBytes)})
 	}
 	var out, errOut strings.Builder
 	ctx, cancel := context.WithTimeout(context.Background(), cliTimeout)
@@ -449,6 +495,22 @@ func (b *Bridge) Poll(ctx context.Context) {
 type watch struct {
 	Conns bool     `json:"conns"`
 	Logs  []string `json:"logs"`
+}
+
+// check refuses a watch that asks for more than the window shows: more
+// logs than maxWatchedLogs, or the log of a name that no program can have.
+// Such a name is not asked of the service at all.
+func (w watch) check() error {
+	if len(w.Logs) > maxWatchedLogs {
+		return fmt.Errorf("%w: %d logs are asked for, and the window looks at %d at most",
+			errArgs, len(w.Logs), maxWatchedLogs)
+	}
+	for _, name := range w.Logs {
+		if !cxmgr.ValidName(name) {
+			return fmt.Errorf("%w: a log is asked for by a name that no program can have", errArgs)
+		}
+	}
+	return nil
 }
 
 // world is what the window shows, in the shape of the design of the

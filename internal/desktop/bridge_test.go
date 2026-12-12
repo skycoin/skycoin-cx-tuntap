@@ -513,6 +513,110 @@ func TestTheBridgeRefusesWhatThePageMayNotAsk(t *testing.T) {
 	}
 }
 
+// TestTheBridgeKeepsWhatThePageAsksSmall is S5-16: the page may look at a
+// few logs at once and no more, a command of the CLI and a text for the
+// clipboard have a longest size, and so has every call. What is too much
+// is not read from the service, not run and not copied.
+func TestTheBridgeKeepsWhatThePageAsksSmall(t *testing.T) {
+	service := newService()
+	b, hooks := startBridge(t, service)
+	asked := func() int { service.mu.Lock(); defer service.mu.Unlock(); return len(service.got) }
+	list := func(names ...string) string {
+		data, err := json.Marshal(watch{Logs: names})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+
+	// The logs: as many as the limit are read, each from the service.
+	many := make([]string, maxWatchedLogs+1)
+	for n := range many {
+		many[n] = fmt.Sprintf("worker%d", n)
+	}
+	w := ask(t, b, "watch", list(many[:maxWatchedLogs]...))
+	if len(w.Logs) != maxWatchedLogs || !service.asked("GET /v1/cx/worker0/logs?lines=1000") {
+		t.Errorf("%d logs were asked for and %d came: %q", maxWatchedLogs, len(w.Logs), service.got)
+	}
+	// One more, and none is read; the page keeps what it looked at.
+	before := asked()
+	for name, args := range map[string]string{
+		"one log too many":              list(many...),
+		"a thousand logs":               list(slices.Repeat([]string{"worker"}, 1000)...),
+		"a name with a way out":         list("../../v1/key"),
+		"a name with a letter too high": list("Worker"),
+		"a name that is too long":       list(strings.Repeat("a", 33)),
+		"no name":                       list(""),
+		"the name of a device":          list("con"),
+	} {
+		if _, err := b.Call(b.Token(), "watch", args); err == nil ||
+			!strings.Contains(err.Error(), "arguments of the call") {
+			t.Errorf("%s: the watch gave %v, want that the arguments are refused", name, err)
+		}
+	}
+	if asked() != before {
+		t.Errorf("the service was asked %d times by watches that are refused", asked()-before)
+	}
+	if w := ask(t, b, "snapshot", "{}"); len(w.Logs) != maxWatchedLogs {
+		t.Errorf("after the refused watches the page looks at %d logs, want the %d of before",
+			len(w.Logs), maxWatchedLogs)
+	}
+	call(t, b, "watch", `{"conns": false, "logs": []}`)
+
+	// A command of the CLI: too long, it is not run, and says so as the
+	// CLI says of what is no command.
+	before = asked()
+	long := strings.Repeat("x", maxCLIBytes)
+	for name, args := range map[string]string{
+		"a line":  `{"line": "status ` + long + `"}`,
+		"a word":  `{"argv": ["status", "` + long + `"]}`,
+		"words":   `{"argv": [` + strings.Repeat(`"x",`, maxCLIBytes/2) + `"x"]}`,
+		"nothing": `{"argv": [` + strings.Repeat(`"",`, maxCLIBytes) + `""]}`,
+	} {
+		r := ran(t, b, args)
+		if r.Code != 2 || !strings.Contains(r.Err, "at most") || r.Out != "" || r.World != nil {
+			t.Errorf("%s that is too long: the answer is code %d, %q, want code 2 and why",
+				name, r.Code, r.Err)
+		}
+	}
+	if asked() != before {
+		t.Errorf("the service was asked %d times by commands that are too long", asked()-before)
+	}
+	// At the limit it is the CLI that answers: a command of that length
+	// is run.
+	word := strings.Repeat("x", maxCLIBytes-len("version")-2)
+	if r := ran(t, b, `{"argv": ["version", "`+word+`"]}`); strings.Contains(r.Err, "at most") {
+		t.Errorf("a command of %d bytes was not run: %q", maxCLIBytes, r.Err)
+	}
+
+	// The clipboard: at the limit the text is copied, and one byte more
+	// it is not, and the page is told why.
+	text := strings.Repeat("y", maxCopyBytes)
+	if answer := call(t, b, "copy", `{"text": "`+text+`"}`); answer != "{}" ||
+		len(hooks.copies) != 1 || hooks.copies[0] != text {
+		t.Errorf("a text of %d bytes was not copied: %.60s", maxCopyBytes, answer)
+	}
+	if got := refused(t, b, "copy", `{"text": "`+text+`y"}`); !strings.Contains(got, "Nothing is copied") ||
+		len(hooks.copies) != 1 {
+		t.Errorf("a text of %d bytes: the answer is %q, and the clipboard was given %d texts",
+			maxCopyBytes+1, got, len(hooks.copies))
+	}
+
+	// And every call: one that is longer than any the window makes is not
+	// read at all.
+	before = asked()
+	for _, name := range []string{"snapshot", "watch", "cli", "copy", "quit"} {
+		_, err := b.Call(b.Token(), name, "{"+strings.Repeat(" ", maxCallBytes)+"}")
+		if err == nil || !strings.Contains(err.Error(), "arguments of the call") {
+			t.Errorf("%s with %d bytes of arguments gave %v, want it refused", name, maxCallBytes+2, err)
+		}
+	}
+	if asked() != before || hooks.quits != 0 {
+		t.Errorf("calls that are too long reached the service (%d) or the program (%d quits)",
+			asked()-before, hooks.quits)
+	}
+}
+
 // TestASnapshotIsTheWorldOfTheService: the world is what the service
 // says, with the times as the page reads them, and with every list there,
 // also when it is empty.

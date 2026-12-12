@@ -299,12 +299,52 @@
       }
     }
 
+    // What one copy can carry. The program takes at most COPY_MAX bytes of
+    // text (bridge.go, maxCopyBytes). And a call to the program is at most
+    // CALL_MAX characters long with what JSON adds: the runtime cuts a
+    // longer call into pieces, and the program refuses pieces. The rest of
+    // a call is the word of the run and a few names.
+    const COPY_MAX = 512 * 1024;
+    const CALL_MAX = 500000;
+    function carried(text) {
+      return new TextEncoder().encode(text).length <= COPY_MAX
+        && JSON.stringify(JSON.stringify({ text })).length <= CALL_MAX;
+    }
+
+    // tail is the text, or the end of it that one copy can carry: of a
+    // long log the last lines, which are the ones that are looked for. It
+    // begins at a whole line when there is one.
+    function tail(text) {
+      if (carried(text)) return text;
+      let fits = 0; // so many characters from the end are carried
+      let over = text.length; // and so many are not
+      while (over - fits > 1) {
+        const mid = Math.floor((fits + over) / 2);
+        if (carried(text.slice(text.length - mid))) fits = mid;
+        else over = mid;
+      }
+      let end = text.slice(text.length - fits);
+      const line = end.indexOf('\n');
+      if (line >= 0 && line < end.length - 1) end = end.slice(line + 1);
+      // not from the middle of a character that takes two places
+      const first = end.charCodeAt(0);
+      if (first >= 0xdc00 && first <= 0xdfff) end = end.slice(1);
+      return end;
+    }
+
     // copy asks the program to put text on the clipboard, and says so
     // when it did: the window is drawn again then, as no click does it.
+    // A text that is too long for one copy is copied from where it fits,
+    // and the window says that too (S5-16).
     function copy(text, what) {
-      live.call('copy', { text }).then((r) => {
+      const part = tail(text);
+      live.call('copy', { text: part }).then((r) => {
         if (r.error) toast(r.error, null, true);
+        else if (part.length < text.length) toast(`Copied the end of ${what}: all of it is too long for one copy.`);
         else toast(`Copied ${what}.`);
+        render();
+      }, (err) => {
+        toast(`It could not be copied: ${err && err.message ? err.message : err}`, null, true);
         render();
       });
     }

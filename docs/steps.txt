@@ -826,7 +826,10 @@ The program of the tray (a web GUI first)
            S5-11 and S5-13 to S5-16 (low).
            2026-12-12: S5-14 is fixed: a task is ours by the
            command of its one action, and a task of the name that
-           is not ours is not written over.
+           is not ours is not written over. S5-16 is fixed: the
+           page looks at 4 logs at most, a command has 64 KiB and
+           a copy 512 KiB at most, and the page cuts a long log
+           to its end before it copies.
 
 Windows: one program, and all system traffic
 

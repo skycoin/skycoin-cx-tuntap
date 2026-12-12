@@ -120,6 +120,12 @@ with the fields of the call and no others.
 That is all. There is no name that starts a program, reads a file the
 service does not name, or opens an address.
 
+A call has a longest size (S5-16): its arguments are 3 MiB at most; the
+page looks at 4 logs at most, each by a name that a program can have; a
+command of the CLI is 64 KiB at most, all its words together; a text for
+the clipboard is 512 KiB at most, which is what one call of the page can
+carry. The page cuts a longer text to its end before it asks.
+
 The world is what the window shows: the status of the API with the times
 in milliseconds, the connection table (only while the Traffic tab is
 open), the CX instances, the logs of the programs whose sheet is open,
