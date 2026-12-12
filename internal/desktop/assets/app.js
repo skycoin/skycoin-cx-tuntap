@@ -305,6 +305,16 @@
       },
     };
     const mod = () => (app.ui.platform === 'mac' ? '⌘' : 'Ctrl');
+    // cxRights is what a CX process may do on the machine, for the notes
+    // under the programs. On Windows it is not the service: it runs as
+    // LOCAL SERVICE with a token of its own, of low rights, and it writes
+    // only in the folder of its instance (S4-01; internal/svc,
+    // cxtoken_windows.go). Where the service starts the process as itself
+    // (cxproc_other.go), the note says that.
+    const cxRights = () =>
+      app.ui.platform === 'mac'
+        ? 'Programs run with the rights of the tuntap service.'
+        : 'A program does not have the rights of the tuntap service: it runs as LOCAL SERVICE with low rights, and can write only in its own folder.';
     const keyOf = (k) => (k ? String(k) : '');
 
     // ----- World changes -----
@@ -1001,14 +1011,14 @@
           'No CX programs yet',
           'A program is a .cx file in the folder of the CX programs, next to tuntap. Add it to keep it, or run it once to try it.',
           `<button class="btn primary" data-act="sheet" data-arg="addProgram" data-fk="empty-act">${icon('plus', 14)} Add program</button><button class="btn" data-act="sheet" data-arg="run">Run once</button>`,
-        ) + `<p class="foot">Programs run outside the tunnel, each in a process of its own, with the rights of the tuntap service.</p>`;
+        ) + `<p class="foot">Programs run outside the tunnel, each in a process of its own. ${cxRights()}</p>`;
       }
       const running = w.cx.filter((i) => i.state === 'running').length;
       return `<div class="bar"><span class="bar-text">${plural(w.cx.length, 'program', 'programs')}, ${running} running</span>
           <button class="btn small ghost" data-act="sheet" data-arg="run" data-fk="bar-run">Run once</button>
           <button class="btn small" data-act="sheet" data-arg="addProgram" data-fk="bar-add">${icon('plus', 14)} Add</button></div>
         ${w.cx.map(cxRow).join('')}
-        <p class="foot">Each program runs in a process of its own, outside the packet path, so a program that fails does not touch the tunnel. Programs run with the rights of the tuntap service.</p>`;
+        <p class="foot">Each program runs in a process of its own, outside the packet path, so a program that fails does not touch the tunnel. ${cxRights()}</p>`;
     }
 
     function cxRow(i) {

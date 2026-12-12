@@ -306,3 +306,57 @@ func TestThePageCutsACopyToWhatTheProgramTakes(t *testing.T) {
 		}
 	}
 }
+
+// TestTheNotesUnderTheProgramsSayTheAccountOfAProgram: on Windows a CX
+// process is not the service (S4-01): it runs as LOCAL SERVICE, and it
+// writes only in the folder of its instance. Until 2026-12-12 the two
+// notes of the tab Programs still said "with the rights of the tuntap
+// service". Both notes take what they say from one place, cxRights, which
+// says it for Windows, where the window runs.
+func TestTheNotesUnderTheProgramsSayTheAccountOfAProgram(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+	part := func(from string) string {
+		t.Helper()
+		start := strings.Index(text, from)
+		if start < 0 {
+			t.Fatalf("app.js has no %q", from)
+		}
+		end := strings.Index(text[start:], "\n    }\n")
+		if from == "const cxRights = () =>" {
+			end = strings.Index(text[start:], ";\n")
+		}
+		if end < 0 {
+			t.Fatalf("%q of app.js has no end", from)
+		}
+		return text[start : start+end]
+	}
+	rights := part("const cxRights = () =>")
+	for _, want := range []string{
+		"A program does not have the rights of the tuntap service",
+		"runs as LOCAL SERVICE with low rights", "can write only in its own folder",
+	} {
+		if !strings.Contains(rights, want) {
+			t.Errorf("cxRights does not say %q:\n%s", want, rights)
+		}
+	}
+	// The window runs on Windows, and is told so.
+	main, err := fs.ReadFile(&assets, "assets/main.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(main), "platform: 'win',") {
+		t.Error("main.js does not start the page as on Windows: the note of the programs would be another")
+	}
+	// Both notes of the tab say it: with no program, and under the list.
+	pane := part("function panePrograms() {")
+	if n := strings.Count(pane, "${cxRights()}"); n != 2 {
+		t.Errorf("the tab Programs says what a program may do in %d of its notes, want in both", n)
+	}
+	if strings.Contains(pane, "rights of the tuntap service") {
+		t.Errorf("the tab Programs says the rights of a program in words of its own:\n%s", pane)
+	}
+}
