@@ -125,4 +125,5 @@ Open for R4 / the boss:
 - Shipping two `cx.exe` binaries (13.1 MB + 11.9 MB) in `third_party/`
   vs. vendoring/building CX source vs. operator-supplied binary.
 - Per-system process code in `internal/svc` alongside the firewall
-  (R2-07 is still open for the boss).
+  (R2-07 is still open for the boss; closed on 2026-12-12, see
+  `docs/reviews/R2.md`).

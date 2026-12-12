@@ -189,6 +189,11 @@ Allow / deny lists
            maintainer").
            R2-07 is for the boss: rule C1, and
            internal/transport/wg/port_windows.go.
+           2026-12-12: R2-07 is closed, at the owner's word ("do
+           what is best"). The check of the UDP port is moved into
+           internal/netcfg, a platform package, and the transport
+           has no file for one system. No module is added: the
+           tree builds offline as before.
 
   Before M3: design note (one page), reviewed. The boss's answer on
   the list details is needed (default, which address).

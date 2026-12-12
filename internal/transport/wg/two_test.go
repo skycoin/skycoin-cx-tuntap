@@ -383,8 +383,8 @@ func TestNoPrivateKeyIsInALog(t *testing.T) {
 
 // TestStartFailsWhenThePortIsTaken: the error names the port. Another
 // program holds the port with a plain UDP socket here, as most do. On
-// Windows that is not enough to make a bind fail (see portIsFree), so the
-// transport asks for the port there before WireGuard binds it.
+// Windows that is not enough to make a bind fail (see netcfg.UDPPortFree),
+// so the transport asks for the port there before WireGuard binds it.
 func TestStartFailsWhenThePortIsTaken(t *testing.T) {
 	taken, err := net.ListenPacket("udp", ":0")
 	if err != nil {

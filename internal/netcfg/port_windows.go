@@ -1,6 +1,6 @@
 //go:build windows
 
-package wg
+package netcfg
 
 import (
 	"context"
@@ -15,7 +15,8 @@ import (
 // name: in winsock.h it is the complement of SO_REUSEADDR.
 const soExclusiveAddrUse = ^windows.SO_REUSEADDR
 
-// portIsFree says whether a hub can listen on the UDP port.
+// UDPPortFree says whether a hub can listen on the UDP port: nil when it
+// can. The transport asks before WireGuard binds the port.
 //
 // Windows lets a second socket bind a UDP port that another one has, and
 // the two share it: a packet goes to one of them, with no word to anybody
@@ -35,7 +36,7 @@ const soExclusiveAddrUse = ^windows.SO_REUSEADDR
 // nothing. On a runner of GitHub, one of another account could not bind
 // the port of a hub that was up: Windows said "Only one usage of each
 // socket address".
-func portIsFree(port uint16) error {
+func UDPPortFree(port uint16) error {
 	holder, err := listenExclusive(port)
 	if err != nil {
 		return err
