@@ -263,6 +263,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = s.route(w, r, s.cxFiles, http.MethodGet)
 	case r.URL.Path == CXRunPath:
 		err = s.route(w, r, s.cxRun, http.MethodPost)
+	case r.URL.Path == CXRemotePath:
+		err = s.route(w, r, s.cxRemote, http.MethodPost)
 	case strings.HasPrefix(r.URL.Path, CXNamePath):
 		err = s.cxNamed(w, r)
 	default:
@@ -509,6 +511,26 @@ func (s *Server) cxRun(w http.ResponseWriter, r *http.Request) error {
 	return s.writeJSON(w, st)
 }
 
+// cxRemote reads in the body what another machine is asked, has the
+// backend ask it, and answers with what that machine said.
+func (s *Server) cxRemote(w http.ResponseWriter, r *http.Request) error {
+	var ask CXRemote
+	if err := decodeBody(r, &ask, "what another machine is asked"); err != nil {
+		return err
+	}
+	answer, err := s.backend.CXRemote(r.Context(), ask)
+	if err != nil {
+		return err
+	}
+	if answer.Instances == nil {
+		answer.Instances = []CXRemoteInstance{} // lists, and not null
+	}
+	if answer.Lines == nil {
+		answer.Lines = []string{}
+	}
+	return s.writeJSON(w, answer)
+}
+
 // cxNamed is the request on the instance that the path names, as
 // /v1/cx/<name>/start: start, stop and restart, the log, and with DELETE
 // and no action, taking the instance away. A change answers with the
@@ -557,6 +579,23 @@ func (s *Server) cxNamed(w http.ResponseWriter, r *http.Request) error {
 		return s.route(w, r, func(w http.ResponseWriter, r *http.Request) error {
 			return s.cxLogs(w, r, name)
 		}, http.MethodGet)
+	case "open", "close":
+		// Who may start the instance from another machine: the body
+		// names the peers.
+		ops := map[string]func(context.Context, string, []string) (CXStatus, error){
+			"open": s.backend.CXOpen, "close": s.backend.CXClose,
+		}
+		return s.route(w, r, func(w http.ResponseWriter, r *http.Request) error {
+			var access CXAccess
+			if err := decodeBody(r, &access, "the peers that the instance is opened or closed to"); err != nil {
+				return err
+			}
+			st, err := ops[action](r.Context(), name, access.Addresses)
+			if err != nil {
+				return err
+			}
+			return s.writeJSON(w, st)
+		}, http.MethodPost)
 	}
 	return fail(http.StatusNotFound, "there is no API path %s", r.URL.Path)
 }

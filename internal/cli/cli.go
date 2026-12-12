@@ -20,12 +20,17 @@
 //	cx files [-json]      list the .cx files that an instance can run
 //	cx add [-autostart] [-restart <policy>] [-memory <size>]
 //	                 [-enable <libraries>] [-events <kinds>]
-//	                 [-control <words>] <name> <file.cx> [arguments]
+//	                 [-control <words>] [-remote <addresses>]
+//	                 <name> <file.cx> [arguments]
 //	cx start | stop | restart <name>
 //	cx logs [-lines N] [-json] <name>
 //	cx run [-memory <size>] [-enable <libraries>] [-events <kinds>]
 //	                 [-control <words>] <file.cx> [arguments]
 //	cx remove <name>
+//	cx open <name> <address|any> [address ...]
+//	cx close <name> [address ...]
+//	cx remote [-port N] [-lines N] [-json] <address>
+//	                 list | start <name> | stop <name> | restart <name> | logs <name>
 //	version               print the version
 //	service start         start the service, when it does not run
 //	sign-in [on|off]      say whether tuntap opens at sign-in, or turn that
@@ -629,6 +634,9 @@ func printAnswer(w io.Writer, what answer) error {
 	case logLines:
 		printCXLogs(w, said)
 		return nil
+	case api.CXRemoteAnswer:
+		printCXRemote(w, said)
+		return nil
 	}
 	return fmt.Errorf("the server answered something that is not known: %T", what)
 }
@@ -1084,7 +1092,8 @@ func Usage(w io.Writer) {
                         files in the folder of the CX programs
   cx add [-autostart] [-restart never|on-failure|always]
          [-memory <size>] [-enable <libraries>] [-events <kinds>]
-         [-control <words>] <name> <file.cx> [arguments]
+         [-control <words>] [-remote <addresses>]
+         <name> <file.cx> [arguments]
                         register a CX program as an instance, and save it
                         in config.json. The file is in the folder of the
                         CX programs. What comes after it is the program's.
@@ -1095,7 +1104,11 @@ func Usage(w io.Writer) {
                         -control it may ask the server for what the
                         words say, with a line "@tuntap <command>" on
                         its standard output: status, lists, peers and
-                        tunnel, as "-control status,lists"
+                        tunnel, as "-control status,lists". With -remote
+                        the peers with these addresses in the tunnel may
+                        start and stop it from their machine, as
+                        "-remote 10.10.0.2", and every peer with
+                        "-remote any"
   cx start <name>       start the process of an instance
   cx stop <name>        ask the process to end, and end it after five
                         seconds
@@ -1108,6 +1121,21 @@ func Usage(w io.Writer) {
                         config.json, and it is named after its file
   cx remove <name>      take an instance out of config.json. Its log
                         and its folder stay
+  cx open <name> <address|any> [address ...]
+                        let the peers with these addresses in the tunnel
+                        start and stop the instance from their machine,
+                        or every peer with "any". Nobody may until this,
+                        or "-remote" of "cx add", says so
+  cx close <name> [address ...]
+                        take that away from these peers again, and from
+                        everybody when no address is given
+  cx remote [-port N] [-lines N] [-json] <address>
+         list | start <name> | stop <name> | restart <name> | logs <name>
+                        ask the machine with the address in the tunnel,
+                        which is a peer of this one, for the instances
+                        that it opened to this machine with "cx add
+                        -remote": list them, start or stop one, or show
+                        the last lines that one printed
   version               print the version
   service start         start the service, when it does not run
   sign-in [on|off]      say whether tuntap opens at sign-in, or turn that

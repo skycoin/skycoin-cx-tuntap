@@ -18,7 +18,7 @@ import (
 // brings a file of the old version to the new one (playbook, section 5.5).
 // That step is in ParseConfig: it reads every version from
 // firstConfigVersion on.
-const ConfigVersion = 7
+const ConfigVersion = 8
 
 // firstConfigVersion is the oldest version of config.json that this
 // program reads. Version 1 is that of M1 and M2: it has no lists, so a
@@ -33,7 +33,10 @@ const ConfigVersion = 7
 // program is told of (docs/design/CX-and-the-tunnel.md): an instance of
 // an older version is read with none. Version 7 adds "control" to a CX
 // instance, what its program may ask of the server: an instance of an
-// older version is read with none, so it may ask nothing.
+// older version is read with none, so it may ask nothing. Version 8 adds
+// "remote" to a CX instance, the peers that may start and stop it from
+// their machine, and "remote_port" to "cx", the port they ask at: an
+// instance of an older version is open to nobody.
 const firstConfigVersion = 1
 
 // The values of a new installation. The address plan of the tunnel is not in
@@ -285,6 +288,10 @@ func (c Config) Validate() error {
 	if len(c.CX.Instances) > MaxCXInstances {
 		return invalid(`"cx" has %d instances, and at most %d are allowed`,
 			len(c.CX.Instances), MaxCXInstances)
+	}
+	if c.CX.RemotePort < 0 || c.CX.RemotePort > 65535 {
+		return invalid(`"cx" has the remote_port %d: a port is a number from 1 to 65535, `+
+			`and without one it is %d`, c.CX.RemotePort, DefaultCXRemotePort)
 	}
 	seen := make(map[string]bool, len(c.CX.Instances))
 	for _, instance := range c.CX.Instances {

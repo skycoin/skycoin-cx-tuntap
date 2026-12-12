@@ -111,6 +111,20 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
     on two Windows machines a program on the hub put a client on the
     deny list, and the ping of the client stopped until the program took
     the rule away.
+  - *A program of the hub, started from a client.* A machine lets its
+    peers start and stop a CX instance of its own. Nobody may by
+    default: the administrator opens an instance to some clients, as
+    `tuntap cx open worker 10.10.0.2`, or to all of them with `tuntap
+    cx open worker any`, and takes it away with `cx close`. On the
+    client, `tuntap cx remote 10.10.0.1 list`, `start worker`, `logs
+    worker`, `restart worker`, `stop worker`. A client sends no file
+    and no argument: it starts what the administrator of the hub
+    saved. The request goes through the tunnel to a TCP port (51821)
+    that is open only on the address of the tunnel and only while an
+    instance is open, and it has a proof made with the keys of the two
+    machines; the lists of the tunnel are over it. On two Windows
+    machines the client started `echo-server.cx` on the hub, talked to
+    it with a program of its own, read its log and stopped it.
 - **The program of the tray (M5, closed):** `tuntap-gui` (it is `tuntap`
   since M6) is a desktop program for 64-bit Windows. A double-click starts it; Windows asks
   once for the rights of an administrator, and the sign of the tunnel is

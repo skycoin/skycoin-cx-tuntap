@@ -377,12 +377,17 @@ command keeps the name it had.
     tuntap cx files [-json]   the .cx files an instance can run
     tuntap cx add [-autostart] [-restart never|on-failure|always]
                       [-memory <size>] [-enable <libraries>] [-events <kinds>]
-                      [-control <words>] <name> <file.cx> [args]
+                      [-control <words>] [-remote <addresses>]
+                      <name> <file.cx> [args]
     tuntap cx remove <name>
     tuntap cx start | stop | restart <name>
     tuntap cx run [-memory <size>] [-enable <libraries>] [-events <kinds>]
                       [-control <words>] <file.cx> [args]
     tuntap cx logs [-lines N] [-json] <name>
+    tuntap cx open <name> <address|any> [address ...]   who may start it from another machine
+    tuntap cx close <name> [address ...]
+    tuntap cx remote [-port N] [-lines N] [-json] <address>
+                      list | start <name> | stop <name> | restart <name> | logs <name>
 
 `tuntap help` prints all of this, and a word that is not a command says
 so with the exit code 2.
@@ -464,6 +469,8 @@ window (M5) runs the CLI in its own process. Every path starts with `/v1`:
 | `POST /v1/cx/{name}/start`, `/stop`, `/restart` | none | the instance that follows |
 | `GET /v1/cx/{name}/logs?lines=N` | none         | the last lines of the log |
 | `DELETE /v1/cx/{name}` | none                  | the instances that follow |
+| `POST /v1/cx/{name}/open`, `/close` | `{"addresses": [...]}` | the instance that follows |
+| `POST /v1/cx-remote` | `address`, `command`, and `name`, `lines`, `port` when they are needed | what the other machine answered: `address`, `command`, `instances`, `lines` |
 
 The body of `POST /v1/peers` is one peer and nothing more, with the
 fields of a peer in `config.json`: `public_key`, `address`, `address6` or
@@ -547,7 +554,7 @@ has the rights of that user and nothing more (S5-17).
 ### config.json
 
     {
-      "version": 7,
+      "version": 8,
       "address": "10.10.0.2",
       "routes": [
         "10.10.0.0/24"
@@ -577,13 +584,13 @@ has the rights of that user and nothing more (S5-17).
       }
     }
 
-The file is written with empty lists as `[]`. A file of version 1 to 6
+The file is written with empty lists as `[]`. A file of version 1 to 7
 is read with what is missing as empty or off (default "deny" for
 version 1, no CX instances for versions 1 and 2, no `dns` and the kill
 switch off for versions 1 to 3, one address for versions 1 to 4, no
 `events` in a CX instance for versions 3 to 5, no `control` in one for
-versions 3 to 6) and is written as version 7 the next time the server
-saves it.
+versions 3 to 6, no `remote` in one for versions 3 to 7) and is written
+as version 8 the next time the server saves it.
 
 address
   The address of this machine in the tunnel. Every machine needs
@@ -666,10 +673,16 @@ cx
   (bytes, 64 MiB to 1 TiB, default 256 MiB), `enable` (CX system
   libraries or `lib.Operation` names), `events` (what the program
   is told of the tunnel: `tunnel`, `peers`, `conns`; none when left
-  out), and `control` (what the program may ask the server: `status`,
-  `lists`, `peers`, `tunnel`; none when left out). `tuntap cx add` and
-  `cx remove` update `config.json`; hand edits apply at the next start
+  out), `control` (what the program may ask the server: `status`,
+  `lists`, `peers`, `tunnel`; none when left out), and `remote` (the
+  peers that may start and stop the instance from their machine: up to
+  16 addresses in the tunnel, or `"any"` alone for every peer; nobody
+  when left out). `tuntap cx add`, `cx remove`, `cx open` and
+  `cx close` update `config.json`; hand edits apply at the next start
   of the server.
+  `remote_port` (can be left out) is the TCP port at which the server
+  listens for those peers, on its addresses in the tunnel: 51821 when
+  the file names none.
 
 A list holds at most 1024 rules.
 
@@ -1192,6 +1205,63 @@ A program with `lists`, `peers` or `tunnel` changes what the machine
 lets through. The word is given by an administrator, for one instance,
 and the program is still code from others: give the word as you would
 give the command.
+
+**A program of the hub, started from a client.** A machine can let its
+peers start and stop a CX instance of its own: a hub its clients, and a
+client its hub. Nobody may until the administrator of the machine says
+so, for each instance. He says it for some peers, or for all:
+
+    tuntap cx add -remote 10.10.0.2 worker worker.cx    open to one client, from the start
+    tuntap cx open worker 10.10.0.3 10.10.0.4           open to more
+    tuntap cx close worker 10.10.0.3                    not to this one any more
+    tuntap cx open worker any                           open to every client
+    tuntap cx close worker                              open to nobody
+
+`cx list` says who an instance is open to. `any` is every peer of the
+machine, also one that is added later. A change holds from the next
+request on and is saved in `config.json`; the process is not touched. A
+run of `cx run` is open to nobody.
+
+On the other machine an administrator asks with the address of that
+machine in the tunnel:
+
+    tuntap cx remote 10.10.0.1 list
+    tuntap cx remote 10.10.0.1 start worker
+    tuntap cx remote 10.10.0.1 logs worker
+    tuntap cx remote 10.10.0.1 restart worker
+    tuntap cx remote 10.10.0.1 stop worker
+
+    CX instances of 10.10.0.1 that are open to this machine: 1
+    Name    State    Ended  Since
+    worker  running         5s ago
+
+What can be asked is these five. A peer sends no file and no argument:
+it starts what the administrator of the other machine saved. Of an
+instance it is told the name, the state, the times and the exit code,
+and the last lines of its log (50, and up to 200 with `-lines`): not
+the file, not the arguments, not the text of an error.
+
+How it goes. The server of the machine that asks connects through the
+tunnel to the server of the other, at the TCP port 51821
+(`cx.remote_port` in `config.json` of the machine that listens, and
+`-port` of `cx remote` for another one). A machine listens there only
+on its addresses in the tunnel, and only while its tunnel is up and one
+of its instances is open to somebody. Each request has a proof made
+with the keys of the two machines, so it comes from the server of a
+peer, and not from another program of that machine; the answer has one
+too. The lists of the tunnel are over it as over all traffic: a client
+on the deny list of the hub reaches nothing of the hub.
+
+| What `cx remote` says | What it means |
+| --- | --- |
+| `<address> refused` | The other machine does not do this for this one: the instance is not open to it, or is not there, or the machine does not know this one as a peer. It does not say which. On that machine, `cx open <name> <address of this machine>`. |
+| `<address> cannot be reached at the port 51821` | Nothing listens there: no instance of that machine is open to anybody, its tunnel is down, or its lists do not let this machine through. |
+| `<address> says: ...` | The command was taken and failed, as a start of an instance that runs already. |
+| `no peer of this machine has the address` | Only a peer can be asked: a client asks its hub, and a hub its clients. |
+| `the tunnel is down` | Bring it up first: the request goes through it. |
+
+Each request is in the log of the server of the machine that was asked,
+with the address it came from and what came of it.
 
 The other uses of CX with the tunnel are in
 `docs/design/CX-and-the-tunnel.md`.

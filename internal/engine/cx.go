@@ -307,6 +307,7 @@ func instanceOf(config api.CXConfig) state.CXInstance {
 		Enable:    config.Enable,
 		Events:    config.Events,
 		Control:   config.Control,
+		Remote:    config.Remote,
 	}.Filled()
 }
 
@@ -359,6 +360,7 @@ func cxStatus(st cxmgr.Status) api.CXStatus {
 		Enable:    st.Instance.Enable,
 		Events:    st.Instance.Events,
 		Control:   st.Instance.Control,
+		Remote:    st.Instance.Remote,
 		Run:       st.Run,
 		State:     string(st.State),
 		PID:       st.PID,

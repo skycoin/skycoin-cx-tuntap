@@ -31,7 +31,8 @@ type fakeServer struct {
 	cxFiles    []string
 	cxStatus   api.CXStatus
 	cxLogs     []string
-	cxErr      error // what a cx request answers, and with what code
+	cxRemote   api.CXRemoteAnswer // what "cx remote" answers
+	cxErr      error              // what a cx request answers, and with what code
 	cxCode     int
 	upErr      error
 	addErr     error // what "peer add" and "allow add" answer, and with what code
@@ -114,6 +115,12 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, s.cxFiles)
+	case r.URL.Path == api.CXRemotePath && r.Method == http.MethodPost:
+		if s.cxErr != nil {
+			writeJSONError(w, s.cxCode, s.cxErr.Error())
+			return
+		}
+		writeJSON(w, s.cxRemote)
 	case (r.URL.Path == api.CXPath || r.URL.Path == api.CXRunPath) &&
 		r.Method == http.MethodPost:
 		if s.cxErr != nil {

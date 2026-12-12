@@ -502,6 +502,32 @@ CX manager
                to end by itself at a stop before the signal, inside
                the five seconds; and one test of the firewall rule
                read a warning before it was written.
+               The remote start, the same day: a machine lets its
+               peers start, stop and restart a saved instance of its
+               own, and read its state and its log ("remote" in
+               config.json, which is version 8 with it, and
+               "cx.remote_port", 51821). Nobody may by default. The
+               administrator says who: -remote of "cx add", "cx open
+               <name> <address ...>" and "cx close <name> [address
+               ...]", and "any" for every peer. The other machine
+               asks with "cx remote <address> list|start|stop|restart
+               |logs [name]": its server connects through the tunnel
+               to a TCP port that is open only on the addresses of
+               the tunnel and only while an instance is open. Each
+               request and each answer has a proof made with the
+               keys of WireGuard of the two machines (HMAC-SHA256,
+               the key from X25519 and HKDF, with a number of each
+               side that is used once), so it comes from the server
+               of a peer. One refusal for every reason; no file and
+               no argument is sent; every request is in the log
+               (internal/remote, internal/engine/cxremote.go). Shown
+               on the pair under the service: the client listed and
+               started echo-server.cx on the hub, talked to it with
+               echo-client.cx, read its log, restarted and stopped
+               it; closed, opened to "any", opened to another client
+               only, and after a restart of the hub's service, each
+               did what it says; the hub started a program of the
+               client the same way.
   [x] R4   Tech and code review of M4.
            2026-12-08: the review is in docs/reviews/R4.md, by Codex:
            pass after fixes. R4-01 (medium; S4-02) is fixed in

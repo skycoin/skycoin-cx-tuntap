@@ -220,6 +220,50 @@ func (c *Client) CXRun(ctx context.Context, run CXRun) (CXStatus, error) {
 	return c.cx(ctx, http.MethodPost, CXRunPath, body)
 }
 
+// CXOpen opens the instance to the peers with the addresses, or to every
+// peer with "any", and returns it as it is after.
+func (c *Client) CXOpen(ctx context.Context, name string, addresses []string) (CXStatus, error) {
+	return c.cxAccess(ctx, name, "open", addresses)
+}
+
+// CXClose closes the instance to the peers with the addresses, and to
+// everybody with none, and returns it as it is after.
+func (c *Client) CXClose(ctx context.Context, name string, addresses []string) (CXStatus, error) {
+	return c.cxAccess(ctx, name, "close", addresses)
+}
+
+func (c *Client) cxAccess(ctx context.Context, name, action string,
+	addresses []string) (CXStatus, error) {
+	if addresses == nil {
+		addresses = []string{}
+	}
+	path := cxNamePath(name) + action
+	body, err := json.Marshal(CXAccess{Addresses: addresses})
+	if err != nil {
+		return CXStatus{}, fmt.Errorf("POST %s: making the body: %w", path, err)
+	}
+	return c.cx(ctx, http.MethodPost, path, body)
+}
+
+// CXRemote has the server ask another machine of the tunnel for one of
+// its CX instances, and returns what that machine answered.
+func (c *Client) CXRemote(ctx context.Context, ask CXRemote) (CXRemoteAnswer, error) {
+	body, err := json.Marshal(ask)
+	if err != nil {
+		return CXRemoteAnswer{}, fmt.Errorf("POST %s: making the body: %w", CXRemotePath, err)
+	}
+	data, err := c.do(ctx, http.MethodPost, CXRemotePath, body)
+	if err != nil {
+		return CXRemoteAnswer{}, err
+	}
+	var answer CXRemoteAnswer
+	if err := json.Unmarshal(data, &answer); err != nil {
+		return CXRemoteAnswer{}, fmt.Errorf("POST %s: the answer of the server is not "+
+			"what another machine answered: %w", CXRemotePath, err)
+	}
+	return answer, nil
+}
+
 // CXStart asks the server to start the instance, and returns it as it is
 // after.
 func (c *Client) CXStart(ctx context.Context, name string) (CXStatus, error) {

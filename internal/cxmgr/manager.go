@@ -261,6 +261,12 @@ func (m *Manager) Run(def Instance) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
+	// Another machine starts only what the administrator of this one
+	// saved (docs/design/CX-and-the-tunnel.md, section 6).
+	if len(def.Remote) > 0 {
+		return Status{}, fmt.Errorf("%w: %q is a run, and a run is open to no other machine",
+			ErrInvalid, def.Name)
+	}
 	if old, err := m.the(def.Name); err == nil {
 		switch {
 		case !old.run:
@@ -468,6 +474,32 @@ func (m *Manager) open() error {
 }
 
 // the is the instance with the name. The mutex is held.
+// SetRemote changes who the instance is open to (Instance.Remote), also
+// while it runs: it is nothing of the process. The caller saves it in
+// config.json. A run is open to nobody, and stays so (ErrInvalid).
+func (m *Manager) SetRemote(name string, remote []string) (Status, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, err := m.the(name)
+	if err != nil {
+		return Status{}, err
+	}
+	if inst.run {
+		return Status{}, fmt.Errorf("%w: %q is a run, and a run is open to no other machine",
+			ErrInvalid, name)
+	}
+	def := inst.def
+	def.Remote = slices.Clone(remote)
+	if def.Remote == nil {
+		def.Remote = []string{}
+	}
+	if err := def.Validate(); err != nil {
+		return Status{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	inst.def = def
+	return inst.status(), nil
+}
+
 func (m *Manager) the(name string) (*instance, error) {
 	if err := m.open(); err != nil {
 		return nil, err

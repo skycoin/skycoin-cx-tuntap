@@ -33,13 +33,21 @@ const (
 	// CXRunPath is the path that runs a program once.
 	CXRunPath = CXPath + "/run"
 	// CXNamePath is the path of the instance with the name, which goes
-	// after it, and after that start, stop, restart or logs.
+	// after it, and after that start, stop, restart, logs, open or close.
 	CXNamePath = CXPath + "/"
 	// CXFilesPath is the path of the list of the .cx files that an
 	// instance can run. It is not under /v1/cx: "files" can be the name
 	// of an instance.
 	CXFilesPath = "/v1/cx-files"
+	// CXRemotePath is the path that asks another machine of the tunnel
+	// for one of its CX instances (docs/design/CX-and-the-tunnel.md,
+	// section 6). It is not under /v1/cx either.
+	CXRemotePath = "/v1/cx-remote"
 )
+
+// CXRemoteMaxLines is the most lines of a log that another machine
+// sends, and what "cx remote ... logs" can ask for.
+const CXRemoteMaxLines = 200
 
 // What CXStatus.State says of an instance (docs/design/M4-cx-manager.md,
 // section 4).
@@ -320,6 +328,10 @@ type CXStatus struct {
 	// of its output: "status", "lists", "peers" and "tunnel"
 	// (docs/design/CX-and-the-tunnel.md, section 5).
 	Control []string `json:"control"`
+	// Remote names the peers that may start and stop the instance from
+	// their machine, by their addresses in the tunnel, or is "any" for
+	// every peer (docs/design/CX-and-the-tunnel.md, section 6).
+	Remote []string `json:"remote"`
 	// Run says that the instance is a run: started with "cx run", and not
 	// in config.json. Left out when it is not.
 	Run bool `json:"run,omitempty"`
@@ -362,19 +374,20 @@ type CXExit struct {
 
 // CXConfig is what "cx add" sends: an instance as config.json keeps it.
 // What is left out gets its value: no autostart, "never", 256 MiB, no
-// library, no event and no control.
+// library, no event, no control, and open to no other machine.
 type CXConfig struct {
 	Name string   `json:"name"`
 	File string   `json:"file"`
 	Args []string `json:"args"`
-	// Autostart, Restart, Memory, Enable, Events and Control can be left
-	// out.
+	// Autostart, Restart, Memory, Enable, Events, Control and Remote can
+	// be left out.
 	Autostart bool     `json:"autostart"`
 	Restart   string   `json:"restart"`
 	Memory    uint64   `json:"memory"`
 	Enable    []string `json:"enable"`
 	Events    []string `json:"events"`
 	Control   []string `json:"control"`
+	Remote    []string `json:"remote"`
 }
 
 // CXRun is what "cx run" sends: a program to run once, with what the
@@ -388,6 +401,63 @@ type CXRun struct {
 	Enable  []string `json:"enable"`
 	Events  []string `json:"events"`
 	Control []string `json:"control"`
+}
+
+// CXAccess is what "cx open" and "cx close" send: the peers that an
+// instance is opened or closed to, by their addresses in the tunnel, or
+// the one word "any" for every peer. To close, none is everybody too.
+type CXAccess struct {
+	Addresses []string `json:"addresses"`
+}
+
+// CXRemote is what "cx remote" sends: what the server of this machine
+// asks the server of another machine of the tunnel.
+type CXRemote struct {
+	// Address is the address of the other machine in the tunnel. It is
+	// that of a peer of this machine.
+	Address string `json:"address"`
+	// Port is the port that the other machine is asked at. Left out, it
+	// is the "cx.remote_port" of this machine, which is 51821 when
+	// config.json names none.
+	Port int `json:"port,omitempty"`
+	// Command is "list", "start", "stop", "restart" or "logs".
+	Command string `json:"command"`
+	// Name is the name of the instance on the other machine; none for
+	// the list.
+	Name string `json:"name,omitempty"`
+	// Lines is how many lines of the log are asked for, CXRemoteMaxLines
+	// at most. Left out, the other machine sends 50.
+	Lines int `json:"lines,omitempty"`
+}
+
+// CXRemoteAnswer is what the other machine answered.
+type CXRemoteAnswer struct {
+	// Address is the address that was asked.
+	Address string `json:"address"`
+	// Command is what was asked for.
+	Command string `json:"command"`
+	// Instances are the instances of the other machine that are open to
+	// this one, for the list; for start, stop and restart the one
+	// instance as it is after. A list, also when there is none.
+	Instances []CXRemoteInstance `json:"instances"`
+	// Lines are the last lines of what the instance printed, for logs.
+	Lines []string `json:"lines"`
+}
+
+// CXRemoteInstance is what another machine tells of one of its
+// instances: how it is, and nothing of what it runs.
+type CXRemoteInstance struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+	// StartedAt and EndedAt are as in CXStatus.
+	StartedAt string `json:"started_at,omitempty"`
+	EndedAt   string `json:"ended_at,omitempty"`
+	// Exit is how the process ended by itself; left out when it did not.
+	Exit *CXExit `json:"exit,omitempty"`
+	// Problem says that the process could not be started, or that
+	// something else is wrong with the instance; the log of the server
+	// of that machine says what.
+	Problem bool `json:"problem,omitempty"`
 }
 
 // Backend is what the handlers call. The engine is the backend.
@@ -453,6 +523,21 @@ type Backend interface {
 	// CXFiles lists the .cx files that an instance can run, from the
 	// folder of the CX programs. It is a list, also when there is none.
 	CXFiles() ([]string, error)
+	// CXOpen opens the instance to the peers with the addresses, or to
+	// every peer with "any", and saves it in config.json: they may start
+	// and stop it from their machine. CXClose closes it to them again,
+	// and to everybody with no address or with "any". Both answer with
+	// the instance as it is after. The error is Invalid for what is no
+	// address, Conflict for a run, and NotFound for a name that no
+	// instance has.
+	CXOpen(ctx context.Context, name string, addresses []string) (CXStatus, error)
+	CXClose(ctx context.Context, name string, addresses []string) (CXStatus, error)
+	// CXRemote asks another machine of the tunnel for one of its CX
+	// instances, and returns what it answered. The error is Invalid for
+	// what cannot be asked, NotFound when the address is that of no
+	// peer, and Conflict when the tunnel is down, when the other machine
+	// refused, and for what the other machine said went wrong.
+	CXRemote(ctx context.Context, ask CXRemote) (CXRemoteAnswer, error)
 }
 
 // Error is the error of a request, in the one form of the API:

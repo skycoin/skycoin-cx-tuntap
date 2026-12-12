@@ -366,7 +366,8 @@ func sameInstances(a, b []CXInstance) bool {
 		if x.Name != y.Name || x.File != y.File || x.Autostart != y.Autostart ||
 			x.Restart != y.Restart || x.Memory != y.Memory ||
 			!slices.Equal(x.Args, y.Args) || !slices.Equal(x.Enable, y.Enable) ||
-			!slices.Equal(x.Events, y.Events) || !slices.Equal(x.Control, y.Control) {
+			!slices.Equal(x.Events, y.Events) || !slices.Equal(x.Control, y.Control) ||
+			!slices.Equal(x.Remote, y.Remote) {
 			return false
 		}
 	}

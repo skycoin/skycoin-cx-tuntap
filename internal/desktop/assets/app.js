@@ -268,13 +268,16 @@
     ['conns', '', 'show what passed and what was dropped'],
     ['cx list', '', 'list the CX programs and their state'],
     ['cx files', '', 'list the .cx files that a program can run'],
-    ['cx add', '[-autostart] [-restart …] [-memory …] [-enable …] [-events …] [-control …] <name> <file.cx> [args]', 'keep a CX program in config.json'],
+    ['cx add', '[-autostart] [-restart …] [-memory …] [-enable …] [-events …] [-control …] [-remote …] <name> <file.cx> [args]', 'keep a CX program in config.json'],
     ['cx start', '<name>', 'start a program'],
     ['cx stop', '<name>', 'ask a program to end'],
     ['cx restart', '<name>', 'stop a program and start it again'],
     ['cx logs', '<name>', 'show the last lines a program printed'],
     ['cx run', '[-memory …] [-enable …] [-events …] [-control …] <file.cx> [args]', 'run a CX program once'],
     ['cx remove', '<name>', 'take a program out of config.json'],
+    ['cx open', '<name> <address|any> […]', 'let these peers start and stop a program from their machine'],
+    ['cx close', '<name> [address …]', 'take that away again, from everybody with no address'],
+    ['cx remote', '[-port N] [-lines N] <address> list | start|stop|restart|logs <name>', 'ask a peer for the programs it opened to this machine'],
     ['version', '', 'print the version'],
   ];
 

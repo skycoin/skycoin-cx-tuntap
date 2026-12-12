@@ -128,6 +128,10 @@ type Options struct {
 	// zero value is none: the manager is there, and an instance says that
 	// it cannot be started.
 	CX CXOptions
+	// Remote says how the engine reaches the other machines of the tunnel
+	// for the remote start of CX instances (cxremote.go). The zero value
+	// is the network of the system.
+	Remote RemoteOptions
 }
 
 // CXOptions says what the engine gives the CX manager (package cxmgr).
@@ -239,6 +243,10 @@ type Engine struct {
 	// tellEvery is how often the engine looks for what the CX programs
 	// are told of (cxevents.go); the tests make it short.
 	tellEvery time.Duration
+	// remoteEvery is how often the engine looks whether it should listen
+	// for what peers ask of the CX instances (cxremote.go); the tests
+	// make it short.
+	remoteEvery time.Duration
 	// public is the public key of this machine. Zero when the private
 	// key could not be read.
 	public  key.Key
@@ -312,6 +320,7 @@ func New(opts Options) (*Engine, error) {
 		restartAfter: minUpBeforeRestart,
 		askEvery:     askTheFirewall,
 		tellEvery:    tellEvery,
+		remoteEvery:  remoteEvery,
 	}
 	cx, err := cxmgr.New(cxmgr.Options{
 		Program:  opts.CX.Program,
@@ -353,6 +362,11 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 	// ctx too.
 	e.watchers.Add(1)
 	go e.watchEvents(ctx)
+	// What peers ask of the CX instances is listened for while the tunnel
+	// is up and an instance is open to a peer (cxremote.go). The
+	// goroutine ends with ctx too.
+	e.watchers.Add(1)
+	go e.watchRemote(ctx)
 
 	e.opMu.Lock()
 	loaded, loadErr := e.opts.Store.Load()

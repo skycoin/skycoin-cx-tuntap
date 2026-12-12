@@ -49,6 +49,10 @@ type fakeBackend struct {
 	cxRuns    []CXRun    // what CXRun was asked for
 	cxRemoved []string   // what CXRemove was asked for
 	cxFiles   []string   // what "cx files" answers
+
+	cxAccess       [][]string     // the peers that CXOpen and CXClose were asked for
+	cxRemoteAsked  []CXRemote     // what CXRemote was asked for
+	cxRemoteAnswer CXRemoteAnswer // what "cx remote" answers
 }
 
 // askedRule is a rule that the backend was asked for, and its list.
@@ -220,6 +224,38 @@ func (b *fakeBackend) CXFiles() ([]string, error) {
 		return nil, b.cxErr
 	}
 	return b.cxFiles, nil
+}
+
+func (b *fakeBackend) CXOpen(_ context.Context, name string, addresses []string) (CXStatus, error) {
+	return b.cxAccessed("open", name, addresses)
+}
+
+func (b *fakeBackend) CXClose(_ context.Context, name string, addresses []string) (CXStatus, error) {
+	return b.cxAccessed("close", name, addresses)
+}
+
+func (b *fakeBackend) cxAccessed(action, name string, addresses []string) (CXStatus, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, "cx "+action+" "+name)
+	b.cxAccess = append(b.cxAccess, addresses)
+	if b.cxErr != nil {
+		return CXStatus{}, b.cxErr
+	}
+	st := b.cxOf(name)
+	st.Remote = addresses
+	return st, nil
+}
+
+func (b *fakeBackend) CXRemote(_ context.Context, ask CXRemote) (CXRemoteAnswer, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, "cx remote "+ask.Address+" "+ask.Command)
+	b.cxRemoteAsked = append(b.cxRemoteAsked, ask)
+	if b.cxErr != nil {
+		return CXRemoteAnswer{}, b.cxErr
+	}
+	return b.cxRemoteAnswer, nil
 }
 
 // cxOf is the instance with the name as the test says of it.

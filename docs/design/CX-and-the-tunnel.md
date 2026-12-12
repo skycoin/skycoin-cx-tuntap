@@ -326,6 +326,10 @@ the instance, and read its state and its log. None is the default. A
 run of `cx run` is never open to another machine: only an instance that
 the administrator of this machine saved.
 
+*(2026-12-12, as built: the word `any` in place of the addresses opens
+an instance to every peer of this machine, and `cx open` and `cx close`
+change the list afterwards. See "As built" below.)*
+
 **The listener.** While the tunnel is up and at least one instance has
 `remote`, the server listens on TCP, on the address of this machine in
 the tunnel and on no other, at the port `cx.remote_port` of
@@ -345,7 +349,9 @@ open a connection through the tunnel. So the request must come from the
 server of that machine, which alone has its private key.
 
 1. The asker sends its public key. The answer is a number that is used
-   once (32 random bytes), kept for 30 seconds.
+   once (32 random bytes), kept for 30 seconds. *(As built: the number
+   lives as long as the connection, at most ten seconds, and both sides
+   give one. See below.)*
 2. The asker sends the command with a proof: HMAC-SHA256 over the
    number, the command, the name and the count of lines. The key of the
    HMAC is made from the secret that the two machines share by their
@@ -362,10 +368,170 @@ a peer does not learn which instances there are.
 
 **The limits.** A request is at most 4 KiB, an answer of `logs` at most
 200 lines. Eight connections at once, ten seconds for each, 64 numbers
-alive at once and 4 for one address. No `.cx` file is sent: a peer runs
+alive at once and 4 for one address. *(As built: no table of numbers;
+eight connections at once and two of one address.)* No `.cx` file is
+sent: a peer runs
 what the administrator of this machine put in his folder and saved as an
 instance, with the arguments he gave it. Every request is in the log of
 the server, with the address it came from.
+
+**As built (2026-12-12).** The protocol is the package
+`internal/remote`, and what the server does with it is
+`internal/engine/cxremote.go`. `config.json` is version 8 with it.
+
+*Who may ask is managed on the machine that is asked.*
+
+- A new instance is open to nobody. This is the default on a hub and on
+  a client: no client starts a program of the hub until the
+  administrator of the hub says so, for that instance.
+- `tuntap cx add -remote 10.10.0.2,10.10.0.3 <name> <file.cx>` opens
+  the instance to these peers when it is made.
+- `tuntap cx open <name> <address> [address ...]` opens a saved instance
+  to more peers. `tuntap cx close <name> <address> [address ...]` takes
+  it away from them, and `tuntap cx close <name>` from everybody.
+- `any` in place of the addresses is every peer of this machine: on a
+  hub, every client it has, also one that is added later. It is one
+  word for the administrator who wants that, and it is not the
+  default. `any` means every peer, and not every machine: the proof
+  below is asked of each.
+- `tuntap cx list` says who an instance is open to. A change is saved
+  in `config.json` and holds from the next request on; the process of
+  the instance is not touched by it.
+- A list has at most 16 addresses. An address is one address of a peer
+  in the tunnel, of either family; a network is refused, so that
+  nobody opens an instance to more than he reads.
+
+*The protocol.* Lines of JSON on one connection:
+
+    asker  {"tuntap":"cx-remote/1","key":"<public key>","number":"<32 bytes>"}
+    asked  {"number":"<32 bytes>"}
+    asker  {"command":"start","name":"worker","lines":0,"proof":"<32 bytes>"}
+    asked  {"instances":[...],"lines":[...]}   or   {"error":"..."}
+    asked  {"proof":"<32 bytes>"}
+
+and `{"refused":true}` in place of any line of the machine that is
+asked. It differs from the design above in four things:
+
+- The number belongs to the connection. A connection has ten seconds
+  to ask, and its number is gone with it. So no number is kept for 30
+  seconds, and there is no table of numbers to fill.
+- Both machines give a number, and each proof is over both.
+- The answer has a proof too, over both numbers and the answer. Without
+  it a program of the other machine that listens at the port, when its
+  server does not, could answer for the server: "it is running". The
+  asker takes no answer without the proof. A refusal has none, and a
+  refusal says nothing.
+- The key of the proof has a direction: the public key of the asker
+  goes into it first. The key of "A asks B" is not the key of "B asks
+  A".
+
+*The limits.* Eight connections at once and two of one address; one
+more is closed without a line. A request is at most 4 KiB. The asker
+waits 30 seconds for the answer, since a stop takes up to five. `logs`
+gives the last 50 lines, and at most 200 with `-lines`; an answer is at
+most 256 KiB, and a log that is longer loses its oldest lines.
+
+*What is refused.* One answer, whatever the reason: the address is of
+no peer; the key is not that peer's; the proof is wrong; there is no
+instance of the name; it is a run; it is not open to this peer. `list`
+is refused the same way for a peer that nothing is open to. The log of
+the server says the reason, at most once a second, with a count of the
+ones it did not say.
+
+*What a peer is told.* Of an instance: its name, its state, when it
+started and ended, its exit code, and whether something is wrong with
+it. Never its file, its arguments, its libraries, its words of
+`control`, or the text of an error, which can name files of this
+machine. When a command that the peer may ask fails, it is told that
+the instance "runs already", or that the log of the server of this
+machine says why.
+
+*Who can be asked.* A peer of the machine that asks: a client asks its
+hub, and a hub its clients. A client cannot ask another client, since
+it has no key of it; asking through the hub is not built.
+
+*The listener.* On each address of the machine in the tunnel, so on
+two for a machine with addresses of both families. The server looks
+once a second: it listens while the tunnel is up and a saved instance
+is open to somebody, and closes the port when not. An address that
+Windows does not have yet is tried again, and the log says so once.
+
+*The private key.* It is read for each request and cleared after it,
+as for the tunnel. The server keeps no copy for this use.
+
+*The window.* `cx open`, `cx close` and `cx remote` are commands that
+change something, so the window asks before it runs one, as for every
+such command.
+
+**What was shown (2026-12-12).**
+
+- The protocol (`internal/remote/remote_test.go`): a request and its
+  answer over pipes and over TCP; every kind of refusal gives the same
+  bytes; a request that is sent a second time is refused; the key of
+  one direction is good for no other; a change of any field of the
+  request, or of the answer, breaks the proof; the limits of the
+  connections hold; many refusals are few lines of the log; `Close`
+  waits for what is being done. With the race detector too.
+- The list of an instance (`internal/cxmgr/remote_test.go`, and the
+  tests of `internal/state`): what a list may name; `any`; opening and
+  closing; the change while the process runs, which is not touched; a
+  run that names peers is refused; a file of version 7 is read with
+  every instance open to nobody.
+- The engine (`internal/engine/cxremote_test.go`), with a hub and two
+  clients, each a server of its own, and the tunnel between them in
+  memory: list, start, log, restart and stop from the client; the
+  refusal for an instance that is not open, for one that is not there
+  and for a run, all with one sentence, and nothing started; open to
+  one client, to both, to one again, to `any`, to nobody, with
+  `config.json` following; a machine that is no peer, and one with the
+  address of a peer and another key, are refused under `any`; the port
+  is open only while the tunnel is up and an instance is open; another
+  program at the port of the hub cannot answer for it.
+- On the hub as SYSTEM: the tests of the protocol, with TCP of
+  Windows, and of the list.
+- On the pair, under the service. On the hub `cx add -enable net
+  -remote 10.10.0.2 echo-server examples/echo-server.cx 10.10.0.1
+  7007`, and `hello` with no `-remote`. The hub then listened at
+  `10.10.0.1:51821` and `[fd00::1]:51821`, and at nothing before. On
+  the client `cx remote 10.10.0.1 list` named `echo-server` and not
+  `hello`; `start echo-server` said `running`; a program of the client
+  (`echo-client.cx`) connected to it through the tunnel and read `got
+  back: hello through the tunnel`; `logs echo-server` gave the four
+  lines of the hub's program; `restart` and `stop` did that. A second
+  `start` said `10.10.0.1 says: the instance "echo-server" runs
+  already`. `start hello`, `logs hello` and `stop nobody` gave the one
+  refusal. The port answered at `10.10.0.1` and not at `192.168.1.138`,
+  the address of the hub in the network.
+- The management, on the pair. After `cx close echo-server` on the hub
+  nothing listened, and the client was told that the hub cannot be
+  reached at the port. After `cx open hello any` the client listed and
+  started `hello` and read `Hello World!` from its log, and
+  `echo-server` was refused. After `cx open hello 10.10.0.2 10.10.0.3`
+  and `cx close hello 10.10.0.2` the client was refused, list and
+  start. After `cx open hello 10.10.0.2` and a restart of the service
+  of the hub, the hub listened again and `cx list` said `open to
+  10.10.0.3, 10.10.0.2`: the list is in `config.json`, now version 8.
+- With `10.10.0.2` on the deny list of the hub the client reached
+  nothing of it, the port neither; without it, again. With the tunnel
+  of the client down `cx remote` said so and sent nothing. `cx remote
+  10.10.0.3 list` on the client said that no peer has the address.
+- The other way: the client saved `hello` with `-remote 10.10.0.1`,
+  listened at `10.10.0.2:51821`, and the hub listed and started it and
+  read its log.
+- The log of each server has a line for each request, as `cx remote:
+  10.10.0.2 asked to start "echo-server": it is running` and `cx
+  remote: 10.10.0.2 is refused: it asked to start "hello", and no saved
+  instance of that name is open to it`.
+
+Seen on the way, and not of this change: after the restart of the
+service of the hub, the client reached the hub again after about 25
+seconds (its ping timed out too), and the two requests in that time
+said that the hub cannot be reached.
+
+Not run: two clients on real machines (the pair has one; the test of
+the engine has two); a request to the address of IPv6 of the hub (the
+allow list of the pair has the network of IPv4 only); the limits of the
+connections against the real service; the commands through the window.
 
 ## 7. config.json
 
@@ -374,6 +540,8 @@ Each part adds one field to an instance, and the remote start one to
 none. As the playbook says (section 5.5), each change of the file is a
 new version with its step: 6 with `events`, 7 with `control`, 8 with
 `remote` and `cx.remote_port`.
+
+*(2026-12-12: all three are built, and the file is version 8.)*
 
 ## 8. For the security review
 
@@ -388,3 +556,21 @@ new version with its step: 6 with `events`, 7 with `control`, 8 with
 - Events tell a program who talks to whom, as `conns` tells an
   administrator. The kind `conns` is the one to give with care.
 - macOS and Linux: not run. The account of CX there is M7 and M9.
+
+Added with the remote start (2026-12-12):
+
+- The port of the remote start is the first TCP port that the server
+  opens. It is open only at the addresses of the tunnel, and only while
+  an instance is open to somebody. What it reads before the proof is
+  two lines of at most 4 KiB, from at most eight connections.
+- `any` opens an instance to every peer, also one that is added later.
+  It is given by the administrator, for one instance, and it is not the
+  default.
+- A peer that may start an instance starts it as often as it likes.
+  What runs then is the file and the arguments that the administrator
+  of this machine saved, with the rights he gave it: with `control`
+  too, when the instance has it.
+- A CX program cannot ask for the remote start, or change who an
+  instance is open to: `control` has no word for it.
+- The answer is proved as the request is. A refusal is not, so a
+  program at the port can make the asker read "refused", and no more.
