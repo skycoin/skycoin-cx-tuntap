@@ -477,6 +477,8 @@ CX manager
            Open: S4-01 (medium, high impact; CX as SYSTEM; close
            before S10), and S4-08, S4-10 to S4-14 (low, with an owner
            each). M4 is closed.
+           2026-12-12: S4-08 was fixed with M5 (e79d267), and is
+           marked so now in docs/reviews/S4.md.
            What ran: tools/check; the tests with -race; the real-cx
            tests with cx from v0.9.0-alpha2 built for macOS, including
            the sandbox escape; FuzzParse for 60 minutes (501,316,037
