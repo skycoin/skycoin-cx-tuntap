@@ -93,8 +93,9 @@ type process struct {
 	inputErr  error
 	log       io.WriteCloser
 	// input is what the process is still to be told on its standard
-	// input (events.go); nil for an instance that is told nothing. first
-	// says that it was told how things are, which it is told once.
+	// input: events (events.go) and answers (control.go); nil for an
+	// instance that is told nothing. first says that it was told how
+	// things are, which it is told once.
 	input *input
 	first bool
 	// stop says that the process was asked to end: no restart follows.
@@ -216,13 +217,27 @@ func (m *Manager) launch(inst *instance) (*process, error) {
 		}
 		return nil, err
 	}
+	// What the process is told, and what it may ask. A command is a line
+	// of its output, so the output goes through the one who reads them.
+	var (
+		in     *input
+		asker  *asker
+		stdout io.Writer = log
+	)
+	if len(inst.def.Events) > 0 || len(inst.def.Control) > 0 {
+		in = newInput()
+	}
+	if len(inst.def.Control) > 0 {
+		asker = newAsker(inst.def.Name, inst.def.Control, in, m.log.Printf)
+		stdout = &asks{log: log, asker: asker}
+	}
 	tree, err := m.opts.System.Start(Run{
 		Name:    inst.def.Name,
 		Program: m.opts.Program,
 		Args:    cxArguments(inst.def, m.opts.Programs, prog.path, dir),
 		Dir:     dir,
 		Stdin:   reader,
-		Stdout:  log,
+		Stdout:  stdout,
 		Stderr:  log,
 		Memory:  inst.def.Memory,
 	})
@@ -234,13 +249,18 @@ func (m *Manager) launch(inst *instance) (*process, error) {
 		}
 		return nil, errors.Join(fmt.Errorf("starting cx: %w", err))
 	}
-	proc := &process{tree: tree, stdin: writer, log: log, done: make(chan struct{})}
-	if len(inst.def.Events) > 0 {
+	proc := &process{tree: tree, stdin: writer, log: log, input: in,
+		done: make(chan struct{})}
+	if in != nil {
 		// One goroutine writes what the process is told. It ends with the
 		// process, and Close waits for it (rule C3).
-		proc.input = newInput()
 		m.runners.Add(1)
 		go m.tell(proc)
+	}
+	if asker != nil {
+		// And one does what the process asks, in the same way.
+		m.runners.Add(1)
+		go m.serve(asker)
 	}
 	return proc, nil
 }
@@ -437,7 +457,7 @@ func (m *Manager) ended(inst *instance, proc *process, exit Exit) (
 		}
 	}
 	if proc.input != nil {
-		proc.input.end() // the goroutine that writes to the process ends
+		proc.input.end() // the goroutines that work for its input end
 	}
 	inst.proc, inst.pid, inst.endedAt = nil, 0, time.Now()
 	if proc.stop {
@@ -520,13 +540,29 @@ func (m *Manager) endProcess(proc *process) error {
 	if err := proc.closeInput(); err != nil {
 		errs = append(errs, fmt.Errorf("closing the input of the process: %w", err))
 	}
+	// A program that is told events, or that may ask, reads its input by
+	// what it is. It gets a moment to end by itself at the end of its
+	// input, before it is asked with a signal: a CX program cannot catch
+	// one, so the signal ends it at once. (Windows has no such signal,
+	// and the end of the input is all a process is told there.) The
+	// moment is part of the time of the stop, and not added to it.
+	left := m.stopTimeout
+	if proc.input != nil {
+		grace := min(inputGrace, m.stopTimeout/4)
+		left -= grace
+		select {
+		case <-proc.done:
+			return errors.Join(errs...)
+		case <-time.After(grace):
+		}
+	}
 	if err := proc.tree.Ask(); err != nil {
 		errs = append(errs, fmt.Errorf("asking the process to end: %w", err))
 	}
 	select {
 	case <-proc.done:
 		return errors.Join(errs...)
-	case <-time.After(m.stopTimeout):
+	case <-time.After(left):
 	}
 	// Its time is over.
 	if err := proc.tree.Kill(); err != nil {

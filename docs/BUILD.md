@@ -377,11 +377,11 @@ command keeps the name it had.
     tuntap cx files [-json]   the .cx files an instance can run
     tuntap cx add [-autostart] [-restart never|on-failure|always]
                       [-memory <size>] [-enable <libraries>] [-events <kinds>]
-                      <name> <file.cx> [args]
+                      [-control <words>] <name> <file.cx> [args]
     tuntap cx remove <name>
     tuntap cx start | stop | restart <name>
     tuntap cx run [-memory <size>] [-enable <libraries>] [-events <kinds>]
-                      <file.cx> [args]
+                      [-control <words>] <file.cx> [args]
     tuntap cx logs [-lines N] [-json] <name>
 
 `tuntap help` prints all of this, and a word that is not a command says
@@ -547,7 +547,7 @@ has the rights of that user and nothing more (S5-17).
 ### config.json
 
     {
-      "version": 6,
+      "version": 7,
       "address": "10.10.0.2",
       "routes": [
         "10.10.0.0/24"
@@ -577,12 +577,13 @@ has the rights of that user and nothing more (S5-17).
       }
     }
 
-The file is written with empty lists as `[]`. A file of version 1 to 5
+The file is written with empty lists as `[]`. A file of version 1 to 6
 is read with what is missing as empty or off (default "deny" for
 version 1, no CX instances for versions 1 and 2, no `dns` and the kill
 switch off for versions 1 to 3, one address for versions 1 to 4, no
-`events` in a CX instance for versions 3 to 5) and is written as
-version 6 the next time the server saves it.
+`events` in a CX instance for versions 3 to 5, no `control` in one for
+versions 3 to 6) and is written as version 7 the next time the server
+saves it.
 
 address
   The address of this machine in the tunnel. Every machine needs
@@ -663,9 +664,10 @@ cx
   `name`, `file` (relative to `C:\Program Files\tuntap\cx`), `args`,
   `autostart`, `restart` (`never`, `on-failure` or `always`), `memory`
   (bytes, 64 MiB to 1 TiB, default 256 MiB), `enable` (CX system
-  libraries or `lib.Operation` names), and `events` (what the program
+  libraries or `lib.Operation` names), `events` (what the program
   is told of the tunnel: `tunnel`, `peers`, `conns`; none when left
-  out). `tuntap cx add` and
+  out), and `control` (what the program may ask the server: `status`,
+  `lists`, `peers`, `tunnel`; none when left out). `tuntap cx add` and
   `cx remove` update `config.json`; hand edits apply at the next start
   of the server.
 
@@ -1146,6 +1148,50 @@ is 0 where the protocol has none. The server does not wait for a
 program: one that reads too slowly loses lines, and reads `event lost
 <n>` where they are missing. A stop is the end of the input, which
 `os.InputLineRead` gives as -1.
+
+**A program that asks the server.** With `-control` an instance names
+what its program may ask. None is the default, and then a program can
+ask nothing. The program asks with a line of its output that begins with
+`@tuntap `, and reads the answer as one line of its input. The example
+asks what its arguments say, prints the answer, and ends with the code 0
+when the answer is `ok`, and with 1 when it is not:
+
+    tuntap cx run -control status examples/control.cx status
+    tuntap cx logs control
+
+    @tuntap status
+    answer: ok state=up role=hub address=10.10.0.1 peers=1 online=1
+
+| Word | What the program may ask |
+| --- | --- |
+| `status` | `status`, `peer list`, `allow list`, `deny list` |
+| `lists` | `allow add <rule>`, `allow remove <rule>`, `deny add <rule>`, `deny remove <rule>` |
+| `peers` | `peer add <public key> <address> [endpoint]`, `peer remove <public key>` |
+| `tunnel` | `up`, `down` |
+
+Each command does what the command of `tuntap` with the same words does,
+and `config.json` is written as for it. The answer is one of three:
+
+| The answer begins with | What it says |
+| --- | --- |
+| `ok` | It is done. After it comes what was asked for: `state=… role=… address=… peers=<count> online=<count>` for `status`; the count and the rules for a list, as `ok 2 10.10.0.0/24 10.10.0.9/32`; the count and `<public key>,<address>,<online or offline>` of each peer for `peer list`. |
+| `refused` | The instance may not ask this: its `control` has not the word. Nothing was done. Also when the program asks too fast. |
+| `error` | It is no command of the table, or the command failed. The reason follows, as `tuntap` would say it. |
+
+Nothing else can be asked: not the kill switch, not `key`, not another
+CX instance, not a file. A command is one line of at most 1024 bytes,
+and an answer one of at most 4096; a list that is longer is cut after a
+whole rule, and the count in front is that of all. A program may ask 20
+times at once and 10 times a second after that. Its commands are done
+one after another, and each is in the log of the server with what came
+of it, as `cx guard: asked "deny add 10.10.0.9": ok`. A program that
+has `-events` too reads answers and events on the same input: an event
+begins with `event`, and an answer never does.
+
+A program with `lists`, `peers` or `tunnel` changes what the machine
+lets through. The word is given by an administrator, for one instance,
+and the program is still code from others: give the word as you would
+give the command.
 
 The other uses of CX with the tunnel are in
 `docs/design/CX-and-the-tunnel.md`.

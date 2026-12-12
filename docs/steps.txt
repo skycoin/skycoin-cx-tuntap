@@ -483,6 +483,25 @@ CX manager
                and "conns" read, and not from the packet path. The
                server never waits for a program. Shown with
                events.cx under the service on the pair.
+               Use 4, the same day: an instance names what its
+               program may ask the server ("control" in config.json,
+               which is version 7 with it; -control of "cx add" and
+               "cx run"; the words status, lists, peers, tunnel). The
+               program asks with a line of its output that begins
+               with "@tuntap ", and reads one line as the answer: ok,
+               refused or error. The server checks the word, does
+               what the command of the CLI does, and writes each
+               command in its log. Shown with control.cx under the
+               service on the pair: a program on the hub put the
+               client on the deny list and took it off again, and the
+               ping of the client followed.
+               Found on the way, and fixed with tests: on macOS a
+               stop could say "operation not permitted" when the
+               program ended at the same moment (cxproc_other.go); a
+               program that reads its input is given half a second
+               to end by itself at a stop before the signal, inside
+               the five seconds; and one test of the firewall rule
+               read a warning before it was written.
   [x] R4   Tech and code review of M4.
            2026-12-08: the review is in docs/reviews/R4.md, by Codex:
            pass after fixes. R4-01 (medium; S4-02) is fixed in

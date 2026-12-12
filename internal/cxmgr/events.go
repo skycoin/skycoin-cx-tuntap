@@ -35,7 +35,7 @@ const (
 	// MaxLine is how long a line may be that a process is told, without
 	// the end of the line.
 	MaxLine = 512
-	// queueLines is how many lines wait for a process at the most.
+	// queueLines is how many events wait for a process at the most.
 	queueLines = 256
 	// lostLine begins the line that says how many lines were lost.
 	lostLine = "event lost "
@@ -64,28 +64,41 @@ func validLine(line string) bool {
 	return !hasControl(line)
 }
 
-// input is what a process is still to be told on its standard input: a
-// queue of lines, and how many did not fit.
+// input is what a process is still to be told on its standard input:
+// the lines that wait, and how many did not fit. The events have a queue
+// and the answers to what the process asked (control.go) have another, so
+// that many events do not keep an answer waiting.
 type input struct {
 	mu sync.Mutex
-	// queue has the lines that wait. Only tell takes from it. It is
-	// closed when the process ended.
-	queue chan string
+	// events and answers have the lines that wait. Only tell takes from
+	// them.
+	events  chan string
+	answers chan string
 	// lost counts the lines that did not fit since the last one that did.
 	lost uint64
 	// over says that the process is told nothing more: it ended, or its
-	// input is closed.
+	// input is closed. done is closed then.
 	over bool
+	done chan struct{}
 }
 
 func newInput() *input {
-	return &input{queue: make(chan string, queueLines)}
+	return &input{
+		events:  make(chan string, queueLines),
+		answers: make(chan string, answerLines),
+		done:    make(chan struct{}),
+	}
 }
 
-// event puts line in the queue, and never waits. When the queue is full
-// the line is dropped and counted; the count goes in front of the next
-// line that fits.
-func (in *input) event(line string) {
+// event puts the line of an event in its queue, and answer the line of an
+// answer in its own. Neither ever waits.
+func (in *input) event(line string)  { in.put(in.events, line) }
+func (in *input) answer(line string) { in.put(in.answers, line) }
+
+// put puts line in the queue, and never waits. When the queue is full the
+// line is dropped and counted; the count goes in front of the next line
+// that fits.
+func (in *input) put(queue chan string, line string) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	if in.over {
@@ -93,47 +106,60 @@ func (in *input) event(line string) {
 	}
 	// Nothing but this puts lines in while the mutex is held, so what
 	// has room now has room below.
-	room := cap(in.queue) - len(in.queue)
+	room := cap(queue) - len(queue)
 	if in.lost > 0 {
 		if room < 2 {
 			in.lost++
 			return
 		}
-		in.queue <- lostLine + strconv.FormatUint(in.lost, 10)
+		queue <- lostLine + strconv.FormatUint(in.lost, 10)
 		in.lost = 0
 	} else if room < 1 {
 		in.lost++
 		return
 	}
-	in.queue <- line
+	queue <- line
 }
 
-// end says that the process is told nothing more. The queue is closed, so
-// that the goroutine that writes it ends. It may be said more than once.
+// end says that the process is told nothing more: the goroutines that
+// work for its input end. It may be said more than once.
 func (in *input) end() {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	if !in.over {
 		in.over = true
-		close(in.queue)
+		close(in.done)
 	}
 }
 
-// tell writes the lines of the queue to the input of the process, one
-// after another. It is the one goroutine that writes there. It ends when
-// the process ended (ended closes the queue), or when a line cannot be
-// written: the input is closed then, at a stop, or the process is gone.
+// tell writes the lines that wait to the input of the process, one after
+// another, an answer before an event. It is the one goroutine that writes
+// there. It ends when the process ended (ended says so), or when a line
+// cannot be written: the input is closed then, at a stop, or the process
+// is gone.
 //
 // A program that does not read keeps this goroutine in its write. The
 // close of the input ends that, and so does the end of the process; the
 // stop of an instance does the first and then the second.
 func (m *Manager) tell(proc *process) {
 	defer m.runners.Done()
-	for line := range proc.input.queue {
+	in := proc.input
+	for {
+		var line string
+		select {
+		case line = <-in.answers:
+		default:
+			select {
+			case <-in.done:
+				return
+			case line = <-in.answers:
+			case line = <-in.events:
+			}
+		}
 		if _, err := io.WriteString(proc.stdin, line+"\n"); err != nil {
 			// Not said in the log: it is how every stop looks from
 			// here.
-			proc.input.end()
+			in.end()
 			return
 		}
 	}
@@ -160,7 +186,8 @@ func (m *Manager) EventKinds() []string {
 // told says whether the instance has a process that is told events now.
 // The mutex is held.
 func told(inst *instance) bool {
-	return inst.proc != nil && inst.proc.input != nil && !inst.proc.stop
+	return inst.proc != nil && inst.proc.input != nil && !inst.proc.stop &&
+		len(inst.def.Events) > 0
 }
 
 // Events tells the processes what is new. kinds are the kinds that were

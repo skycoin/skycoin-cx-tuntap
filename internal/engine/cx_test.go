@@ -57,6 +57,19 @@ func standInCX(args []string) int {
 				fmt.Println("read: " + lines.Text())
 			}
 			return 0
+		case filepath.Base(args[n]) == "ask.cx":
+			// It asks the server what its arguments say, prints the
+			// answer, and waits for the end of its input.
+			var words []string
+			for _, arg := range args[n+1:] {
+				words = append(words, strings.TrimPrefix(arg, "++"))
+			}
+			fmt.Println("@tuntap " + strings.Join(words, " "))
+			lines := bufio.NewScanner(os.Stdin)
+			for lines.Scan() {
+				fmt.Println("answer: " + lines.Text())
+			}
+			return 0
 		default:
 			return 0
 		}
@@ -221,7 +234,7 @@ func sameCXInstances(a, b []state.CXInstance) bool {
 		if x.Name != y.Name || x.File != y.File || x.Autostart != y.Autostart ||
 			x.Restart != y.Restart || x.Memory != y.Memory ||
 			!slices.Equal(x.Args, y.Args) || !slices.Equal(x.Enable, y.Enable) ||
-			!slices.Equal(x.Events, y.Events) {
+			!slices.Equal(x.Events, y.Events) || !slices.Equal(x.Control, y.Control) {
 			return false
 		}
 	}
@@ -370,14 +383,16 @@ func TestCXAddSavesAnInstanceAndItIsThereAtTheNextStart(t *testing.T) {
 
 	st, err := te.e.CXAdd(ctx, api.CXConfig{Name: "worker", File: "a.cx",
 		Args: []string{"-v"}, Autostart: true, Restart: "on-failure",
-		Memory: 128 << 20, Enable: []string{"file"}, Events: []string{"tunnel", "peers"}})
+		Memory: 128 << 20, Enable: []string{"file"}, Events: []string{"tunnel", "peers"},
+		Control: []string{"status"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if st.Name != "worker" || st.File != "a.cx" || !slices.Equal(st.Args, []string{"-v"}) ||
 		!st.Autostart || st.Restart != "on-failure" || st.Memory != 128<<20 ||
 		!slices.Equal(st.Enable, []string{"file"}) ||
-		!slices.Equal(st.Events, []string{"tunnel", "peers"}) || st.State != api.CXStateStopped ||
+		!slices.Equal(st.Events, []string{"tunnel", "peers"}) ||
+		!slices.Equal(st.Control, []string{"status"}) || st.State != api.CXStateStopped ||
 		st.PID != 0 || st.Run {
 		t.Errorf("the engine says %+v", st)
 	}
@@ -387,7 +402,8 @@ func TestCXAddSavesAnInstanceAndItIsThereAtTheNextStart(t *testing.T) {
 	// Saved in config.json, with every field.
 	want := state.CXInstance{Name: "worker", File: "a.cx", Args: []string{"-v"},
 		Autostart: true, Restart: state.RestartOnFailure, Memory: 128 << 20,
-		Enable: []string{"file"}, Events: []string{"tunnel", "peers"}}
+		Enable: []string{"file"}, Events: []string{"tunnel", "peers"},
+		Control: []string{"status"}}
 	if got := te.store.cfg.CX.Instances; !sameCXInstances(got, []state.CXInstance{want}) {
 		t.Errorf("config.json has %+v, want %+v", got, want)
 	}
@@ -398,7 +414,8 @@ func TestCXAddSavesAnInstanceAndItIsThereAtTheNextStart(t *testing.T) {
 	plain := te.e.CXList()[0]
 	if plain.Restart != "never" || plain.Memory != state.DefaultCXMemory || plain.Enable == nil ||
 		len(plain.Enable) != 0 || plain.Args == nil || len(plain.Args) != 0 ||
-		plain.Events == nil || len(plain.Events) != 0 {
+		plain.Events == nil || len(plain.Events) != 0 ||
+		plain.Control == nil || len(plain.Control) != 0 {
 		t.Errorf("the engine says %+v, want the values of what was left out", plain)
 	}
 

@@ -17,6 +17,11 @@ const (
 	// StopTimeout is how long a process gets to end after it was asked
 	// to. Then it is killed, with every process it started.
 	StopTimeout = 5 * time.Second
+	// inputGrace is how long a process that reads its input, as one that
+	// is told events, gets to end by itself at the end of its input
+	// before it is asked to end with a signal. It is part of StopTimeout,
+	// and no more than a quarter of it.
+	inputGrace = 500 * time.Millisecond
 	// restartMin is the first wait before an instance that ended by
 	// itself is started again. It doubles each time, up to restartMax,
 	// and is restartMin again for an instance that ran for restartRan.
@@ -76,6 +81,13 @@ type Options struct {
 	// (svc.CXProcesses). nil is none: an instance says then that it
 	// cannot be started.
 	System System
+	// Control does what a process asked with a line of its output
+	// (control.go), and returns the answer: one line that begins with
+	// "ok", "refused" or "error". The engine gives it; it checks the
+	// words of the instance. It is called by one goroutine for each
+	// process, with no mutex of the manager held. nil answers every
+	// command with an error.
+	Control func(Command) string
 	// Logger is where the manager logs. nil is log.Default().
 	Logger *log.Logger
 

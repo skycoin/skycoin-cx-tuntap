@@ -26,6 +26,7 @@ func aCXInstance() CXInstance {
 		Memory:    512 << 20,
 		Enable:    []string{"file"},
 		Events:    []string{"tunnel", "conns"},
+		Control:   []string{"status", "lists"},
 	}
 }
 
@@ -43,7 +44,7 @@ func TestParseConfigBringsAnInstanceIntoOneForm(t *testing.T) {
 	}
 	want := CXInstance{Name: "ticker", File: "ticker.cx", Args: []string{},
 		Restart: RestartNever, Memory: DefaultCXMemory, Enable: []string{},
-		Events: []string{}}
+		Events: []string{}, Control: []string{}}
 	if !sameInstances(got.CX.Instances, []CXInstance{want}) {
 		t.Fatalf(" got %+v\nwant %+v", got.CX.Instances, want)
 	}
@@ -53,7 +54,7 @@ func TestParseConfigBringsAnInstanceIntoOneForm(t *testing.T) {
 	}
 	for _, field := range []string{`"name": "ticker"`, `"file": "ticker.cx"`,
 		`"args": []`, `"autostart": false`, `"restart": "never"`,
-		`"memory": 268435456`, `"enable": []`, `"events": []`} {
+		`"memory": 268435456`, `"enable": []`, `"events": []`, `"control": []`} {
 		if !strings.Contains(string(data), field) {
 			t.Errorf("the file written has no %s:\n%s", field, data)
 		}
@@ -202,6 +203,12 @@ func TestCXInstanceRefusesWhatCannotBeUsed(t *testing.T) {
 			`instance "worker" is told the events "peers" twice`},
 		{"an event in upper case", func(i *CXInstance) { i.Events = []string{"Tunnel"} },
 			`is told the events "Tunnel"`},
+		{"a control that is no word", func(i *CXInstance) { i.Control = []string{"status", "cx"} },
+			`instance "worker" has the control "cx": it is one of status, lists, peers, tunnel`},
+		{"a control twice", func(i *CXInstance) { i.Control = []string{"lists", "lists"} },
+			`instance "worker" has the control "lists" twice`},
+		{"every control in one word", func(i *CXInstance) { i.Control = []string{"all"} },
+			`has the control "all"`},
 	}
 	for _, tt := range tests {
 		instance := aCXInstance()
@@ -271,6 +278,46 @@ func TestCXInstanceTakesWhatCanBeUsed(t *testing.T) {
 		if err := instance.Validate(); err != nil {
 			t.Errorf("the events %q are refused: %v", events, err)
 		}
+	}
+	// And every word of the control.
+	for _, control := range [][]string{{"tunnel", "peers", "lists", "status"}, {"status"}, {}} {
+		instance.Control = control
+		if err := instance.Validate(); err != nil {
+			t.Errorf("the control %q is refused: %v", control, err)
+		}
+	}
+}
+
+// TestAnInstanceOfAnOlderVersionMayAskNothing: "control" came with version
+// 7. An instance of a file of version 6 has none: it is read with none,
+// so its program may ask nothing, and the file is written with the field.
+func TestAnInstanceOfAnOlderVersionMayAskNothing(t *testing.T) {
+	doc := `{"version": 6, "address": "10.10.0.2", "cx": {"instances": [
+	  {"name": "worker", "file": "worker.cx", "args": [], "autostart": true,
+	   "restart": "always", "memory": 268435456, "enable": [], "events": ["tunnel"]}
+	]}}`
+	got, err := ParseConfig([]byte(doc))
+	if err != nil {
+		t.Fatalf("a file of version 6 is refused: %v", err)
+	}
+	if len(got.CX.Instances) != 1 || got.CX.Instances[0].Control == nil ||
+		len(got.CX.Instances[0].Control) != 0 {
+		t.Fatalf("the instances are %+v, want one that may ask nothing", got.CX.Instances)
+	}
+	if got.Version != ConfigVersion || ConfigVersion < 7 {
+		t.Errorf("the config has version %d, want %d, which is 7 or later", got.Version, ConfigVersion)
+	}
+	data := string(mustMarshal(t, got))
+	if !strings.Contains(data, `"control":[]`) && !strings.Contains(data, `"control": []`) {
+		t.Errorf("the file written has no empty control:\n%s", data)
+	}
+	with := strings.Replace(doc, `"events": ["tunnel"]`, `"events": ["tunnel"], "control": ["lists", "status"]`, 1)
+	got, err = ParseConfig([]byte(with))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.CX.Instances[0].Control, []string{"lists", "status"}) {
+		t.Errorf("the control is %q, want lists and status", got.CX.Instances[0].Control)
 	}
 }
 

@@ -22,10 +22,10 @@ import (
 //	tuntap cx logs [-lines N] [-json] <name>
 //	tuntap cx add [-autostart] [-restart never|on-failure|always]
 //	                [-memory <size>] [-enable <libraries>] [-events <kinds>]
-//	                <name> <file.cx> [arguments]
+//	                [-control <words>] <name> <file.cx> [arguments]
 //	tuntap cx remove <name>
 //	tuntap cx run [-memory <size>] [-enable <libraries>] [-events <kinds>]
-//	                <file.cx> [arguments]
+//	                [-control <words>] <file.cx> [arguments]
 //
 // The flags of add and of run go before the file: everything after the
 // file is the program's, also what looks like a flag.
@@ -160,6 +160,7 @@ func cxProgramCommand(sub string, args []string,
 		memory   memoryFlag
 		enable   string
 		events   string
+		control  string
 	)
 	f := flags("cx " + sub)
 	if sub == "add" {
@@ -176,6 +177,9 @@ func cxProgramCommand(sub string, args []string,
 	f.StringVar(&events, "events", "",
 		"what the program is told of the tunnel, as lines on its standard input: tunnel, "+
 			"peers and conns, as tunnel,peers (nothing when left out)")
+	f.StringVar(&control, "control", "",
+		"what the program may ask of the server with a line \"@tuntap <command>\" on its "+
+			"standard output: status, lists, peers and tunnel, as status,lists (nothing when left out)")
 	if err := f.Parse(args); err != nil {
 		return nil, false, nil, false
 	}
@@ -190,7 +194,7 @@ func cxProgramCommand(sub string, args []string,
 		}
 		instance.Name, instance.File, instance.Args = given[0], given[1], given[2:]
 		instance.Memory, instance.Enable = memory.bytes, splitList(enable)
-		instance.Events = splitList(events)
+		instance.Events, instance.Control = splitList(events), splitList(control)
 		return func(c *api.Client, ctx context.Context) (answer, error) {
 			return c.CXAdd(ctx, instance)
 		}, false, nil, true
@@ -204,7 +208,7 @@ func cxProgramCommand(sub string, args []string,
 	}
 	run.File, run.Args = given[0], given[1:]
 	run.Memory, run.Enable = memory.bytes, splitList(enable)
-	run.Events = splitList(events)
+	run.Events, run.Control = splitList(events), splitList(control)
 	return func(c *api.Client, ctx context.Context) (answer, error) {
 		return c.CXRun(ctx, run)
 	}, false, nil, true
@@ -366,6 +370,9 @@ func cxDetails(st api.CXStatus) []string {
 	}
 	if len(st.Events) > 0 {
 		said = append(said, "events "+printable(strings.Join(st.Events, ", ")))
+	}
+	if len(st.Control) > 0 {
+		said = append(said, "control "+printable(strings.Join(st.Control, ", ")))
 	}
 	if st.Restarts == 1 {
 		said = append(said, "started again 1 time after it ended by itself")

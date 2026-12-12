@@ -225,11 +225,12 @@ type fakeTree struct {
 	run     Run
 	problem string
 
-	mu     sync.Mutex
-	asks   int // how often it was asked to end
-	kills  int // how often it was killed
-	polite bool
-	end    chan Exit
+	mu      sync.Mutex
+	asks    int // how often it was asked to end
+	kills   int // how often it was killed
+	askedAt time.Time
+	polite  bool
+	end     chan Exit
 }
 
 func (t *fakeTree) PID() int        { return t.pid }
@@ -240,6 +241,7 @@ func (t *fakeTree) Ask() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.asks++
+	t.askedAt = time.Now()
 	if t.polite {
 		t.ends(Exit{}) // it ends by itself, as it was asked
 	}

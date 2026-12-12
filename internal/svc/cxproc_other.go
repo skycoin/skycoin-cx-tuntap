@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"syscall"
+	"time"
 
 	"github.com/skycoin/tuntap/internal/cxmgr"
 )
@@ -36,7 +37,8 @@ func (CXProcesses) Start(run cxmgr.Run) (cxmgr.Tree, error) {
 		return nil, errors.Join(err, output.abandon())
 	}
 	output.given()
-	t := &cxTree{cmd: cmd, output: output, done: make(chan cxmgr.Exit, 1)}
+	t := &cxTree{cmd: cmd, output: output, done: make(chan cxmgr.Exit, 1),
+		waited: make(chan struct{})}
 	if err := syscall.Setpriority(syscall.PRIO_PGRP, cmd.Process.Pid, cxNice); err != nil &&
 		!errors.Is(err, syscall.ESRCH) {
 		t.problem = fmt.Sprintf("the process runs at normal priority (%v)", err)
@@ -48,11 +50,17 @@ func (CXProcesses) Start(run cxmgr.Run) (cxmgr.Tree, error) {
 // cxTree is a process of an instance on macOS and Linux, with the process
 // group that holds it and all it started.
 type cxTree struct {
-	cmd     *exec.Cmd
-	output  *cxOutput
-	done    chan cxmgr.Exit
+	cmd    *exec.Cmd
+	output *cxOutput
+	done   chan cxmgr.Exit
+	// waited is closed when the process ended and was waited for.
+	waited  chan struct{}
 	problem string
 }
+
+// cxWaitedGrace is how long a signal that the system refused waits to
+// learn that the process ended (cxTree.signal).
+const cxWaitedGrace = time.Second
 
 func (t *cxTree) PID() int         { return t.cmd.Process.Pid }
 func (t *cxTree) Wait() cxmgr.Exit { return <-t.done }
@@ -61,10 +69,34 @@ func (t *cxTree) Problem() string  { return t.problem }
 // Ask sends SIGTERM to the process group: the process and all it started.
 // Windows has no such signal; there the manager closes the input, which is
 // all a process is told (docs/design/M4-cx-manager.md, section 5).
-func (t *cxTree) Ask() error { return cxSignal(t.cmd.Process.Pid, syscall.SIGTERM) }
+func (t *cxTree) Ask() error { return t.signal(syscall.SIGTERM) }
 
 // Kill sends SIGKILL to the process group: the process and all it started.
-func (t *cxTree) Kill() error { return cxSignal(t.cmd.Process.Pid, syscall.SIGKILL) }
+func (t *cxTree) Kill() error { return t.signal(syscall.SIGKILL) }
+
+// signal sends the signal to the process group of the tree.
+//
+// macOS says "operation not permitted" of a group in which every process
+// ended and none was waited for yet; that the group is gone it says only
+// after the wait. The moment is met when a program ends by itself while
+// it is stopped: with the end of its input, which the manager closes
+// before it asks. The wait comes at once then (wait), there is nothing
+// left to send the signal to, and that is no error. When the wait does
+// not come, the process is there and the signal was refused: the error.
+func (t *cxTree) signal(signal syscall.Signal) error {
+	err := cxSignal(t.cmd.Process.Pid, signal)
+	if !errors.Is(err, syscall.EPERM) {
+		return err
+	}
+	timer := time.NewTimer(cxWaitedGrace)
+	defer timer.Stop()
+	select {
+	case <-t.waited:
+		return nil
+	case <-timer.C:
+		return err
+	}
+}
 
 // wait is the goroutine of the tree. It waits for the process, ends what
 // the process started, reads what was printed to the last line, and says
@@ -74,6 +106,7 @@ func (t *cxTree) wait() {
 	// Ends when the process ended: its input is a file and its output is
 	// ours, so exec.Cmd has nothing of its own to wait for.
 	exit := cxExit(t.cmd.Wait())
+	close(t.waited)
 	// What the process started, and that outlived it, ends now. The group
 	// is there as long as a process is in it.
 	if err := cxSignal(t.cmd.Process.Pid, syscall.SIGKILL); err != nil {

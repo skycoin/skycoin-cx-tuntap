@@ -306,6 +306,7 @@ func instanceOf(config api.CXConfig) state.CXInstance {
 		Memory:    config.Memory,
 		Enable:    config.Enable,
 		Events:    config.Events,
+		Control:   config.Control,
 	}.Filled()
 }
 
@@ -328,6 +329,7 @@ func runInstance(run api.CXRun) (state.CXInstance, error) {
 		Memory:  run.Memory,
 		Enable:  run.Enable,
 		Events:  run.Events,
+		Control: run.Control,
 	}.Filled()
 	if err := def.Validate(); err != nil {
 		return state.CXInstance{}, api.Invalid("%v", err)
@@ -356,6 +358,7 @@ func cxStatus(st cxmgr.Status) api.CXStatus {
 		Memory:    st.Instance.Memory,
 		Enable:    st.Instance.Enable,
 		Events:    st.Instance.Events,
+		Control:   st.Instance.Control,
 		Run:       st.Run,
 		State:     string(st.State),
 		PID:       st.PID,

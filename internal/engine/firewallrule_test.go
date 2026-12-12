@@ -88,6 +88,9 @@ func TestAtAStartWithTheTunnelDownTheRuleOfTheTunnelGoes(t *testing.T) {
 		te.e.opts.Firewall = firewall
 		runEngine(t, te)
 		waitFor(t, "the rule of the tunnel taken away", func() bool { return firewall.tunnelGone() == 1 })
+		// The warning is written after the firewall answered: it is
+		// waited for, and not read in the moment between the two.
+		waitFor(t, "the warning of the rule that stays", func() bool { return te.e.Status().Warning != "" })
 		if st := te.e.Status(); !strings.Contains(st.Warning, "firewall rule of the tunnel") ||
 			!strings.Contains(st.Warning, "access is denied") {
 			t.Errorf("%s: with a rule that stays, the warning is %q; want that it says the rule of the tunnel",

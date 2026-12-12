@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -290,6 +291,22 @@ type cxTest struct {
 	files    cxTestFiles
 	programs string
 	log      bytes.Buffer
+
+	// control is what answers the commands of the processes, as the
+	// engine does for the server; nil answers with an error.
+	controlMu sync.Mutex
+	control   func(cxmgr.Command) string
+}
+
+// answer gives a command of a process to what the test set.
+func (ct *cxTest) answer(c cxmgr.Command) string {
+	ct.controlMu.Lock()
+	control := ct.control
+	ct.controlMu.Unlock()
+	if control == nil {
+		return "error the test answers nothing"
+	}
+	return control(c)
 }
 
 // newCXTest makes the manager, with the times of a test unless times are
@@ -322,6 +339,7 @@ func newCXTestIn(t testing.TB, program, programs, dir string, times ...time.Dura
 	}
 	ct := &cxTest{t: t, files: opts.Files.(cxTestFiles), programs: programs}
 	opts.Logger = log.New(&ct.log, "", 0)
+	opts.Control = ct.answer
 	m, err := cxmgr.New(opts)
 	if err != nil {
 		t.Fatal(err)

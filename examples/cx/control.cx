@@ -1,0 +1,65 @@
+package main
+
+import "sys/os"
+import "sys/string"
+
+var line [4096]ui8
+
+// argument reads the argument of the program at index as a string.
+func argument(index i32) (text str) {
+	var raw [1024]ui8
+	var bytes []ui8
+	var length i32
+	var i i32
+	length = os.ArgRead(index, raw)
+	bytes = []ui8{}
+	for i = 0; i < length; i++ {
+		bytes = append(bytes, raw[i])
+	}
+	text = string.StringOfBytes(bytes)
+}
+
+// Asks tuntap for what its arguments say, and prints the answer. The
+// instance needs the word of the command in its control, as
+//   tuntap cx run -control status examples/control.cx status
+//   tuntap cx run -control lists examples/control.cx deny add 10.10.0.9
+// It asks with a line "@tuntap <command>" on its output, and reads the
+// answer on its input: "ok", "refused" or "error", and what there is to
+// say. A line that begins with "event" is no answer. It ends with 0 when
+// the answer is "ok", and with 1 when it is not.
+func main() { global line
+	var command str
+	var answer str
+	var length i32
+	var i i32
+	var text []ui8
+	if os.ArgCount() < 1 {
+		string.PrintLine("give the command to ask, as: status")
+		os.Exit(2)
+	}
+	command = argument(0)
+	for i = 1; i < os.ArgCount(); i++ {
+		command = string.Concatenation(command, " ")
+		command = string.Concatenation(command, argument(i))
+	}
+	printf("@tuntap %s\n", command)
+	for length >= 0 {
+		length = os.InputLineRead(line)
+		if length < 0 {
+			string.PrintLine("the input ended before the answer came")
+			os.Exit(3)
+		}
+		text = []ui8{}
+		for i = 0; i < length; i++ {
+			text = append(text, line[i])
+		}
+		answer = string.StringOfBytes(text)
+		if string.ByteIndexOfFirstSubstring(answer, "event ") != 0 {
+			printf("answer: %s\n", answer)
+			if string.ByteIndexOfFirstSubstring(answer, "ok") == 0 {
+				os.Exit(0)
+			}
+			os.Exit(1)
+		}
+	}
+}

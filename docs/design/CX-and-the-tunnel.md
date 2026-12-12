@@ -227,6 +227,97 @@ with the name of the instance and what came of it.
 are checked by the server, in the process of the server. A program
 cannot give itself a word: `config.json` is closed to it.
 
+**As built (2026-12-12).** The field is `control` of an instance
+(`config.json` version 7), `-control status,lists` of `cx add` and `cx
+run` sets it, and `cx list` shows it. The lines of the output are read
+in `internal/cxmgr/control.go`, and the commands are done in
+`internal/engine/cxcontrol.go`, by the functions that the local API
+calls for the same words. These things are more exact than what is said
+above:
+
+- A command is a whole line of the standard output that begins with
+  `@tuntap ` at its first byte. A line of the standard error is never
+  one. Every byte goes to the log of the instance as before.
+- The answers are: `ok state=<up or down> role=<hub or client>
+  address=<address> peers=<count> online=<count>` for `status`; `ok
+  <count> <rule> <rule> …` for a list; `ok <count> <public
+  key>,<address>,<online or offline> …` for `peer list`; `ok` alone for
+  what changes something. An answer is at most 4096 bytes. A list that
+  is longer is cut after a whole item, and the count is that of all.
+- A command has 30 seconds. An error of more than one line is said in
+  one, and a control character in it is a space.
+- Answers have a queue of their own to the input of the program, and go
+  before the events that wait. A full queue loses lines as that of the
+  events does, and the program reads `event lost <n>`.
+- What is over the limits is answered at once (`refused more than 10
+  commands a second`, `refused 16 commands wait already`), and not after
+  the commands that wait. So the answers come in the order of the
+  commands only for a program that asks one, reads the answer, and asks
+  the next. The log of the server says that commands were refused for
+  the limits once a second, and not for each.
+- A command that is too long, or that has a character in it that is no
+  plain text, is answered with `error` and is not looked at.
+- What the engine answers is checked by the manager before it is
+  written to the program: one line, at most 4096 bytes, that begins
+  with `ok`, `refused` or `error`. So nothing that a command says can be
+  read as an event.
+
+**The stop of a program that reads its input (2026-12-12).** A stop
+closes the input and then asks the process to end. On macOS and Linux
+the asking is SIGTERM, and a CX program cannot catch it: it ended before
+it read that its input was over. A program that is told events, or that
+may ask, now gets half a second to end by itself after the close, and
+is asked then. The half second is part of the five seconds of a stop,
+and a program that reads no input is asked at once, as before. On
+Windows nothing changes: the close of the input was all a process is
+told there.
+
+One fault was found by this and is fixed. On macOS a stop could fail
+with "operation not permitted": the program had ended at the same
+moment, by the end of its input, and macOS says that of a process group
+in which every process ended and none was waited for yet. The stop now
+waits for the wait in that case, and it is no error
+(`internal/svc/cxproc_other.go`). The test is in
+`internal/svc/cxstop_test.go`; it failed in one run of three before.
+
+**What was shown (2026-12-12).**
+
+- The manager (`internal/cxmgr/control_test.go`): the lines of the
+  output are found however the output is cut into writes, and the log
+  gets every byte; the limits hold; with real processes a command comes
+  to the one who does it with the name of the instance and its words,
+  the answer is read by the process, and an instance without `control`
+  is never asked. An answer that is no line is not given on.
+- The engine (`internal/engine/cxcontrol_test.go`): each of the twelve
+  commands does what the CLI does; each is refused without its word,
+  whatever other words the instance has, and nothing changes then, in
+  the tunnel or in `config.json`; what is no command, and a wrong count
+  of words, is an error of one line.
+- With the real cx (`internal/svc/cxcontrol_test.go`), on the Mac and
+  on the hub as SYSTEM: `control.cx` prints its line, reads the answer,
+  and ends with the code 0 or 1 by it.
+- On the pair, under the service. On the hub, `cx run -control status
+  examples/control.cx status` read `ok state=up role=hub
+  address=10.10.0.1 peers=1 online=1`, and `peer list` and `allow list`
+  their lists. With `-control status` the command `deny add 10.10.0.2`
+  was `refused`, with `-control status,lists` the command `down` was,
+  and `kill-switch off` was an `error` with all four words; the deny
+  list stayed empty and the tunnel up. Without `-control` the line was
+  printed and nothing came back. With `-control lists` the program put
+  `10.10.0.2` on the deny list: `config.json` had the rule, and two
+  pings of the client to the hub timed out. The program took the rule
+  away, and the ping was answered again. With `-control peers` a peer
+  was added, `peer list` named it as offline, and it was removed. An
+  instance saved with `-control status,lists` had `"control":
+  ["status","lists"]` in `config.json`, now version 7; `-control
+  status,cx` was refused by `cx add`. On the client, `-control tunnel`
+  took the tunnel down and up again, and `status` said `state=up
+  role=client` after it. The log of the server on the hub has a line
+  for each command, as `cx control: asked "deny add 10.10.0.2": ok`.
+
+Not run: a program that asks faster than the limits, under the real cx.
+The tests of the manager hold the limits.
+
 ## 6. The remote start
 
 **The setting.** An instance has `remote`, a list of addresses in the

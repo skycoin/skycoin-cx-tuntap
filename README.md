@@ -101,6 +101,16 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
     second, and never from the packet path; a slow program loses lines
     and the server does not wait. `events.cx` in the examples prints
     them.
+  - *Control.* With `-control status,lists,peers,tunnel` a program may
+    ask the server for what the words say: a line of its output that
+    begins with `@tuntap `, as `@tuntap deny add 10.10.0.9`, and the
+    answer is one line on its input (`ok`, `refused` or `error`). An
+    instance without the word is refused, and one without `-control`
+    asks nothing. The kill switch, the key and the other CX instances
+    cannot be asked for. `control.cx` in the examples asks one command;
+    on two Windows machines a program on the hub put a client on the
+    deny list, and the ping of the client stopped until the program took
+    the rule away.
 - **The program of the tray (M5, closed):** `tuntap-gui` (it is `tuntap`
   since M6) is a desktop program for 64-bit Windows. A double-click starts it; Windows asks
   once for the rights of an administrator, and the sign of the tunnel is

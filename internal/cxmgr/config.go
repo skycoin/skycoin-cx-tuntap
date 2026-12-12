@@ -117,6 +117,11 @@ type Instance struct {
 	// (docs/design/CX-and-the-tunnel.md, section 4). With none it is told
 	// nothing.
 	Events []string `json:"events"`
+	// Control names what the program may ask of the server, with a line
+	// that begins with "@tuntap " on its standard output: "status",
+	// "lists", "peers" and "tunnel" (docs/design/CX-and-the-tunnel.md,
+	// section 5). With none it may ask nothing.
+	Control []string `json:"control"`
 }
 
 // Filled is the instance as the server writes it: every field that may be
@@ -137,6 +142,9 @@ func (i Instance) Filled() Instance {
 	}
 	if i.Events == nil {
 		i.Events = []string{}
+	}
+	if i.Control == nil {
+		i.Control = []string{}
 	}
 	return i
 }
@@ -203,6 +211,9 @@ func (i Instance) Validate() error {
 	}
 	if err := checkWords(i.Events, eventKinds); err != nil {
 		return fmt.Errorf("%sis told the events %s", what, err)
+	}
+	if err := checkWords(i.Control, controlWords); err != nil {
+		return fmt.Errorf("%shas the control %s", what, err)
 	}
 	return nil
 }

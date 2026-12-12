@@ -24,8 +24,12 @@ import (
 // the standard library: the manager imports nothing else (rule C2).
 
 // helperEnv says to the test binary that it is the process of an
-// instance, and what it does with its input.
-const helperEnv = "TUNTAP_CXMGR_TEST_PROCESS"
+// instance, and what it does with its input. askEnv has the commands that
+// a process which asks prints, with "|" between them.
+const (
+	helperEnv = "TUNTAP_CXMGR_TEST_PROCESS"
+	askEnv    = "TUNTAP_CXMGR_TEST_ASK"
+)
 
 func TestMain(m *testing.M) {
 	switch os.Getenv(helperEnv) {
@@ -43,6 +47,19 @@ func TestMain(m *testing.M) {
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
+	case "ask":
+		// It asks the server each command of askEnv, one after another,
+		// and prints what it reads in between.
+		lines := bufio.NewScanner(os.Stdin)
+		for _, command := range strings.Split(os.Getenv(askEnv), "|") {
+			fmt.Println(CommandPrefix + command)
+			if !lines.Scan() {
+				fmt.Println("the input ended before the answer")
+				os.Exit(3)
+			}
+			fmt.Println("answer: " + lines.Text())
+		}
+		fmt.Println("asked all")
 	}
 	// It prints every line that it reads, and ends with its input.
 	lines := bufio.NewScanner(os.Stdin)
@@ -56,6 +73,7 @@ func TestMain(m *testing.M) {
 // procSystem starts the test binary as the process of an instance.
 type procSystem struct {
 	how string // what the process does with its input
+	ask string // the commands it asks, for "ask"
 }
 
 func (s procSystem) Start(run Run) (Tree, error) {
@@ -64,7 +82,7 @@ func (s procSystem) Start(run Run) (Tree, error) {
 		return nil, err
 	}
 	cmd := exec.Command(exe)
-	cmd.Env = append(os.Environ(), helperEnv+"="+s.how)
+	cmd.Env = append(os.Environ(), helperEnv+"="+s.how, askEnv+"="+s.ask)
 	cmd.Dir = run.Dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = run.Stdin, run.Stdout, run.Stderr
 	if err := cmd.Start(); err != nil {
@@ -96,12 +114,20 @@ func (t *procTree) Wait() Exit {
 // does with its input what how says.
 func newProcManager(t testing.TB, how string) *testManager {
 	t.Helper()
+	return newProcManagerWith(t, procSystem{how: how}, nil)
+}
+
+// newProcManagerWith is newProcManager with the system, and with what
+// answers the commands of the processes.
+func newProcManagerWith(t testing.TB, system procSystem, control func(Command) string) *testManager {
+	t.Helper()
 	tm := newTestManager(t)
 	m, err := New(Options{
 		Program:     tm.program,
 		Programs:    tm.programs,
 		Files:       tm.files,
-		System:      procSystem{how: how},
+		System:      system,
+		Control:     control,
 		Logger:      log.New(&tm.log, "", 0),
 		StopTimeout: 2 * time.Second, // a real process needs a moment to end
 		RestartMin:  slowRestart,
@@ -266,27 +292,27 @@ func TestTheQueueOfAProcessNeverWaitsAndSaysWhatWasLost(t *testing.T) {
 	for n := 0; n < queueLines+10; n++ {
 		in.event("event " + strconv.Itoa(n)) // never waits: nobody reads
 	}
-	if len(in.queue) != queueLines || in.lost != 10 {
+	if len(in.events) != queueLines || in.lost != 10 {
 		t.Fatalf("the queue has %d lines and %d are lost, want %d and 10",
-			len(in.queue), in.lost, queueLines)
+			len(in.events), in.lost, queueLines)
 	}
 	// Room for one line is not enough: the count needs a line too.
-	if got := <-in.queue; got != "event 0" {
+	if got := <-in.events; got != "event 0" {
 		t.Fatalf("the first line is %q", got)
 	}
 	in.event("event a")
-	if len(in.queue) != queueLines-1 || in.lost != 11 {
+	if len(in.events) != queueLines-1 || in.lost != 11 {
 		t.Fatalf("with room for one line the queue has %d lines and %d are lost, "+
-			"want %d and 11", len(in.queue), in.lost, queueLines-1)
+			"want %d and 11", len(in.events), in.lost, queueLines-1)
 	}
-	<-in.queue
+	<-in.events
 	in.event("event b")
 	if in.lost != 0 {
 		t.Fatalf("%d lines are still counted as lost after the count was said", in.lost)
 	}
 	var got []string
-	for len(in.queue) > 0 {
-		got = append(got, <-in.queue)
+	for len(in.events) > 0 {
+		got = append(got, <-in.events)
 	}
 	if n := len(got); n != queueLines || got[0] != "event 2" ||
 		got[n-2] != "event lost 11" || got[n-1] != "event b" {
@@ -297,7 +323,8 @@ func TestTheQueueOfAProcessNeverWaitsAndSaysWhatWasLost(t *testing.T) {
 	in.end()
 	in.end()
 	in.event("event c")
-	if _, open := <-in.queue; open {
+	in.answer("ok")
+	if len(in.events) != 0 || len(in.answers) != 0 {
 		t.Error("a line was taken after the end")
 	}
 }
@@ -369,7 +396,7 @@ func TestAProgramThatReadsLateIsToldHowManyLinesItLost(t *testing.T) {
 	tm.m.mu.Lock()
 	in := tm.m.instances["late"].proc.input
 	tm.m.mu.Unlock()
-	waitFor(t, "the program to read what waited", func() bool { return len(in.queue) == 0 })
+	waitFor(t, "the program to read what waited", func() bool { return len(in.events) == 0 })
 	// The line after the last: the count of what was lost at the end
 	// goes in front of it.
 	tm.m.Events(all, nil, []Event{ev(EventConns, "event conn open "+strconv.Itoa(lines))})
@@ -434,5 +461,67 @@ func TestAnInstanceNamesTheEventsItIsToldOf(t *testing.T) {
 		if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("the events %q gave %v, want an error with %q", tt.events, err, tt.want)
 		}
+	}
+}
+
+// TestAProgramThatReadsItsInputGetsAMomentBeforeItIsAsked: the stop closes
+// the input of a process first. A program that is told events, or that
+// may ask, reads its input, so it gets a moment to end by itself before
+// the signal: a CX program cannot catch one. The moment is part of the
+// time of the stop. Every other program is asked at once, as before.
+func TestAProgramThatReadsItsInputGetsAMomentBeforeItIsAsked(t *testing.T) {
+	const stop = 2 * time.Second // so the moment is the 500 ms of a server
+	tm := newTestManagerWith(t, stop, testRestartMin, testRestartMax, testRestartRan)
+	tm.add(tm.instance("plain", "plain.cx"))
+	tm.add(tm.instance("told", "told.cx", toldOf(EventTunnel)))
+	tm.add(tm.instance("asks", "asks.cx", mayAsk(ControlStatus)))
+	tm.add(tm.instance("ends", "ends.cx", toldOf(EventTunnel)))
+	trees := map[string]*fakeTree{}
+	for _, name := range []string{"plain", "told", "asks", "ends"} {
+		tm.start(name)
+		trees[name] = tm.sys.last()
+		trees[name].setPolite() // it ends when it is asked
+	}
+
+	for _, name := range []string{"plain", "told", "asks"} {
+		before := time.Now()
+		if _, err := tm.m.Stop(name); err != nil {
+			t.Fatal(err)
+		}
+		took := time.Since(before)
+		tree := trees[name]
+		tree.mu.Lock()
+		waited := tree.askedAt.Sub(before)
+		tree.mu.Unlock()
+		switch {
+		case tree.asked() != 1 || tree.killed() != 0:
+			t.Errorf("%s was asked %d times and killed %d times, want asked once", name,
+				tree.asked(), tree.killed())
+		case name == "plain" && waited >= inputGrace/2:
+			t.Errorf("a program that reads no input was asked after %v, want at once", waited)
+		case name != "plain" && (waited < inputGrace || took >= stop):
+			t.Errorf("%s was asked after %v and the stop took %v; want asked after the %v "+
+				"of the moment, within the %v of a stop", name, waited, took, inputGrace, stop)
+		}
+	}
+
+	// One that ends by itself in that moment is never asked.
+	done := make(chan error, 1)
+	before := time.Now()
+	go func() {
+		_, err := tm.m.Stop("ends")
+		done <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	trees["ends"].endByItself(Exit{})
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(before); trees["ends"].asked() != 0 || took >= inputGrace {
+		t.Errorf("a program that ended with its input was asked %d times, and its stop "+
+			"took %v", trees["ends"].asked(), took)
+	}
+	if st := tm.status("ends"); st.State != StateStopped {
+		t.Errorf("after the stop the instance is %+v", st)
 	}
 }

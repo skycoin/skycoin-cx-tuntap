@@ -1,0 +1,259 @@
+package cxmgr
+
+import (
+	"io"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// The control (docs/design/CX-and-the-tunnel.md, section 5).
+//
+// A CX program may ask the server for a few things: what an administrator
+// gave its instance with the words of "control", and nothing else. It asks
+// with a line on its standard output that begins with "@tuntap ". The
+// manager reads the output of every process already; it takes these
+// lines out of it, holds them to the limits, and gives each to the engine
+// (Options.Control), which checks the words and does what was asked. The
+// answer is one line on the standard input of the program.
+//
+// The local API stays closed to the process (S4-01). No packet goes
+// through here (rule C2).
+
+// The words that an instance may name in "control".
+const (
+	// ControlStatus: the program may read the status, the peers and the
+	// two lists.
+	ControlStatus = "status"
+	// ControlLists: the program may change the allow list and the deny
+	// list.
+	ControlLists = "lists"
+	// ControlPeers: the program may add and remove peers.
+	ControlPeers = "peers"
+	// ControlTunnel: the program may bring the tunnel up and down.
+	ControlTunnel = "tunnel"
+)
+
+// controlWords are the words, in the order in which they are said.
+var controlWords = []string{ControlStatus, ControlLists, ControlPeers, ControlTunnel}
+
+// The limits of the commands.
+const (
+	// CommandPrefix begins a line of the output that is a command.
+	CommandPrefix = "@tuntap "
+	// MaxCommand is how long a command may be, without the prefix.
+	MaxCommand = 1024
+	// MaxAnswer is how long an answer may be, without the end of the
+	// line.
+	MaxAnswer = 4096
+	// commandsWaiting is how many commands of a process wait while one
+	// is done.
+	commandsWaiting = 16
+	// A process may ask commandsASecond times a second, and
+	// commandsAtOnce at once.
+	commandsASecond = 10
+	commandsAtOnce  = 20
+	// answerLines is how many answers wait for a process at the most:
+	// those of the commands that wait, and those of a burst that was
+	// refused.
+	answerLines = 2 * (commandsWaiting + commandsAtOnce)
+)
+
+// Command is what a process asked.
+type Command struct {
+	// Instance is the name of the instance that asked.
+	Instance string
+	// May are the words of the control of the instance: what it may ask.
+	May []string
+	// Text is the command, without the prefix: plain text of at most
+	// MaxCommand bytes.
+	Text string
+}
+
+// What the manager answers by itself, without asking the engine.
+var (
+	answerTooLong = "error the command is longer than " + strconv.Itoa(MaxCommand) + " bytes"
+	answerNoText  = "error the command is empty, or has a character in it that is no plain text"
+	answerTooFast = "refused more than " + strconv.Itoa(commandsASecond) + " commands a second"
+	answerTooMany = "refused " + strconv.Itoa(commandsWaiting) + " commands wait already"
+)
+
+const (
+	answerNoControl = "error this server takes no commands of a program"
+	answerNoLine    = "error the answer of the server was no line"
+)
+
+// asker takes the commands of one process: it finds them in the output,
+// holds them to the limits, and gives them to the goroutine that does them
+// (serve).
+type asker struct {
+	name     string
+	may      []string
+	in       *input
+	commands chan string
+	logf     func(format string, args ...any)
+
+	// What follows is of the goroutine that copies the output, and of no
+	// other.
+	tokens float64   // how many commands may be asked now
+	last   time.Time // when the tokens were counted
+	// refused counts what the limits refused since it was said last, at
+	// saidAt: a program that asks without end does not fill the log.
+	refused int
+	saidAt  time.Time
+}
+
+func newAsker(name string, may []string, in *input, logf func(string, ...any)) *asker {
+	return &asker{name: name, may: may, in: in, logf: logf,
+		commands: make(chan string, commandsWaiting),
+		tokens:   commandsAtOnce, last: time.Now()}
+}
+
+// asked takes one line of the output that began with the prefix. command
+// is what came after it; long says that it was longer than a command may
+// be. It never waits: what cannot be taken is answered at once.
+func (a *asker) asked(command string, long bool) {
+	now := time.Now()
+	a.tokens = min(commandsAtOnce, a.tokens+now.Sub(a.last).Seconds()*commandsASecond)
+	a.last = now
+	switch {
+	case a.tokens < 1:
+		a.limit(now, answerTooFast)
+		return
+	case long:
+		a.tokens--
+		a.logf("cx %s: asked a command of more than %d bytes: it is not done",
+			a.name, MaxCommand)
+		a.in.answer(answerTooLong)
+		return
+	case !plainText(command):
+		a.tokens--
+		a.logf("cx %s: asked %q, which is no plain text: it is not done", a.name, command)
+		a.in.answer(answerNoText)
+		return
+	}
+	a.tokens--
+	select {
+	case a.commands <- command:
+	default:
+		a.limit(now, answerTooMany)
+	}
+}
+
+// limit answers a command that a limit refused, and says it in the log:
+// the first one, and then once a second with how many there were.
+func (a *asker) limit(now time.Time, answer string) {
+	a.in.answer(answer)
+	a.refused++
+	if now.Sub(a.saidAt) < time.Second {
+		return
+	}
+	a.logf("cx %s: %d commands were refused for the limits (at most %d a second "+
+		"and %d at once, and %d that wait): %s", a.name, a.refused,
+		commandsASecond, commandsAtOnce, commandsWaiting, answer)
+	a.refused, a.saidAt = 0, now
+}
+
+// plainText says whether a command is text that can be given on: not
+// empty, and with no control character in it.
+func plainText(command string) bool {
+	return strings.TrimSpace(command) != "" && !hasControl(command)
+}
+
+// serve does the commands of a process, one after another. It is the one
+// goroutine that does; it ends when the process is told nothing more
+// (input.end). A command that is being done then is done to its end.
+func (m *Manager) serve(a *asker) {
+	defer m.runners.Done()
+	for {
+		select {
+		case <-a.in.done:
+			return
+		case command := <-a.commands:
+			answer := answerNoControl
+			if m.opts.Control != nil {
+				answer = m.opts.Control(Command{Instance: a.name, May: a.may, Text: command})
+			}
+			if !validAnswer(answer) {
+				m.log.Printf("cx %s: the answer to %q was no line of at most %d bytes "+
+					"of plain text, and is not given on", a.name, command, MaxAnswer)
+				answer = answerNoLine
+			}
+			// Every command is in the log, with what came of it.
+			m.log.Printf("cx %s: asked %q: %s", a.name, command, short(answer))
+			a.in.answer(answer)
+		}
+	}
+}
+
+// validAnswer says whether an answer can be given to a process as one
+// line: it begins with "ok", "refused" or "error", so never as an event
+// does, and it is plain text of at most MaxAnswer bytes.
+func validAnswer(answer string) bool {
+	word, _, _ := strings.Cut(answer, " ")
+	if word != "ok" && word != "refused" && word != "error" {
+		return false
+	}
+	return len(answer) <= MaxAnswer && !hasControl(answer)
+}
+
+// short is an answer as the log says it: its beginning, when it is long.
+func short(answer string) string {
+	const most = 200
+	if len(answer) <= most {
+		return answer
+	}
+	return answer[:most] + " ... (" + strconv.Itoa(len(answer)) + " bytes)"
+}
+
+// asks is the writer that the output of a process goes through when its
+// instance has a control. Every byte goes on to the log of the instance
+// as it is. Each whole line that begins with the prefix is a command
+// besides.
+//
+// One goroutine writes here: the one that copies the output of the
+// process.
+type asks struct {
+	log   io.Writer
+	asker *asker
+	// line is the line that is not whole yet, as far as it may be a
+	// command: no more than the prefix and the longest command.
+	line []byte
+	// skip says that the rest of the line is not looked at: it does not
+	// begin with the prefix. long says that it does, and is longer than
+	// a command may be.
+	skip, long bool
+}
+
+func (w *asks) Write(p []byte) (int, error) {
+	n, err := w.log.Write(p)
+	// What is asked is done also when the log could not take it: the log
+	// says so by itself.
+	for _, c := range p {
+		switch {
+		case c == '\n':
+			w.whole()
+		case w.skip || w.long:
+		case len(w.line) < len(CommandPrefix) && c != CommandPrefix[len(w.line)]:
+			w.skip = true
+		case len(w.line) >= len(CommandPrefix)+MaxCommand+1:
+			// One more than the longest: a carriage return may end it.
+			w.long = true
+		default:
+			w.line = append(w.line, c)
+		}
+	}
+	return n, err
+}
+
+// whole is called at the end of a line: a line that began with the prefix
+// is given on as a command.
+func (w *asks) whole() {
+	line, skip, long := w.line, w.skip, w.long
+	w.line, w.skip, w.long = w.line[:0], false, false
+	if skip || len(line) < len(CommandPrefix) {
+		return
+	}
+	command := strings.TrimSuffix(string(line[len(CommandPrefix):]), "\r")
+	w.asker.asked(command, long || len(command) > MaxCommand)
+}

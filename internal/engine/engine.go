@@ -302,17 +302,7 @@ func New(opts Options) (*Engine, error) {
 		name = device.Name
 		opts.AdapterName = name
 	}
-	cx, err := cxmgr.New(cxmgr.Options{
-		Program:  opts.CX.Program,
-		Programs: opts.CX.Programs,
-		Files:    cxFiles{opts.Store},
-		System:   opts.CX.System,
-		Logger:   opts.Logger,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &Engine{
+	e := &Engine{
 		opts:         opts,
 		log:          opts.Logger,
 		adapter:      name,
@@ -322,8 +312,22 @@ func New(opts Options) (*Engine, error) {
 		restartAfter: minUpBeforeRestart,
 		askEvery:     askTheFirewall,
 		tellEvery:    tellEvery,
-		cx:           cx,
-	}, nil
+	}
+	cx, err := cxmgr.New(cxmgr.Options{
+		Program:  opts.CX.Program,
+		Programs: opts.CX.Programs,
+		Files:    cxFiles{opts.Store},
+		System:   opts.CX.System,
+		// What a program asks is done here, by what does it for the CLI
+		// (cxcontrol.go).
+		Control: e.control,
+		Logger:  opts.Logger,
+	})
+	if err != nil {
+		return nil, err
+	}
+	e.cx = cx
+	return e, nil
 }
 
 // Run starts the engine and serves the API on ln until ctx ends or the

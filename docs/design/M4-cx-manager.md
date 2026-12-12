@@ -84,6 +84,10 @@ Windows — and `signal` on Unix). An external kill moves the instance to
   so `Wait` finishes when the process exits even if a descendant holds
   stdout/stderr; descendants are then killed and the pipes drain for up
   to 500 ms.
+  2026-12-12: for an instance with `events` or `control`, whose program
+  reads its input, the SIGTERM comes half a second after the close of
+  stdin, inside the 5 s, so that the program can end by itself at the
+  end of its input (docs/design/CX-and-the-tunnel.md, section 5).
 - **Restart:** `on-failure` restarts on non-zero exit or signal;
   `always` also after 0; never after a stop. Backoff doubles from 1 s
   to 1 min, resetting to 1 s after a run of at least 1 min. Manual
