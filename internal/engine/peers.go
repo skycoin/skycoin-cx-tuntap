@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/skycoin/tuntap/internal/api"
+	"github.com/skycoin/tuntap/internal/filter"
 	"github.com/skycoin/tuntap/internal/key"
 	"github.com/skycoin/tuntap/internal/state"
 	"github.com/skycoin/tuntap/internal/transport"
@@ -258,24 +259,62 @@ func (e *Engine) pinned() pinned {
 // of it. A peer that the transport said nothing of is sent with nothing:
 // for example one that is just being given to it. What the transport has
 // and the config does not is said too, and not passed over.
-func peerStatuses(cfg []state.Peer, live []transport.PeerStatus) []api.PeerStatus {
+//
+// now is the time by which a peer is online. On a hub each peer is a
+// client, and what the lists of the hub make of it is said with it
+// (useOf).
+func peerStatuses(cfg state.Config, live []transport.PeerStatus, now time.Time) []api.PeerStatus {
 	known := make(map[string]transport.PeerStatus, len(live))
 	for _, p := range live {
 		known[p.PublicKey] = p
 	}
 	out := make([]api.PeerStatus, 0, len(live))
-	for _, p := range cfg {
-		out = append(out, peerStatus(p, known[p.PublicKey]))
+	one := func(p state.Peer, live transport.PeerStatus) {
+		st := peerStatus(p, live, now)
+		if cfg.Role == state.RoleHub {
+			st.Use = useOf(cfg.Filter.Rules(), p)
+		}
+		out = append(out, st)
+	}
+	for _, p := range cfg.Peers {
+		one(p, known[p.PublicKey])
 		delete(known, p.PublicKey)
 	}
 	for _, k := range slices.Sorted(maps.Keys(known)) {
-		out = append(out, peerStatus(state.Peer{PublicKey: k}, known[k]))
+		one(state.Peer{PublicKey: k}, known[k])
 	}
 	return out
 }
 
-// peerStatus is one peer for "status".
-func peerStatus(p state.Peer, live transport.PeerStatus) api.PeerStatus {
+// useOf is what the lists of a hub say of a client, for each address of
+// the client in the tunnel (S6-05): whether the hub forwards for it, which
+// only a rule of the deny list stops, and whether it reaches the hub
+// itself, which the lists say of it as of every peer. It is said as the
+// filter decides (filter.Device.Forwarded, and the lists for a packet of
+// the hub itself).
+func useOf(rules filter.Rules, p state.Peer) []api.PeerUse {
+	var out []api.PeerUse
+	for _, addr := range []netip.Addr{p.Address, p.SecondAddress} {
+		if !addr.IsValid() {
+			continue
+		}
+		use := api.PeerUse{Address: addr.String(), Forwarded: true}
+		if rule, denied := rules.DeniedBy(addr); denied {
+			use.Forwarded, use.DeniedBy = false, rule.String()
+		}
+		verdict, by, rule := rules.Why(addr)
+		use.Hub, use.By = verdict == filter.Allow, by
+		if rule.IsValid() {
+			use.Rule = rule.String()
+		}
+		out = append(out, use)
+	}
+	return out
+}
+
+// peerStatus is one peer for "status". now is the time by which it is
+// online.
+func peerStatus(p state.Peer, live transport.PeerStatus, now time.Time) api.PeerStatus {
 	st := api.PeerStatus{
 		PublicKey: p.PublicKey,
 		Endpoint:  live.Endpoint,
@@ -294,6 +333,10 @@ func peerStatus(p state.Peer, live transport.PeerStatus) api.PeerStatus {
 	}
 	if !live.LastHandshake.IsZero() {
 		st.LastHandshake = live.LastHandshake.UTC().Format(time.RFC3339)
+		// A handshake that the clock puts after now is of a clock that was
+		// set back: it says nothing of now.
+		since := now.Sub(live.LastHandshake)
+		st.Online = since >= 0 && since < api.OnlineFor
 	}
 	return st
 }

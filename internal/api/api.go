@@ -185,6 +185,40 @@ type PeerStatus struct {
 	// the transport.
 	TxBytes uint64 `json:"tx_bytes"`
 	RxBytes uint64 `json:"rx_bytes"`
+	// Online says whether the peer is there now: it made a handshake in
+	// the last three minutes (OnlineFor).
+	Online bool `json:"online"`
+	// Use is what the lists of this hub say of the peer, which is its
+	// client, for each address of the client in the tunnel (S6-05). Only
+	// a hub sends it.
+	Use []PeerUse `json:"use,omitempty"`
+}
+
+// OnlineFor is for how long after a handshake a peer counts as online. A
+// peer that is there makes a new handshake every two minutes while
+// packets go, and every 25 seconds a packet goes to keep the way open.
+const OnlineFor = 3 * time.Minute
+
+// PeerUse is what the lists of a hub say of one address of a client. On a
+// hub the lists say two things. They say what the clients reach through
+// the hub: a packet that the hub forwards is asked of them by its far
+// end, as on every machine. And they say which clients use the hub: a
+// client whose address the deny list names is forwarded nothing. What a
+// client reaches of the hub itself is asked by the address of the
+// client, as of every peer.
+type PeerUse struct {
+	// Address is the address of the client in the tunnel.
+	Address string `json:"address"`
+	// Forwarded says whether the hub forwards for the address: no rule of
+	// the deny list names it. DeniedBy is the rule that does.
+	Forwarded bool   `json:"forwarded"`
+	DeniedBy  string `json:"denied_by,omitempty"`
+	// Hub says whether the address reaches the hub itself. By says what
+	// in the lists says so, "deny", "allow" or "default", and Rule the
+	// rule, when it is one.
+	Hub  bool   `json:"hub"`
+	By   string `json:"by"`
+	Rule string `json:"rule,omitempty"`
 }
 
 // FilterStatus is what "status" says of the filter (playbook, M3).

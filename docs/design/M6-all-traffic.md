@@ -341,6 +341,9 @@ R6, to keep this relay and to add ping (R6-04).
   default is "deny" forwards for its clients as before. What is refused
   is counted in `conns`, once, as denied. (`TestADeniedClientIsForwardedNothing`,
   with the real filter, in `internal/forward`, and in `internal/filter`.)
+  Since 2026-12-12 this is shown: on a hub `allow list`, `deny list`,
+  `peer list`, `status` and the window say of each client whether the
+  hub forwards for it and whether it is online (section 11).
 - Not sent: loopback, link-local, multicast, broadcast, the addresses
   of the hub itself, and the networks of the tunnel (the routes of the
   hub). Before S6 a client reached another client through the hub, which
@@ -1058,3 +1061,18 @@ the connection of the client was made and the hub dialed, for the 20
 seconds of a dial. That a packet comes to a machine behind a router is
 not shown: the pair has none. In the same run the table of the hub had
 no entry of ICMPv6 for the pings of IPv6 of the client.
+
+**On a hub the lists show both things they say (the same day).** Since
+S6-05 the lists of a hub say what its clients may reach and which
+clients may use it, and nothing showed the second. Now the status has,
+for every peer, `online` (a handshake in the last 3 minutes) and, on a
+hub, `use`: for each address of the client, whether the hub forwards for
+it and by which deny rule not, and whether it may reach the hub itself
+and what decides. `filter.Rules.Why` and `DeniedBy` work it out from the
+lists that the filter has, and a test holds them to what a packet gets.
+On a hub `allow list` and `deny list` print the rules and under them
+both things, with a table of the clients; `-json` is the rules alone, as
+before. `peer list`, `status` and the Lists and Peers tabs of the window
+show it too. Tried on the pair: online, denied by one address and by
+both, let again, and offline 3 minutes after the last handshake
+(`docs/reviews/S6.md`, its last section).

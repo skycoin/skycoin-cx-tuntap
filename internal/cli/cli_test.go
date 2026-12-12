@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -233,6 +234,7 @@ Peer 10.10.0.1:
   Key:        ` + hubKey + `
   Endpoint:   192.0.2.1:51820
   Handshake:  2026-01-02T03:04:05Z
+  Online:     no
   Sent:       1.5 kB
   Received:   2.4 MB
 Filter:   default deny
@@ -292,7 +294,7 @@ func TestStatusAsJSON(t *testing.T) {
 	}
 	if st.State != api.StateUp || st.Adapter != "tuntap" || len(st.Routes) != 2 ||
 		st.MTU != 1420 || st.PublicKey != ownKey ||
-		!slices.Equal(st.Peers, []api.PeerStatus{hubPeer}) ||
+		!samePeers(st.Peers, []api.PeerStatus{hubPeer}) ||
 		st.Filter.Default != api.VerdictDeny ||
 		!slices.Equal(st.Filter.Allow, []string{"10.10.0.0/24"}) ||
 		!slices.Equal(st.Filter.Deny, []string{"10.20.0.1/32", "fd00::/8"}) {
@@ -505,12 +507,14 @@ Peer 10.10.0.3, fd00::3:
   Key:        ` + aKeyCLI(3) + `
   Endpoint:   (none)
   Handshake:  (none)
+  Online:     no
   Sent:       0 B
   Received:   0 B
 Peer (unknown):
   Key:        ` + aKeyCLI(4) + `
   Endpoint:   192.0.2.9:51820
   Handshake:  (none)
+  Online:     no
   Sent:       0 B
   Received:   0 B
 Filter:   (none)
@@ -613,6 +617,7 @@ func TestPeerList(t *testing.T) {
   Key:        ` + hubKey + `
   Endpoint:   192.0.2.1:51820
   Handshake:  2026-01-02T03:04:05Z
+  Online:     no
   Sent:       1.5 kB
   Received:   2.4 MB
 `
@@ -626,7 +631,7 @@ func TestPeerList(t *testing.T) {
 	stdout, _, code = runCLI(t, "peer", "list", "-json")
 	var peers []api.PeerStatus
 	if code != 0 || json.Unmarshal([]byte(stdout), &peers) != nil ||
-		!slices.Equal(peers, []api.PeerStatus{hubPeer}) {
+		!samePeers(peers, []api.PeerStatus{hubPeer}) {
 		t.Errorf("peer list -json: exit code %d, stdout %q", code, stdout)
 	}
 }
@@ -713,4 +718,10 @@ func TestAPeerRequestThatTheServerRefuses(t *testing.T) {
 	if code != 1 || stderr != "tuntap: "+server.removeErr.Error()+"\n" {
 		t.Errorf("peer remove: exit code %d, stderr %q", code, stderr)
 	}
+}
+
+// samePeers says whether two lists of peers say the same. A peer has a
+// list in it (Use), so the lists are not compared with ==.
+func samePeers(a, b []api.PeerStatus) bool {
+	return slices.EqualFunc(a, b, func(x, y api.PeerStatus) bool { return reflect.DeepEqual(x, y) })
 }

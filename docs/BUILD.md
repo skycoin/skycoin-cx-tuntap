@@ -474,6 +474,12 @@ The status is one object. Its fields are `version`, `state`, `busy`,
 `adapter`, `address`, `routes`, `mtu`, `error`, `role`, `public_key`,
 `udp_port`, `warning`, and `peers`: for each peer its `public_key`,
 `address`, `endpoint`, `last_handshake`, `tx_bytes` and `rx_bytes`.
+Since 2026-12-12 also `online`, which is true when the peer made a
+handshake in the last 3 minutes, and, on a hub only, `use`: for each
+address of the client `address`, `forwarded` (the hub forwards for it),
+`denied_by` (the rule of the deny list that stops it, when one does),
+`hub` (it may reach the hub itself), `by` ("deny", "allow" or "default")
+and `rule` (the rule that decides, when one does).
 Since M6 (config version 4): `full_tunnel`, `kill_switch`, `dns` (the
 servers of the adapter), `lock` and `lock_error`. Since R6 (config
 version 5): `address6` or `address4` on the machine and on a peer that
@@ -918,7 +924,15 @@ the tunnel. Windows only, for now.
    internet, and `conns` shows what it sent as denied. The default and
    the allow list say what may be reached, and are not asked of the
    client itself: a hub whose default is "deny" forwards for its clients
-   as before (S6-05, fixed). `tuntap peer remove` takes the client off
+   as before (S6-05, fixed). So the lists of a hub say two things, and
+   `tuntap allow list` and `tuntap deny list` show both there: under the
+   rules, what the clients may reach through the hub, and a table of the
+   clients, each with "online" or "offline", whether it may use the hub
+   and whether it may reach the hub itself. A client is online when it
+   made a handshake in the last 3 minutes; "may use the hub" says what
+   the lists allow, also for a client that is away. `tuntap peer list`
+   and the Lists tab of the window show the same. With `-json` the list
+   commands print the rules alone. `tuntap peer remove` takes the client off
    the hub altogether. The hub keeps each client to 16 connections being
    made, 512 open connections and flows, and 128 pings at once, and it
    closes a connection of TCP that carries no data for 30 minutes and a

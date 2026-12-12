@@ -1146,6 +1146,16 @@ Windows: one program, and all system traffic
            where nothing answers, the hub dialed, where it said
            "unreachable" without the route. Both machines are as
            they were.
+           Added the same day, at the owner's request: on a hub
+           "allow list" and "deny list" show both things that the
+           lists say there (S6-05): what the clients may reach
+           through the hub, and which clients may use it, each
+           with whether it is online now. "peer list", "status"
+           and the window show it too. The status has "online"
+           for every peer and, on a hub, "use". Tried on the
+           pair: the client online, denied by one address and by
+           both, let again, and offline 3 minutes after its last
+           handshake. Both machines are as they were.
 
 macOS
 

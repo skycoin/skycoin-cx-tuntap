@@ -654,7 +654,7 @@ func (e *Engine) Status() api.Status {
 	// The adapter is down: the peers are those of config.json, and the
 	// transport says nothing of them.
 	if dev == nil || tr == nil {
-		st.Peers = peerStatuses(cfg.Peers, nil)
+		st.Peers = peerStatuses(cfg, nil, time.Now())
 		return st
 	}
 	// When the transport stopped by itself, the adapter is gone with it,
@@ -662,7 +662,7 @@ func (e *Engine) Status() api.Status {
 	// from the first moment.
 	live := tr.Status()
 	st.UDPPort = int(live.Port)
-	st.Peers = peerStatuses(cfg.Peers, live.Peers)
+	st.Peers = peerStatuses(cfg, live.Peers, time.Now())
 	if stopped(tr) {
 		if live.Err != nil {
 			st.Error = "the transport stopped by itself: " + live.Err.Error()

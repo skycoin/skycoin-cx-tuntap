@@ -150,3 +150,14 @@ to know the adapter when the rule is made, and it does as soon as the
 adapter is made: the rule was made right after the adapter on two
 machines with Windows 10 and on a runner, eight times out of eight
 (docs/reviews/R2.md, "Follow-up by the M3 maintainer: R2-02").
+
+**On a hub the lists are shown as what they say there (2026-12-12).**
+Since M6 a hub forwards for its clients, and since S6-05 its lists say
+two things: what the clients may reach through it, and which clients may
+use it (a client that the deny list names is forwarded nothing). `allow
+list` and `deny list` print the rules as on every machine and, on a hub,
+both things under them, with each client and whether it is online now.
+With `-json` they print the rules alone, as before. The words of what is
+shown come from the lists that the filter has (`Rules.Why` and
+`Rules.DeniedBy`), and a test holds them to what a packet gets. It is in
+`docs/design/M6-all-traffic.md`, sections 7 and 11.

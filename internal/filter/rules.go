@@ -197,3 +197,57 @@ func listed(list []netip.Prefix, addr netip.Addr) bool {
 	}
 	return false
 }
+
+// The lists that Why names, with the default.
+const (
+	ByDeny    = "deny"
+	ByAllow   = "allow"
+	ByDefault = "default"
+)
+
+// Why says what the lists say of addr, as a packet whose other end it is
+// would be judged, and what in them says it: ByDeny with the rule of the
+// deny list that names addr, ByAllow with the rule of the allow list, or
+// ByDefault, with no rule, for an address in neither list. Of several
+// rules of a list that name the address it gives the narrowest.
+//
+// It is for showing the lists to a person (the status of a hub says of
+// each client what the lists make of it). A packet is not judged by it:
+// that is the rule set of the device, and a test holds the two together.
+func (r Rules) Why(addr netip.Addr) (Verdict, string, netip.Prefix) {
+	if !addr.IsValid() || addr.Zone() != "" {
+		return Deny, ByDefault, netip.Prefix{} // no address that a rule could name
+	}
+	addr = addr.Unmap()
+	if rule, ok := narrowest(r.Deny, addr); ok {
+		return Deny, ByDeny, rule
+	}
+	if rule, ok := narrowest(r.Allow, addr); ok {
+		return Allow, ByAllow, rule
+	}
+	if r.Default == Allow {
+		return Allow, ByDefault, netip.Prefix{}
+	}
+	return Deny, ByDefault, netip.Prefix{}
+}
+
+// DeniedBy is the rule of the deny list that names addr, and whether
+// there is one. On a hub a client that it names is forwarded nothing
+// (Device.Forwarded), whatever the default and the allow list say.
+func (r Rules) DeniedBy(addr netip.Addr) (netip.Prefix, bool) {
+	if !addr.IsValid() || addr.Zone() != "" {
+		return netip.Prefix{}, false
+	}
+	return narrowest(r.Deny, addr.Unmap())
+}
+
+// narrowest is the rule of list with the fewest addresses that has addr.
+func narrowest(list []netip.Prefix, addr netip.Addr) (netip.Prefix, bool) {
+	var found netip.Prefix
+	for _, rule := range list {
+		if rule.Contains(addr) && (!found.IsValid() || rule.Bits() > found.Bits()) {
+			found = rule
+		}
+	}
+	return found, found.IsValid()
+}

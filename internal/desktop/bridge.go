@@ -665,6 +665,10 @@ type peer struct {
 	LastHandshake int64  `json:"last_handshake"`
 	TxBytes       uint64 `json:"tx_bytes"`
 	RxBytes       uint64 `json:"rx_bytes"`
+	// Online and Use are as the API gives them: whether the peer is there
+	// now and, on a hub, what the lists say of this client (S6-05).
+	Online bool          `json:"online"`
+	Use    []api.PeerUse `json:"use,omitempty"`
 }
 
 type filter struct {
@@ -806,7 +810,8 @@ func statusOf(st api.Status) *status {
 			PublicKey: p.PublicKey, Address: p.Address, Endpoint: p.Endpoint,
 			Address6: p.Address6, Address4: p.Address4,
 			LastHandshake: millis(p.LastHandshake),
-			TxBytes:       p.TxBytes, RxBytes: p.RxBytes})
+			TxBytes:       p.TxBytes, RxBytes: p.RxBytes,
+			Online: p.Online, Use: p.Use})
 	}
 	return out
 }

@@ -53,6 +53,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -513,7 +514,19 @@ func listCommand(list api.List, args []string,
 	switch sub {
 	case "list":
 		call = func(c *api.Client, ctx context.Context) (answer, error) {
-			return c.Rules(ctx, list)
+			rules, err := c.Rules(ctx, list)
+			if err != nil || asJSON {
+				return rules, err // as JSON: the rules, as the API sends them
+			}
+			// On a hub the lists say more than the rules show (S6-05):
+			// what the clients reach, and which clients use the hub. The
+			// status has what is needed to say it. When it cannot be
+			// read, the rules are printed as on every machine.
+			st, err := c.Status(ctx)
+			if err != nil || st.Role != roleHub {
+				return rules, nil
+			}
+			return hubLists{rules: rules, status: st}, nil
 		}
 		f := flags(string(list) + " list")
 		f.BoolVar(&asJSON, "json", false,
@@ -597,6 +610,9 @@ func printAnswer(w io.Writer, what answer) error {
 	case []string:
 		printRules(w, said)
 		return nil
+	case hubLists:
+		printRules(w, said.rules)
+		return printHub(w, said.status)
 	case []api.Conn:
 		return printConns(w, said)
 	case []api.CXStatus:
@@ -704,6 +720,11 @@ func printPeers(w io.Writer, peers []api.PeerStatus) {
 		fmt.Fprintf(w, "  Key:        %s\n", text(p.PublicKey))
 		fmt.Fprintf(w, "  Endpoint:   %s\n", text(p.Endpoint))
 		fmt.Fprintf(w, "  Handshake:  %s\n", ago(p.LastHandshake))
+		fmt.Fprintf(w, "  Online:     %s\n", map[bool]string{true: "yes", false: "no"}[p.Online])
+		if len(p.Use) > 0 { // a client of this hub (S6-05)
+			fmt.Fprintf(w, "  Forwarded:  %s\n", usesHub(p.Use))
+			fmt.Fprintf(w, "  Hub itself: %s\n", reachesHub(p.Use))
+		}
 		fmt.Fprintf(w, "  Sent:       %s\n", size(p.TxBytes))
 		fmt.Fprintf(w, "  Received:   %s\n", size(p.RxBytes))
 	}
@@ -719,6 +740,128 @@ func printRules(w io.Writer, rules []string) {
 	for _, rule := range rules {
 		fmt.Fprintln(w, rule)
 	}
+}
+
+// roleHub is the role of a hub, as the status says it.
+const roleHub = "hub"
+
+// hubLists is what "allow list" and "deny list" answer on a hub: the rules
+// of the list, as on every machine, and the status, for what the lists of
+// a hub say (printHub).
+type hubLists struct {
+	rules  []string
+	status api.Status
+}
+
+// printHub prints what the lists of a hub say (S6-05). They say two
+// things: what the clients may reach through the hub, and which clients
+// may use it: for which the hub forwards. With each client it says
+// whether it is online now. "May use" and "online" are two things: a
+// client that may use the hub can be away.
+func printHub(w io.Writer, st api.Status) error {
+	fmt.Fprint(w, "\nThis machine is a hub. Its lists say what its clients may reach, and\n"+
+		"which clients may use it.\n")
+
+	fmt.Fprint(w, "\nWhat the clients may reach through the hub:\n")
+	def := "deny: an address in neither list is not reached"
+	if st.Filter.Default == "allow" {
+		def = "allow: an address in neither list is reached"
+	}
+	fmt.Fprintf(w, "  Default:  %s\n", def)
+	fmt.Fprintf(w, "  Allow:    %s\n", text(strings.Join(st.Filter.Allow, ", ")))
+	fmt.Fprintf(w, "  Deny:     %s\n", text(strings.Join(st.Filter.Deny, ", ")))
+	fmt.Fprint(w, "  The deny list wins over the allow list.\n")
+
+	online := 0
+	for _, p := range st.Peers {
+		if p.Online {
+			online++
+		}
+	}
+	fmt.Fprintf(w, "\nWhich clients may use the hub (%d of %d online now):\n", online, len(st.Peers))
+	if len(st.Peers) == 0 {
+		fmt.Fprint(w, "  (none)\n")
+		return nil
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "  Client\tNow\tMay use the hub\tMay reach the hub itself\tHandshake")
+	for _, p := range st.Peers {
+		address := p.Address
+		if address == "" {
+			address = "(unknown)"
+		}
+		if second := secondOf(p.Address4, p.Address6); second != "" {
+			address += ", " + second
+		}
+		now := "offline"
+		if p.Online {
+			now = "online"
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", address, now,
+			text(usesHub(p.Use)), text(reachesHub(p.Use)), ago(p.LastHandshake))
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	fmt.Fprint(w, "\nA client that the deny list names is forwarded nothing. A client is\n"+
+		"online when it made a handshake in the last 3 minutes.\n")
+	return nil
+}
+
+// usesHub says whether the hub forwards for a client: "yes", or "no" with
+// the rule of the deny list that names it. A client with two addresses of
+// which one is named is said address by address.
+func usesHub(use []api.PeerUse) string {
+	return perAddress(use, func(u api.PeerUse) (string, string) {
+		if u.Forwarded {
+			return "yes", ""
+		}
+		return "no: deny", u.DeniedBy
+	})
+}
+
+// reachesHub says whether a client reaches the hub itself, and what in
+// the lists says so.
+func reachesHub(use []api.PeerUse) string {
+	return perAddress(use, func(u api.PeerUse) (string, string) {
+		word := "no"
+		if u.Hub {
+			word = "yes"
+		}
+		if u.Rule == "" {
+			return word + ": the default", ""
+		}
+		return word + ": " + u.By, u.Rule
+	})
+}
+
+// perAddress is what say gives for the addresses of a client: what is
+// said, and the rule that says it. When the same is said of each address
+// it is printed once, with the rules after it; else for each address,
+// with the address before it.
+func perAddress(use []api.PeerUse, say func(api.PeerUse) (what, rule string)) string {
+	if len(use) == 0 {
+		return ""
+	}
+	first, _ := say(use[0])
+	same := true
+	var rules []string
+	for _, u := range use {
+		what, rule := say(u)
+		same = same && what == first
+		if rule != "" && !slices.Contains(rules, rule) {
+			rules = append(rules, rule)
+		}
+	}
+	if same {
+		return strings.TrimSpace(first + " " + strings.Join(rules, ", "))
+	}
+	parts := make([]string, 0, len(use))
+	for _, u := range use {
+		what, rule := say(u)
+		parts = append(parts, strings.TrimSpace(u.Address+" "+what+" "+rule))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // printRuleList prints how many rules a list of the status has, and each
@@ -905,7 +1048,10 @@ func Usage(w io.Writer) {
   up                    bring the adapter up
   down                  take the adapter down
   key [-base64]         print the public key of this machine
-  peer list [-json]     list the peers
+  peer list [-json]     list the peers, with which are online now. On a
+                        hub also, for each client, whether the hub
+                        forwards for it and whether it may reach the hub
+                        itself
   peer add <public-key> <address>[,<address of the other family>] [<endpoint>]
                         make another machine a peer. The endpoint is
                         where it is reached, as "address:port"; a hub
@@ -914,14 +1060,17 @@ func Usage(w io.Writer) {
                         both, with a comma: 10.10.0.3,fd00::3
   peer remove <public-key>
                         take a peer away
-  allow list [-json]    list the rules that let traffic pass
+  allow list [-json]    list the rules that let traffic pass. On a hub
+                        also what the lists say there: what its clients
+                        may reach, which clients may use it, and which
+                        are online now
   allow add <rule>      let the traffic to an address or to a network
                         pass: "10.10.0.1" for one machine,
                         "10.10.0.0/24" for a network. The rule is
                         applied at once, and saved in config.json
   allow remove <rule>   take a rule away
   deny list [-json]     list the rules that drop traffic. They win
-                        over the allow list
+                        over the allow list. On a hub as "allow list"
   deny add <rule>       drop the traffic to an address or to a network
   deny remove <rule>    take a rule away
   conns [-json]         show what passed and what was dropped: the

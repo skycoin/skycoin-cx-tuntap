@@ -164,6 +164,35 @@
     return { pass: filter.default === 'allow', list: 'default' };
   }
 
+  // hubUse says what the lists of a hub make of one of its clients
+  // (S6-05), from what the service says of each address of the client:
+  // whether the hub forwards for it, which only a rule of the deny list
+  // stops, and whether it reaches the hub itself. null for a peer that the
+  // service said nothing of: the peer of a client, or an older service.
+  function hubUse(p) {
+    const use = p.use || [];
+    if (!use.length) return null;
+    const all = use.every((u) => u.forwarded);
+    const none = use.every((u) => !u.forwarded);
+    const rules = (list) => [...new Set(list.filter(Boolean))].join(', ');
+    // short is for a row, where a long line is cut; text is the whole of it.
+    let short, text;
+    if (all) short = text = 'May use the hub';
+    else if (none) {
+      short = 'Forwarded nothing';
+      text = `Forwarded nothing: deny ${rules(use.map((u) => u.denied_by))}`;
+    } else {
+      short = 'Forwarded in part';
+      text = use.map((u) => `${u.address} ${u.forwarded ? 'may use the hub' : `is forwarded nothing: deny ${u.denied_by}`}`).join('; ');
+    }
+    const why = (u) => (u.rule ? `${u.by} ${u.rule}` : 'the default');
+    let reach;
+    if (use.every((u) => u.hub)) reach = `May reach the hub itself: ${rules(use.map(why))}`;
+    else if (use.every((u) => !u.hub)) reach = `May not reach the hub itself: ${rules(use.map(why))}`;
+    else reach = use.map((u) => `${u.address} ${u.hub ? 'may reach' : 'may not reach'} the hub itself: ${why(u)}`).join('; ');
+    return { all, none, short, text, reach };
+  }
+
   // ---------- Marks and icons ----------
 
   // The marks of road signs, as in the web GUI: a blue disc with an arrow
@@ -816,9 +845,13 @@
       else when = `<span class="r-num${live ? '' : ' quiet'}">${ago(p.last_handshake)}</span>`;
       const traffic = p.tx_bytes || p.rx_bytes ? `↑ ${bytes(p.tx_bytes)}  ↓ ${bytes(p.rx_bytes)}` : '&nbsp;';
       const where = p.endpoint ? esc(p.endpoint) : s.role === 'hub' ? 'not seen yet' : 'no endpoint';
+      // On a hub: a client that the deny list names is forwarded nothing.
+      // It is said before the endpoint: a long line is cut at its end.
+      const use = s.role === 'hub' ? hubUse(p) : null;
+      const denied = use && !use.all ? `${esc(use.short)} · ` : '';
       return `<div ${rowAttrs('sheet', 'peer', p.public_key, 'peer')} aria-label="Peer ${esc(both(p))}">
         ${mark(live ? 'up' : 'off')}
-        <span class="r-main"><span class="r-title">${esc(both(p))}<small>${role}</small></span><span class="r-sub">${where}</span></span>
+        <span class="r-main"><span class="r-title">${esc(both(p))}<small>${role}</small></span><span class="r-sub">${denied}${where}</span></span>
         <span class="r-side">${when}<span class="r-sub">${traffic}</span></span>
         ${rowMore('peer', p.public_key, p.address)}
       </div>`;
@@ -857,13 +890,36 @@
         <p class="sec-p">${text}</p>
         ${f[list].length ? f[list].map((r) => ruleRow(list, r)).join('') : `<p class="sec-empty">No rule.</p>`}
       </section>`;
+      // On a hub the lists say two things (S6-05): what the clients may reach
+      // through the hub, and which clients may use it. The clients are shown
+      // with what the lists make of each, and with who is online now.
+      const hub = s.role === 'hub';
+      const clientRow = (p) => {
+        const use = hubUse(p);
+        const live = isLive(p);
+        const now = s.state !== 'up' ? 'not connected' : live ? 'online' : 'offline';
+        return `<div class="row" aria-label="Client ${esc(both(p))}">
+          ${mark(use && !use.all ? 'deny' : live ? 'up' : 'off')}
+          <span class="r-main"><span class="r-title">${esc(both(p))}</span><span class="r-sub">${use ? esc(use.short) : ''}</span></span>
+          <span class="r-side"><span class="r-num${live ? '' : ' quiet'}">${now}</span></span>
+          <span></span>
+        </div>${use ? `<p class="sec-p">${use.all ? '' : `${esc(use.text)}. `}${esc(use.reach)}.</p>` : ''}`;
+      };
+      const online = s.peers.filter(isLive).length;
+      const clients = !hub ? '' : `<section class="sec" aria-label="On this hub">
+          <div class="sec-h"><h3>On this hub</h3></div>
+          <p class="sec-p">The lists say two things here. What the clients may reach through the hub: a rule that names an address beyond the hub. And which clients may use the hub: a client that the deny list names is forwarded nothing.</p>
+          <p class="sec-p"><b>Clients:</b> ${s.peers.length}, ${online} online now.</p>
+          ${s.peers.length ? s.peers.map(clientRow).join('') : `<p class="sec-empty">No client yet.</p>`}
+        </section>`;
       return `<form class="check" data-act="noop" autocomplete="off">
           <label for="check-${uid}">Check an address</label>
           <input class="field sign" id="check-${uid}" data-in="check" data-fk="check" placeholder="10.10.0.7" spellcheck="false" value="${esc(q)}">
           <p class="check-out" aria-live="polite">${out}</p>
         </form>
-        ${section('deny', 'Deny', 'Checked first. A match is dropped, whatever the allow list says.')}
-        ${section('allow', 'Allow', 'A match passes.')}
+        ${clients}
+        ${section('deny', 'Deny', `Checked first. A match is dropped, whatever the allow list says.${hub ? ' On this hub: the clients may not reach it, and a client that is named is forwarded nothing.' : ''}`)}
+        ${section('allow', 'Allow', `A match passes.${hub ? ' On this hub: the clients may reach it.' : ''}`)}
         <section class="sec" aria-label="Everything else">
           <div class="sec-h"><h3>Everything else</h3></div>
           <p class="sec-p">An address in neither list gets the default.</p>

@@ -1989,7 +1989,7 @@ func TestUpStartsTheTransportWithTheKeyOfThisMachine(t *testing.T) {
 		Address: hubAddress, Endpoint: "192.0.2.1:51820"}}
 	if st.State != api.StateUp || st.Role != "client" || st.UDPPort != 0 ||
 		st.PublicKey != private.Public().String() ||
-		!slices.Equal(st.Peers, wantPeers) {
+		!samePeers(st.Peers, wantPeers) {
 		t.Errorf("the status is %+v, want the role client, the public key of "+
 			"this machine and the peer %+v", st, wantPeers[0])
 	}

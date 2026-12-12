@@ -91,6 +91,17 @@ navigated away would be outside the page of this program, and the bridge
 would still ask for the word of the run. The review records the missing
 filter as a low finding (S5-11).
 
+**On a hub the page shows what the lists say there (2026-12-12).** The
+world carries, for every peer, `online` and, on a hub, `use`, as the
+service sends them (S6-05; `docs/design/M6-all-traffic.md`, section 11).
+On a hub the Lists tab has a part "On this hub": what the clients may
+reach through the hub and which clients may use it, in words, and a row
+for each client with "online" or "offline" and whether the hub forwards
+for it, with the rules under the row. The row of a client in the Peers
+tab says when the deny list names it. The page does not work this out
+from the rules: it shows what the service said. On a client the tabs are
+as before.
+
 ## 4. The bridge
 
 `pageBridge.Call(token, name, args)` answers a JSON object. Wails binds

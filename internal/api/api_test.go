@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -289,7 +290,7 @@ func sameStatus(a, b Status) bool {
 		a.Lock == b.Lock && a.LockError == b.LockError
 	return same && strings.Join(a.Routes, " ") == strings.Join(b.Routes, " ") &&
 		strings.Join(a.DNS, " ") == strings.Join(b.DNS, " ") &&
-		slices.Equal(a.Peers, b.Peers) &&
+		samePeers(a.Peers, b.Peers) &&
 		strings.Join(a.Filter.Allow, " ") == strings.Join(b.Filter.Allow, " ") &&
 		strings.Join(a.Filter.Deny, " ") == strings.Join(b.Filter.Deny, " ")
 }
@@ -353,7 +354,7 @@ func TestStatusJSONIsWhatTheDocumentSays(t *testing.T) {
 	}
 	want := `{"version":"1.2.3","state":"up","busy":false,"adapter":"tuntap","address":"10.10.0.2","routes":["10.10.0.0/24"],"mtu":1420,"error":"",` +
 		`"role":"client","public_key":"` + ownKey + `","udp_port":0,` +
-		`"peers":[{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"192.0.2.1:51820","last_handshake":"2026-12-07T10:00:00Z","tx_bytes":1000,"rx_bytes":2500}],` +
+		`"peers":[{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"192.0.2.1:51820","last_handshake":"2026-12-07T10:00:00Z","tx_bytes":1000,"rx_bytes":2500,"online":false}],` +
 		`"filter":{"default":"deny","allow":["10.10.0.0/24"],"deny":["10.20.0.1/32","fd00::/8"]},` +
 		`"warning":"",` +
 		// Full-tunnel mode (M6).
@@ -370,9 +371,27 @@ func TestAPeerWithNoHandshakeSaysSo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"","last_handshake":"","tx_bytes":0,"rx_bytes":0}`
+	want := `{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"","last_handshake":"","tx_bytes":0,"rx_bytes":0,"online":false}`
 	if string(data) != want {
 		t.Fatalf("the peer is sent as:\n%s\nwant:\n%s", data, want)
+	}
+	// A client of a hub, online: what the lists of the hub say of each of
+	// its addresses is sent with it (S6-05). A peer of a client has no
+	// such part, as above.
+	data, err = json.Marshal(PeerStatus{PublicKey: hubKey, Address: "10.10.0.2", Online: true,
+		Use: []PeerUse{
+			{Address: "10.10.0.2", Forwarded: false, DeniedBy: "10.10.0.2/32", Hub: false, By: "deny", Rule: "10.10.0.2/32"},
+			{Address: "fd00::2", Forwarded: true, Hub: true, By: "allow", Rule: "::/0"},
+			{Address: "fd00::9", Forwarded: true, Hub: false, By: "default"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = `{"public_key":"` + hubKey + `","address":"10.10.0.2","endpoint":"","last_handshake":"","tx_bytes":0,"rx_bytes":0,"online":true,` +
+		`"use":[{"address":"10.10.0.2","forwarded":false,"denied_by":"10.10.0.2/32","hub":false,"by":"deny","rule":"10.10.0.2/32"},` +
+		`{"address":"fd00::2","forwarded":true,"hub":true,"by":"allow","rule":"::/0"},` +
+		`{"address":"fd00::9","forwarded":true,"hub":false,"by":"default"}]}`
+	if string(data) != want {
+		t.Fatalf("the client of a hub is sent as:\n%s\nwant:\n%s", data, want)
 	}
 }
 
@@ -384,7 +403,7 @@ func TestPeersAnswerWithTheListOfTheStatus(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("peers answered %d: %s", rec.Code, rec.Body.String())
 	}
-	want := `[{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"192.0.2.1:51820","last_handshake":"2026-12-07T10:00:00Z","tx_bytes":1000,"rx_bytes":2500}]` + "\n"
+	want := `[{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"192.0.2.1:51820","last_handshake":"2026-12-07T10:00:00Z","tx_bytes":1000,"rx_bytes":2500,"online":false}]` + "\n"
 	if got := rec.Body.String(); got != want {
 		t.Fatalf("the answer is:\n%s\nwant:\n%s", got, want)
 	}
@@ -1101,7 +1120,7 @@ func TestPeersThroughTheAPI(t *testing.T) {
 	ctx := context.Background()
 
 	peers, err := c.Peers(ctx)
-	if err != nil || !slices.Equal(peers, []PeerStatus{hubPeer}) {
+	if err != nil || !samePeers(peers, []PeerStatus{hubPeer}) {
 		t.Fatalf("peers: %+v, %v", peers, err)
 	}
 	peer := PeerConfig{PublicKey: hubKey, Address: "10.10.0.1",
@@ -1607,4 +1626,10 @@ func TestAnErrorAnswerThatCannotBeSentIsSaid(t *testing.T) {
 	if !strings.Contains(joined, "sending the error answer") || !strings.Contains(joined, "the client is gone") {
 		t.Errorf("nothing says that the error answer could not be sent; the log is:\n%s", joined)
 	}
+}
+
+// samePeers says whether two lists of peers say the same. A peer has a
+// list in it (Use), so the lists are not compared with ==.
+func samePeers(a, b []PeerStatus) bool {
+	return slices.EqualFunc(a, b, func(x, y PeerStatus) bool { return reflect.DeepEqual(x, y) })
 }
