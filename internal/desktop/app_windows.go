@@ -385,6 +385,7 @@ func (g *gui) hooks() Hooks {
 			}
 			return errors.New("the clipboard did not take it")
 		},
+		Confirm:  g.confirm,
 		Pin:      g.setPinned,
 		Minimize: func() { g.win.Minimise() },
 		Hide:     g.hide,
@@ -393,6 +394,21 @@ func (g *gui) hooks() Hooks {
 		Push:     g.push,
 		Logf:     func(format string, args ...any) { g.log.Printf(format, args...) },
 	}
+}
+
+// confirm shows the box over the window, when the window is on the
+// screen, and says whether the answer was yes. A box that cannot be shown
+// is a no.
+func (g *gui) confirm(text string) bool {
+	var owner windows.HWND
+	if hwnd, ok := g.handle(); ok && windows.IsWindowVisible(hwnd) {
+		owner = hwnd
+	}
+	yes, err := confirmBox(owner, text)
+	if err != nil {
+		g.log.Printf("the box that asks about a change: %v", err)
+	}
+	return yes
 }
 
 // production says whether this is a production build, in which the web
@@ -589,7 +605,7 @@ func (g *gui) ask(name string, args map[string]any) {
 	if args != nil {
 		data, _ = json.Marshal(args)
 	}
-	answer, err := g.bridge.Call(g.bridge.Token(), name, string(data))
+	answer, err := g.bridge.Tray(name, string(data))
 	if err != nil {
 		g.log.Printf("the menu of the tray asked %s: %v", name, err)
 		return
@@ -792,6 +808,12 @@ func (g *gui) watchFocus(ctx context.Context) {
 			return
 		}
 		if visible && !g.win.IsFocused() && g.live() {
+			// A box of the program is in front, as the one that asks the
+			// administrator about a change (consent.go): the window stays
+			// under it, and has the focus again when the box is answered.
+			if mine, ok := g.handle(); ok && inFamily(foreground(), mine) {
+				continue
+			}
 			g.hide()
 		}
 	}

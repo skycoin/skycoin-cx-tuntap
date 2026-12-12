@@ -830,6 +830,17 @@ The program of the tray (a web GUI first)
            page looks at 4 logs at most, a command has 64 KiB and
            a copy 512 KiB at most, and the page cuts a long log
            to its end before it copies.
+           The same day, at the owner's request: S5-17 is fixed.
+           The page changes nothing by itself any more: before a
+           change the program shows it in a box of its own, which
+           no program below the administrator can answer, and
+           makes it after a yes. What only reads is not asked,
+           and the menu of the tray is not. Tried on the hub: the
+           box took no answer from a program of the user, and the
+           window made a change after a yes only. What stays: such
+           a program still reads what the page reads, and can put
+           a window over the box (docs/reviews/S5.md, the last
+           section).
 
 Windows: one program, and all system traffic
 

@@ -87,7 +87,11 @@ type Hooks struct {
 	SignIn    func() (bool, error)
 	SetSignIn func(bool) error
 	Copy      func(string) error
-	Pin       func(bool)
+	// Confirm shows the administrator a box of this program with text,
+	// and says whether the answer was yes. Before a change that the page
+	// asks for is made, the bridge asks here (consent.go).
+	Confirm func(text string) bool
+	Pin     func(bool)
 	// Minimize is the button of the window that is kept open: the window
 	// goes to the taskbar, and stays.
 	Minimize func()
@@ -113,6 +117,7 @@ func (h Hooks) missing() error {
 		{"asking about the sign-in task", h.SignIn != nil},
 		{"the sign-in task", h.SetSignIn != nil},
 		{"the clipboard", h.Copy != nil},
+		{"asking the administrator about a change", h.Confirm != nil},
 		{"the pin", h.Pin != nil},
 		{"minimizing the window", h.Minimize != nil},
 		{"hiding the window", h.Hide != nil},
@@ -131,10 +136,26 @@ func (h Hooks) missing() error {
 // own, new at every start, that the page is given: a call without it is
 // refused, so that nothing that is not the page this program opened can
 // ask.
+//
+// The word keeps out what comes through the page. It does not keep out a
+// program of the signed-in user, which can read it in the processes of the
+// web engine (S5-17). So a call that changes anything waits for the yes of
+// the administrator, in a box of this program (consent.go).
 type Bridge struct {
 	token  string
 	client *api.Client
 	hooks  Hooks
+	// clock is the time, for the answers of the administrator.
+	clock func() time.Time
+
+	// asking is held while the administrator is asked about a change: one
+	// box at a time. What is under it is read and written only with it
+	// held: noes is how many times in a row the answer was no, lastNo when
+	// the last one came, and quietUntil until when no change is asked.
+	asking     sync.Mutex
+	noes       int
+	lastNo     time.Time
+	quietUntil time.Time
 
 	mu      sync.Mutex
 	pinned  bool
@@ -162,7 +183,8 @@ func NewBridge(client *api.Client, hooks Hooks) (*Bridge, error) {
 	if _, err := rand.Read(b); err != nil {
 		return nil, fmt.Errorf("making the word of the bridge: %w", err)
 	}
-	return &Bridge{token: hex.EncodeToString(b), client: client, hooks: hooks}, nil
+	return &Bridge{token: hex.EncodeToString(b), client: client, hooks: hooks,
+		clock: time.Now}, nil
 }
 
 // Token is the word of this run. The app writes it into the page.
@@ -186,6 +208,11 @@ func (p *pageBridge) Call(token, name, args string) (string, error) {
 // argument that is not as it should be: what goes wrong in the service is
 // in the answer, for the page to say.
 //
+// A call that changes anything is made after the administrator said yes
+// to it in a box of this program (consent.go): a command of the CLI that
+// is more than a reading (changes), startService, openConfig and
+// setSignIn. The rest reads, or is of the window alone.
+//
 //	snapshot     {}                      the world, read now
 //	watch        {"conns": bool,         what the page looks at, and the world
 //	              "logs": [names]}       read for it
@@ -203,6 +230,30 @@ func (p *pageBridge) Call(token, name, args string) (string, error) {
 func (b *Bridge) Call(token, name, args string) (string, error) {
 	if subtle.ConstantTimeCompare([]byte(token), []byte(b.token)) != 1 {
 		return "", errors.New("this is not the page that the program opened")
+	}
+	return b.call(name, args, true)
+}
+
+// Tray is a call of the menu of the tray, with the names and the arguments
+// of Call. The menu is of this program and not of the page: Windows lets
+// no program below the administrator choose in it, so what it asks is
+// made without the box.
+func (b *Bridge) Tray(name, args string) (string, error) {
+	return b.call(name, args, false)
+}
+
+// call answers a call of the table of Call. page says that the page asks,
+// and not the program itself: then a change waits for the yes of the
+// administrator.
+func (b *Bridge) call(name, args string, page bool) (string, error) {
+	// refused is the answer to a change that the administrator did not
+	// say yes to, and whether there is one.
+	refused := func(change string) (string, bool) {
+		if !page {
+			return "", false
+		}
+		why := b.consent(change)
+		return why, why != ""
 	}
 	if len(args) > maxCallBytes {
 		return "", fmt.Errorf("%w: they are %d bytes, and a call has at most %d",
@@ -228,10 +279,13 @@ func (b *Bridge) Call(token, name, args string) (string, error) {
 		b.mu.Unlock()
 		return b.answer(b.world(w))
 	case "cli":
-		return b.runCLI(args)
+		return b.runCLI(args, page)
 	case "startService":
 		if err := decode(args, &nothing); err != nil {
 			return "", err
+		}
+		if why, no := refused("start the service of tuntap"); no {
+			return b.answer(failed{Error: why})
 		}
 		if err := b.hooks.StartService(); err != nil {
 			b.hooks.Logf("starting the service: %v", err)
@@ -244,8 +298,13 @@ func (b *Bridge) Call(token, name, args string) (string, error) {
 		if err := decode(args, &nothing); err != nil {
 			return "", err
 		}
+		// The folder is opened by Explorer with the rights of the user of
+		// the desktop: nothing is changed, and nothing is asked.
 		open := b.hooks.OpenFolder
 		if name == "openConfig" {
+			if why, no := refused("open config.json in Notepad, with the rights of an administrator"); no {
+				return b.answer(failed{Error: why})
+			}
 			open = b.hooks.OpenConfig
 		}
 		if err := open(); err != nil {
@@ -257,6 +316,13 @@ func (b *Bridge) Call(token, name, args string) (string, error) {
 		var on flag
 		if err := decode(args, &on); err != nil {
 			return "", err
+		}
+		change := "do not open tuntap at sign-in any more"
+		if on.On {
+			change = "open tuntap at sign-in, with the rights of an administrator"
+		}
+		if why, no := refused(change); no {
+			return b.answer(failed{Error: why})
 		}
 		if err := b.hooks.SetSignIn(on.On); err != nil {
 			b.hooks.Logf("setSignIn(%v): %v", on.On, err)
@@ -371,8 +437,9 @@ type cliResult struct {
 }
 
 // runCLI runs a command of the CLI, as tuntap runs it, in this
-// process.
-func (b *Bridge) runCLI(args string) (string, error) {
+// process. page says that the page asks: then a command that changes
+// anything is shown to the administrator first, and run after a yes.
+func (b *Bridge) runCLI(args string, page bool) (string, error) {
 	var a struct {
 		Argv []string `json:"argv"`
 		Line string   `json:"line"`
@@ -397,6 +464,13 @@ func (b *Bridge) runCLI(args string) (string, error) {
 		return b.answer(cliResult{Code: 2, Err: fmt.Sprintf("tuntap: the command is %d "+
 			"bytes long, and at most %d are run.\n", size, maxCLIBytes)})
 	}
+	if page && changes(argv) {
+		// The words are shown as they are run, also when they came as a
+		// line: the line is cut into them above.
+		if why := b.consent(commandText(argv)); why != "" {
+			return b.answer(cliResult{Code: 1, Err: "tuntap: " + why + "\n"})
+		}
+	}
 	var out, errOut strings.Builder
 	ctx, cancel := context.WithTimeout(context.Background(), cliTimeout)
 	defer cancel()
@@ -412,8 +486,12 @@ func (b *Bridge) runCLI(args string) (string, error) {
 	return b.answer(result)
 }
 
-// changes says whether the command can change anything of the tunnel: the
-// page is given the world after it, and the tray is told.
+// changes says whether the command can change anything: of the tunnel, of
+// the service or of this machine. Then the page is given the world after
+// it, the tray is told, and, when the page asks, the administrator says
+// yes first (S5-17). So it names the commands that only read, and takes
+// every other one for a change: a command that is not known here is
+// asked about, and is not run unseen.
 func changes(argv []string) bool {
 	if len(argv) == 0 {
 		return false
@@ -424,7 +502,7 @@ func changes(argv []string) bool {
 		return false
 	case "peer", "allow", "deny":
 		return len(argv) < 2 || argv[1] != "list"
-	case "kill-switch":
+	case "kill-switch", "sign-in":
 		return len(argv) > 1 // alone it only says whether it is on
 	case "cx":
 		return len(argv) < 2 ||

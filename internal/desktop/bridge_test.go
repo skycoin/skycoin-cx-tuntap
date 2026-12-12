@@ -229,6 +229,40 @@ type fakeHooks struct {
 	tray      []sign.State
 	pushes    []world
 	logs      []string
+	// boxes are the texts of the boxes that asked the administrator about
+	// a change. answers are what the administrator says to the next ones,
+	// in order: after them, and without any, the answer is yes. held,
+	// when it is set, keeps a box on the screen until it is closed.
+	boxes   []string
+	answers []bool
+	held    chan struct{}
+	// at is the time of the bridge, and step how far each reading of it
+	// moves it on: two seconds when nothing is set, so that a yes is one
+	// that was read.
+	at   time.Time
+	step time.Duration
+}
+
+// now is the clock of the bridge in a test.
+func (h *fakeHooks) now() time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.at.IsZero() {
+		h.at = time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	}
+	step := h.step
+	if step == 0 {
+		step = 2 * time.Second
+	}
+	h.at = h.at.Add(step)
+	return h.at
+}
+
+// asked is the boxes that were shown so far.
+func (h *fakeHooks) asked() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.boxes)
 }
 
 func (h *fakeHooks) hooks() Hooks {
@@ -260,6 +294,20 @@ func (h *fakeHooks) hooks() Hooks {
 			defer h.mu.Unlock()
 			h.copies = append(h.copies, text)
 			return h.copyErr
+		},
+		Confirm: func(text string) bool {
+			h.mu.Lock()
+			h.boxes = append(h.boxes, text)
+			yes := true
+			if len(h.answers) > 0 {
+				yes, h.answers = h.answers[0], h.answers[1:]
+			}
+			held := h.held
+			h.mu.Unlock()
+			if held != nil {
+				<-held
+			}
+			return yes
 		},
 		Pin: func(on bool) {
 			h.mu.Lock()
@@ -396,6 +444,7 @@ func newBridge(t *testing.T, client *api.Client) (*Bridge, *fakeHooks) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bridge.clock = hooks.now
 	t.Cleanup(client.Close)
 	return bridge, hooks
 }

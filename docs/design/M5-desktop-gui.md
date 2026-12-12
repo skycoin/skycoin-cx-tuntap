@@ -120,6 +120,21 @@ with the fields of the call and no others.
 That is all. There is no name that starts a program, reads a file the
 service does not name, or opens an address.
 
+**A change waits for the administrator (S5-17, 2026-12-12).** The word
+of the run keeps out what comes through the page. It does not keep out a
+program of the signed-in user: the web engine runs below the
+administrator, and such a program can read the word in its processes. So
+the page is not trusted with a change. `cli` with a command that is more
+than a reading, `startService`, `openConfig` and `setSignIn` are made
+after the administrator said yes in a box of the program
+(`consent.go`). The box shows the change as it is run. It is a window of
+the program, which runs as administrator, so Windows takes no answer for
+it from a program below. No is the button that Enter reaches; a yes in
+under a second is not taken; one box at a time; after a no the window is
+quiet for a while. The other names only read, or are of the window alone, and are
+answered as before. The menu of the tray is the program's own and is not
+asked (`Bridge.Tray`).
+
 A call has a longest size (S5-16): its arguments are 3 MiB at most; the
 page looks at 4 logs at most, each by a name that a program can have; a
 command of the CLI is 64 KiB at most, all its words together; a text for
@@ -193,6 +208,9 @@ bridge, which asks for the word of the run.
 - **No way in from outside.** No port, no cookie, no address: nothing
   from another machine or from a browser reaches the page. A program of
   the same user can reach the processes of the engine; that is S5-17.
+  Since 2026-12-12 it changes nothing that way without the yes of the
+  administrator (section 4). It still reads what the page reads, and it
+  can put a window over the box: it cannot press its buttons.
 - **What the window starts.** The folder of the CX programs is opened by
   Explorer with the token of the desktop's user (the code that closed
   S5-05). `config.json` is opened in Notepad from System32, with our
@@ -355,7 +373,11 @@ In `internal/desktop`, on every system:
 - the page server: the four files, the policy, the word of the run in
   `index.html` and nowhere else, nothing else served, GET and HEAD only;
 - what the page must not have (section 3); the command line cut into
-  words; the texts of the tray; `Main`.
+  words; the texts of the tray; `Main`;
+- the yes of the administrator (S5-17): every call that changes
+  something, with a no and with a yes; what only reads; the menu of the
+  tray; the text of the box; a yes that comes too fast; one box at a
+  time; the quiet time after a no.
 
 On Windows (in `internal/desktop`, `internal/svc`, `internal/state`),
 only on a Windows machine: `splitLine` against `CommandLineToArgvW`;

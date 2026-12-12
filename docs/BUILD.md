@@ -1072,6 +1072,14 @@ What to know:
   security policy that names no other origin), and the program listens
   on no port: there is no address to open and nothing to reach from
   another program.
+- Before the window changes anything, tuntap asks in a box of its own,
+  "tuntap asks before a change", with the command that would run: Yes
+  makes the change, No does not. What only shows something is not asked
+  about, and the menu of the tray is not. The page of the window runs
+  below the administrator, and another program of the same user could
+  ask through it; it cannot answer the box. So answer No to a change
+  that you did not ask for. A yes in the first second is not taken, and
+  the box comes again.
 - "Start at sign-in" makes a task in the Task Scheduler of Windows,
   `\tuntap sign-in`, that starts `tuntap` with the highest rights of
   the user when the user signs in. It is a setting of the machine.
