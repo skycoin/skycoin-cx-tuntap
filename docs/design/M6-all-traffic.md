@@ -994,3 +994,15 @@ checks: the internet over IPv6 through a hub that has it (the hub at
 the desk has IPv6 switched off on its card), WSL or a virtual machine on
 a client (not supported), and the engine of the firewall itself
 restarted. Both machines were put back as they were.
+
+**IPv6 at the hub, switched on (the same day).** The card of the hub has
+IPv6 again, in its own network only: a unique-local range and no default
+route. So the hub has no way to the IPv6 internet, says so in its log,
+and answers every packet of IPv6 of its client "no route to
+destination": a page asked with no family came over IPv4 in 0.6 s, and a
+program that asked over IPv6 alone waited out its time. The answer is
+given for every address of IPv6, also for one of the hub's own network
+that the hub itself reaches: section 7 says "for the internet", and the
+program asks only whether the internet is reached (`noWay6`). It is left
+so, for the owner to decide. The internet over IPv6 through a hub that
+has it is still to be shown (`docs/reviews/S6.md`, the last section).

@@ -1104,6 +1104,15 @@ Windows: one program, and all system traffic
            firewall itself restarted. Both machines are as they
            were again, by the hashes written down before the run;
            the client keeps the dump of the stop error.
+           Later on 2026-12-12 the owner switched IPv6 on at the
+           hub. Its line has IPv6 in its own network only (a
+           unique-local range, no default route), so the internet
+           over IPv6 is still not shown. Through the hub a client
+           gets "unreachable" for every address of IPv6, also for
+           one of the hub's own network, and its pages over IPv4
+           (docs/reviews/S6.md, the last section). For the owner:
+           whether such a hub should carry IPv6 to its own
+           network. Both machines are as they were.
 
 macOS
 
