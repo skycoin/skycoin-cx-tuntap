@@ -146,6 +146,17 @@ quiet for a while. The other names only read, or are of the window alone, and ar
 answered as before. The menu of the tray is the program's own and is not
 asked (`Bridge.Tray`).
 
+*What is no command (2026-12-12, later).* The command of `cli` is read
+before anything is asked (`cli.Parse`), and what was read is what is run
+after the yes. Reading it asks nothing of the service or of the machine.
+A line that is no command of the CLI (a word that is none, a word too
+many, a flag that is not known) has nothing that is run, so there is no
+change to say yes to: it is answered as in a terminal, with the code 2
+and how the command is used, and no box is shown. Before, a mistyped line
+in the command line of the window brought the box, and a no to it kept
+the window quiet for a while. A command that the CLI runs and that the
+bridge does not know as a reading is asked about, as before.
+
 A call has a longest size (S5-16): its arguments are 3 MiB at most; the
 page looks at 4 logs at most, each by a name that a program can have; a
 command of the CLI is 64 KiB at most, all its words together; a text for

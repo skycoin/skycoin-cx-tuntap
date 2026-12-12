@@ -1301,7 +1301,9 @@ What to know:
 - Before the window changes anything, tuntap asks in a box of its own,
   "tuntap asks before a change", with the command that would run: Yes
   makes the change, No does not. What only shows something is not asked
-  about, and the menu of the tray is not. The page of the window runs
+  about, and the menu of the tray is not. A line that is no command is
+  not asked about either (from 2026-12-12): nothing of it would be run,
+  and the window says how the command is used. The page of the window runs
   below the administrator, and another program of the same user could
   ask through it; it cannot answer the box. So answer No to a change
   that you did not ask for. A yes in the first second is not taken, and

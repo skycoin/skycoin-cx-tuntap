@@ -160,3 +160,70 @@ func TestTheWindowRunsALocalCommandToo(t *testing.T) {
 			out.String(), calls.started)
 	}
 }
+
+// TestParseReadsACommandAndRunsNothing: the window reads a command with
+// Parse before it asks the administrator whether a change is made. So
+// Parse must do nothing but read: the server is not asked (the stand-in
+// fails the test when it is), and neither the service nor the sign-in
+// task of the machine is touched.
+func TestParseReadsACommandAndRunsNothing(t *testing.T) {
+	calls := standInForTheLocalCommands(t, false, nil)
+	peerKey := strings.Repeat("A", 43) + "="
+	for _, args := range [][]string{
+		{"status"}, {"status", "-json"}, {"key"}, {"conns"}, {"up"}, {"down"},
+		{"peer", "list"}, {"peer", "add", peerKey, "10.10.0.7"}, {"peer", "remove", peerKey},
+		{"allow", "list"}, {"allow", "add", "10.10.0.0/24"}, {"deny", "remove", "10.10.0.9"},
+		{"kill-switch"}, {"kill-switch", "on"}, {"kill-switch", "off"},
+		{"cx", "list"}, {"cx", "files"}, {"cx", "logs", "relay"},
+		{"cx", "add", "relay", "relay.cx"}, {"cx", "start", "relay"}, {"cx", "stop", "relay"},
+		{"cx", "run", "relay.cx", "an argument"}, {"cx", "remove", "relay"},
+		{"service", "start"}, {"sign-in"}, {"sign-in", "on"}, {"sign-in", "off"},
+	} {
+		var out, errOut bytes.Buffer
+		command, code := Parse(args, &out, &errOut)
+		if command == nil || code != 0 {
+			t.Errorf("Parse of %q gave no command and the code %d (%q); want the command", args, code, errOut.String())
+		}
+		if out.Len() != 0 || errOut.Len() != 0 {
+			t.Errorf("Parse of %q said %q and %q; want nothing said before the command is run",
+				args, out.String(), errOut.String())
+		}
+	}
+	if calls.started != 0 || len(calls.answered) != 0 || len(calls.set) != 0 {
+		t.Errorf("reading the commands started the service %d times, asked for the sign-in task %d times "+
+			"and set it %d times; want nothing done", calls.started, len(calls.answered), len(calls.set))
+	}
+
+	// What there is nothing to run of: Parse gives no command, and says
+	// what the command line says, with its code. That is 2 for what is no
+	// command, and 0 for "help" and "version", which are answered here.
+	for _, c := range []struct {
+		args []string
+		code int
+	}{
+		{nil, 2}, {[]string{"bogus"}, 2}, {[]string{"allowcx", "list"}, 2},
+		{[]string{"peer"}, 2}, {[]string{"peer", "frobnicate"}, 2}, {[]string{"allow", "add"}, 2},
+		{[]string{"up", "now"}, 2}, {[]string{"service"}, 2}, {[]string{"service", "stop"}, 2},
+		{[]string{"sign-in", "perhaps"}, 2}, {[]string{"kill-switch", "maybe"}, 2},
+		{[]string{"cx"}, 2}, {[]string{"cx", "frobnicate"}, 2}, {[]string{"cx", "start"}, 2},
+		{[]string{"version", "more"}, 2},
+		{[]string{"help"}, 0}, {[]string{"-h"}, 0}, {[]string{"version"}, 0},
+	} {
+		var out, errOut bytes.Buffer
+		command, code := Parse(c.args, &out, &errOut)
+		wantOut, wantErr, wantCode := run(t, c.args...)
+		if command != nil {
+			t.Errorf("Parse of %q gave a command; want none: there is nothing to run", c.args)
+		}
+		if code != c.code {
+			t.Errorf("Parse of %q gave the code %d; want %d", c.args, code, c.code)
+		}
+		if code != wantCode || out.String() != wantOut || errOut.String() != wantErr {
+			t.Errorf("Parse of %q gave the code %d, %q and %q; the command line gives %d, %q and %q",
+				c.args, code, out.String(), errOut.String(), wantCode, wantOut, wantErr)
+		}
+	}
+	if calls.started != 0 || len(calls.answered) != 0 || len(calls.set) != 0 {
+		t.Errorf("what is no command still did something: %+v", *calls)
+	}
+}

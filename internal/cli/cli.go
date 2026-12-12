@@ -118,11 +118,41 @@ func Command(args []string, stdout, stderr io.Writer) int {
 // Command.
 func Run(ctx context.Context, client *api.Client, wait time.Duration,
 	args []string, stdout, stderr io.Writer) int {
-	p, code := prepare(args, stdout, stderr)
-	if p == nil {
+	command, code := Parse(args, stdout, stderr)
+	if command == nil {
 		return code
 	}
-	return execute(ctx, client, wait, p, stdout, stderr)
+	return command.Run(ctx, client, wait, stdout, stderr)
+}
+
+// Parsed is a command that is read and not yet run.
+type Parsed struct {
+	p *plan
+}
+
+// Parse reads the command in args, and runs nothing: nothing is asked of
+// the server or of the machine. It returns the command, for Run to run.
+// It returns nil, with the exit code, for what there is nothing to run
+// of: "help" and "version", which are answered on stdout here (the code
+// 0), and what is no command, which is said on stderr with the usage (the
+// code 2).
+//
+// The window reads a command with it before it asks the administrator
+// whether a change is made: what is no command is answered as in a
+// terminal, and is not asked about.
+func Parse(args []string, stdout, stderr io.Writer) (*Parsed, int) {
+	p, code := prepare(args, stdout, stderr)
+	if p == nil {
+		return nil, code
+	}
+	return &Parsed{p: p}, 0
+}
+
+// Run runs the command that Parse read against the server that client
+// reaches, and prints what it said. The rest is as of the function Run.
+func (c *Parsed) Run(ctx context.Context, client *api.Client, wait time.Duration,
+	stdout, stderr io.Writer) int {
+	return execute(ctx, client, wait, c.p, stdout, stderr)
 }
 
 // plan is a command that is parsed and not run.

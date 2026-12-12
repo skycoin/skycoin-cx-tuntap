@@ -732,3 +732,36 @@ func TestAPeerRequestThatTheServerRefuses(t *testing.T) {
 func samePeers(a, b []api.PeerStatus) bool {
 	return slices.EqualFunc(a, b, func(x, y api.PeerStatus) bool { return reflect.DeepEqual(x, y) })
 }
+
+// TestAParsedCommandRunsAsTheCommandLineDoes: Parse asks the server
+// nothing, and Run of what it read asks and says what the command line
+// does for the same words.
+func TestAParsedCommandRunsAsTheCommandLineDoes(t *testing.T) {
+	server := &fakeServer{status: upStatus}
+	startCLI(t, server)
+	for _, args := range [][]string{{"up"}, {"status"}, {"deny", "add", "10.10.0.9"}} {
+		server.requests = nil
+		var out, errOut strings.Builder
+		command, code := Parse(args, &out, &errOut)
+		if command == nil || code != 0 {
+			t.Fatalf("Parse of %q gave no command and the code %d: %s", args, code, errOut.String())
+		}
+		if len(server.requests) != 0 {
+			t.Fatalf("Parse of %q asked the server %v; want nothing asked before Run", args, server.requests)
+		}
+		client := api.NewClient(dial)
+		code = command.Run(context.Background(), client, timeout, &out, &errOut)
+		client.Close()
+		asked := strings.Join(server.requests, " | ")
+
+		server.requests = nil
+		wantOut, wantErr, wantCode := runCLI(t, args...)
+		if code != wantCode || out.String() != wantOut || errOut.String() != wantErr {
+			t.Errorf("%q, parsed and run, gave %d, %q and %q; the command line gives %d, %q and %q",
+				args, code, out.String(), errOut.String(), wantCode, wantOut, wantErr)
+		}
+		if want := strings.Join(server.requests, " | "); asked != want || asked == "" {
+			t.Errorf("%q, parsed and run, asked the server %q; the command line asks %q", args, asked, want)
+		}
+	}
+}

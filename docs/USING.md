@@ -132,6 +132,9 @@ first: "tuntap asks before a change", with the command that would run.
 "Yes" makes the change, "No" does not. What only shows something is not
 asked about. Answer "No" to a change that you did not ask for.
 
+A line that is no command, as a mistyped word, is not asked about
+either: the window says how the command is used, as a terminal does.
+
 More about the window, with what to know for an administrator, is in
 the manual: [The program of the tray](BUILD.md#the-program-of-the-tray).
 

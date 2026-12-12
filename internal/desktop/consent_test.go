@@ -81,8 +81,6 @@ var theChanges = []struct {
 	{"cli", argvOf("cx", "remove", "relay"), "tuntap cx remove relay"},
 	{"cli", argvOf("service", "start"), "tuntap service start"},
 	{"cli", argvOf("sign-in", "on"), "tuntap sign-in on"},
-	// A command that the bridge does not know is taken for a change.
-	{"cli", argvOf("something", "new"), "tuntap something new"},
 	{"cli", `{"line":"deny add  10.10.0.9"}`, "tuntap deny add 10.10.0.9"},
 	{"startService", `{}`, "start the service of tuntap"},
 	{"openConfig", `{}`, "open config.json in Notepad, with the rights of an administrator"},
@@ -441,5 +439,93 @@ func TestTheWordAloneChangesNothing(t *testing.T) {
 	}
 	if len(hooks.asked()) != 1 {
 		t.Fatalf("the change with the word showed %d boxes; want one", len(hooks.asked()))
+	}
+}
+
+// TestWhatIsNoCommandIsNotAskedAbout: a word that is no command, a word
+// too many and a flag that is not known have nothing that is run, so
+// there is no change to say yes to. Until 2026-12-12 a mistyped line in
+// the command line of the window ("allowcx list") brought the box, which
+// asked whether "this change" is made, and a no to it kept the window
+// from asking for a while. Now the CLI says how it is used, as in a
+// terminal: no box, nothing asked of the service, and the next change is
+// asked about as ever.
+func TestWhatIsNoCommandIsNotAskedAbout(t *testing.T) {
+	service := newService()
+	b, hooks := startBridge(t, service)
+	hooks.answers = []bool{false} // a box, if one came, would say no
+	asked := func() int {
+		service.mu.Lock()
+		defer service.mu.Unlock()
+		return len(service.got)
+	}
+	for _, c := range []struct{ args, says string }{
+		{argvOf("allowcx", "list"), `"allowcx" is not a command`},
+		{argvOf("something", "new"), `"something" is not a command`},
+		{`{"line":"stauts"}`, `"stauts" is not a command`},
+		{`{"line":"allow  ad 10.10.0.0/24"}`, "Usage"},
+		{argvOf("peer"), "Usage"},
+		{argvOf("peer", "frobnicate"), "Usage"},
+		{argvOf("allow", "add"), "Usage"},
+		{argvOf("deny", "add", "10.10.0.9", "more"), "Usage"},
+		{argvOf("up", "now"), `up takes no argument "now"`},
+		{argvOf("down", "-force"), `down takes no argument "-force"`},
+		{argvOf("kill-switch", "maybe"), "Usage"},
+		{argvOf("sign-in", "perhaps"), "Usage"},
+		{argvOf("service"), "service takes start"},
+		{argvOf("service", "stop"), "service takes start"},
+		{argvOf("cx"), "Usage"},
+		{argvOf("cx", "frobnicate", "relay"), "Usage"},
+		{argvOf("cx", "start"), "Usage"},
+		{argvOf("cx", "run", "-nosuchflag", "relay.cx"), "nosuchflag"},
+	} {
+		before := asked()
+		r := ran(t, b, c.args)
+		if boxes := hooks.asked(); len(boxes) != 0 {
+			t.Fatalf("cli %s showed a box:\n%s\nwant none: it is no command, and nothing would be run",
+				c.args, boxes[0])
+		}
+		if r.Code != 2 || !strings.Contains(r.Err, c.says) || r.Out != "" || r.World != nil {
+			t.Errorf("cli %s answered the code %d, %q, %q and the world %v; want the code 2 and %q on stderr",
+				c.args, r.Code, r.Out, r.Err, r.World, c.says)
+		}
+		if after := asked(); after != before {
+			t.Errorf("cli %s asked the service %d times; want nothing asked", c.args, after-before)
+		}
+	}
+	if what := changed(service, hooks); len(what) != 0 {
+		t.Errorf("what is no command did: %v", what)
+	}
+	// Nothing was answered with a no, so the window is not kept from
+	// asking: the next change shows its box, and is made after a yes.
+	hooks.answers = []bool{true}
+	if r := ran(t, b, argvOf("deny", "add", "10.10.0.9")); r.Code != 0 {
+		t.Errorf("the change after them answered the code %d and %q", r.Code, r.Err)
+	}
+	if boxes := hooks.asked(); len(boxes) != 1 || !strings.Contains(boxes[0], "tuntap deny add 10.10.0.9") {
+		t.Errorf("the change after them showed the boxes %q; want its own", boxes)
+	}
+	if what := changed(service, hooks); len(what) != 1 || !strings.HasPrefix(what[0], "POST /v1/deny") {
+		t.Errorf("the change after them did %v; want the rule added", what)
+	}
+}
+
+// TestACommandThatIsNotKnownHereIsTakenForAChange: changes names the
+// commands that only read, and takes every other one for a change. So a
+// command that the CLI gets later, and that nobody wrote into changes, is
+// asked about before it is run. (A word that the CLI does not take is not
+// run at all: TestWhatIsNoCommandIsNotAskedAbout.)
+func TestACommandThatIsNotKnownHereIsTakenForAChange(t *testing.T) {
+	for _, argv := range [][]string{
+		{"something"}, {"something", "new"}, {"something", "list"},
+		{"peer"}, {"peer", "something"}, {"allow"}, {"allow", "something"},
+		{"deny", "something"}, {"cx"}, {"cx", "something"}, {"cx", "remote"},
+		{"service"}, {"service", "start"}, {"service", "something"},
+		{"kill-switch", "something"}, {"sign-in", "something"},
+		{"up"}, {"down"},
+	} {
+		if !changes(argv) {
+			t.Errorf("changes takes %q for a command that only reads; want a change, which is asked about", argv)
+		}
 	}
 }

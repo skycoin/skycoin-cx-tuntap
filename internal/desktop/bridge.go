@@ -464,6 +464,17 @@ func (b *Bridge) runCLI(args string, page bool) (string, error) {
 		return b.answer(cliResult{Code: 2, Err: fmt.Sprintf("tuntap: the command is %d "+
 			"bytes long, and at most %d are run.\n", size, maxCLIBytes)})
 	}
+	// The command is read once, before anything is asked, and what was
+	// read is what is run after the yes. Reading it asks nothing of the
+	// service or of the machine (cli.Parse). What is no command (a word
+	// that is none, a word too many, a flag that is not known) has
+	// nothing that is run, and so no change to say yes to: it is answered
+	// as in a terminal, with the code 2 and why, and no box is shown.
+	var out, errOut strings.Builder
+	command, code := cli.Parse(argv, &out, &errOut)
+	if command == nil {
+		return b.answer(cliResult{Code: code, Out: out.String(), Err: errOut.String()})
+	}
 	if page && changes(argv) {
 		// The words are shown as they are run, also when they came as a
 		// line: the line is cut into them above.
@@ -471,10 +482,9 @@ func (b *Bridge) runCLI(args string, page bool) (string, error) {
 			return b.answer(cliResult{Code: 1, Err: "tuntap: " + why + "\n"})
 		}
 	}
-	var out, errOut strings.Builder
 	ctx, cancel := context.WithTimeout(context.Background(), cliTimeout)
 	defer cancel()
-	code := cli.Run(ctx, b.client, cliTimeout, argv, &out, &errOut)
+	code = command.Run(ctx, b.client, cliTimeout, &out, &errOut)
 	result := cliResult{Code: code, Out: out.String(), Err: errOut.String()}
 	// The code 2 is of a command that is not one: nothing was asked of
 	// the service, so there is nothing to read again.
@@ -490,8 +500,10 @@ func (b *Bridge) runCLI(args string, page bool) (string, error) {
 // the service or of this machine. Then the page is given the world after
 // it, the tray is told, and, when the page asks, the administrator says
 // yes first (S5-17). So it names the commands that only read, and takes
-// every other one for a change: a command that is not known here is
-// asked about, and is not run unseen.
+// every other one for a change: a command that the CLI runs and that is
+// not known here is asked about, and is not run unseen. It is asked of
+// what the CLI read as a command (runCLI): a word that is no command is
+// not run at all.
 func changes(argv []string) bool {
 	if len(argv) == 0 {
 		return false
