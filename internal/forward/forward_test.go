@@ -558,6 +558,8 @@ func (r *rig) start(t *testing.T, lists Lists, dial func(netip.AddrPort) (net.Co
 		Broadcasts: func() ([]netip.Addr, error) { return nil, nil },
 		// The hub of a test has a way to the IPv6 internet.
 		Way6: func() error { return nil },
+		// The machine of the hub of a test is in no network of IPv6.
+		Networks: func() ([]netip.Prefix, error) { return nil, nil },
 		Logf: func(format string, args ...any) {
 			r.logMu.Lock()
 			defer r.logMu.Unlock()

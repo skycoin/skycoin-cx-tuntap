@@ -36,7 +36,9 @@
 // there is answered "no route to destination", as by a router that has
 // none: the program of the client takes its address of IPv4 at once.
 // With no answer it would wait, and with a connection that is made and
-// ends, it would not try IPv4 at all (found on a machine at R6).
+// ends, it would not try IPv4 at all (found on a machine at R6). What is
+// for a network of IPv6 that the machine of the hub is in itself goes on
+// all the same: the hub reaches it without the internet (near6).
 package forward
 
 import (
@@ -116,6 +118,11 @@ type Options struct {
 	// when there is no way. The default asks the system for a route to
 	// an address of it, as a socket does that connects and sends nothing.
 	Way6 func() error
+	// Networks gives the networks that the machine of the hub is in:
+	// for each address of its interfaces, the network of that address.
+	// Those of IPv6 outside the tunnel are reached without a way to the
+	// IPv6 internet (near6). The default asks the interfaces.
+	Networks func() ([]netip.Prefix, error)
 	// TCPIdle is how long a connection of TCP lives without data in
 	// either way. The default is half an hour.
 	TCPIdle time.Duration
@@ -249,6 +256,9 @@ type Device struct {
 	own, casts []netip.Addr
 	ownAt      time.Time
 	ownAskedAt time.Time
+	// nets are the networks of IPv6 that the machine is in outside the
+	// tunnel, asked for with its addresses (near6).
+	nets []netip.Prefix
 	// lost6 are the addresses of the IPv6 internet that a connection to
 	// was not made, and until when (see lose6).
 	lost6 map[netip.Addr]time.Time
@@ -308,6 +318,9 @@ func New(lists Lists, o Options) (*Device, error) {
 	}
 	if d.opts.Way6 == nil {
 		d.opts.Way6 = way6OfTheSystem
+	}
+	if d.opts.Networks == nil {
+		d.opts.Networks = ownNetworks
 	}
 	if d.opts.TCPIdle == 0 {
 		d.opts.TCPIdle = tcpIdle
@@ -770,6 +783,16 @@ func (d *Device) ownNow() (own, casts []netip.Addr, known bool) {
 			asked = nil // one answer of the two is none
 		}
 	}
+	// The networks are asked for with the addresses. Without them the
+	// addresses are still good: nothing is near then, and what is for
+	// IPv6 waits for a way to the internet, as it did before near6.
+	var askedNets []netip.Prefix
+	var netsErr error
+	if err == nil && d.opts.Networks != nil {
+		if askedNets, netsErr = d.opts.Networks(); netsErr != nil {
+			askedNets = nil
+		}
+	}
 	d.mu.Lock()
 	d.ownAskedAt = time.Now()
 	if err != nil {
@@ -790,8 +813,53 @@ func (d *Device) ownNow() (own, casts []netip.Addr, known bool) {
 		}
 	}
 	d.own, d.casts, d.ownAt = clean, cleanCasts, time.Now()
+	d.nets = networks6(askedNets, d.opts.Tunnel)
 	d.mu.Unlock()
+	if netsErr != nil {
+		d.limitedLog("forward: the networks of this machine are not known: %v", netsErr)
+	}
 	return clean, cleanCasts, true
+}
+
+// networks6 keeps, of the networks that the machine is in, those that a
+// hub reaches without a way to the internet: of IPv6, with more than one
+// address, not of one link alone, and not of the tunnel, where a client
+// is not sent on (S6-01).
+func networks6(asked, tunnel []netip.Prefix) []netip.Prefix {
+	var nets []netip.Prefix
+next:
+	for _, n := range asked {
+		a := n.Addr().WithZone("")
+		if !n.IsValid() || !a.Is6() || a.Is4In6() || n.Bits() < 1 || n.Bits() >= a.BitLen() {
+			continue
+		}
+		n = netip.PrefixFrom(a, n.Bits()).Masked()
+		if a = n.Addr(); !a.IsGlobalUnicast() || a.IsLinkLocalUnicast() || slices.Contains(nets, n) {
+			continue
+		}
+		for _, t := range tunnel {
+			if n.Overlaps(t) {
+				continue next
+			}
+		}
+		nets = append(nets, n)
+	}
+	return nets
+}
+
+// near6 says whether dst is in a network of IPv6 that the machine of the
+// hub is in itself, outside the tunnel: the hub reaches it by its own
+// interface, and needs no way to the internet for it.
+func (d *Device) near6(dst netip.Addr) bool {
+	d.ownNow() // asks the machine again when its last answer is old
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, n := range d.nets {
+		if n.Contains(dst) {
+			return true
+		}
+	}
+	return false
 }
 
 // broadcast says whether dst is a broadcast of a network: what is sent
@@ -808,12 +876,20 @@ func broadcast(dst netip.Addr, casts []netip.Addr) bool {
 	return dst.As4()[3] == 255 || slices.Contains(casts, dst)
 }
 
-// noWay6 says whether a packet of IPv6 to dst cannot go to the internet
-// from this hub. The system is asked at most once in way6For. After a
-// connection of IPv6 was not made, the way to that address is taken as
-// lost for a while whether or not there is a route: the hub may have one
-// and nothing behind it, and one address of the internet may be down over
-// IPv6 and up over IPv4 (see lose6).
+// noWay6 says whether a packet of IPv6 to dst cannot go on from this
+// hub: it has no way to the internet, and dst is not in a network that
+// its machine is in itself. The system is asked at most once in way6For.
+// After a connection of IPv6 was not made, the way to that address is
+// taken as lost for a while whether or not there is a route: the hub may
+// have one and nothing behind it, and one address of the internet may be
+// down over IPv6 and up over IPv4 (see lose6).
+//
+// A network of the hub's own machine needs no way to the internet (found
+// on the pair on 2026-12-12): a hub on a line that has IPv6 in its own
+// network only, and no default route, answered "no route" for the
+// machines of that network too, which the hub itself reached. What was
+// lost is lost there as well: a machine of the network that is down is
+// not tried again for a while, and the client takes IPv4.
 func (d *Device) noWay6(dst netip.Addr) bool {
 	d.mu.Lock()
 	now := time.Now()
@@ -824,7 +900,7 @@ func (d *Device) noWay6(dst netip.Addr) bool {
 		return true
 	}
 	if time.Since(at) < way6For {
-		return !way
+		return !way && !d.near6(dst)
 	}
 	err := d.opts.Way6()
 	way = err == nil
@@ -838,7 +914,7 @@ func (d *Device) noWay6(dst netip.Addr) bool {
 			d.opts.Logf("forward: this hub has no way to the IPv6 internet (%v): what a client sends there is answered unreachable, and it takes its address of IPv4", err)
 		}
 	}
-	return !way
+	return !way && !d.near6(dst)
 }
 
 // lose6 takes the way over the IPv6 internet to addr as lost for a while:
@@ -960,6 +1036,38 @@ func ownAddresses() ([]netip.Addr, error) {
 		}
 	}
 	return addrs, nil
+}
+
+// ownNetworks is the networks of the interfaces of this machine that are
+// up: for each address, the network that the interface has it in.
+func ownNetworks() ([]netip.Prefix, error) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, err
+	}
+	var nets []netip.Prefix
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 {
+			continue
+		}
+		list, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range list {
+			network, ok := addr.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			a, ok := netip.AddrFromSlice(network.IP)
+			ones, bits := network.Mask.Size()
+			if a = a.WithZone("").Unmap(); !ok || bits != a.BitLen() {
+				continue // no mask, or one of the other family
+			}
+			nets = append(nets, netip.PrefixFrom(a, ones).Masked())
+		}
+	}
+	return nets, nil
 }
 
 // broadcastAddresses is the last address of every network of IPv4 of the

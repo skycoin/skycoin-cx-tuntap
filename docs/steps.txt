@@ -1113,6 +1113,13 @@ Windows: one program, and all system traffic
            (docs/reviews/S6.md, the last section). For the owner:
            whether such a hub should carry IPv6 to its own
            network. Both machines are as they were.
+           The owner said yes, and it is fixed the same day: a
+           network of IPv6 that the hub's machine is in needs no
+           way to the internet. Tried on the pair: through the
+           hub the client reached the Mac, and the name service
+           and the page of the router, over IPv6; the internet
+           over IPv6 is answered "unreachable" as before, and is
+           still not shown. Both machines are as they were.
 
 macOS
 

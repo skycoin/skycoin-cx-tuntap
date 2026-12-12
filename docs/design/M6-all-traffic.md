@@ -399,6 +399,13 @@ R6, to keep this relay and to add ping (R6-04).
   only dropped. (`TestWithoutAWayToIPv6TheClientIsToldAtOnce`,
   `TestAWayToIPv6ThatFailedIsNotTriedForAMoment`.) The same is not made
   for a hub without IPv4: none was met.
+  Since 2026-12-12 an address in a network of IPv6 that the machine of
+  the hub is in itself needs no way to the internet, and goes on: the
+  hub reaches it by its own interface. The networks are read from the
+  interfaces that are up, with the addresses of the machine, at most
+  once in 30 seconds; a network of the tunnel is not one of them, and
+  the hub's own address there is not reached by this way, as before
+  (`near6`; `TestAHubWithoutAWayToTheIPv6InternetCarriesToItsOwnNetwork`).
 - Limits: 4096 flows, 128 connections being made at once, a dial that
   ends after 20 seconds, a UDP flow that is idle for 2 minutes is dropped.
   A connection of TCP holds its place until it ends (before S6 only while
@@ -1006,3 +1013,15 @@ that the hub itself reaches: section 7 says "for the internet", and the
 program asks only whether the internet is reached (`noWay6`). It is left
 so, for the owner to decide. The internet over IPv6 through a hub that
 has it is still to be shown (`docs/reviews/S6.md`, the last section).
+
+**A hub carries IPv6 to its own network (the same day).** The owner
+decided that it should. The program asks one thing more before it
+answers "no route": whether the address is in a network that the
+machine of the hub is in itself (section 7). Tried on the pair, with the
+hub still without a way to the IPv6 internet: through the hub the client
+reached a listener on the Mac, the name service of the router and the
+page of the router over IPv6, where each failed before; the internet
+over IPv6 is answered "no route" as before, and a page asked with no
+family comes over IPv4 in 0.6 s. A ping of IPv6 does not cross a hub. A
+network that the hub reaches through a router without being in it, and
+without a default route, is not covered.
