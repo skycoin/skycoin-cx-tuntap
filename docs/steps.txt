@@ -1338,6 +1338,23 @@ Hardening and release
            after as before (SHA-256), no task and no file of the
            helper is left. On the client nothing was changed: two
            TCP connections and four pings went through the tunnel.
+           Later the same day, at the owner's request: the four
+           small faults that were seen while the pictures were taken
+           are fixed, each in a commit of its own. "tuntap help" said
+           twice that every command needs administrator rights. The
+           two notes of the tab Programs said that a program runs
+           with the rights of the service; since S4-01 it runs as
+           LOCAL SERVICE on Windows, and they say that. The form
+           "Add a CX program" proposed a name with the folder of the
+           file in it and refused it; it proposes the name of the
+           file alone, and checks a name by the rule of the service.
+           A line that is no command brought the box that asks
+           before a change; it is answered as in a terminal, and a
+           command that the CLI runs is asked about as before
+           (docs/design/M5-desktop-gui.md, section 4). Each has a
+           test. Not run on Windows: the build that is installed on
+           the pair for the demo is older than these four, and the
+           pictures are not taken again.
   [ ] R10  Tech and code review of M10. Every "done when" list from
            M1 to M9 is run again on the release build.
            Also on the Windows test machines, from R1 and S1: an
