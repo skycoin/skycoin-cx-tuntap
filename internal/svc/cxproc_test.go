@@ -37,7 +37,12 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "--cxpath=") {
 		os.Exit(standIn(os.Args[1:]))
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if err := removeStandIn(); err != nil {
+		fmt.Fprintln(os.Stderr, "removing the copy of the test binary:", err)
+		code = 1
+	}
+	os.Exit(code)
 }
 
 // The times of the manager in a test: short. StopTimeout is 5 s on a
@@ -78,9 +83,13 @@ const (
 //	flood.cx     prints lines as fast as it can, for ever
 //	jobcheck.cx  reports whether it is in a Windows job at its first
 //	             instruction, starts leaf.cx, and never ends
+//	account.cx   says which account it runs as and what that account may
+//	             do, then tries what its arguments name, says of each
+//	             whether it was let, and ends well (S4-01; standInAccount)
+//	holder.cx    makes a file in its folder, says so, and never ends
 var standInPrograms = []string{"hello.cx", "fail.cx", "args.cx", "reader.cx",
 	"ticker.cx", "spin.cx", "stubborn.cx", "tree.cx", "spawner.cx", "leaf.cx",
-	"env.cx", "writer.cx", "flood.cx", "jobcheck.cx"}
+	"env.cx", "writer.cx", "flood.cx", "jobcheck.cx", "account.cx", "holder.cx"}
 
 // standIn is what the test binary does for cx: it reads its arguments as
 // cx does, and plays the program of its file (standInPrograms).
@@ -190,6 +199,16 @@ func standIn(args []string) int {
 		}
 		fmt.Printf("child %d\n", child.Process.Pid)
 		neverEnd()
+	case "account.cx":
+		return standInAccount(program)
+	case "holder.cx":
+		ignoreSIGTERM()
+		if err := os.WriteFile("held.txt", []byte("of the holder"), 0o600); err != nil {
+			fmt.Println("the file could not be made: " + err.Error())
+			return 5
+		}
+		fmt.Printf("holding %d\n", os.Getpid())
+		neverEnd()
 	}
 	fmt.Println("the test binary knows no program " + file)
 	return 6
@@ -277,10 +296,17 @@ type cxTest struct {
 // given: the stop timeout, then the three of a restart.
 func newCXTest(t testing.TB, program, programs string, times ...time.Duration) *cxTest {
 	t.Helper()
+	return newCXTestIn(t, program, programs, t.TempDir(), times...)
+}
+
+// newCXTestIn is newCXTest with the folder that has the folders and the
+// logs of the instances: dir.
+func newCXTestIn(t testing.TB, program, programs, dir string, times ...time.Duration) *cxTest {
+	t.Helper()
 	opts := cxmgr.Options{
 		Program:     program,
 		Programs:    programs,
-		Files:       cxTestFiles{dir: t.TempDir()},
+		Files:       cxTestFiles{dir: dir},
 		System:      CXProcesses{},
 		StopTimeout: cxTestStopTimeout,
 		RestartMin:  cxTestRestartMin,
@@ -320,14 +346,12 @@ func newStandIn(t testing.TB) *cxTest {
 	return newCXTest(t, exe, programs)
 }
 
-// standInOf is the test binary, and a folder of programs that has each
-// file the stand-in plays.
+// standInOf is the test binary, where a CX process can start it again
+// (standInProgram), and a folder of programs that has each file the
+// stand-in plays.
 func standInOf(t testing.TB) (program, programs string) {
 	t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	exe := standInProgram(t)
 	programs = t.TempDir()
 	for _, name := range standInPrograms {
 		if err := os.WriteFile(filepath.Join(programs, name), nil, 0o600); err != nil {

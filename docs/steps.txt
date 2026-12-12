@@ -449,6 +449,9 @@ CX manager
                server account (SYSTEM on Windows) in M4. S4-01; must
                close before S10, and the owner must accept it in
                writing for the release or fix it.
+               2026-12-12: done on Windows. A CX process is LOCAL
+               SERVICE with a restricted token of low integrity and
+               a SID of its instance. macOS and Linux: M7 and M9.
              - The tunnel rule of R2-02 was read by S4: no high or
                medium in the normal path. The repair of an unreadable
                rule and its lifetime are lows for M6.
@@ -482,6 +485,16 @@ CX manager
            Open: S4-01 (medium, high impact; CX as SYSTEM; close
            before S10), and S4-08, S4-10 to S4-14 (low, with an owner
            each). M4 is closed.
+           2026-12-12: S4-01 is fixed on Windows. A CX process no
+           longer has the token of the service: it is LOCAL SERVICE,
+           without privileges, restricted to a SID of its instance,
+           and of low integrity; its folder is given to it and the
+           rest of the state folder, the pipe, the folder of the
+           programs and the server process are closed to it. Shown
+           by tests that fail without it, as an administrator and as
+           SYSTEM on the hub, and with the service and the real
+           cx.exe there (docs/reviews/S4.md, the last section).
+           macOS and Linux get the account with M7 and M9.
            2026-12-12: S4-08 was fixed with M5 (e79d267), and is
            marked so now in docs/reviews/S4.md. S4-10 is fixed: the
            manager keeps the program open and looks at its path

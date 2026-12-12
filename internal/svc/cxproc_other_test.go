@@ -48,3 +48,31 @@ func processGone(pid int) bool {
 	}
 	return false
 }
+
+// standInAccount is account.cx. On macOS and Linux a CX process has the
+// account of the server until M7 and M9 give it one of its own.
+func standInAccount([]string) int {
+	fmt.Println("no account of its own on this system yet")
+	return 0
+}
+
+// standInProgram is the test binary. A CX process has the account of the
+// server here, and starts the binary from where it is.
+func standInProgram(t testing.TB) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return exe
+}
+
+// removeStandIn has nothing to remove here.
+func removeStandIn() error { return nil }
+
+// programsFor is the folder of programs that cx reads: the folder itself.
+func programsFor(_ testing.TB, programs string) string { return programs }
+
+// closedAsOnAServer does nothing here: a CX process has the account of
+// the server.
+func closedAsOnAServer(testing.TB, string) {}

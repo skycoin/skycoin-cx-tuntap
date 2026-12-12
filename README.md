@@ -23,7 +23,7 @@ security review (S), and is closed only when both pass.
 | M1 | Windows: adapter, server, CLI | closed (R1, S1 passed) |
 | M2 | Transport (WireGuard), two machines | closed (R2, S2 passed) |
 | M3 | Allow / deny lists | closed (R3, S3 passed) |
-| M4 | CX manager | closed (R4, S4 passed; S4-01 deferred to before S10) |
+| M4 | CX manager | closed (R4, S4 passed; S4-01 fixed on Windows on 2026-12-12) |
 | M5 | The program of the tray (a desktop program; it was a web GUI first) | closed (R5, S5 passed on the two Windows machines; R5-D05's reading of the Wails packages and S5-17 are for M10 and the owner) |
 | M6 | Windows: one program (`tuntap`), and all system traffic | closed (R6 passed on a reduced scope; S6 passed on the two Windows machines; of its three medium findings S6-05 and S6-07 are fixed, and S6-04 is accepted in writing by the owner) |
 | M7 | macOS | open |
@@ -80,8 +80,10 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   `cx add`, `cx remove`, `cx start`, `cx stop`, `cx restart`, `cx run`
   and `cx logs`. R4 and S4 passed on 2026-12-08 after closing R4-01 /
   S4-02, S4-09, and S4-16 alongside S4's fixes (S4-03 to S4-07, S4-15).
-  CX still runs under the service account (`SYSTEM` on Windows, S4-01;
-  deferred under the playbook and must close before S10). See
+  Since 2026-12-12 a CX process on Windows no longer runs under the
+  service account (`SYSTEM`): it is `LOCAL SERVICE` with a restricted
+  token of low integrity (S4-01). macOS and Linux get the account with
+  their service (M7, M9). See
   `docs/reviews/R4.md` and `docs/reviews/S4.md`.
 - **The program of the tray (M5, closed):** `tuntap-gui` (it is `tuntap`
   since M6) is a desktop program for 64-bit Windows. A double-click starts it; Windows asks

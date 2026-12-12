@@ -1052,13 +1052,33 @@ launching any CX process, and creates each instance process suspended so
 it is assigned to its own job object (with `KILL_ON_JOB_CLOSE`, its
 commit memory limit, and `BELOW_NORMAL_PRIORITY_CLASS`) before its first
 instruction runs; if job setup or assignment fails, the process is
-terminated and `cx start` fails. In M4,
-CX processes still run under the service account (`SYSTEM` on Windows);
-moving them to a low-privilege account is an open S4 finding to be
-closed before S10 (S4-01). Until then the settings under `enable` are
-host privileges, not a sandbox: `file` reads and writes the sandbox
-folder, `net` opens sockets, and `osproc` runs commands with the rights
-of cx, which are those of the service. The design note is in
+terminated and `cx start` fails.
+
+On Windows a CX process does not run as the service, which is `SYSTEM`
+(S4-01, fixed on 2026-12-12). It runs as `LOCAL SERVICE` with a token
+that the server makes for it: without privileges, restricted to a SID of
+its instance, and of low integrity. It can read what every user of the
+machine can read, which takes in its program, and it can write only in
+the folder of its instance. It cannot read `config.json` or the private
+key, cannot use the API, cannot change the program files, and cannot
+open the server process or a process of another instance. In the Task
+Manager `cx.exe` shows with the user `LOCAL SERVICE`.
+
+The settings under `enable` are still what a program may do in CX, and
+the account is what Windows lets the process do whatever the program
+tries: `file` reads and writes the sandbox folder, `net` opens sockets,
+and `osproc` runs commands with the rights of cx, which are now those of
+that account and no longer those of the service. The account does not
+take the network away.
+
+To give a program a file, copy the file into the folder of its instance
+or make it there: it gets the protection of the folder. A file that is
+moved there keeps the protection it had, and the program may not be able
+to read it. A program cannot read a file anywhere else that only
+administrators or one user can read.
+
+On macOS and Linux a CX process still has the account of the server;
+its own account comes with the service of each. The design note is in
 `docs/design/M4-cx-manager.md`.
 
 ### The program of the tray

@@ -529,7 +529,8 @@ Closed: 2026-12-08. R4 and S4 passed. The records are
 docs/reviews/R4.md and S4.md. S4-01 is open: it must close before S10,
 by a fix or by the owner accepting it in writing for the release. (The
 line was added here on 2026-12-10; docs/steps.txt and the README said
-it on that day.)
+it on that day.) (2026-12-12: S4-01 is fixed on Windows; S4.md, the
+last section. macOS and Linux get the account with M7 and M9.)
 
 ----------------------------------------------------------------------
 M5. The program of the tray

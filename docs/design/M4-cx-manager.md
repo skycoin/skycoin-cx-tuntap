@@ -112,6 +112,29 @@ Windows). This is recorded as an open finding for S4, as the playbook
 allows, and must be closed before S10 (a dedicated low-privilege local
 account created by `install` on Windows, and service accounts in M7/M9).
 
+Since 2026-12-12 it is ready on Windows (S4-01, `docs/reviews/S4.md`,
+the last section), and not by an account that `install` makes: such an
+account shows on the machine, has a password to make and keep, and must
+be taken away again. The server makes a token for each process
+(`internal/svc/cxtoken_windows.go`):
+
+- the account is `LOCAL SERVICE`, by a logon that SYSTEM may ask for
+  without a password. A server that is not SYSTEM uses its own account;
+- every privilege is taken out but the one to pass through a folder;
+- the token is restricted to four SIDs: one of the instance, Everyone,
+  Users and RESTRICTED. The SID of the instance is the one Windows gives
+  a service of the name `tuntap-cx-<name>`; no such service is made;
+- the integrity level is low.
+
+The process is started with `CreateProcessAsUser`, and the job and the
+handles are as in section 4. The folder of the instance is given to the
+account and to the SID of the instance, and is marked low
+(`state.GiveCXFolder`); the server does not walk it when it starts. The
+rest of the state folder, the pipe, the folder of the programs for
+writing, and the server process are closed to the process. When the
+token cannot be made, no process is started. macOS and Linux get their
+account with the service of each (M7, M9).
+
 ## 6. config.json, API, CLI, and open items
 
 `config.json` advances to version 3 with `"cx": {"instances": [...]}`

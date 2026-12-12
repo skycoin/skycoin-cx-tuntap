@@ -212,6 +212,7 @@ func (m *Manager) launch(inst *instance) (*process, error) {
 		return nil, err
 	}
 	tree, err := m.opts.System.Start(Run{
+		Name:    inst.def.Name,
 		Program: m.opts.Program,
 		Args:    cxArguments(inst.def, m.opts.Programs, prog.path, dir),
 		Dir:     dir,
