@@ -911,3 +911,41 @@ func TestARequestIsCheckedBeforeItIsSent(t *testing.T) {
 		there.Close()
 	}
 }
+
+// TestTheKeyOfTheProofIsTheOneOfTheVector (CXT-05 of the security review
+// of 2026-12-13): the key of "Alice asks Bob", for the two machines of
+// RFC 7748, 6.1. The vector was made without Go (see the test of
+// key.Derive): X25519, and HKDF-SHA256 with the salt "tuntap pair secret
+// 1" and the info "cx remote 2: proof", a zero byte, and the two public
+// keys, the one of the asker first.
+func TestTheKeyOfTheProofIsTheOneOfTheVector(t *testing.T) {
+	machine := func(private string) key.Private {
+		t.Helper()
+		k, err := key.Parse(private)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := key.NewPrivate(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	alice := machine("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+	bob := machine("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")
+	const want = "760651dedcd821eb4212bf0646f613e47542dd81315775b96697de44f41405f9"
+	atAlice, err := proofKey(alice, bob.Public(), alice.Public(), bob.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	atBob, err := proofKey(bob, alice.Public(), alice.Public(), bob.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hex.EncodeToString(atAlice); got != want {
+		t.Errorf("the key of the proof is %s, want %s", got, want)
+	}
+	if !bytes.Equal(atAlice, atBob) {
+		t.Error("the two machines made other keys")
+	}
+}

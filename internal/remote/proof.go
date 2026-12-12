@@ -1,8 +1,6 @@
 package remote
 
 import (
-	"crypto/ecdh"
-	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
@@ -11,9 +9,11 @@ import (
 	"github.com/skycoin/tuntap/internal/key"
 )
 
-// label is what the key of the proofs is made for. A key that is made
-// from the same two keys of WireGuard for another use has another label.
-const label = "tuntap cx remote 1"
+// use is what the key of the proofs is made for. Every key that is made
+// of the secret of a pair is made in one way (key.Derive), and another use
+// has another name. The number is of how this key is made: it was 1 until
+// the security review of 2026-12-13 (CXT-05), with a making of its own.
+const use = "cx remote 2: proof"
 
 // numberSize is the size of a number that is used once, and proofSize
 // that of a proof.
@@ -32,26 +32,13 @@ const (
 // knows: crypto/ecdh refuses it, and so does this.
 func proofKey(own key.Private, other, asker, asked key.Key) ([]byte, error) {
 	private := own.Bytes()
-	mine, err := ecdh.X25519().NewPrivateKey(private[:])
-	private = key.Key{}
-	if err != nil {
-		return nil, fmt.Errorf("the private key of this machine: %w", err)
-	}
-	theirs, err := ecdh.X25519().NewPublicKey(other[:])
-	if err != nil {
-		return nil, fmt.Errorf("the public key of the other machine: %w", err)
-	}
-	secret, err := mine.ECDH(theirs)
+	secret, err := key.Secret(private, other)
+	clear(private[:])
 	if err != nil {
 		return nil, fmt.Errorf("the public key of the other machine is no key to share a secret with: %w", err)
 	}
-	info := make([]byte, 0, len(label)+1+2*key.Size)
-	info = append(info, label...)
-	info = append(info, 0)
-	info = append(info, asker[:]...)
-	info = append(info, asked[:]...)
-	made, err := hkdf.Key(sha256.New, secret, nil, string(info), sha256.Size)
-	clear(secret)
+	defer clear(secret)
+	made, err := key.Derive(secret, use, append(asker[:], asked[:]...), sha256.Size)
 	if err != nil {
 		return nil, fmt.Errorf("making the key of the proof: %w", err)
 	}
