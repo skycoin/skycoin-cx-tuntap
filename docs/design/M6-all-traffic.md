@@ -15,7 +15,7 @@
 - Changed after the fourth review of R6 (2026-12-10): every change of the
   rules of the lock is one change of the firewall, a transaction
   (section 5).
-- Changed at S6 (2026-12-11, docs/reviews/S6.md): a request of DHCP goes
+- Changed at S6 (2026-12-11): a request of DHCP goes
   to its servers only (section 5); a client is not carried to another
   machine of the tunnel, a ping goes where TCP and UDP go, and the limits
   of the forwarder count what is open (section 7).
@@ -794,8 +794,8 @@ passed). The opt-in test against the real firewall was not run again
 for it: the change is in a path it does not take. What R6 left out of
 security is S6's (`docs/steps.txt`).
 
-**After S6, on 2026-12-11: the run of S6 on the pair.** The numbers
-are in `docs/reviews/S6.md`, the last section. What matters here:
+**After S6, on 2026-12-11: the run of S6 on the pair.** What matters
+here:
 
 - The leak test with the lock on, the kill switch on, the tunnel down
   and no process (the server killed): three runs, the last with IPv6
@@ -821,7 +821,7 @@ are in `docs/reviews/S6.md`, the last section. What matters here:
   twins are in force from the first packet; a restart was not captured
   again with them (section 11). It was captured later that day: of the
   39 frames that the client put on the wire, none was of a kind that no
-  rule permits (`docs/reviews/S6.md`, "After the close").
+  rule permits.
 - S6-04 (a packet that the client forwards): shown. Locked as after a
   crash with the kill switch on, the client sent 109 echo requests of
   the hub out to the internet in 80 s, and 102 were answered. With the
@@ -830,8 +830,7 @@ are in `docs/reviews/S6.md`, the last section. What matters here:
   machines on a client are not supported yet (`BUILD.md`, the README).
   Since 2026-12-12 the lock has a block where Windows forwards, and the
   same check, made again that day, has 80 echo requests coming in and
-  none going out in the 80 s (`docs/reviews/S6.md`, "After the
-  close").
+  none going out in the 80 s.
 - S6-05 and S6-07 are fixed on the same day, at the decision of the
   owner (section 7). Each of their tests fails without its fix, on the
   Mac, and all pass there under the race detector. The test programs of
@@ -933,9 +932,7 @@ segment, the processors of the options of the extension headers of IPv6,
 
 The owner asked for everything that was open to be fixed. What was open
 in S6 was S6-10 to S6-17 and `lose6`; from S4, S4-11 and S4-12, which the
-playbook gives to M6. The findings and their tests are in
-`docs/reviews/S6.md` ("The close of 2026-12-12") and `docs/reviews/S4.md`
-(its last part).
+playbook gives to M6.
 
 **The rule of the tunnel goes with its adapter (S4-11, S4-12).** The
 rule `tuntap tunnel` of Windows Firewall is made when the adapter comes
@@ -958,8 +955,8 @@ no peer has no hub to be made to. `up` says so at once, and it is not
 tried again. Before, it looked for the hub for five minutes and held the
 one lock of operations meanwhile, so that `peer add` got no answer.
 
-**What was shown on the two machines** is in `docs/reviews/S6.md`, its
-last part: the live test of the lock; the leak test with the program
+**What was shown on the two machines:** the live test of the lock; the
+leak test with the program
 (13 frames left the locked client in six and a half minutes, 9 of ARP
 and 4 of DHCP); what goes through the hub. **What was not:** a restart
 with the twins (S6-14), a packet that the client forwards under the new
@@ -967,8 +964,7 @@ block, `TestInstallAndUninstall` on Windows, and the hub by name under a
 lock that stays (S6-13).
 
 **After the close, the same day.** What was not shown is run on the pair,
-one check at a time; `docs/reviews/S6.md` has each in its last part,
-"After the close". `TestInstallAndUninstall` ran on the client. Its step
+one check at a time. `TestInstallAndUninstall` ran on the client. Its step
 for an install that fails with no server running was made while the
 service ran, so the test was wrong and not the program: it makes both
 cases with the real service now, running and stopped. Plain HTTP goes
@@ -1021,7 +1017,7 @@ given for every address of IPv6, also for one of the hub's own network
 that the hub itself reaches: section 7 says "for the internet", and the
 program asks only whether the internet is reached (`noWay6`). It is left
 so, for the owner to decide. The internet over IPv6 through a hub that
-has it is still to be shown (`docs/reviews/S6.md`, the last section).
+has it is still to be shown.
 
 **A hub carries IPv6 to its own network (the same day).** The owner
 decided that it should. The program asks one thing more before it
@@ -1074,5 +1070,4 @@ On a hub `allow list` and `deny list` print the rules and under them
 both things, with a table of the clients; `-json` is the rules alone, as
 before. `peer list`, `status` and the Lists and Peers tabs of the window
 show it too. Tried on the pair: online, denied by one address and by
-both, let again, and offline 3 minutes after the last handshake
-(`docs/reviews/S6.md`, its last section).
+both, let again, and offline 3 minutes after the last handshake.

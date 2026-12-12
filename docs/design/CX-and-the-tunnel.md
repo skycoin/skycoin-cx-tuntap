@@ -654,12 +654,12 @@ folder puts a machine back and compares.
 
 **2026-12-13: the security review of these parts is done, on the code
 and on the two machines.** A second reader went through events, control
-and the start from another machine from the manual
-(`docs/reviews/S-manual-SSH-and-CX.md`), on 2026-12-12, and through the
+and the start from another machine from a manual written for it, on
+2026-12-12, and through the
 18 fixes of S4, S5 and S6 that nobody had read again: every finding is
 closed by reading, and the tests pass. Then, on 2026-12-12 and 13, the
 eleven checks by hand were made on the Windows pair, with a build of the
-commit read. The record is `docs/reviews/S-CX-tunnel.md`. **It fails on
+commit read. **It fails on
 two high findings**, both found in a full tunnel with the kill switch
 on, and both in the control of section 5:
 
@@ -704,8 +704,8 @@ nothing of the run is left on them.
 the two high ones and the six low ones. The reviewer has not read the
 fixes, and the program with them was not run on the pair as the
 installed service; the tests that need Windows ran on the client. The
-record has the same list, with what differs from what it proposed
-(`docs/reviews/S-CX-tunnel.md`, its last part).
+record of the review has the same list, with what differs from what
+it proposed.
 
 | Finding | Made | Test |
 | --- | --- | --- |

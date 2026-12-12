@@ -51,7 +51,6 @@ The manual, by what you want to do:
 | [`tuntap-playbook.txt`](tuntap-playbook.txt) | The plan: the rules of the project, every milestone with its work and its "done when" list |
 | [`steps.txt`](steps.txt) | Every step of the plan, with what was run for it and when |
 | [`HISTORY.md`](HISTORY.md) | What was built, milestone by milestone, as the README said it until 2026-12-12 |
-| [`reviews/`](reviews) | The code review (`R0` to `R6`) and the security review (`S0` to `S6`) of each milestone, with every finding and what was done about it. [`S-manual-SSH-and-CX.md`](reviews/S-manual-SSH-and-CX.md) is the manual for the security review of the tunnel over SSH and of the newest CX parts; the review was made on 2026-12-12 and 13, on the code and on the two Windows machines ([`S-SSH.md`](reviews/S-SSH.md) passes, with two medium findings open; [`S-CX-tunnel.md`](reviews/S-CX-tunnel.md) fails on two high findings in the control of the CX programs) |
 
 What does not work yet, and what comes next, is in the
 [`README.md`](../README.md) of the repository.

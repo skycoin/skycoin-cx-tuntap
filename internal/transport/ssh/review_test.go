@@ -21,7 +21,7 @@ import (
 )
 
 // The tests that the security review of 2026-12-12 names for its findings
-// of the transport (docs/reviews/S-SSH.md), next to the one of SSH-01.
+// of the transport, next to the one of SSH-01.
 
 // impostor is a machine at the endpoint of a hub that has the keys of a
 // pair (keys), and takes one connection of the client of that pair. host

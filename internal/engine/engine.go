@@ -786,8 +786,7 @@ func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 	// an older request ends too, and answers "context canceled" while
 	// this one brings the adapter up, which is what both asked for. R2
 	// left it so: the newer request has the whole time of the CLI, which
-	// matters most when Windows fails and the tries are many
-	// (docs/reviews/R2.md).
+	// matters most when Windows fails and the tries are many.
 	e.stopUp()
 	e.opMu.Lock()
 	defer e.opMu.Unlock()

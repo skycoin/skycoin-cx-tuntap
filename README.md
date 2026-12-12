@@ -46,11 +46,8 @@ needed, and from then on no internet connection.
   A machine is still known by its public key, and nothing else is set.
   Everything else is the same. WireGuard stays the default and the one
   to prefer: a tunnel over TCP stalls on a bad line, and this transport
-  is ours. Its security review of 2026-12-13 passed, and its findings
-  were fixed the same day; the fixes, with a new making of the host
-  key, have had no second reader yet
-  ([`docs/reviews/S-SSH.md`](docs/reviews/S-SSH.md)). The hub and its
-  clients need the same build of tuntap for it.
+  is ours, and new. The hub and its clients need the same build of
+  tuntap for it.
 - **Allow and deny lists.** A filter sits around the adapter and decides
   for every packet by the address of the other end. The deny list wins
   over the allow list, and an address in neither gets the default, which
@@ -271,7 +268,6 @@ has a proof made with the keys of the two machines.
 | [`docs/BUILD.md`](docs/BUILD.md) | The manual: build, install, every command, `config.json`, what is where on the machine, full tunnel, CX, the window, and what to do when something fails |
 | [`docs/README.md`](docs/README.md) | The list of all documents, with the part of the manual for each task |
 | [`docs/design/`](docs/design) | The design notes: lists, CX manager, CX and the tunnel, the window, one program, all traffic, the tunnel over SSH |
-| [`docs/reviews/`](docs/reviews) | The code review (R) and the security review (S) of each milestone, with their findings |
 | [`docs/HISTORY.md`](docs/HISTORY.md) | What was built, milestone by milestone |
 | [`docs/steps.txt`](docs/steps.txt) | Every step of the plan, with what was run for it |
 | [`docs/tuntap-design-proposal.txt`](docs/tuntap-design-proposal.txt), [`docs/tuntap-playbook.txt`](docs/tuntap-playbook.txt) | The design, and the plan with the rules of the project |
@@ -340,47 +336,22 @@ This is work that is planned, most of it for the release (M10).
 - **Runs that were not made:** Windows 11 with Memory Integrity on, a
   current Windows 11 for the later parts, ARM64, and the internet over
   IPv6 through a hub that has it.
-- **The fixes of the security review of the newest CX parts.** Events,
-  control and the start from another machine were built and run on two
-  machines on 2026-12-12. Their security review is done (2026-12-13):
-  the code on 2026-12-12, and the checks by hand on the two machines on
-  2026-12-12 and 13
-  ([`docs/reviews/S-CX-tunnel.md`](docs/reviews/S-CX-tunnel.md)). **It
-  failed on two high findings**: in a full tunnel with the kill switch
-  on, a CX program with the word `tunnel` took the network lock off by
-  asking `down` (CXT-06); and with `tunnel` and `peers` it took the
-  place of the hub, so that everything of the client went to an endpoint
-  of its own (CXT-08). **Both are fixed (2026-12-13), with the six low
-  findings**, and the tests that the record names are in the tree: the
-  `down` of a program leaves the lock on while the kill switch is on,
-  and a program changes the peers of a hub alone. What is still to come:
-  the reviewer has not read the fixes, they were not run on two
-  machines with the installed program, the code review, and a run with
-  more than one client.
-- **The security review of the tunnel over SSH is done (2026-12-13).**
-  It was built and run on two machines on 2026-12-12 (split tunnel, full
-  tunnel with the kill switch), and reviewed on the code and on the two
-  machines ([`docs/reviews/S-SSH.md`](docs/reviews/S-SSH.md)). The record
-  passes: no high finding, and the lock lets nothing around it. It had
-  two medium findings: a machine that is no peer could leave memory in a
-  hub with every failed handshake, and a stolen key of a client let the
-  thief be the hub of that client, which WireGuard does not. **Both are
-  fixed (2026-12-13), with the low ones and SSH-08**, and the tests are
-  in the tree. Two things are open. The fix of the second is a new making
-  of the host key, which is ours and which no reviewer has read; the
-  record proposed another one, a key of the hub in the config of every
-  client, and the owner chose on 2026-12-13 to keep the one that was
-  made. And the program with the fixes was not run again on two
-  machines. Its code review is still to come. SSH-08, which asked for Go
-  1.27.5, is done: the `toolchain` line of `go.mod` is `go1.27.5`, and
-  the project is built and tested on it. The
-  design is in
-  [`docs/design/SSH-transport.md`](docs/design/SSH-transport.md), and
-  its section 12 says what the fixes changed. The transport was not run
-  over the internet, on a line that loses packets, or with more than one
-  client.
-- **The low findings** of the reviews that are still open
-  ([`docs/reviews/`](docs/reviews)).
+- **The newest CX parts on two machines, once more.** Events, control
+  and the start from another machine were built and run on two machines
+  on 2026-12-12. On 2026-12-13 two things were changed in them: the
+  `down` of a program leaves the network lock on while the kill switch
+  is on, and a program changes the peers of a hub alone. The tests for
+  both are in the tree. The changed program was not run on two machines
+  as the installed service, and not with more than one client.
+- **The tunnel over SSH on two machines, once more.** It was built and
+  run on two machines on 2026-12-12 (split tunnel, full tunnel with the
+  kill switch). On 2026-12-13 its handshake was changed: a machine that
+  is no peer gets no answer, and only the hub can show the host key
+  that a client takes. The tests are in the tree, and the design is in
+  [`docs/design/SSH-transport.md`](docs/design/SSH-transport.md),
+  section 12. The changed program was not run again on two machines.
+  The transport was not run over the internet, on a line that loses
+  packets, or with more than one client.
 - **A user guide, an admin guide, `SECURITY.md`,** and one file with all
   licence notices.
 - **The licence, a version number and a tagged release.**
@@ -420,10 +391,8 @@ every step in [`docs/steps.txt`](docs/steps.txt).
   control or a start from another machine only when an administrator
   gives it to that instance. What a program asks never takes the
   network lock off while the kill switch is on, and never changes the
-  hub of a client: the two high findings of the security review of
-  2026-12-13 were these, and both are fixed
-  ([`docs/reviews/S-CX-tunnel.md`](docs/reviews/S-CX-tunnel.md)). The
-  window says what an instance may ask before it is started.
+  hub of a client. The window says what an instance may ask before it
+  is started.
 - A hub opens one UDP port; with the tunnel over SSH it is one TCP
   port, and no UDP port. A machine that lets a peer start a CX
   program opens one TCP port, on its address in the tunnel only, and
@@ -431,14 +400,9 @@ every step in [`docs/steps.txt`](docs/steps.txt).
 - The tunnel over SSH takes a connection only from a machine that has
   the private key of a peer, and gives no shell and no forwarding. A
   machine that is no peer gets no answer from the port. A client takes
-  as its hub only the machine that has the private key of the hub. Its
-  security review of 2026-12-13 found no high fault and two medium
-  ones; they are fixed, and the fixes are not read by a reviewer yet
-  ([`docs/reviews/S-SSH.md`](docs/reviews/S-SSH.md)).
+  as its hub only the machine that has the private key of the hub.
 
-Every milestone had a security review, and the findings with what was
-done about each are in [`docs/reviews/`](docs/reviews). A `SECURITY.md`
-with how to report a problem comes with the release.
+A `SECURITY.md` with how to report a problem comes with the release.
 
 ## Build and check
 
@@ -468,7 +432,7 @@ the checks, and how to add a dependency or a file from others are in
     tools/          build and check, written in Go
     third_party/    files from others (wintun.dll, cx.exe), with SHA-256 and licence
     vendor/         the Go dependencies
-    docs/           tutorial, manual, design notes, reviews, proposal and playbook
+    docs/           tutorial, manual, design notes, proposal and playbook
 
 The rules of the project are in the playbook, section 2: one Go
 version, everything in the repository, no download in a build, and

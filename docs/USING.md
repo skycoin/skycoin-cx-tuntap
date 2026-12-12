@@ -234,7 +234,7 @@ the window, the commands, the lists, the full tunnel and the CX
 programs.
 
 **Use WireGuard when you can.** A tunnel over TCP stalls on a line that
-loses packets, and the tunnel over SSH has had no security review yet.
+loses packets, and the tunnel over SSH is new and ours.
 
 To switch a tunnel to SSH, on the hub **and** on every client:
 

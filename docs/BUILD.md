@@ -442,7 +442,7 @@ manifest, as a double-click does, and does not start without them.
 of the sign-in away with the service, and the rules of the network lock
 that stayed (M6). The driver stays in the driver store of
 Windows, since another program on the machine may use it, as one did on
-a machine of the review R2 (docs/reviews/R2.md, R2-04). To remove
+a test machine (R2-04). To remove
 everything, delete the three folders. Take the driver away only when no
 other program uses Wintun:
 
@@ -833,7 +833,7 @@ back after 16 seconds. A client that comes back shakes hands at once.
 `internal/transport/wg` sends a packet every two seconds, and wants the
 tunnel back within 30 seconds, and not at once.
 
-On the two machines of the review R2 (docs/reviews/R2.md), after a
+On the two test machines of M2, after a
 restart of the client, the hub had a handshake about 5 seconds after
 the service of the client started. After a restart of the hub, the
 handshake was back 23 seconds after the service of the hub started. On
@@ -868,14 +868,12 @@ it back too: `tuntap` takes most of one processor on each side
 for 115 to 140 Mbit/s, and a client with one processor gave half of
 that. On an old laptop with two cores, shared by the hub and a client
 in VirtualBox on it, the tunnel gave 114 to 140 Mbit/s over TCP and
-100 Mbit/s of UDP without loss (docs/reviews/R2.md, row 4).
+100 Mbit/s of UDP without loss.
 
-M2 was accepted on 2026-12-08: the review R2 and the security review S2
-passed. The runs on two Windows machines are in docs/reviews/R2.md, and
-the number that later milestones compare against is in its row 4: the
-one of the second run, measured on the two machines that made it. The
-lists of M3 ran on the same two machines, with the filter on
-(docs/reviews/R3.md).
+M2 was accepted on 2026-12-08. The number that later milestones compare
+against is the one of the second run on two Windows machines, measured
+on the two machines that made it. The lists of M3 ran on the same two
+machines, with the filter on.
 
 To change the address or the routes, edit the file in an editor that
 runs as administrator. The server reads the file at every `up`, so

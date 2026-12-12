@@ -49,8 +49,7 @@ The short list of all steps is in [`docs/steps.txt`](steps.txt).
   no rule: the program makes the rule for the tunnel adapter (M3), and
   the lists say what passes (`docs/BUILD.md`, "Two machines"). The code is tested with the real WireGuard device, over
   UDP on one machine, and the "done when" list ran on two pairs of
-  Windows machines. The record of R2 has the runs and the number of the
-  throughput (`docs/reviews/R2.md`).
+  Windows machines, with the throughput measured.
 - **The lists (M3):** a filter sits around the
   adapter and the transport sees only what it passes. An address in the
   deny list is dropped, one in the allow list passes, and any other
@@ -62,7 +61,7 @@ The short list of all steps is in [`docs/steps.txt`](steps.txt).
   `config.json`. The parser was fuzzed for an hour in the security
   review, without a crash. The "done when" list ran on two Windows
   machines, with the throughput measured, and so did the rule for the
-  tunnel adapter (`docs/reviews/R3.md`, `docs/reviews/R2.md`).
+  tunnel adapter.
 - **The CX manager (M4):** the server runs CX program
   instances (`skycoin/skycoin-cx` `v0.9.0-alpha2`) as separate child
   processes outside the packet path (rule C2 enforced by test). `.cx`
@@ -79,8 +78,7 @@ The short list of all steps is in [`docs/steps.txt`](steps.txt).
   Since 2026-12-12 a CX process on Windows no longer runs under the
   service account (`SYSTEM`): it is `LOCAL SERVICE` with a restricted
   token of low integrity (S4-01). macOS and Linux get the account with
-  their service (M7, M9). See
-  `docs/reviews/R4.md` and `docs/reviews/S4.md`.
+  their service (M7, M9).
 - **CX and the tunnel (2026-12-12):** the uses of CX that the proposal
   names, one by one (`docs/design/CX-and-the-tunnel.md`). No packet
   goes through a CX program in any of them.
@@ -140,8 +138,7 @@ The short list of all steps is in [`docs/steps.txt`](steps.txt).
   2026-12-10): the window, the tray, the sign-in task, a start without
   the rights of an administrator, the link taken away, and the
   throughput. See
-  `docs/design/M5-desktop-gui.md`, `docs/reviews/R5.md` and
-  `docs/reviews/S5.md`.
+  `docs/design/M5-desktop-gui.md`.
 - **One program, and all system traffic (M6, closed):**
   `tuntap` is the window of the tray, the service and every command of the
   terminal; `tuntap-cli` and `tuntap-gui` are gone. On Windows it has no
@@ -176,8 +173,7 @@ The short list of all steps is in [`docs/steps.txt`](steps.txt).
   rules are in force from the first packet of Windows; and `status`
   says what the firewall has. S6-04 is accepted in writing by the
   owner, so **WSL, Docker and virtual machines on a client are not
-  supported yet**. What was shown and what was not is in
-  `docs/reviews/S6.md`, its last part. See `docs/design/M6-one-program.md`,
-  `docs/design/M6-all-traffic.md` and `docs/reviews/S6.md`.
+  supported yet**. See `docs/design/M6-one-program.md` and
+  `docs/design/M6-all-traffic.md`.
 - On macOS and Linux `tuntap` has every command and says that the window
   does not run there yet (M7 and M9).

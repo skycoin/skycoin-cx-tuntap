@@ -119,8 +119,8 @@ Windows). This is recorded as an open finding for S4, as the playbook
 allows, and must be closed before S10 (a dedicated low-privilege local
 account created by `install` on Windows, and service accounts in M7/M9).
 
-Since 2026-12-12 it is ready on Windows (S4-01, `docs/reviews/S4.md`,
-the last section), and not by an account that `install` makes: such an
+Since 2026-12-12 it is ready on Windows (S4-01), and not by an account
+that `install` makes: such an
 account shows on the machine, has a password to make and keep, and must
 be taken away again. The server makes a token for each process
 (`internal/svc/cxtoken_windows.go`):
@@ -155,5 +155,4 @@ Open for R4 / the boss:
 - Shipping two `cx.exe` binaries (13.1 MB + 11.9 MB) in `third_party/`
   vs. vendoring/building CX source vs. operator-supplied binary.
 - Per-system process code in `internal/svc` alongside the firewall
-  (R2-07 is still open for the boss; closed on 2026-12-12, see
-  `docs/reviews/R2.md`).
+  (R2-07 is still open for the boss; closed on 2026-12-12).

@@ -134,6 +134,11 @@ Code rules
       proposal, playbook, BUILD.md, SECURITY.md
       design/           short design notes (section 7)
       reviews/          review records: R<n>.md and S<n>.md
+                        (2026-12-13, the owner: the records of the
+                        reviews are not kept in the repository. This
+                        folder is on the owner's machine only. Where
+                        this file names a file in it, the record is
+                        there.)
     go.mod, go.sum
 
 

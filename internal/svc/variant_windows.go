@@ -45,7 +45,7 @@ var _ [unsafe.Sizeof(variant{}) - variantSize]byte
 // arrayOfStrings is a variant that holds the strings as the firewall takes
 // the interfaces of a rule: an array of a variant that holds one string
 // each. Nothing else is taken: one string, and an array of strings, are
-// refused with "The parameter is incorrect" (docs/reviews/R3.md, R2-02).
+// refused with "The parameter is incorrect" (R2-02).
 // The caller lets it go with free.
 func arrayOfStrings(items []string) (*variant, error) {
 	array, err := newVariantArray(items)

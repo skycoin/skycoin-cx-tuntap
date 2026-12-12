@@ -230,8 +230,7 @@ and not by address; section 12.2.)*
 
 - **The security review is done: 2026-12-13.** The code was read on
   2026-12-12, and the checks by hand of the manual were made on the
-  pair on 2026-12-12 and 13
-  (`docs/reviews/S-SSH.md`). The WireGuard transport is a library that
+  pair on 2026-12-12 and 13. The WireGuard transport is a library that
   many people read. This one is ours: the making of the keys, the hint
   and the framing are new. A second reader has read them now, with the
   library where a machine that is no peer reaches it, and found no high
@@ -271,8 +270,7 @@ and not by address; section 12.2.)*
 - **One connection per peer**, and all packets of a peer wait behind one
   another in it.
 
-Added on 2026-12-12, later, with the manual for the review
-(`docs/reviews/S-manual-SSH-and-CX.md`), which has more:
+Added on 2026-12-12, later, with the manual for the review:
 
 - **Who has the private key of a client can stand in for its hub.**
   Both machines of a pair can make both SSH keys of the pair. So the key
@@ -411,7 +409,7 @@ pass the tests; no service runs there yet (M7).
 
 ## 12. After the security review: what was changed (2026-12-13)
 
-The review (`docs/reviews/S-SSH.md`) passed with two medium findings and
+The review passed with two medium findings and
 nine low ones. All but one are fixed here, on 2026-12-13; the one that
 is not is the version of Go (12.6). **The reviewer has not read these
 fixes.** The making of the host key (12.1) is new, and is not the fix
@@ -659,6 +657,5 @@ once each the packages of the engine, `internal/state`, `internal/key`,
 the source tree. All pass. Nothing of the installed program was touched,
 and the test programs were removed. The first run there found a fault
 of the fix of SSH-03 that the build machine had not shown in 600 runs
-(an eleventh key exchange before the tenth was counted); it is fixed,
-and the record says how (`docs/reviews/S-SSH.md`, its last part).
+(an eleventh key exchange before the tenth was counted); it is fixed.
 

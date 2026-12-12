@@ -17,8 +17,8 @@ import (
 	"github.com/skycoin/tuntap/internal/filter"
 )
 
-// The tests of what the security review of M6 found in the forwarder (S6,
-// docs/reviews/S6.md). Each fails without its fix.
+// The tests of what the security review of M6 found in the forwarder
+// (S6). Each fails without its fix.
 
 // TestAClientIsNotCarriedToAnotherClient (S6-01): what a client sends to
 // another machine of the tunnel does not go on, by TCP, UDP or ping, of

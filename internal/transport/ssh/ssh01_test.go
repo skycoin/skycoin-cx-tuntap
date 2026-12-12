@@ -23,7 +23,7 @@ import (
 )
 
 // The test of SSH-01, from the appendix of the security review of
-// 2026-12-12 (docs/reviews/S-SSH.md), where it failed with "20 of 20".
+// 2026-12-12, where it failed with "20 of 20".
 // Two things are other than there. The machine has the hint of a peer in
 // its version line: without one the hub closes the connection after the
 // line, and nothing of this is reached. And it comes from 20 peers: of

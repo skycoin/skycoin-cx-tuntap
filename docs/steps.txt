@@ -19,6 +19,10 @@ closed only when R<n> and S<n> have both passed.
 HOW THE GATES WORK
 ======================================================================
 
+(2026-12-13, the owner: the records of the reviews are not kept in the
+repository. The folder docs/reviews is on the owner's machine only.
+Where this file names a file in it, the record is there.)
+
 R<n>: tech and code review (playbook, section 7)
   Do:         run tools/check, run the "done when" list of M<n> on
               real machines, go through the checklist.

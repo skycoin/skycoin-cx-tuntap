@@ -149,7 +149,7 @@ When the rule cannot be made, the adapter is up all the same and
 to know the adapter when the rule is made, and it does as soon as the
 adapter is made: the rule was made right after the adapter on two
 machines with Windows 10 and on a runner, eight times out of eight
-(docs/reviews/R2.md, "Follow-up by the M3 maintainer: R2-02").
+(R2-02).
 
 **On a hub the lists are shown as what they say there (2026-12-12).**
 Since M6 a hub forwards for its clients, and since S6-05 its lists say
