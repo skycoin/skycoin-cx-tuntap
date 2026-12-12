@@ -5,8 +5,11 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/skycoin/tuntap/internal/cxmgr"
 )
 
 // The page of the window: what the program serves, and what the page has
@@ -358,5 +361,110 @@ func TestTheNotesUnderTheProgramsSayTheAccountOfAProgram(t *testing.T) {
 	}
 	if strings.Contains(pane, "rights of the tuntap service") {
 		t.Errorf("the tab Programs says the rights of a program in words of its own:\n%s", pane)
+	}
+}
+
+// TestThePageNamesAProgramAsTheServiceDoes: the form "Add a CX program"
+// proposed the name of the file with its folders ("examples/control" for
+// examples/control.cx), and then refused it for the "/". It also took a
+// name with a capital letter, which the service refuses. The page now has
+// the rule of the service (cxmgr.ValidName) in one place, proposes the
+// name of the file alone, and looks for the log of a run under the name
+// that the service gives it (the file without its folders).
+func TestThePageNamesAProgramAsTheServiceDoes(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+
+	// The rule of the page, read from the page.
+	var longest int
+	if at := strings.Index(text, "const NAME_MAX = "); at < 0 {
+		t.Fatal("app.js has no NAME_MAX")
+	} else if _, err := fmt.Sscanf(text[at:], "const NAME_MAX = %d;", &longest); err != nil {
+		t.Fatalf("NAME_MAX of app.js is not a number: %v", err)
+	}
+	if longest != cxmgr.MaxName {
+		t.Errorf("NAME_MAX of app.js is %d, and the service takes a name of %d", longest, cxmgr.MaxName)
+	}
+	pattern := func(name string) *regexp.Regexp {
+		t.Helper()
+		from := "const " + name + " = /"
+		start := strings.Index(text, from)
+		if start < 0 {
+			t.Fatalf("app.js has no %s", name)
+		}
+		start += len(from)
+		end := strings.Index(text[start:], "/;\n")
+		if end < 0 {
+			t.Fatalf("%s of app.js has no end", name)
+		}
+		re, err := regexp.Compile(text[start : start+end])
+		if err != nil {
+			t.Fatalf("%s of app.js is not read: %v", name, err)
+		}
+		return re
+	}
+	letters, device := pattern("NAME_LETTERS"), pattern("NAME_DEVICE")
+	start := strings.Index(text, "function nameWrong(name) {")
+	if start < 0 {
+		t.Fatal("app.js has no function nameWrong(name)")
+	}
+	end := strings.Index(text[start:], "\n  }\n")
+	if end < 0 {
+		t.Fatal("the function nameWrong of app.js has no end")
+	}
+	wrong := text[start : start+end]
+	for _, want := range []string{
+		"if (!name) return",
+		"if (name.length > NAME_MAX) return",
+		"if (name === '" + cxmgr.RunName + "') return",
+		"if (NAME_DEVICE.test(name)) return",
+		"if (!NAME_LETTERS.test(name)) return",
+	} {
+		if !strings.Contains(wrong, want) {
+			t.Errorf("nameWrong of app.js does not say %q:\n%s", want, wrong)
+		}
+	}
+	pageTakes := func(name string) bool {
+		return name != "" && len(name) <= longest && name != cxmgr.RunName &&
+			!device.MatchString(name) && letters.MatchString(name)
+	}
+	names := []string{
+		"", "a", "0", "relay", "echo-server", "events_2", "control", "examples/control",
+		"Relay", "RELAY", "run", "runs", "-a", "_a", "a-", "a_", "a b", "a.b", "a/b", `a\b`,
+		"nul.txt", "clock$", "conin$", "conout$", "com0", "com10", "lpt0", "lpt10", "cons",
+		"\u00e9", "a\u00e9", "a\n", " a", "a ",
+		strings.Repeat("a", cxmgr.MaxName), strings.Repeat("a", cxmgr.MaxName+1),
+	}
+	for _, d := range []string{"con", "prn", "aux", "nul"} {
+		names = append(names, d, strings.ToUpper(d))
+	}
+	for n := 1; n <= 9; n++ {
+		names = append(names, fmt.Sprintf("com%d", n), fmt.Sprintf("lpt%d", n))
+	}
+	for _, name := range names {
+		if page, service := pageTakes(name), cxmgr.ValidName(name); page != service {
+			t.Errorf("the name %q: the page takes it: %v; the service takes it: %v", name, page, service)
+		}
+	}
+
+	// The name is made from the file in one place, and nowhere by cutting
+	// ".cx" off the path.
+	if strings.Contains(text, `.replace(/\.cx$/`) {
+		t.Error(`app.js still makes a name by cutting ".cx" off the path of a file, which keeps the folders`)
+	}
+	for _, want := range []string{
+		"return { file, name: nameOf(file), named: false,", // the name that the form proposes
+		"ui.sheet.v.name = nameOf(val);",                   // and when another file is chosen
+		"const name = fileName(v.file);",                   // the name of a run, as the service gives it
+		"nameWrong(v.name.trim())",                         // the name in the form is checked by the rule
+		"return nameWrong(name) ? '' : name;",              // nothing is proposed that is refused
+		"text.slice(text.lastIndexOf('/') + 1)",            // the file without its folders
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("app.js does not say %q", want)
+		}
 	}
 }

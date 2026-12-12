@@ -193,6 +193,50 @@
     return { all, none, short, text, reach };
   }
 
+  // ---------- The names of CX programs ----------
+  //
+  // The service takes a name of 1 to 32 letters in lower case, digits, "-"
+  // and "_", the first a letter or a digit, that is not "run" and not a
+  // name that Windows reads as a device (cxmgr.ValidName). The page says
+  // the same before the command is run, and proposes only such a name.
+
+  const NAME_MAX = 32;
+  const NAME_LETTERS = /^[a-z0-9][a-z0-9_-]*$/;
+  const NAME_DEVICE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
+
+  // nameWrong says in what a name is wrong, and '' of a name that the
+  // service takes.
+  function nameWrong(name) {
+    if (!name) return 'The name is missing.';
+    if (name.length > NAME_MAX) return `At most ${NAME_MAX} characters.`;
+    if (name === 'run') return 'The name "run" is the one that "cx run" needs for itself.';
+    if (NAME_DEVICE.test(name)) return `Windows reads "${name}" as a device, and not as a folder.`;
+    if (name !== name.toLowerCase()) return 'Letters in lower case only.';
+    if (!NAME_LETTERS.test(name)) return 'Letters in lower case, digits, - and _ only, and a letter or a digit first.';
+    return '';
+  }
+
+  // fileName is the name of a .cx file without its folders and without
+  // ".cx". The service names a run after it (engine, runInstance).
+  function fileName(file) {
+    const text = String(file);
+    const base = text.slice(text.lastIndexOf('/') + 1);
+    return base.endsWith('.cx') ? base.slice(0, -3) : base;
+  }
+
+  // nameOf is the name that the form proposes for a program of this file:
+  // the name of the file, in the letters that a name may have. It is ''
+  // when that gives no name the service takes: then the field is empty,
+  // and the administrator gives the name.
+  function nameOf(file) {
+    const name = fileName(file)
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^[^a-z0-9]+/, '')
+      .slice(0, NAME_MAX);
+    return nameWrong(name) ? '' : name;
+  }
+
   // ---------- Marks and icons ----------
 
   // The marks of road signs, as in the web GUI: a blue disc with an arrow
@@ -551,9 +595,10 @@
     }
 
     // runOnce runs a program once. The service names the run after its
-    // file, without ".cx": the log of that name opens.
+    // file, without its folders and without ".cx": the log of that name
+    // opens.
     function runOnce(v, quiet) {
-      const name = v.file.replace(/\.cx$/i, '');
+      const name = fileName(v.file);
       return change(programArgv('run', v, false), quiet ? '' : `Running ${v.file} once.`).then((ok) => {
         if (ok && !quiet && cxByName(name)) openSheet('logs', name);
         return ok;
@@ -577,8 +622,10 @@
         case 'addRule':
           return { list: id === 'deny' ? 'deny' : 'allow', text: '' };
         case 'addProgram': {
-          const file = app.w.folder.find((f) => !app.w.cx.some((i) => i.file === f)) || app.w.folder[0];
-          return { file, name: file.replace(/\.cx$/, ''), named: false, args: '', restart: 'on-failure', memory: String(256 * MiB), file_: false, net: false, autostart: true };
+          // The first file that no program has yet. With no file in the
+          // folder the form has none, and nothing can be added from it.
+          const file = app.w.folder.find((f) => !app.w.cx.some((i) => i.file === f)) || app.w.folder[0] || '';
+          return { file, name: nameOf(file), named: false, args: '', restart: 'on-failure', memory: String(256 * MiB), file_: false, net: false, autostart: true };
         }
         case 'run':
           return { file: app.w.folder[0] || '', args: '', memory: String(256 * MiB), file_: false, net: false };
@@ -1304,13 +1351,15 @@
 
     function programFields(v, withName) {
       const taken = withName && app.w.cx.some((i) => i.name === v.name.trim());
-      const badName = withName && v.name.trim() && !/^[a-z0-9][a-z0-9_-]*$/i.test(v.name.trim());
+      // What is wrong with the name is said as the service would say it,
+      // before the command is run. An empty field says nothing yet.
+      const badName = withName && v.name.trim() ? nameWrong(v.name.trim()) : '';
       return {
         html: `<label class="lab" for="pf-${uid}">File</label>
           <select class="field" id="pf-${uid}" data-in="v.file" data-fk="f-file">${app.w.folder.map((f) => `<option ${f === v.file ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select>
           <p class="hint">The .cx files in the folder of the CX programs. <button class="linkbtn" data-act="openFolder">Open the folder</button></p>
           ${withName ? `<label class="lab" for="pn-${uid}">Name</label><input class="field sign" id="pn-${uid}" data-in="v.name" data-fk="f-name" value="${esc(v.name)}" spellcheck="false" aria-invalid="${!!(taken || badName)}">
-          ${taken ? '<p class="hint bad">A program with this name exists.</p>' : badName ? '<p class="hint bad">Letters, digits, - and _ only.</p>' : '<p class="hint">How the program is shown, and called at the CLI.</p>'}` : ''}
+          ${taken ? '<p class="hint bad">A program with this name exists.</p>' : badName ? `<p class="hint bad">${esc(badName)}</p>` : '<p class="hint">How the program is shown, and called at the CLI.</p>'}` : ''}
           <label class="lab" for="pr-${uid}">Arguments</label>
           <input class="field mono" id="pr-${uid}" data-in="v.args" data-fk="f-args" value="${esc(v.args)}" placeholder="--mode fast" spellcheck="false">
           <div class="two">
@@ -1830,7 +1879,7 @@
         const f = k.slice(2);
         ui.sheet.v[f] = val;
         if (f === 'name') ui.sheet.v.named = true;
-        if (f === 'file' && ui.sheet.type === 'addProgram' && !ui.sheet.v.named) ui.sheet.v.name = String(val).replace(/\.cx$/, '');
+        if (f === 'file' && ui.sheet.type === 'addProgram' && !ui.sheet.v.named) ui.sheet.v.name = nameOf(val);
       }
       render();
     });
