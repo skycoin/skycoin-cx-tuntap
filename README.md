@@ -85,6 +85,15 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
   token of low integrity (S4-01). macOS and Linux get the account with
   their service (M7, M9). See
   `docs/reviews/R4.md` and `docs/reviews/S4.md`.
+- **CX and the tunnel (2026-12-12):** the uses of CX that the proposal
+  names, one by one (`docs/design/CX-and-the-tunnel.md`). No packet
+  goes through a CX program in any of them.
+  - *Its own traffic.* A CX program with the library `net` opens
+    sockets as any program of the machine, so it talks through the
+    tunnel and the lists decide. The build puts example programs in
+    `cx/examples` next to the program (`hello.cx`, `echo-server.cx`,
+    `echo-client.cx`); two of them were run against each other on two
+    Windows machines, through the tunnel.
 - **The program of the tray (M5, closed):** `tuntap-gui` (it is `tuntap`
   since M6) is a desktop program for 64-bit Windows. A double-click starts it; Windows asks
   once for the rights of an administrator, and the sign of the tunnel is

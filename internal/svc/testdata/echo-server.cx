@@ -1,0 +1,70 @@
+package main
+
+import "sys/net"
+import "sys/os"
+import "sys/string"
+
+var buffer [1024]ui8
+
+// argument reads the argument of the program at index as a string.
+func argument(index i32) (text str) {
+	var raw [64]ui8
+	var bytes []ui8
+	var length i32
+	var i i32
+	length = os.ArgRead(index, raw)
+	bytes = []ui8{}
+	for i = 0; i < length; i++ {
+		bytes = append(bytes, raw[i])
+	}
+	text = string.StringOfBytes(bytes)
+}
+
+// Listens on the address and the port it is given, and sends back what
+// comes in. It prints a line for what happens.
+func main() { global buffer
+	var host str
+	var port i32
+	var listener i32
+	var count i32
+	var handle i32
+	var trigger i32
+	var message i32
+	var detail i32
+	var length i32
+	var queued i32
+	var i i32
+	if os.ArgCount() < 2 {
+		string.PrintLine("give the address and the port to listen on")
+		os.Exit(2)
+	}
+	host = argument(0)
+	port = string.ParseDecimalI32(argument(1))
+	listener = net.TCPListen(host, port)
+	for true {
+		count = net.Update(1000)
+		for i = 0; i < count; i++ {
+			handle, trigger, message, detail = net.ReadyNext()
+			if trigger == net.TriggerListening {
+				printf("listening on %s port %d\n", host, detail)
+			}
+			if trigger == net.TriggerAccepted {
+				string.PrintLine("a connection came in")
+			}
+			if trigger == net.TriggerData {
+				length = net.Read(handle, message, buffer, 0)
+				queued = net.Write(handle, buffer, length)
+				printf("sent back %d bytes\n", queued)
+			}
+			if trigger == net.TriggerClosed {
+				string.PrintLine("a connection was closed")
+			}
+			if trigger == net.TriggerError {
+				printf("error %d\n", detail)
+				if handle == listener {
+					os.Exit(1)
+				}
+			}
+		}
+	}
+}

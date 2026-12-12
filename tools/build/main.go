@@ -20,7 +20,8 @@
 //     does not run there yet;
 //   - copies wintun.dll and its licence next to them for Windows;
 //   - copies cx.exe and its licence next to them for a Windows target
-//     that CX is built for (playbook, M4).
+//     that CX is built for (playbook, M4), and the example programs of
+//     examples/cx into the folder cx/examples there.
 //
 // "-resources" makes the resource files of tuntap (resources.go) and stops.
 // It downloads nothing.
@@ -144,6 +145,9 @@ func run(args []string) error {
 		if err := copyCX(root, entries, t.cx, out); err != nil {
 			return err
 		}
+		if err := copyExamples(root, t.cx, out); err != nil {
+			return err
+		}
 	}
 	fmt.Println("done:", relPath(root, out))
 	return nil
@@ -239,6 +243,51 @@ func copyCX(root string, entries []manifestEntry, arch, out string) error {
 			return err
 		}
 	}
+	return nil
+}
+
+// examplesDir is the folder of the example programs of CX, which are
+// ours, and examplesOut where they go under the folder of the build: into
+// the folder that the .cx files of an instance come from (svc.CXFiles), so
+// that "tuntap cx run examples/hello.cx" finds one after the folder of the
+// build was copied to its place.
+const (
+	examplesDir = "examples/cx"
+	examplesOut = "cx/examples"
+)
+
+// copyExamples puts the example programs of CX under the folder of the
+// build, for a target that has cx. Only the .cx files go, and what was
+// there from a build before goes first: an example that was taken out of
+// the repository does not stay in the folder.
+func copyExamples(root, arch, out string) error {
+	if arch == "" {
+		return nil
+	}
+	dst := filepath.Join(out, filepath.FromSlash(examplesOut))
+	if err := os.RemoveAll(dst); err != nil {
+		return err
+	}
+	names, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(examplesDir), "*.cx"))
+	if err != nil {
+		return err
+	}
+	if len(names) == 0 {
+		return fmt.Errorf("%s has no .cx file", examplesDir)
+	}
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	for _, name := range names {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dst, filepath.Base(name)), data, 0o644); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("%s: %d example programs of CX\n", examplesOut, len(names))
 	return nil
 }
 

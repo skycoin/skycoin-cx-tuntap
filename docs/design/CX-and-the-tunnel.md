@@ -63,6 +63,40 @@ tunnel. What the proof finds is fixed with it.
 What is not made: a setting that keeps a program to the tunnel only. It
 would be a rule of the firewall for each process. It is not asked for.
 
+**What was shown (2026-12-12).** The two programs are
+`examples/cx/echo-server.cx` and `echo-client.cx`; the build puts them,
+with `hello.cx`, in the folder `cx/examples` next to the program, so that
+`tuntap cx run examples/hello.cx` works after an install.
+
+- The tests `TestTwoCXProgramsTalkOverTheNetwork` and
+  `TestACXProgramOpensNoSocketWithoutTheLibrary` (`internal/svc`) run
+  the two with the real cx and the manager. They passed on the Mac, and
+  on the hub (Windows 10, 19045) as an administrator and as SYSTEM,
+  where the process is `LOCAL SERVICE` with the token of S4-01: that
+  account listens and connects. Without `net` in `enable` cx ends with
+  12 and nothing listens.
+- On the pair, with the service of this build on both machines and a
+  split tunnel: the server ran on the hub at `10.10.0.1:7007` (`cx.exe`
+  of `NT AUTHORITY\LOCAL SERVICE`), the client on the client. Its log:
+  "connected to 10.10.0.1 port 7007", "got back: hello through the
+  tunnel", code 0. `conns` on the hub had the connection, allowed, in
+  and out.
+- With `deny add 10.10.0.2` on the hub the client ended with the code 4,
+  "nothing came back in 10 seconds", and `conns` on the hub had its
+  packets with `deny`.
+- The other way round, the server on the client at `10.10.0.2:7008` and
+  the client on the hub: the same lines, code 0.
+
+One thing was found and is in the example: a program that ends without
+closing its connection leaves the other side with a connection that
+broke, on Windows, where macOS says that it was closed. The client
+closes its connection now, and lets one more update of `net` send that.
+
+Not run: a CX program under a full tunnel with the network lock on. The
+rule of the lock that permits the tunnel names no program and no user
+(`internal/lock`, "on the tunnel"), so it holds for the process of a CX
+instance as for every other; that is read, not shown.
+
 ## 4. Use 3: events
 
 **The setting.** An instance has `events`, a list of the kinds it is

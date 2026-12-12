@@ -45,7 +45,8 @@ three systems because the build uses no cgo. Without target flags,
 the default follows the installed Go toolchain's OS and architecture.
 For Windows the programs end with `.exe`, `wintun.dll` and its
 `LICENSE.txt` are copied next to them, and for `amd64` and `arm64`
-`cx.exe` and its `LICENSE-cx.txt` are copied next to them too.
+`cx.exe` and its `LICENSE-cx.txt` are copied next to them too, and the
+example programs of CX from `examples/cx` go into `cx/examples`.
 
 `tuntap` is built in two ways. For `windows/amd64` and
 `windows/arm64` it is the program of the tray, with no console
@@ -55,7 +56,7 @@ finds the console of the program that started it (M6, "The commands").
 For every other target it is a console program that has every command,
 and says that the window does not run there yet.
 
-The build script does seven things, in this order:
+The build script does eight things, in this order:
 
 1. It stops if the installed Go is not the version of `go.mod`.
 2. It sets the build environment (next section) for everything it
@@ -73,6 +74,10 @@ The build script does seven things, in this order:
 7. For Windows `amd64` and `arm64` it copies `cx.exe` and its licence
    (`LICENSE-cx.txt`) next to the programs, and checks their SHA-256
    hashes. `windows/386` has no `cx.exe`.
+8. For the same targets it copies the `.cx` files of `examples/cx` into
+   `cx/examples` under the output folder. They are ours, so
+   `MANIFEST.txt` does not list them; a test holds them equal to the
+   programs that the tests run.
 
 ### The resource files of tuntap
 
@@ -264,12 +269,14 @@ macOS (M7) and Linux (M9) do not run yet; the program says so.
 
 1. Build for Windows (see "Build"). The folder `out/windows_amd64/`
    holds `tuntap.exe`, `wintun.dll`, `LICENSE.txt`, `cx.exe` and
-   `LICENSE-cx.txt`. The machine needs the WebView2 Runtime of Microsoft
+   `LICENSE-cx.txt`, and the folder `cx\examples` with a few programs of
+   CX to try. The machine needs the WebView2 Runtime of Microsoft
    Edge for the window, installed for all users; Windows 10 and Windows 11
    have it. A copy that one user installed is refused: the program runs
    as administrator, and it must not load the runtime from a folder that
    user can change (S5-06).
-2. Copy that folder to `C:\Program Files\tuntap`. It must be this one
+2. Copy that folder, with what is in it, to `C:\Program Files\tuntap`.
+   It must be this one
    folder: only administrators can change what is in Program Files,
    and the service runs as SYSTEM. `install` refuses every other
    folder. It also gives the folder (and its `cx` subfolder for `.cx`
@@ -1080,6 +1087,39 @@ administrators or one user can read.
 On macOS and Linux a CX process still has the account of the server;
 its own account comes with the service of each. The design note is in
 `docs/design/M4-cx-manager.md`.
+
+**The examples.** The build puts a few programs in
+`C:\Program Files\tuntap\cx\examples`, and `tuntap cx files` lists
+them:
+
+    tuntap cx run examples/hello.cx
+    tuntap cx logs hello
+
+**A program that uses the network.** A CX program opens sockets with the
+library `net` of CX, when its instance has `net` in `-enable`. Its
+process is a process of the machine as any other: what it sends to an
+address of the tunnel goes through the tunnel, and the lists decide what
+passes, as for every program. Two of the examples show it. On one
+machine, with its own address in the tunnel:
+
+    tuntap cx add -enable net echo-server examples/echo-server.cx 10.10.0.1 7007
+    tuntap cx start echo-server
+
+On another machine of the tunnel:
+
+    tuntap cx run -enable net examples/echo-client.cx 10.10.0.1 7007
+    tuntap cx logs echo-client
+
+The log of the client says `got back: hello through the tunnel`, and the
+run ends with the code 0. When the lists stop the way, it ends with the
+code 4 after ten seconds, and `tuntap conns` on the machine that stopped
+it shows the connection with `deny`. A program that listens needs no
+rule of its own in Windows Firewall for what comes through the tunnel:
+the rule `tuntap tunnel` lets in what the filter passed. For another
+network of the machine it needs one, as every program does.
+
+The other uses of CX with the tunnel are in
+`docs/design/CX-and-the-tunnel.md`.
 
 ### The program of the tray
 

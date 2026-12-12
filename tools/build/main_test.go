@@ -224,6 +224,65 @@ func TestCopyCX(t *testing.T) {
 	}
 }
 
+// TestCopyExamples: the example programs of CX go into cx/examples under
+// the folder of the build, only the .cx files, and what a build before left
+// there goes. A target without cx gets none.
+func TestCopyExamples(t *testing.T) {
+	root := makeRepo(t, map[string]string{thirdPartyDir + "/any.txt": "a file from others"})
+	for name, text := range map[string]string{"hello.cx": "package main", "notes.txt": "not a program"} {
+		path := filepath.Join(root, filepath.FromSlash(examplesDir), name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := filepath.Join(root, "out", "windows_amd64")
+	old := filepath.Join(out, filepath.FromSlash(examplesOut), "old.cx")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte("of a build before"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := copyExamples(root, "amd64", out); err != nil {
+		t.Fatalf("copyExamples: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(out, filepath.FromSlash(examplesOut)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	if len(names) != 1 || names[0] != "hello.cx" {
+		t.Errorf("%s holds %q, want hello.cx only", examplesOut, names)
+	}
+	data, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(examplesOut), "hello.cx"))
+	if err != nil || string(data) != "package main" {
+		t.Errorf("the copy of hello.cx holds %q, %v", data, err)
+	}
+
+	none := filepath.Join(root, "out", "windows_386")
+	if err := copyExamples(root, "", none); err != nil {
+		t.Errorf("copyExamples for a target without CX gave %v, want none", err)
+	}
+	if _, err := os.Stat(filepath.Join(none, "cx")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a target without CX got examples: %v", err)
+	}
+	// A repository without an example is an error: the folder of the
+	// build would say that there are examples, and have none.
+	if err := os.Remove(filepath.Join(root, filepath.FromSlash(examplesDir), "hello.cx")); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyExamples(root, "amd64", out); err == nil {
+		t.Error("copyExamples with no .cx file gave no error")
+	}
+}
+
 // TestBuildArgsGivesEachTargetWhatItNeeds: where the window runs, tuntap is
 // built as a program of windows and as a production build; anywhere else it
 // is built like a program of the console, with no tag and no flag. Each
