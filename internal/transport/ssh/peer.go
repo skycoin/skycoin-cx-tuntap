@@ -132,8 +132,11 @@ func (p *peer) remove() {
 func (p *peer) status() transport.PeerStatus {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// A peer without a connection is not there now, whenever it was last
+	// heard: the transport knows it at once, and says so (SSH-10).
 	st := transport.PeerStatus{PublicKey: p.key.String(), Endpoint: p.remote,
-		LastHandshake: p.heard, TxBytes: p.tx.Load(), RxBytes: p.rx.Load()}
+		LastHandshake: p.heard, Ended: p.link == nil,
+		TxBytes: p.tx.Load(), RxBytes: p.rx.Load()}
 	if st.Endpoint == "" && p.endpoint.IsValid() {
 		st.Endpoint = p.endpoint.String()
 	}

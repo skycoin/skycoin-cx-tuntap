@@ -327,3 +327,56 @@ func TestTwoEnginesTalkOverSSH(t *testing.T) {
 		assertNoPrivateKey(t, te.store.privateKey(), string(data), te.log.String())
 	}
 }
+
+// TestAPeerWhoseConnectionEndedIsNotOnline (SSH-10 of the security review
+// of 2026-12-12): a transport that knows that the connection of a peer
+// has ended says so, and "status" says offline at once, however short ago
+// the last handshake was. Before, a peer was online for three minutes
+// after its last handshake, whatever the transport knew: the client said
+// "Online: yes" while a ping through the tunnel was lost.
+func TestAPeerWhoseConnectionEndedIsNotOnline(t *testing.T) {
+	now := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	p := state.Peer{PublicKey: hubKey, Address: netip.MustParseAddr("10.10.0.1")}
+	heard := transport.PeerStatus{PublicKey: hubKey, LastHandshake: now.Add(-46 * time.Second)}
+	if st := peerStatus(p, heard, now); !st.Online || st.LastHandshake == "" {
+		t.Fatalf("a peer that was heard 46 s ago: online %v, last handshake %q", st.Online, st.LastHandshake)
+	}
+	ended := heard
+	ended.Ended = true
+	st := peerStatus(p, ended, now)
+	if st.Online {
+		t.Error("a peer whose connection ended is online")
+	}
+	if st.LastHandshake == "" {
+		t.Error("when the peer was last heard is not said any more")
+	}
+
+	// And through the engine: the status of a client whose transport says
+	// that the connection to its hub ended.
+	te := newTestEngine(t, overSSH(clientConfig(false)))
+	countMakers(te)
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	tr := te.lastTransport()
+	if tr == nil {
+		t.Fatal("the engine made no transport")
+	}
+	set := func(ended bool) {
+		tr.mu.Lock()
+		defer tr.mu.Unlock()
+		if tr.handshake == nil {
+			tr.handshake = map[string]transport.PeerStatus{}
+		}
+		tr.handshake[hubKey] = transport.PeerStatus{LastHandshake: time.Now().Add(-5 * time.Second),
+			Ended: ended}
+	}
+	set(false)
+	if peers := te.e.Status().Peers; len(peers) != 1 || !peers[0].Online {
+		t.Fatalf("the hub is not online with a connection: %+v", peers)
+	}
+	set(true)
+	if peers := te.e.Status().Peers; len(peers) != 1 || peers[0].Online {
+		t.Errorf("the hub is online after its connection ended: %+v", peers)
+	}
+}

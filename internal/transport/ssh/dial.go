@@ -2,6 +2,7 @@ package ssh
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"math/rand/v2"
 	"net"
@@ -11,6 +12,12 @@ import (
 )
 
 // The machine that dials: a client.
+
+// errWrongHost is what a connection ends with when the machine at the
+// endpoint of the peer shows another host key than the one of this
+// connection: it does not have the private key of the peer.
+var errWrongHost = errors.New("the machine there showed a host key that is not the peer's: " +
+	"it does not have the private key of the peer, so it is not the peer")
 
 // dial keeps the peer connected, until the peer is no peer any more or
 // the transport stops: it dials, and when the connection ends, or was not
@@ -37,7 +44,7 @@ func (t *Transport) dial(p *peer) {
 		default:
 		}
 		// The same failure again and again is said once.
-		if text := errText(err); text != said {
+		if text := why(err); text != said {
 			said = text
 			what := "is not reached"
 			if connected {
@@ -51,13 +58,6 @@ func (t *Transport) dial(p *peer) {
 		}
 		wait = min(2*wait, dialMost)
 	}
-}
-
-func errText(err error) string {
-	if err == nil {
-		return "it was closed"
-	}
-	return err.Error()
 }
 
 // pause waits for d. It says false when the peer is no peer any more, or
@@ -111,26 +111,40 @@ func (t *Transport) dialOnce(p *peer) (connected bool, err error) {
 		c.Close()
 		return false, err
 	}
-	hint, err := newHint(p.dial.hint)
+	// A fresh key for this connection: its public half goes in the hint,
+	// and the host key that the peer must show comes of it.
+	made, err := p.dial.newOffer()
 	if err != nil {
 		t.untrack(c)
 		c.Close()
 		return false, err
 	}
+	wrongHost := false
 	conf := &gossh.ClientConfig{
 		Config: algorithms(),
 		User:   user,
 		Auth:   []gossh.AuthMethod{gossh.PublicKeys(p.dial.user)},
-		// The host key of the pair, and no other: a machine without the
-		// secret of the pair cannot show it.
-		HostKeyCallback:   gossh.FixedHostKey(p.dial.host.PublicKey()),
+		// The host key of this connection, and no other. Only the machine
+		// with the private key of the peer can show it: a machine that
+		// has the private key of this one cannot (pairKeys.hostKey).
+		HostKeyCallback: func(_ string, _ net.Addr, shown gossh.PublicKey) error {
+			want := made.host.Marshal()
+			if subtle.ConstantTimeCompare(shown.Marshal(), want) != 1 {
+				wrongHost = true
+				return errWrongHost
+			}
+			return nil
+		},
 		HostKeyAlgorithms: []string{gossh.KeyAlgoED25519},
-		ClientVersion:     version + " " + hint,
+		ClientVersion:     version + " " + made.hint,
 	}
 	conn, chans, reqs, err := gossh.NewClientConn(c, at, conf)
 	if err != nil {
 		t.untrack(c)
 		c.Close()
+		if wrongHost {
+			err = errWrongHost
+		}
 		return false, err
 	}
 	ch, more, err := conn.OpenChannel(packets, nil)

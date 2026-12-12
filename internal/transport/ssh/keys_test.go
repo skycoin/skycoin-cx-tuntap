@@ -2,8 +2,12 @@ package ssh
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"encoding/hex"
 	"strings"
 	"testing"
+
+	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/skycoin/tuntap/internal/key"
 )
@@ -17,29 +21,35 @@ func newKey(t *testing.T) key.Private {
 	return private
 }
 
-// TestBothMachinesMakeTheSameKeysOfTheirPair: each machine has its own
-// private key and the public key of the other, and both come to the same
-// SSH keys. Another direction, and another pair, have other keys.
-func TestBothMachinesMakeTheSameKeysOfTheirPair(t *testing.T) {
-	hub, client, other := newKey(t), newKey(t), newKey(t)
+// pairOf are the keys of the pair of two machines, at each of them, for
+// the direction in which hub listens and client dials.
+func pairOf(t *testing.T, hub, client key.Private) (atHub, atClient pairKeys) {
+	t.Helper()
 	atHub, err := derive(hub.Bytes(), client.Public(), hub.Public(), client.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
-	atClient, err := derive(client.Bytes(), hub.Public(), hub.Public(), client.Public())
+	atClient, err = derive(client.Bytes(), hub.Public(), hub.Public(), client.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
-	same := func(a, b pairKeys) bool {
-		return bytes.Equal(a.host.PublicKey().Marshal(), b.host.PublicKey().Marshal()) &&
-			bytes.Equal(a.user.PublicKey().Marshal(), b.user.PublicKey().Marshal()) &&
-			bytes.Equal(a.hint, b.hint)
-	}
-	if !same(atHub, atClient) {
+	return atHub, atClient
+}
+
+func sameKey(a, b gossh.PublicKey) bool { return bytes.Equal(a.Marshal(), b.Marshal()) }
+
+// TestBothMachinesMakeTheSameKeysOfTheirPair: each machine has its own
+// private key and the public key of the other, and both come to the same
+// keys. Another direction, and another pair, have other keys.
+func TestBothMachinesMakeTheSameKeysOfTheirPair(t *testing.T) {
+	hub, client, other := newKey(t), newKey(t), newKey(t)
+	atHub, atClient := pairOf(t, hub, client)
+	if !sameKey(atHub.user.PublicKey(), atClient.user.PublicKey()) ||
+		!bytes.Equal(atHub.hint, atClient.hint) || !bytes.Equal(atHub.host, atClient.host) {
 		t.Fatal("the two machines of a pair made other keys")
 	}
-	if bytes.Equal(atHub.host.PublicKey().Marshal(), atHub.user.PublicKey().Marshal()) {
-		t.Error("the host key and the user key of a pair are one key")
+	if bytes.Equal(atHub.hint, atHub.host) || len(atHub.hint) != 32 || len(atHub.host) != 32 {
+		t.Error("the key of the hint and what the host keys are made of are one")
 	}
 	// A signature of the one is good under the key of the other.
 	signed, err := atClient.user.Sign(nil, []byte("the session"))
@@ -53,9 +63,9 @@ func TestBothMachinesMakeTheSameKeysOfTheirPair(t *testing.T) {
 	differs := func(what string, keys pairKeys) {
 		t.Helper()
 		for name, pair := range map[string][2][]byte{
-			"host key": {keys.host.PublicKey().Marshal(), atHub.host.PublicKey().Marshal()},
-			"user key": {keys.user.PublicKey().Marshal(), atHub.user.PublicKey().Marshal()},
-			"hint key": {keys.hint, atHub.hint},
+			"user key":            {keys.user.PublicKey().Marshal(), atHub.user.PublicKey().Marshal()},
+			"hint key":            {keys.hint, atHub.hint},
+			"making of host keys": {keys.host, atHub.host},
 		} {
 			if bytes.Equal(pair[0], pair[1]) {
 				t.Errorf("%s has the %s of the pair of the hub and the client", what, name)
@@ -82,49 +92,190 @@ func TestBothMachinesMakeTheSameKeysOfTheirPair(t *testing.T) {
 	differs("a machine outside the pair", outside)
 }
 
+// TestTheHostKeyOfAConnectionIsOfTheMachineThatListens: the machine that
+// dials makes a fresh key for a connection, and the host key comes of it.
+// The machine that listens makes the same host key with its own private
+// key. Another connection has another one. And who has the private key of
+// the machine that dials, and not the fresh key of the connection, does
+// not come to it: he cannot be the hub of that client (SSH-02).
+func TestTheHostKeyOfAConnectionIsOfTheMachineThatListens(t *testing.T) {
+	hub, client := newKey(t), newKey(t)
+	atHub, atClient := pairOf(t, hub, client)
+	first, err := atClient.newOffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := atClient.newOffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.hint == second.hint || sameKey(first.host, second.host) {
+		t.Error("two connections of a pair have one hint or one host key: they could be told as one")
+	}
+	fresh, tag, ok := readHint([]byte(version + " " + first.hint + "\r\n"))
+	if !ok || !hintIsOf(atHub.hint, fresh, tag) {
+		t.Fatal("the hub does not take the hint of its client")
+	}
+	shown, err := atHub.hostFor(hub.Bytes(), fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameKey(shown.PublicKey(), first.host) {
+		t.Fatal("the hub shows another host key than the one the client waits for")
+	}
+	if sameKey(shown.PublicKey(), second.host) {
+		t.Error("the host key of one connection is the one of another")
+	}
+	// A signature of the hub is good under the key the client waits for.
+	signed, err := shown.Sign(nil, []byte("the exchange"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.host.Verify([]byte("the exchange"), signed); err != nil {
+		t.Errorf("the client does not take what the hub signed: %v", err)
+	}
+
+	// The thief has the private key of the client, both public keys, and
+	// what went over the line: the hint. So he has every key of the pair
+	// (atClient). What he can put in the place of the secret of the
+	// connection is not it, whatever he takes.
+	thief := atClient
+	for what, with := range map[string]key.Key{
+		"the private key of the client":    client.Bytes(),
+		"the fresh public key as a secret": fresh,
+		"a key of his own":                 newKey(t).Bytes(),
+	} {
+		got, err := thief.hostFor(with, fresh)
+		if err != nil {
+			continue // no key at all
+		}
+		if sameKey(got.PublicKey(), first.host) {
+			t.Errorf("with %s the thief came to the host key of the connection", what)
+		}
+	}
+	guess, err := thief.hostKey(make([]byte, 32), fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sameKey(guess.PublicKey(), first.host) {
+		t.Error("the host key of a connection comes of the keys of the pair alone")
+	}
+	// The other direction, and another pair, come to another host key for
+	// the same fresh key.
+	turned, err := derive(hub.Bytes(), client.Public(), client.Public(), hub.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := turned.hostFor(hub.Bytes(), fresh); err != nil || sameKey(got.PublicKey(), first.host) {
+		t.Errorf("the other direction has the host key of this one (%v)", err)
+	}
+}
+
+// TestTheKeysOfAPairAreTheOnesOfTheVectors: the keys of the two machines
+// of RFC 7748, 6.1, where Bob listens and Alice dials, and the host key
+// and the hint of one connection with a fresh key that is given. The
+// vectors were made without Go (see the test of key.Derive).
+func TestTheKeysOfAPairAreTheOnesOfTheVectors(t *testing.T) {
+	machine := func(private string) key.Private {
+		t.Helper()
+		k, err := key.Parse(private)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := key.NewPrivate(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	ofSeed := func(seed string) gossh.PublicKey {
+		t.Helper()
+		raw, err := hex.DecodeString(seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signer, err := gossh.NewSignerFromKey(ed25519.NewKeyFromSeed(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return signer.PublicKey()
+	}
+	alice := machine("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+	bob := machine("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")
+	atBob, atAlice := pairOf(t, bob, alice)
+	for _, keys := range []pairKeys{atBob, atAlice} {
+		if !sameKey(keys.user.PublicKey(), ofSeed("6986a09c3239a47ea63f89cc96ca904481abbde1df0a386b3ab273dbc9d75c9b")) {
+			t.Error("the user key is not the one of the vector")
+		}
+		if got := hex.EncodeToString(keys.hint); got != "20d5495f5ebdb8b0512b0e1b9935a820103ef3334f7cc702090f7ff8e420eca1" {
+			t.Errorf("the key of the hint is %s", got)
+		}
+		if got := hex.EncodeToString(keys.host); got != "d572462acfeeb054162814a4517a5fb92a92319dc537ceb17bf7a7b5d1a5ffb5" {
+			t.Errorf("what the host keys are made of is %s", got)
+		}
+	}
+	fresh := machine("4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d")
+	const freshPublic = "ff63fe57bfbf43fa3f563628b149af704d3db625369c49983650347a6a71e00e"
+	if got := fresh.Public().String(); got != freshPublic {
+		t.Fatalf("the fresh public key is %s", got)
+	}
+	made, err := atAlice.offerWith(fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := ofSeed("c8c32993afd65e1e07a503d9d34d4207e534bf13951379c6514d60c9ec0c05f8")
+	if want := freshPublic + "d0d38a82343666247623fc35137a903b"; made.hint != want {
+		t.Errorf("the hint is %s, want %s", made.hint, want)
+	}
+	if !sameKey(made.host, host) {
+		t.Error("the host key that Alice waits for is not the one of the vector")
+	}
+	shown, err := atBob.hostFor(bob.Bytes(), fresh.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameKey(shown.PublicKey(), host) {
+		t.Error("the host key that Bob shows is not the one of the vector")
+	}
+}
+
 // TestAHintIsOfItsPairAlone: a hint is told from its key, and is another
 // one every time.
 func TestAHintIsOfItsPairAlone(t *testing.T) {
 	hub, client, other := newKey(t), newKey(t), newKey(t)
-	keys, err := derive(hub.Bytes(), client.Public(), hub.Public(), client.Public())
+	keys, _ := pairOf(t, hub, client)
+	others, _ := pairOf(t, hub, other)
+	made, err := keys.newOffer()
 	if err != nil {
 		t.Fatal(err)
 	}
-	others, err := derive(hub.Bytes(), other.Public(), hub.Public(), other.Public())
-	if err != nil {
-		t.Fatal(err)
-	}
-	first, err := newHint(keys.hint)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := newHint(keys.hint)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first == second {
-		t.Error("two hints of a pair are the same: a connection could be told from the one before")
-	}
-	if len(first) != 2*(hintNonce+hintTag) || len(version)+1+len(first) > 255 {
+	first := made.hint
+	if len(first) != 2*(key.Size+hintTag) || len(version)+1+len(first)+2 > 255 {
 		t.Errorf("a hint is %d characters long", len(first))
 	}
-	nonce, tag, ok := readHint([]byte(version + " " + first + "\r\n"))
+	fresh, tag, ok := readHint([]byte(version + " " + first + "\r\n"))
 	if !ok {
 		t.Fatal("the hint is not read out of a version line")
 	}
-	if !hintIsOf(keys.hint, nonce, tag) {
+	if !hintIsOf(keys.hint, fresh, tag) {
 		t.Error("the hint is not taken for one of its pair")
 	}
-	if hintIsOf(others.hint, nonce, tag) {
+	if hintIsOf(others.hint, fresh, tag) {
 		t.Error("the hint is taken for one of another pair")
 	}
 	tag[0] ^= 1
-	if hintIsOf(keys.hint, nonce, tag) {
-		t.Error("a hint that was changed is taken")
+	if hintIsOf(keys.hint, fresh, tag) {
+		t.Error("a hint whose MAC was changed is taken")
+	}
+	tag[0] ^= 1
+	fresh[0] ^= 1
+	if hintIsOf(keys.hint, fresh, tag) {
+		t.Error("a hint whose key was changed is taken")
 	}
 	for _, line := range []string{
 		"", "SSH-2.0-OpenSSH_9.9\r\n", version + "\r\n", version + " \r\n",
 		version + " " + first[:10] + "\r\n", version + " " + first + "00\r\n",
+		version + " " + first[:64] + "\r\n", // a hint as they were before, without a key
 		version + " " + strings.Repeat("z", len(first)) + "\r\n",
 		"SSH-2.0-other " + first + "\r\n", version + "  " + first + "\r\n",
 	} {
@@ -136,9 +287,11 @@ func TestAHintIsOfItsPairAlone(t *testing.T) {
 
 // TestAPublicKeyThatGivesEverybodyTheSameSecretIsRefused: with a point of
 // low order as the public key of a peer, the secret of the pair would be
-// known to everybody.
+// known to everybody. And so would the secret of a connection, with such
+// a point as the fresh key of a hint.
 func TestAPublicKeyThatGivesEverybodyTheSameSecretIsRefused(t *testing.T) {
-	own := newKey(t)
+	own, client := newKey(t), newKey(t)
+	keys, _ := pairOf(t, own, client)
 	for _, low := range []key.Key{
 		{}, // 0
 		{1},
@@ -147,6 +300,9 @@ func TestAPublicKeyThatGivesEverybodyTheSameSecretIsRefused(t *testing.T) {
 	} {
 		if _, err := derive(own.Bytes(), low, own.Public(), low); err == nil {
 			t.Errorf("the public key %s was taken", low)
+		}
+		if _, err := keys.hostFor(own.Bytes(), low); err == nil {
+			t.Errorf("the fresh key %s of a hint was taken", low)
 		}
 	}
 }

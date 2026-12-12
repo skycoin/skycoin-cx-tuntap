@@ -257,7 +257,14 @@ func cxLogPath(dir, name string) string {
 func (s *Store) OpenLog() (*Log, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return openLog(s.dir, s.openAppend)
+	l, err := openLog(s.dir, s.openAppend)
+	if err != nil {
+		return nil, err
+	}
+	// No line of the server is longer than this. The log of a CX instance
+	// has what its program prints, as it prints it.
+	l.lineMost = MaxLogLine
+	return l, nil
 }
 
 // writeFile writes data to the file name of the folder, under a temporary

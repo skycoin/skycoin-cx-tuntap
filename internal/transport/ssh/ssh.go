@@ -34,10 +34,23 @@ const (
 	queue = 256
 	// pendingMost and pendingOfOne are how many connections may be in
 	// their handshake at once on a machine that listens: in all, and from
-	// one address. One more is closed at once, so that machines that are
-	// no peers cannot hold every place.
+	// one network (networkOf). One more is closed at once, so that
+	// machines that are no peers cannot hold every place.
 	pendingMost  = 32
 	pendingOfOne = 4
+	// failedMost is how many handshakes with the hint of one peer may
+	// fail from one network in a minute. One more is closed after its
+	// first line, with no key exchange, until the minute is over: a hint
+	// that was seen on the way can be sent again by any machine. A client
+	// dials at most seven times in a minute when it is not let in.
+	failedMost = 10
+	// linesMost is how many lines a minute the log has of failed
+	// handshakes with the hints of peers, of all peers and networks
+	// together.
+	linesMost = 20
+	// triesKept is for how many peers and networks the failed handshakes
+	// are counted at once.
+	triesKept = 1024
 )
 
 // How long things take. A test makes them shorter.
@@ -54,13 +67,20 @@ var (
 	// before it dials again: after the first failure, and at most.
 	dialFirst = time.Second
 	dialMost  = 30 * time.Second
+	// rekeyAfter is how many bytes a connection carries one way before
+	// its keys are made new: 1 GiB, as the security review saw it with
+	// the cipher of then. Left to itself the library waits 64 GiB with
+	// AES-GCM.
+	rekeyAfter uint64 = 1 << 30
 )
 
 // What a test stands in for.
 var (
 	// listenTCP listens on a TCP port, on every address of the machine.
+	// The port is this program's alone while it listens (ownPort).
 	listenTCP = func(port uint16) (net.Listener, error) {
-		return net.Listen("tcp", net.JoinHostPort("", strconv.Itoa(int(port))))
+		config := net.ListenConfig{Control: ownPort}
+		return config.Listen(context.Background(), "tcp", net.JoinHostPort("", strconv.Itoa(int(port))))
 	}
 	// findEndpoint gives an endpoint as an address and a port: an
 	// endpoint that names a host is looked up, as for WireGuard.
@@ -97,13 +117,18 @@ type Transport struct {
 	peers    map[key.Key]*peer
 	order    []key.Key             // the peers, in the order they were given
 	pending  map[net.Conn]struct{} // the connections that are in their handshake
-	waiting  map[netip.Addr]int    // and how many of them each address has
+	waiting  map[netip.Prefix]int  // and how many of them each network has
 	lastErr  error
 	closeErr error
 	// strangers counts the connections of machines that are no peers
 	// since the log last said so.
 	strangers int
 	said      time.Time
+	// tries has the handshakes that failed with the hint of a peer, and
+	// lines counts the lines that the log has of them since linesSince.
+	tries      map[attempt]*tried
+	lines      int
+	linesSince time.Time
 
 	routes atomic.Pointer[table]
 	// writing is held for one write to the adapter at a time.
@@ -180,7 +205,8 @@ func (t *Transport) Start(dev tun.Device) error {
 	t.dev = dev
 	t.peers = map[key.Key]*peer{}
 	t.pending = map[net.Conn]struct{}{}
-	t.waiting = map[netip.Addr]int{}
+	t.waiting = map[netip.Prefix]int{}
+	t.tries = map[attempt]*tried{}
 	t.routes.Store(&table{})
 	t.stop, t.done = make(chan struct{}), make(chan struct{})
 	t.running.Go(t.fromAdapter)

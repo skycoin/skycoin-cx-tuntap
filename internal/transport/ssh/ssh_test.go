@@ -3,8 +3,11 @@ package ssh
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -48,7 +51,8 @@ func TestMain(m *testing.M) {
 		if port == anyPort {
 			port = 0
 		}
-		return net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))))
+		config := net.ListenConfig{Control: ownPort} // as the transport listens
+		return config.Listen(context.Background(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))))
 	}
 	handshakeWithin = 5 * time.Second
 	dialFirst, dialMost = 20*time.Millisecond, 200*time.Millisecond
@@ -336,9 +340,11 @@ func TestAMachineThatIsNoPeerIsNotConnected(t *testing.T) {
 	if stranger.link(hub.public()) != nil {
 		t.Fatal("a machine that is no peer of the hub has a connection to it")
 	}
-	if !strings.Contains(stranger.log.String(), "is not reached") {
-		t.Errorf("the stranger does not say that the hub is not reached:\n%s", stranger.log)
-	}
+	// The hub says its line when it closes the connection, and the
+	// stranger a moment later, when it has seen that.
+	eventually(t, "the stranger does not say that the hub is not reached", func() bool {
+		return strings.Contains(stranger.log.String(), "is not reached")
+	})
 	stranger.sends(t, ping(hubAddress, firstClient))
 	hub.getsNothing(t, "the stranger sent it")
 	// The client of the hub is not touched by it.
@@ -372,32 +378,44 @@ func TestAClientTakesOnlyTheHostKeyOfItsPair(t *testing.T) {
 	other.getsNothing(t, "the client must not send to a machine that is not its hub")
 }
 
+// nobody is an SSH key of no pair.
+func nobody(t *testing.T) gossh.Signer {
+	t.Helper()
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := gossh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer
+}
+
 // sshConfig is how a program with the library of SSH dials the hub: with
-// a key of nobody, or, when as is given, with the keys of the pair of
-// that node and the hub.
+// a key of nobody and no hint, or, when as is given, with the keys of the
+// pair of that node and the hub, and a hint and a host key of a new
+// connection.
 func sshConfig(t *testing.T, hub *node, as *node) *gossh.ClientConfig {
 	t.Helper()
 	conf := &gossh.ClientConfig{User: user, HostKeyCallback: gossh.InsecureIgnoreHostKey(),
 		Timeout: 5 * time.Second}
 	if as == nil {
-		nobody, err := decoyHost()
-		if err != nil {
-			t.Fatal(err)
-		}
-		conf.Auth = []gossh.AuthMethod{gossh.PublicKeys(nobody)}
+		conf.Auth = []gossh.AuthMethod{gossh.PublicKeys(nobody(t))}
 		return conf
 	}
 	keys, err := derive(as.private.Bytes(), hub.public(), hub.public(), as.public())
 	if err != nil {
 		t.Fatal(err)
 	}
-	hint, err := newHint(keys.hint)
+	made, err := keys.newOffer()
 	if err != nil {
 		t.Fatal(err)
 	}
+	conf.Config = algorithms()
 	conf.Auth = []gossh.AuthMethod{gossh.PublicKeys(keys.user)}
-	conf.HostKeyCallback = gossh.FixedHostKey(keys.host.PublicKey())
-	conf.ClientVersion = version + " " + hint
+	conf.HostKeyCallback = gossh.FixedHostKey(made.host)
+	conf.ClientVersion = version + " " + made.hint
 	return conf
 }
 
@@ -407,9 +425,12 @@ func sshClient(t *testing.T, hub *node, as *node) (*gossh.Client, error) {
 }
 
 // TestAnSSHClientGetsNoShell: the port of a hub is an SSH server, and
-// machines of the internet will try it. A client with a key of nobody is
-// refused. And a client that has the keys of a pair gets the channel of
-// the packets and nothing else: no session, no command, no forwarding.
+// machines of the internet will try it. A client without the hint of a
+// peer is closed after its first line: the hub sends it not one byte. A
+// client with the hint of a peer and a key of nobody gets a key exchange
+// and is refused. And a client that has the keys of a pair gets the
+// channel of the packets and nothing else: no session, no command, no
+// forwarding.
 func TestAnSSHClientGetsNoShell(t *testing.T) {
 	hub, client := newNode(t, anyPort), newNode(t, 0)
 	hub.set(t, client.asClient(firstClient))
@@ -417,6 +438,31 @@ func TestAnSSHClientGetsNoShell(t *testing.T) {
 	if c, err := sshClient(t, hub, nil); err == nil {
 		c.Close()
 		t.Fatal("a client with a key of nobody was let in")
+	} else if strings.Contains(err.Error(), "unable to authenticate") {
+		t.Errorf("a client without a hint came to the keys: %v", err)
+	}
+	for _, line := range []string{"SSH-2.0-OpenSSH_10.0\r\n",
+		version + " " + strings.Repeat("ab", key.Size+hintTag) + "\r\n"} {
+		raw, err := net.DialTimeout("tcp", hub.endpoint(), 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw.SetDeadline(time.Now().Add(5 * time.Second))
+		if _, err := io.WriteString(raw, line); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := io.ReadAll(raw); err != nil || len(got) != 0 {
+			t.Errorf("after the line %q the hub sent %d bytes (%v); want none, and the end", line, len(got), err)
+		}
+		raw.Close()
+	}
+
+	// The hint of a peer, as a machine on the way saw it, and no key.
+	recorded := sshConfig(t, hub, client)
+	recorded.Auth = []gossh.AuthMethod{gossh.PublicKeys(nobody(t))}
+	if c, err := gossh.Dial("tcp", hub.endpoint(), recorded); err == nil {
+		c.Close()
+		t.Fatal("a client with the hint of a peer and a key of nobody was let in")
 	} else if !strings.Contains(err.Error(), "unable to authenticate") {
 		t.Errorf("a client with a key of nobody got %v; want that it cannot authenticate", err)
 	}

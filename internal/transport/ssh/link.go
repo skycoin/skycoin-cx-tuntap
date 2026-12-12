@@ -24,10 +24,23 @@ const (
 // algorithms is what both machines take of SSH: a key exchange with fresh
 // keys for each connection, and a cipher that also proves that nothing
 // was changed on the way.
+//
+// The cipher is AES-256-GCM, and no other. It leaves the length of a
+// packet in clear, and the gate of a machine that listens needs that to
+// count the packets of a handshake (gate). ChaCha20-Poly1305 encrypts the
+// length too, so it went with the security review of 2026-12-13 (SSH-01).
+// New keys are made after rekeyAfter bytes each way.
+//
+// No MAC is ever used: AES-GCM has its own. SSH still sends a list of
+// them in its offer, and without a name here the library sends all it
+// has, with HMAC-SHA1 among them (SSH-09). So one is named, and the port
+// offers nothing that it would not take.
 func algorithms() gossh.Config {
 	return gossh.Config{
-		KeyExchanges: []string{gossh.KeyExchangeMLKEM768X25519, gossh.KeyExchangeCurve25519},
-		Ciphers:      []string{gossh.CipherChaCha20Poly1305, gossh.CipherAES256GCM},
+		KeyExchanges:   []string{gossh.KeyExchangeMLKEM768X25519, gossh.KeyExchangeCurve25519},
+		Ciphers:        []string{gossh.CipherAES256GCM},
+		MACs:           []string{gossh.HMACSHA256ETM},
+		RekeyThreshold: rekeyAfter,
 	}
 }
 

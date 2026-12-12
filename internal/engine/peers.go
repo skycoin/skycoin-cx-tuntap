@@ -335,8 +335,10 @@ func peerStatus(p state.Peer, live transport.PeerStatus, now time.Time) api.Peer
 		st.LastHandshake = live.LastHandshake.UTC().Format(time.RFC3339)
 		// A handshake that the clock puts after now is of a clock that was
 		// set back: it says nothing of now.
+		// And a peer whose connection has ended is not online, however
+		// short ago its last handshake was (SSH-10).
 		since := now.Sub(live.LastHandshake)
-		st.Online = since >= 0 && since < api.OnlineFor
+		st.Online = !live.Ended && since >= 0 && since < api.OnlineFor
 	}
 	return st
 }

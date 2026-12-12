@@ -137,6 +137,12 @@ type PeerStatus struct {
 	// LastHandshake is when the last handshake with the peer ended. The
 	// zero time when there was none since the transport started.
 	LastHandshake time.Time
+	// Ended says that the transport knows that the peer is not connected
+	// now, although its last handshake was a moment ago: a transport on a
+	// connection knows when the connection has ended. A transport without
+	// connections, as the one on WireGuard, never says it: there the last
+	// handshake is all that is known.
+	Ended bool
 	// TxBytes went to the peer, and RxBytes came from it: whole packets
 	// of the transport, as the transport counts them.
 	TxBytes uint64
