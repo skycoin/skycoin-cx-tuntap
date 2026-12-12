@@ -1355,6 +1355,41 @@ Hardening and release
            test. Not run on Windows: the build that is installed on
            the pair for the demo is older than these four, and the
            pictures are not taken again.
+           Later the same day, at the owner's request: a second
+           transport, the tunnel over SSH, next to WireGuard (Option
+           D of the design proposal, section 6; the playbook, 5.2).
+           "transport": "ssh" in config.json (version 9) carries the
+           packets in an SSH connection, on a TCP port of the hub,
+           for a network that lets no UDP pass. A peer is still its
+           public key: the SSH keys of a pair are made of the keys
+           of the two machines, and nothing new is written anywhere.
+           The firewall rule of a hub, the exception of the network
+           lock, the status, the window and the API follow the
+           transport. No new module: golang.org/x/crypto was there,
+           and its package ssh is vendored now (33 files). The design,
+           and everything that ran, is in
+           docs/design/SSH-transport.md. Run: the tests on the build
+           machine, also under the race detector and with 1, 2 and 4
+           processors; tools/check; on the test pair (Windows 10) the
+           Windows tests of the lock, of the firewall rule and of the
+           transport, and the program as the installed service: the
+           split tunnel over SSH, 64 MB each way, a restart of the
+           hub, a machine that is no peer, and the full tunnel with
+           the kill switch, with the hub taken down under it. Every
+           run that locked the client was started by a task as
+           SYSTEM, with a task that takes the tunnel down made
+           first. After it both machines have the program and the
+           config.json they had before (SHA-256), with WireGuard up
+           and both online; no task and no file of the run is left.
+           Three pictures of that run are in docs/images: the sheet
+           "This machine" on SSH (new, the public key covered), the
+           status in a terminal (new), and the menu of the window
+           (taken again: the note behind it is the one of today).
+           Open: the code review and the security review of this
+           transport (the making of its keys is our own design), a
+           run over the internet and on a line that loses packets,
+           and more than one client. It is in the README under
+           "Still to come".
   [ ] R10  Tech and code review of M10. Every "done when" list from
            M1 to M9 is run again on the release build.
            Also on the Windows test machines, from R1 and S1: an

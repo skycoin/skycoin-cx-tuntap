@@ -358,6 +358,9 @@ address and the other machines connect to it. Direct connections
 between machines behind NAT can be a later step. Option D can be
 added as a second transport if you want SSH.
 
+(2026-12-12: Option D was added as the second transport, next to
+Option A, at the owner's request. docs/design/SSH-transport.md.)
+
 
 ======================================================================
 7. OPTIONS: SERVER, CLI AND CONTROL API

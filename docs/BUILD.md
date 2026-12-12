@@ -233,6 +233,8 @@ every push to the main branch. The workflow is
   systems: two transports in one process talk to each other over UDP on
   `127.0.0.1`, as two machines do (`internal/transport/wg`), and so do
   two whole engines through the code of the peers (`internal/engine`).
+  The transport on SSH is tested the same way, over TCP on `127.0.0.1`
+  (`internal/transport/ssh`, and two engines in `internal/engine`).
 - `Build`: `go run ./tools/build`, one job for each of the seven
   targets.
 
@@ -308,7 +310,8 @@ macOS (M7) and Linux (M9) do not run yet; the program says so.
    A new installation is a client (see "Two machines"): it listens on
    no port and needs no firewall rule for a port. When `config.json`
    says `"role": "hub"`, `install` makes an inbound rule `tuntap` in
-   Windows Firewall for the UDP port of the hub. The server keeps the
+   Windows Firewall for the UDP port of the hub (for its TCP port, with
+   the tunnel over SSH). The server keeps the
    rule right as well: a hub makes it when it comes up, and a machine
    that is a client takes it away at its next start, or when its adapter
    is brought up again, so a port does not stay open after a hub is made
@@ -497,6 +500,10 @@ The status is one object. Its fields are `version`, `state`, `busy`,
 `adapter`, `address`, `routes`, `mtu`, `error`, `role`, `public_key`,
 `udp_port`, `warning`, and `peers`: for each peer its `public_key`,
 `address`, `endpoint`, `last_handshake`, `tx_bytes` and `rx_bytes`.
+Since the tunnel over SSH (2026-12-12) also `transport`, `"wireguard"`
+or `"ssh"`, and with SSH on a hub `tcp_port`, the TCP port it listens
+on; `udp_port` is 0 with SSH, and `tcp_port` is left out where there is
+none.
 Since 2026-12-12 also `online`, which is true when the peer made a
 handshake in the last 3 minutes, and, on a hub only, `use`: for each
 address of the client `address`, `forwarded` (the hub forwards for it),
@@ -521,7 +528,7 @@ and `peer list -json` print them as the API sends them. There is no field for a 
     %ProgramData%\tuntap-gui\                   the log of the program of the tray
     %LOCALAPPDATA%\tuntap-gui\webview\           what the web engine of the window keeps, in the local data of the user
     Task Scheduler, task "\tuntap sign-in"      only when "Start at sign-in" was chosen
-    Windows Firewall, inbound rule "tuntap"    only on a hub: its UDP port
+    Windows Firewall, inbound rule "tuntap"    only on a hub: its UDP port (its TCP port, with the tunnel over SSH)
     Windows Firewall, inbound rule "tuntap tunnel"   lets in what the filter passed, on the adapter only
     Windows Filtering Platform, provider "tuntap" the network lock: while a full tunnel is up, and what a crash left with the kill switch on
     \\.\pipe\ProtectedPrefix\Administrators\tuntap    the local socket
@@ -561,7 +568,7 @@ has the rights of that user and nothing more (S5-17).
 ### config.json
 
     {
-      "version": 8,
+      "version": 9,
       "address": "10.10.0.2",
       "routes": [
         "10.10.0.0/24"
@@ -570,6 +577,7 @@ has the rights of that user and nothing more (S5-17).
       "up": true,
       "role": "client",
       "port": 51820,
+      "transport": "wireguard",
       "peers": [
         {
           "public_key": "the public key of the hub, 64 hex characters",
@@ -591,13 +599,15 @@ has the rights of that user and nothing more (S5-17).
       }
     }
 
-The file is written with empty lists as `[]`. A file of version 1 to 7
+The file is written with empty lists as `[]`. A file of version 1 to 8
 is read with what is missing as empty or off (default "deny" for
 version 1, no CX instances for versions 1 and 2, no `dns` and the kill
 switch off for versions 1 to 3, one address for versions 1 to 4, no
 `events` in a CX instance for versions 3 to 5, no `control` in one for
-versions 3 to 6, no `remote` in one for versions 3 to 7) and is written
-as version 8 the next time the server saves it.
+versions 3 to 6, no `remote` in one for versions 3 to 7, the transport
+of WireGuard for versions 1 to 8) and is written as version 9 the next
+time the server saves it. A program of before 2026-12-12 does not read
+a file of version 9.
 
 address
   The address of this machine in the tunnel. Every machine needs
@@ -637,7 +647,13 @@ role
   `client` or `hub`. A new installation is a client. See "Two
   machines".
 port
-  The UDP port a hub listens on. A client does not use it.
+  The port a hub listens on: a UDP port with WireGuard, a TCP port with
+  the tunnel over SSH. A client does not use it.
+transport (can be left out)
+  How the packets go between this machine and its peers: `wireguard`
+  (the default) or `ssh`. Both machines of a pair must say the same, so
+  a hub and all its clients do. Changed by hand; it applies at the next
+  `up`. See "The tunnel over SSH".
 peers
   The other machines of the tunnel, each by its public key. `tuntap
   peer add` and `peer remove` change the list; an edit by hand is read
@@ -734,7 +750,8 @@ new public key.
 A tunnel needs a hub and at least one client. Both are this program;
 `role` in `config.json` says which one a machine is. The hub listens on
 a UDP port and has every other machine as its peer. A client has one
-peer, the hub, and reaches it at its endpoint.
+peer, the hub, and reaches it at its endpoint. (On a network that lets
+no UDP pass, the same tunnel goes over TCP: see "The tunnel over SSH".)
 
 1. Install on both machines (see "Install").
 2. On the machine that is the hub, edit `config.json` in an editor
@@ -877,6 +894,45 @@ window of `tuntap` does both under "Read it again".
 If Windows reports an address conflict, choose a different address in
 `config.json`. The server leaves the other adapter's address in place.
 
+### The tunnel over SSH
+
+tuntap has two transports: two ways to carry the packets between the
+machines. WireGuard is the first and the default; it sends UDP. The
+second carries the same packets in an SSH connection, which is TCP. It
+is for a network that lets no UDP pass. **Use WireGuard when you can:**
+a tunnel over TCP stalls on a line that loses packets, and the
+transport on SSH has had no security review yet.
+
+To use it, on the hub and on every client:
+
+1. In `config.json`, add `"transport": "ssh",`.
+2. `tuntap down`, then `tuntap up`.
+
+What is different then:
+
+- `port` of the hub is a TCP port, and the endpoint of a client names
+  that TCP port (`203.0.113.7:51820`). A router before the hub must send
+  TCP to it.
+- The rule `tuntap` in Windows Firewall is for that TCP port. The
+  server changes it by itself when the hub comes up.
+- `tuntap status` has `Tunnel: over SSH (TCP)` and `TCP port:` in the
+  place of `UDP port:`. A client has no port: it dials its hub.
+- In a full tunnel the network lock lets `tuntap.exe` reach the hub
+  over TCP, and not over UDP.
+- A client whose connection ended dials again by itself: after a
+  second, then after longer waits, 30 seconds at most. The log says
+  when a connection ended and when it is back.
+
+What is the same: the keys (a peer is its public key, and nothing new
+is written anywhere), `peer add` and `peer remove`, the lists, the full
+tunnel and the kill switch, the hub that forwards, the CX programs, the
+window. A machine on SSH and a machine on WireGuard do not hear each
+other.
+
+How the keys of SSH are made of the keys of the machines, what a
+machine that is no peer gets, and what was run, is in
+`docs/design/SSH-transport.md`.
+
 ### The lists
 
 The filter sits around the adapter. Every packet that leaves the
@@ -991,8 +1047,9 @@ What happens then:
 - **The network lock.** Rules in the Windows Filtering Platform stop what
   would go around the tunnel. They permit loopback traffic, the tunnel,
   the UDP that `tuntap.exe` sends to the address and the port of the hub
-  (and nothing else of the program, and only as the account that put the
-  lock on runs it), DHCP (a request to the broadcast, or to the servers
+  (its TCP there, and no UDP, with the tunnel over SSH; and nothing else
+  of the program, and only as the account that put the lock on runs it),
+  DHCP (a request to the broadcast, or to the servers
   of DHCPv6, and nowhere else) and the neighbour discovery of IPv6, and
   block everything else, IPv4 and IPv6: 52 rules with a tunnel, 44
   without. They stop what the programs of the machine send and take, at
@@ -1624,6 +1681,26 @@ another `port` in `config.json`, or end the other program and run
 port that another socket has, so `tuntap` asks for the port of a hub
 before WireGuard binds it, and exclusively. That is asked once, before
 WireGuard binds: a socket that comes later is not stopped by it.
+With the tunnel over SSH the message names the TCP port, and means the
+same.
+
+**"ssh: the peer ... is not reached: ... It is dialed again"** (in the
+log of a client, with the tunnel over SSH). The hub does not answer at
+its endpoint: it is down, its TCP port is not open on the way (a
+router, a firewall), or the endpoint is wrong. The client goes on
+dialing; the line is written once for a failure that repeats. "...
+was connected, and the connection ended" is the same for a connection
+that was there. When the hub is reached and does not have this client
+as a peer, the reason is "ssh: handshake failed: ssh: host key
+mismatch": the hub showed a key that is not the one of the pair. When
+the hub is on WireGuard, nothing listens on its TCP port, and the
+reason is a timeout or a refused connection.
+
+**"ssh: connections of machines that are no peers of this machine were
+refused"** (in the log of a hub, with the tunnel over SSH; once a
+minute at most). Something that is not a client of this hub asked its
+TCP port: a scanner of the internet, or a client that the hub does not
+have as a peer (`tuntap peer list`). It got nothing.
 
 **"the MTU ... is above 1984"** (from `tuntap up`). On Windows the
 transport carries IP packets of at most 1984 bytes. Give the adapter a
@@ -1676,7 +1753,8 @@ redirection of Windows PowerShell saved the file in UTF-16. Save it as
 UTF-8. A byte order mark in front of the file is passed over.
 
 **"Warning: the firewall rule for the UDP port ... could not be made"**
-(from `tuntap status`). The hub is up, but its port is not open in
+(or "for the TCP port ...", with the tunnel over SSH; from `tuntap
+status`). The hub is up, but its port is not open in
 Windows Firewall, so no client reaches it. The Windows Firewall service
 (`MpsSvc`) must run, and the server needs administrator rights for the
 rule. `tuntap down` and `up` try again.
@@ -1698,7 +1776,7 @@ a warning when a start of the server could not take it away.
 **"Warning: the firewall rule of a hub could not be taken away"** (from
 `tuntap status`, on a machine that is a client now). A rule of the
 time when the machine was a hub is still in Windows Firewall: its old
-UDP port is open, and nothing of tuntap listens on it. As above, the
+port is open, and nothing of tuntap listens on it. As above, the
 Windows Firewall service must run. `tuntap down` and `up` try again,
 and so does the next start of the server.
 

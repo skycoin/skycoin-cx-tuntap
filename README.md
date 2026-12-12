@@ -2,7 +2,8 @@
 
 tuntap is a private network between your own machines. One machine is
 the hub and the others are clients. Each client reaches the hub through
-an encrypted tunnel (WireGuard), and you say with an allow list and a
+an encrypted tunnel (WireGuard, or SSH where a network lets no UDP
+pass), and you say with an allow list and a
 deny list which addresses may pass. Next to the tunnel, tuntap runs CX
 programs: on the machine itself, or on the hub from a client when the
 hub lets it.
@@ -39,6 +40,13 @@ needed, and from then on no internet connection.
   listens, and its clients connect to it. Each machine has a key pair
   that the service makes at its first start, and a machine can have an
   address of IPv4 and one of IPv6 in the tunnel.
+- **A second way through: SSH.** Where a network lets no UDP pass, the
+  same tunnel goes over an SSH connection, on one TCP port:
+  `"transport": "ssh"` in `config.json` of the hub and of its clients.
+  A machine is still known by its public key, and nothing else is set.
+  Everything else is the same. WireGuard stays the default and the one
+  to prefer: a tunnel over TCP stalls on a bad line, and this transport
+  has had no security review yet.
 - **Allow and deny lists.** A filter sits around the adapter and decides
   for every packet by the address of the other end. The deny list wins
   over the allow list, and an address in neither gets the default, which
@@ -255,10 +263,10 @@ has a proof made with the keys of the two machines.
 | Document | What is in it |
 |----------|---------------|
 | [`docs/TUTORIAL.md`](docs/TUTORIAL.md) | Two Windows machines, step by step: install, connect, the lists, all traffic, CX programs, a program of the hub from a client |
-| [`docs/USING.md`](docs/USING.md) | The three ways to use tuntap, in pictures: the window tab by tab, the command line of the window, and the main commands of the terminal |
+| [`docs/USING.md`](docs/USING.md) | The three ways to use tuntap, in pictures: the window tab by tab, the command line of the window, and the main commands of the terminal; and how to switch the tunnel to SSH |
 | [`docs/BUILD.md`](docs/BUILD.md) | The manual: build, install, every command, `config.json`, what is where on the machine, full tunnel, CX, the window, and what to do when something fails |
 | [`docs/README.md`](docs/README.md) | The list of all documents, with the part of the manual for each task |
-| [`docs/design/`](docs/design) | The design notes: lists, CX manager, CX and the tunnel, the window, one program, all traffic |
+| [`docs/design/`](docs/design) | The design notes: lists, CX manager, CX and the tunnel, the window, one program, all traffic, the tunnel over SSH |
 | [`docs/reviews/`](docs/reviews) | The code review (R) and the security review (S) of each milestone, with their findings |
 | [`docs/HISTORY.md`](docs/HISTORY.md) | What was built, milestone by milestone |
 | [`docs/steps.txt`](docs/steps.txt) | Every step of the plan, with what was run for it |
@@ -280,9 +288,14 @@ for a decision; none is on the list of work below.
   between a client and itself, and from a client to the internet and to
   the network of the hub, and not between two of its clients.
 - **The hub must be reached directly.** There is no relay, and nothing
-  finds a way through a router by itself: the UDP port of the hub must
-  be open to the clients, also in a router or a firewall in front of
-  it. Keys and addresses are given by hand, with `peer add`.
+  finds a way through a router by itself: the UDP port of the hub (its
+  TCP port, with the tunnel over SSH) must be open to the clients, also
+  in a router or a firewall in front of it. Keys and addresses are given
+  by hand, with `peer add`.
+- **The transport is chosen by hand, and for the whole tunnel.**
+  `"transport"` in `config.json` says WireGuard or SSH, the hub and all
+  its clients must say the same, and a machine does not change to the
+  other by itself when one does not get through.
 - **The lists know addresses only.** A rule is for every port and every
   protocol.
 - **IPv6 to the internet needs a hub that has it.** Where the hub has
@@ -327,6 +340,13 @@ This is work that is planned, most of it for the release (M10).
   from another machine were built and run on two machines on
   2026-12-12. Their code review and security review are still to come,
   and so is a run with more than one client.
+- **The review of the tunnel over SSH.** It was built and run on two
+  machines on 2026-12-12 (split tunnel, full tunnel with the kill
+  switch). Its code review and its security review are still to come:
+  how its keys are made is our own design
+  ([`docs/design/SSH-transport.md`](docs/design/SSH-transport.md)). It
+  was not run over the internet, on a line that loses packets, or with
+  more than one client.
 - **The low findings** of the reviews that are still open
   ([`docs/reviews/`](docs/reviews)).
 - **A user guide, an admin guide, `SECURITY.md`,** and one file with all
@@ -367,9 +387,13 @@ every step in [`docs/steps.txt`](docs/steps.txt).
   packets, under an account of low rights, and gets the network, events,
   control or a start from another machine only when an administrator
   gives it to that instance.
-- A hub opens one UDP port. A machine that lets a peer start a CX
+- A hub opens one UDP port; with the tunnel over SSH it is one TCP
+  port, and no UDP port. A machine that lets a peer start a CX
   program opens one TCP port, on its address in the tunnel only, and
   only while a program is open to somebody.
+- The tunnel over SSH takes a connection only from a machine that has
+  the private key of a peer, gives no shell and no forwarding, and has
+  not been through a security review yet.
 
 Every milestone had a security review, and the findings with what was
 done about each are in [`docs/reviews/`](docs/reviews). A `SECURITY.md`
@@ -414,7 +438,8 @@ operating-system code only in the platform packages.
 The licence of the project is not decided yet (playbook, section 10).
 Until it is, no code is taken from other projects. The programs use
 the `wireguard-go` library of WireGuard (MIT) and the `x/sys` and
-`x/crypto` libraries of the Go authors (BSD-3). The window uses
+`x/crypto` libraries of the Go authors (BSD-3); the tunnel over SSH
+uses the SSH package of `x/crypto`. The window uses
 Wails v3 (MIT), which brings `coder/websocket` (ISC),
 `go-ole` (MIT), `purego` (Apache-2.0), `godbus` (BSD-2-Clause) and
 `golang.org/x/term` (BSD-3-Clause) into `vendor/`. The programs ship

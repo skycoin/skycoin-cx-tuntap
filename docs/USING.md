@@ -15,11 +15,13 @@ that it runs, so the window also teaches the commands.
 
 The pictures were taken on 2026-12-12 on Windows 10, on a hub
 (`10.10.0.1`) with one client (`10.10.0.2`). The address of the client
-in the local network is covered in them.
+in the local network is covered in them, and so is the public key of
+the hub where a picture has all of it.
 
 - [1. The window](#1-the-window)
 - [2. The command line of the window](#2-the-command-line-of-the-window)
 - [3. The terminal](#3-the-terminal)
+- [4. The tunnel over SSH](#4-the-tunnel-over-ssh)
 
 ## 1. The window
 
@@ -125,6 +127,14 @@ programs, "Keep open as a window" (the window then stays open and has a
 button in the taskbar), "Start at sign-in", and "Quit tuntap". Quitting
 ends the window only: the service and the tunnel keep running.
 
+"This machine..." shows what the tunnel is made of on this machine: its
+address, the network, the adapter, the port, the public key and the
+version. With WireGuard the port is a UDP port. With the tunnel over SSH
+(section 4) the sheet has a line "Tunnel: over SSH (TCP)" and the port
+is a TCP port, which only a hub has.
+
+<img src="images/window-machine-ssh.png" width="340" alt="The sheet This machine on a hub whose tunnel goes over SSH: address 10.10.0.1, network 10.10.0.0/24, adapter tuntap with MTU 1420, Tunnel: over SSH (TCP), TCP port 51820, the public key (covered in this picture) and the version">
+
 ### Before a change, tuntap asks
 
 When the window is about to change something, a box of Windows comes
@@ -211,3 +221,37 @@ black window. For the terminal this means:
 Every command with all its options, and what each message means, is in
 the manual: [The commands](BUILD.md#the-commands) and
 [When something fails](BUILD.md#when-something-fails).
+
+## 4. The tunnel over SSH
+
+tuntap has two ways to carry the packets between the machines. The
+first is WireGuard, which sends UDP, and it is what a new installation
+has. The second is SSH, which is a connection of TCP: it is for a
+network that lets no UDP pass. Everything else is the same with both:
+the window, the commands, the lists, the full tunnel and the CX
+programs.
+
+**Use WireGuard when you can.** A tunnel over TCP stalls on a line that
+loses packets, and the tunnel over SSH has had no security review yet.
+
+To switch a tunnel to SSH, on the hub **and** on every client:
+
+1. Open `config.json` ("..." in the window, "Open config.json") and add
+   the line `"transport": "ssh",`.
+2. Run `tuntap down` and `tuntap up`, or use the button of the sign.
+
+The port of the hub is a TCP port then, with the same number: a router
+before the hub must send TCP to it. The service makes the rule in
+Windows Firewall by itself. To go back, write `"transport":
+"wireguard"`, or take the line out.
+
+<img src="images/cli-status-ssh.png" width="760" alt="In PowerShell on a hub: tuntap status says State up, Role hub, Tunnel: over SSH (TCP), TCP port 51820, and the client is online; the rule tuntap of Windows Firewall is inbound, TCP, port 51820, allow">
+
+`tuntap status` says which one a machine uses. With SSH it has the
+lines `Tunnel: over SSH (TCP)` and `TCP port:`; with WireGuard it has
+`UDP port:`, as always. A hub on SSH and a client on WireGuard do not
+hear each other: the status shows the peer as not online.
+
+How it works, what was tested and what is still open is in
+[`design/SSH-transport.md`](design/SSH-transport.md); the setting is in
+the manual under [config.json](BUILD.md#configjson).

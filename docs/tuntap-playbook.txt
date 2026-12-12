@@ -223,7 +223,8 @@ These parts are fixed early, because every milestone builds on them.
   device.NewDevice(dev, conn.NewDefaultBind(), logger), configured
   with IpcSet (keys are written as hex in that text), then Up.
   An SSH transport would be a second implementation of the same
-  interface.
+  interface. (2026-12-12: it is: internal/transport/ssh, chosen with
+  "transport": "ssh" in config.json. docs/design/SSH-transport.md.)
 
 5.3 Platform layer (one implementation per OS)
 

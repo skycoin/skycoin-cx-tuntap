@@ -35,7 +35,10 @@ names its section there.
 - A UDP port of the hub that the client can reach: 51820 when you
   change nothing. On one network at home or in an office that is so.
   When a router or a firewall is in front of the hub, the port must be
-  open there too.
+  open there too. (A network that lets no UDP pass at all: the tunnel
+  can go over SSH, on a TCP port. See
+  [The tunnel over SSH](BUILD.md#the-tunnel-over-ssh) after this
+  tutorial.)
 - To build: Go 1.27.4, on Windows, macOS or Linux. Nothing else, and
   no internet connection.
 
@@ -171,7 +174,9 @@ Now `tuntap status` shows the other machine on both:
 `Handshake: (none)` on the client means that the hub does not answer:
 see [When a step fails](#when-a-step-fails).
 
-Manual: [Two machines](BUILD.md#two-machines).
+Manual: [Two machines](BUILD.md#two-machines). When the network between
+the two lets no UDP pass:
+[The tunnel over SSH](BUILD.md#the-tunnel-over-ssh).
 
 ## 5. Say what may pass
 
@@ -552,7 +557,7 @@ store of Windows, since another program may use it.
 | `Access is denied. Only an administrator can control tuntap` | The terminal does not run as administrator. |
 | `The tuntap service is not running` | `tuntap service start`, or `tuntap install` when it was never installed. |
 | No answer to a command in PowerShell | End the command with `\| Out-Host`. |
-| `Handshake: (none)` on the client | The hub is not reached. Check the address and the port in `peer add`, that the hub says `Role: hub` and `State: up`, and that its UDP port is open in a router or a firewall in front of it. A wrong public key looks the same. |
+| `Handshake: (none)` on the client | The hub is not reached. Check the address and the port in `peer add`, that the hub says `Role: hub` and `State: up`, and that its UDP port is open in a router or a firewall in front of it. A wrong public key looks the same. When everything is right and the network lets no UDP pass: [the tunnel over SSH](BUILD.md#the-tunnel-over-ssh). |
 | A handshake, and a ping times out | The lists. `tuntap conns` on each machine shows the ping with `deny` where it is dropped; `tuntap allow add 10.10.0.0/24` there. |
 | `tuntap status` shows an error of `config.json` | The file has a mistake, and the message names it. Correct it, then `tuntap up`. |
 | `cx remote` says `refused` | On the other machine, `tuntap cx open <name> <address of this machine>`. |
