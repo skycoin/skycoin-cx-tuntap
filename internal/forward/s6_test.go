@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"sync"
 	"testing"
 	"time"
 
@@ -451,13 +452,30 @@ func TestOneClientCannotHoldEveryPing(t *testing.T) {
 
 // server is a server of TCP on this machine: what stands for the
 // internet. It ends with the test, and says of every connection it takes.
+//
+// It keeps every connection it takes until the test ends. A test that
+// lets one go would have it closed by the garbage collector, at a moment
+// of the collector's choosing, and the forwarder would tell the client so
+// with a packet: TestOnlyUDPCrossesInFragments failed for it about once
+// in twenty runs, where it waits for no packet at all.
 func server(t *testing.T) (net.Listener, chan net.Conn) {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { l.Close() })
+	var (
+		mu    sync.Mutex
+		taken []net.Conn
+	)
+	t.Cleanup(func() {
+		l.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range taken {
+			c.Close()
+		}
+	})
 	heard := make(chan net.Conn, 64)
 	go func() {
 		for {
@@ -465,6 +483,9 @@ func server(t *testing.T) (net.Listener, chan net.Conn) {
 			if err != nil {
 				return
 			}
+			mu.Lock()
+			taken = append(taken, c)
+			mu.Unlock()
 			heard <- c
 		}
 	}()
