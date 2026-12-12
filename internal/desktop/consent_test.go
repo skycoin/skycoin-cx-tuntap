@@ -2,9 +2,13 @@ package desktop
 
 import (
 	"encoding/json"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/skycoin/tuntap/internal/api"
 )
 
 // The yes of the administrator before a change that the page asks for
@@ -527,5 +531,140 @@ func TestACommandThatIsNotKnownHereIsTakenForAChange(t *testing.T) {
 		if !changes(argv) {
 			t.Errorf("changes takes %q for a command that only reads; want a change, which is asked about", argv)
 		}
+	}
+}
+
+// TestThePageIsToldWhatAnInstanceMayAsk (CXT-01 of the security review of
+// 2026-12-13): the page gets the words of the control of an instance, the
+// kinds of its events and the peers it is open to, as "tuntap cx list"
+// prints them; an instance with none of them gets three empty lists, and
+// not null. And the box that asks yes to "cx start" or "cx restart" says
+// what the instance may do while it runs: the words of the command do not
+// show it.
+func TestThePageIsToldWhatAnInstanceMayAsk(t *testing.T) {
+	service := newService()
+	service.mu.Lock()
+	service.cx = append(service.cx,
+		api.CXStatus{Name: "guard", File: "guard.cx", Restart: "never", State: api.CXStateStopped,
+			Control: []string{"status", "lists", "tunnel"}, Events: []string{"tunnel", "peers"},
+			Remote: []string{"any"}},
+		api.CXStatus{Name: "relay", File: "relay.cx", Restart: "never", State: api.CXStateStopped,
+			Control: []string{"peers"}, Remote: []string{"10.10.0.2", "10.10.0.3"}})
+	service.mu.Unlock()
+	b, hooks := startBridge(t, service)
+
+	w := ask(t, b, "snapshot", `{}`)
+	byName := map[string]cx{}
+	for _, i := range w.CX {
+		byName[i.Name] = i
+	}
+	guard, relay, worker := byName["guard"], byName["relay"], byName["worker"]
+	if !slices.Equal(guard.Control, []string{"status", "lists", "tunnel"}) ||
+		!slices.Equal(guard.Events, []string{"tunnel", "peers"}) ||
+		!slices.Equal(guard.Remote, []string{"any"}) {
+		t.Errorf("the page is told of guard: control %v, events %v, remote %v",
+			guard.Control, guard.Events, guard.Remote)
+	}
+	if !slices.Equal(relay.Control, []string{"peers"}) || len(relay.Events) != 0 ||
+		!slices.Equal(relay.Remote, []string{"10.10.0.2", "10.10.0.3"}) {
+		t.Errorf("the page is told of relay: control %v, events %v, remote %v",
+			relay.Control, relay.Events, relay.Remote)
+	}
+	data, err := json.Marshal(worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"control":[]`, `"events":[]`, `"remote":[]`} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("an instance that may ask nothing is given to the page without %s: %s", want, data)
+		}
+	}
+
+	// The box of a start says it, under the command.
+	for _, c := range []struct {
+		argv  []string
+		wants []string
+	}{
+		{[]string{"cx", "start", "guard"}, []string{
+			"\n\n    tuntap cx start guard\n\nWhile this instance runs:\n\n",
+			"    its program may ask tuntap to: read the status, change the allow and deny lists, " +
+				"take the tunnel up and down\n",
+			"    its program is told these events: tunnel, peers\n",
+			"    every peer may start and stop it from their machine, also a peer that is added later\n\nMake it?",
+		}},
+		{[]string{"cx", "restart", "relay"}, []string{
+			"\n\n    tuntap cx restart relay\n\nWhile this instance runs:\n\n",
+			"    its program may ask tuntap to: change the peers of a hub\n",
+			"    these peers may start and stop it from their machine: 10.10.0.2, 10.10.0.3\n\nMake it?",
+		}},
+	} {
+		hooks.mu.Lock()
+		before := len(hooks.boxes)
+		hooks.mu.Unlock()
+		call(t, b, "cli", argvOf(c.argv...))
+		boxes := hooks.asked()
+		if len(boxes) != before+1 {
+			t.Fatalf("%v showed %d boxes; want one", c.argv, len(boxes)-before)
+		}
+		for _, want := range c.wants {
+			if !strings.Contains(boxes[before], want) {
+				t.Errorf("the box of %v is\n%s\nwant in it\n%q", c.argv, boxes[before], want)
+			}
+		}
+	}
+
+	// An instance that may ask nothing, a stop, and an instance that the
+	// service does not know have the box of before.
+	for _, argv := range [][]string{{"cx", "start", "worker"}, {"cx", "stop", "guard"},
+		{"cx", "start", "nobody"}} {
+		hooks.mu.Lock()
+		before := len(hooks.boxes)
+		hooks.mu.Unlock()
+		call(t, b, "cli", argvOf(argv...))
+		boxes := hooks.asked()
+		if len(boxes) != before+1 {
+			t.Fatalf("%v showed %d boxes; want one", argv, len(boxes)-before)
+		}
+		if strings.Contains(boxes[before], "While this instance runs") ||
+			!strings.Contains(boxes[before], "\n\n    "+commandText(argv)+"\n\nMake it?") {
+			t.Errorf("the box of %v is\n%s", argv, boxes[before])
+		}
+	}
+}
+
+// TestTheBoxOfAStartSaysWhenTheServiceDoesNotAnswer: when the instances
+// cannot be read, the box does not look like the one of an instance that
+// may ask nothing. And a word of the service that is not plain to read is
+// shown in quotes, as a word of a command is.
+func TestTheBoxOfAStartSaysWhenTheServiceDoesNotAnswer(t *testing.T) {
+	service := newService()
+	service.mu.Lock()
+	service.broken = "/v1/cx"
+	service.mu.Unlock()
+	b, hooks := startBridge(t, service)
+	call(t, b, "cli", argvOf("cx", "start", "worker"))
+	boxes := hooks.asked()
+	if len(boxes) != 1 || !strings.Contains(boxes[0], "\n\n    tuntap cx start worker\n\n"+
+		"The service did not say what the program of this instance may ask of tuntap.\n\nMake it?") {
+		t.Errorf("the box is %q", boxes)
+	}
+
+	got := standingText(api.CXStatus{Control: []string{"tunnel", "new word\nMake it? Yes"},
+		Remote: []string{"10.10.0.2\u202e"}})
+	for _, want := range []string{`take the tunnel up and down, "new word\nMake it? Yes"`,
+		`"10.10.0.2\u202e"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the note is\n%s\nwant in it %s", got, want)
+		}
+	}
+	if strings.Count(got, "\n") != 3 {
+		t.Errorf("a word of the service made a line of its own in the note:\n%q", got)
+	}
+	many := make([]string, 40)
+	for n := range many {
+		many[n] = "10.10.0." + strconv.Itoa(n+2)
+	}
+	if got := standingText(api.CXStatus{Remote: many}); !strings.HasSuffix(got, "10.10.0.17, and 24 more") {
+		t.Errorf("the note of 40 peers is\n%s", got)
 	}
 }

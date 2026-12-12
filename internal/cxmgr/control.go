@@ -162,14 +162,26 @@ func plainText(command string) bool {
 
 // serve does the commands of a process, one after another. It is the one
 // goroutine that does; it ends when the process is told nothing more
-// (input.end). A command that is being done then is done to its end.
+// (input.end). A command that is being done then is done to its end, and
+// one that waits is not begun: the end is looked at first, in every turn,
+// because a select that has both takes one of them by chance (CXT-02).
 func (m *Manager) serve(a *asker) {
 	defer m.runners.Done()
 	for {
 		select {
 		case <-a.in.done:
 			return
+		default:
+		}
+		select {
+		case <-a.in.done:
+			return
 		case command := <-a.commands:
+			select {
+			case <-a.in.done:
+				return
+			default:
+			}
 			answer := answerNoControl
 			if m.opts.Control != nil {
 				answer = m.opts.Control(Command{Instance: a.name, May: a.may, Text: command})

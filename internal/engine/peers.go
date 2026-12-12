@@ -31,7 +31,7 @@ const keepalive = 25 * time.Second
 // what is there already: a peer with the public key or the address of one
 // that this machine has, or a second peer of a client.
 func (e *Engine) AddPeer(ctx context.Context, peer api.PeerConfig) error {
-	e.log.Printf("peer add: asked through the API")
+	e.log.Printf("peer add: asked %s", asker(ctx))
 	p, err := makePeer(peer)
 	if err != nil {
 		e.log.Printf("peer add: %v", err)
@@ -68,7 +68,7 @@ func (e *Engine) AddPeer(ctx context.Context, peer api.PeerConfig) error {
 // changes. The error is api.Invalid for a key that is none, and
 // api.NotFound when this machine has no such peer.
 func (e *Engine) RemovePeer(ctx context.Context, publicKey string) error {
-	e.log.Printf("peer remove: asked through the API")
+	e.log.Printf("peer remove: asked %s", asker(ctx))
 	k, err := key.ParseAny(publicKey)
 	if err != nil {
 		err = api.Invalid("the public key is no public key: %w", err)

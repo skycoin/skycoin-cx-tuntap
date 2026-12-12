@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // testStore returns a store in a new temporary folder. Its files are made
@@ -460,4 +461,117 @@ func TestErrorTexts(t *testing.T) {
 	if !strings.Contains(ErrNotAdmin.Error(), "administrator") {
 		t.Fatalf("ErrNotAdmin does not say what to do: %v", ErrNotAdmin)
 	}
+}
+
+// TestAChangeIsSavedWhenAReaderIsThereForAMoment (CXT-07 of the security
+// review of 2026-12-13): on Windows a program that has config.json open
+// makes the rename of a save fail with "Access is denied". Such a reader
+// is usually gone in a moment, so the rename is tried again a few times.
+// The rename of the test is refused twice, as Windows refuses it.
+func TestAChangeIsSavedWhenAReaderIsThereForAMoment(t *testing.T) {
+	s := testStore(t)
+	if err := s.Save(DefaultConfig()); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	setRename(t, func(from, to string) error {
+		if asked++; asked <= 2 {
+			return &os.LinkError{Op: "rename", Old: from, New: to, Err: fs.ErrPermission}
+		}
+		return os.Rename(from, to)
+	})
+	want := !DefaultConfig().Up
+	if err := s.SetUp(want); err != nil {
+		t.Fatalf("a change with a reader that is gone after a moment: %v", err)
+	}
+	if asked != 3 {
+		t.Errorf("the rename was asked for %d times, want 3", asked)
+	}
+	if c, err := s.Load(); err != nil || c.Up != want {
+		t.Errorf("after the change config.json says up %v (%v)", c.Up, err)
+	}
+	if names := listDir(t, s.Dir()); len(names) != 1 || names[0] != ConfigFile {
+		t.Errorf("the folder has %v", names)
+	}
+}
+
+// TestAReaderThatStaysFailsTheChangeAndLeavesTheFileWhole: a reader that
+// does not go makes the change fail, as before, after a few tries. The old
+// file is whole, and nothing is left next to it. An error of another kind
+// is not tried again.
+func TestAReaderThatStaysFailsTheChangeAndLeavesTheFileWhole(t *testing.T) {
+	s := testStore(t)
+	if err := s.Save(DefaultConfig()); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(s.Dir(), ConfigFile)
+	before := readFile(t, path)
+	asked := 0
+	setRename(t, func(from, to string) error {
+		asked++
+		return &os.LinkError{Op: "rename", Old: from, New: to, Err: fs.ErrPermission}
+	})
+	want := !DefaultConfig().Up
+	if err := s.SetUp(want); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("a change with a reader that stays gave %v", err)
+	}
+	if asked != 1+len(renameWaits) {
+		t.Errorf("the rename was asked for %d times, want %d", asked, 1+len(renameWaits))
+	}
+	if got := readFile(t, path); got != before {
+		t.Errorf("the change that failed changed the file:\n%s", got)
+	}
+	if names := listDir(t, s.Dir()); len(names) != 1 || names[0] != ConfigFile {
+		t.Errorf("the change that failed left files behind: %v", names)
+	}
+
+	full := errors.New("the disk is full")
+	asked = 0
+	setRename(t, func(string, string) error {
+		asked++
+		return full
+	})
+	if err := s.SetUp(want); !errors.Is(err, full) || asked != 1 {
+		t.Errorf("an error of another kind gave %v after %d tries, want it after one", err, asked)
+	}
+}
+
+// TestAChangeIsSavedWhileAProgramReadsTheFile is the same with a real
+// reader: a program opens config.json as Go opens a file to read, and
+// closes it a moment later. On Windows that reader refuses the rename
+// while it is there; elsewhere a rename never waits for a reader.
+func TestAChangeIsSavedWhileAProgramReadsTheFile(t *testing.T) {
+	s := testStore(t)
+	if err := s.Save(DefaultConfig()); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(filepath.Join(s.Dir(), ConfigFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := make(chan error, 1)
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		gone <- reader.Close()
+	}()
+	want := !DefaultConfig().Up
+	if err := s.SetUp(want); err != nil {
+		t.Errorf("a change while a program read the file for a moment: %v", err)
+	}
+	if err := <-gone; err != nil {
+		t.Error(err)
+	}
+	if c, err := s.Load(); err != nil || c.Up != want {
+		t.Errorf("after the change config.json says up %v (%v)", c.Up, err)
+	}
+}
+
+// setRename makes the store rename with f until the test ends, without
+// the waits between two tries.
+func setRename(t *testing.T, f func(from, to string) error) {
+	t.Helper()
+	was, waits := rename, renameWaits
+	rename = f
+	renameWaits = make([]time.Duration, len(waits))
+	t.Cleanup(func() { rename, renameWaits = was, waits })
 }

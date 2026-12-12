@@ -507,3 +507,39 @@ func TestTheWindowSaysTheTransportOnSSH(t *testing.T) {
 		}
 	}
 }
+
+// TestTheNotesUnderAProgramSayWhatItMayAsk (CXT-01 of the security review
+// of 2026-12-13): the page prints, under a program, what the instance may
+// ask of tuntap, the events it is told, and who may start and stop it from
+// another machine. Before, it printed the libraries alone.
+func TestTheNotesUnderAProgramSayWhatItMayAsk(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+	for _, want := range []string{
+		"...cxStanding(i),",
+		"const control = i.control || [], events = i.events || [], remote = i.remote || [];",
+		"if (control.length) notes.push(`May ask tuntap to ${control.map((w) => controlSays[w] || w).join(', ')}`);",
+		"if (events.length) notes.push(`Is told these events: ${events.join(', ')}`);",
+		"if (remote.length === 1 && remote[0] === 'any') notes.push('Every peer may start and stop it " +
+			"from their machine, also a peer that is added later');",
+		"else if (remote.length) notes.push(`May be started and stopped from ${remote.join(', ')}`);",
+		// Every note is written into the page as text, never as HTML.
+		"<p class=\"log-meta\">${meta.map(esc).join('. ')}.</p>",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("app.js has no %q", want)
+		}
+	}
+	// The page and the box say the four words of the control alike.
+	for word, said := range controlSays {
+		if want := word + ": '" + said + "'"; !strings.Contains(text, want) {
+			t.Errorf("app.js does not say %q of the word %q of the control", said, word)
+		}
+	}
+	if len(controlSays) != 4 {
+		t.Errorf("the box knows %d words of the control; want 4", len(controlSays))
+	}
+}

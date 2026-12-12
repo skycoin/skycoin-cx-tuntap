@@ -478,7 +478,7 @@ func (b *Bridge) runCLI(args string, page bool) (string, error) {
 	if page && changes(argv) {
 		// The words are shown as they are run, also when they came as a
 		// line: the line is cut into them above.
-		if why := b.consent(commandText(argv)); why != "" {
+		if why := b.consentWith(commandText(argv), b.mayAsk(argv)); why != "" {
 			return b.answer(cliResult{Code: 1, Err: "tuntap: " + why + "\n"})
 		}
 	}
@@ -716,6 +716,13 @@ type cx struct {
 	Restart   string   `json:"restart"`
 	Memory    uint64   `json:"memory"`
 	Enable    []string `json:"enable"`
+	// What the instance may do for as long as its program runs: the kinds
+	// of events it is told, the words of what it may ask of tuntap, and
+	// the peers that may start and stop it from their machine ("any" for
+	// every peer). The page prints them under the program (CXT-01).
+	Events    []string `json:"events"`
+	Control   []string `json:"control"`
+	Remote    []string `json:"remote"`
 	Run       bool     `json:"run,omitempty"`
 	State     string   `json:"state"`
 	PID       int      `json:"pid"`
@@ -862,7 +869,9 @@ func cxsOf(list []api.CXStatus) []cx {
 		one := cx{
 			Name: i.Name, File: i.File, Args: listOrEmpty(i.Args),
 			Autostart: i.Autostart, Restart: i.Restart, Memory: i.Memory,
-			Enable: listOrEmpty(i.Enable), Run: i.Run, State: i.State, PID: i.PID,
+			Enable: listOrEmpty(i.Enable), Events: listOrEmpty(i.Events),
+			Control: listOrEmpty(i.Control), Remote: listOrEmpty(i.Remote),
+			Run: i.Run, State: i.State, PID: i.PID,
 			Error: i.Error, Warning: i.Warning,
 			StartedAt: millis(i.StartedAt), EndedAt: millis(i.EndedAt),
 			RestartAt: millis(i.RestartAt), Restarts: i.Restarts,

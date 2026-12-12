@@ -726,26 +726,48 @@ func (e *Engine) Status() api.Status {
 // Up brings the adapter up and saves that it should be up. When it is up
 // already, nothing changes. ctx says how long to wait for Windows.
 func (e *Engine) Up(ctx context.Context) error {
-	e.log.Printf("up: asked through the API")
+	e.log.Printf("up: asked %s", asker(ctx))
 	_, err := e.up(ctx, e.apiRetry)
 	return err
 }
 
-// Down takes the adapter down and saves that it should be down. When it is
-// down already, only the setting is made sure of.
+// Down takes the adapter away and saves in config.json that it should be
+// down: an administrator asked to leave the tunnel. In a full tunnel the
+// network lock goes with it, whatever the kill switch says. When the
+// adapter is down already, the setting and the lock are made sure of.
 func (e *Engine) Down(ctx context.Context) error {
-	e.log.Printf("down: asked through the API")
+	_, err := e.down(ctx, true)
+	return err
+}
+
+// down takes the adapter away. leaving says who asked.
+//
+// An administrator leaves the tunnel (Down). A CX program with the word
+// "tunnel" does not: its "down" is what a server that dies is. While the
+// kill switch holds the network lock, the lock stays, and config.json
+// still says that the tunnel should be up, so that the lock also stays
+// when the server starts again. Nothing leaves the machine until the
+// tunnel is up again, or an administrator asks "down" or turns the kill
+// switch off (CXT-06 of the security review). stays says that this is so.
+func (e *Engine) down(ctx context.Context, leaving bool) (stays bool, err error) {
+	e.log.Printf("down: asked %s", asker(ctx))
 	e.stopUp()
 	e.opMu.Lock()
 	defer e.opMu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
 	e.setBusy(true)
 	defer e.setBusy(false)
 
-	err := e.takeDown(true)
-	if serr := e.opts.Store.SetUp(false); serr != nil {
+	e.mu.Lock()
+	stays = !leaving && e.locked && e.cfg.KillSwitch
+	e.mu.Unlock()
+	err = e.takeDown(leaving)
+	if stays {
+		e.log.Printf("down: the network lock stays, as the kill switch says: only an " +
+			"administrator leaves the tunnel")
+	} else if serr := e.opts.Store.SetUp(false); serr != nil {
 		err = errors.Join(err,
 			fmt.Errorf("saving that the adapter should be down: %w", serr))
 	}
@@ -753,7 +775,7 @@ func (e *Engine) Down(ctx context.Context) error {
 	if err != nil {
 		e.log.Printf("down: %v", err)
 	}
-	return err
+	return stays, err
 }
 
 // up applies and saves the change requested through the API.

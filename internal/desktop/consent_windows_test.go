@@ -107,7 +107,7 @@ func TestTheBoxTakesNoAnswerFromBelowTheAdministrator(t *testing.T) {
 	if level := integrityOfThisProcess(t); level < highIntegrity {
 		t.Skipf("this process has the integrity 0x%x: run from a console that runs as administrator", level)
 	}
-	text := boxText(commandText([]string{"deny", "add", "10.10.0.9"}), false)
+	text := boxText(commandText([]string{"deny", "add", "10.10.0.9"}), "", false)
 	answer := make(chan bool, 1)
 	show := func() windows.HWND {
 		go func() {

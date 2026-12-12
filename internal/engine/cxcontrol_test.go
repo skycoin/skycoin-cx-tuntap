@@ -295,3 +295,213 @@ func TestACXProgramAsksTheServerAndReadsTheAnswer(t *testing.T) {
 		t.Fatalf("Run gave %v when the context ended", err)
 	}
 }
+
+// lockedClient is a client in a full tunnel, with the tunnel up and the
+// network lock on, and the lock of the test.
+func lockedClient(t *testing.T, killSwitch bool) (*testEngine, *fakeLock) {
+	t.Helper()
+	te := newTestEngine(t, fullTunnel(killSwitch))
+	l := &fakeLock{}
+	wire(te, l, newFinder())
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if st := te.e.Status(); !st.Lock || !st.FullTunnel {
+		t.Fatalf("the client is not locked: lock %v, full tunnel %v", st.Lock, st.FullTunnel)
+	}
+	return te, l
+}
+
+// lockOffs is how often the lock of the test was taken off.
+func lockOffs(l *fakeLock) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.disabled
+}
+
+// TestAProgramWithTheWordTunnelKeepsTheLock (CXT-06 of the security review
+// of 2026-12-13): the "down" of a CX program is not the "down" of an
+// administrator. While the kill switch holds the network lock, the tunnel
+// goes and the lock stays, and config.json still says that the tunnel
+// should be up, so that a server that starts again does not take the lock
+// off either. The log says that a program asked.
+func TestAProgramWithTheWordTunnelKeepsTheLock(t *testing.T) {
+	te, l := lockedClient(t, true)
+
+	if got, want := ask(te, "down", cxmgr.ControlTunnel), "ok "+saidLockStays; got != want {
+		t.Fatalf("\"down\" is answered\n %q\nwant\n %q", got, want)
+	}
+	st := te.e.Status()
+	if st.State != api.StateDown || !st.Lock || !st.KillSwitch {
+		t.Errorf("after the \"down\" of a program: state %s, lock %v, kill switch %v; "+
+			"want down, and the lock and the kill switch on", st.State, st.Lock, st.KillSwitch)
+	}
+	if n := lockOffs(l); n != 0 {
+		t.Errorf("the lock was taken off %d times by the \"down\" of a program", n)
+	}
+	te.store.mu.Lock()
+	up, saved := te.store.cfg.Up, slices.Clone(te.store.setUps)
+	te.store.mu.Unlock()
+	if !up || slices.Contains(saved, false) {
+		t.Errorf("config.json says up %v after the \"down\" of a program (saved: %v): a server "+
+			"that starts again would take the lock off", up, saved)
+	}
+	if want := `down: asked by the CX program of the instance "ask"`; !strings.Contains(te.log.String(), want) {
+		t.Errorf("the log does not say who asked:\n%s", te.log.String())
+	}
+	if strings.Contains(te.log.String(), "down: asked through the API") {
+		t.Errorf("the log says that the API asked for the \"down\" of a program:\n%s", te.log.String())
+	}
+
+	// The program brings the tunnel up again, under the lock.
+	if got := ask(te, "up", cxmgr.ControlTunnel); got != "ok" {
+		t.Fatalf("\"up\" is answered %q", got)
+	}
+	if st := te.e.Status(); st.State != api.StateUp || !st.Lock {
+		t.Errorf("after \"up\": state %s, lock %v", st.State, st.Lock)
+	}
+	if n := lockOffs(l); n != 0 {
+		t.Errorf("the lock was taken off %d times", n)
+	}
+
+	// An administrator leaves the tunnel, also after a program took it
+	// down: the lock goes, and config.json says down.
+	if got := ask(te, "down", cxmgr.ControlTunnel); got != "ok "+saidLockStays {
+		t.Fatalf("the second \"down\" is answered %q", got)
+	}
+	if err := te.e.Down(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if st := te.e.Status(); st.Lock {
+		t.Error("the lock is on after the \"down\" of an administrator")
+	}
+	if lockOffs(l) == 0 {
+		t.Error("the \"down\" of an administrator did not take the lock off")
+	}
+	te.store.mu.Lock()
+	up = te.store.cfg.Up
+	te.store.mu.Unlock()
+	if up {
+		t.Error("config.json says up after the \"down\" of an administrator")
+	}
+}
+
+// TestTheDownOfAProgramIsADownWithoutTheKillSwitch: with the kill switch
+// off nothing holds the lock, for a program as for a server that dies. The
+// word "tunnel" gives that, and the documents say so.
+func TestTheDownOfAProgramIsADownWithoutTheKillSwitch(t *testing.T) {
+	te, l := lockedClient(t, false)
+	if got := ask(te, "down", cxmgr.ControlTunnel); got != "ok" {
+		t.Fatalf("\"down\" is answered %q", got)
+	}
+	if st := te.e.Status(); st.State != api.StateDown || st.Lock {
+		t.Errorf("state %s, lock %v; want down and no lock", st.State, st.Lock)
+	}
+	if lockOffs(l) == 0 {
+		t.Error("the lock was not taken off")
+	}
+	te.store.mu.Lock()
+	up := te.store.cfg.Up
+	te.store.mu.Unlock()
+	if up {
+		t.Error("config.json says up after a \"down\" that left the tunnel")
+	}
+}
+
+// TestAProgramCannotChangeTheHubOfAClient (CXT-08): on a client "peer add"
+// and "peer remove" are refused, with every word, with the adapter up and
+// with it down, in a full tunnel and without one. config.json is as it
+// was, and so is the peer of the transport. A program could take the place
+// of the hub of a client otherwise: "down", "peer remove", "peer add" with
+// a key and an endpoint of its own, "up".
+func TestAProgramCannotChangeTheHubOfAClient(t *testing.T) {
+	mine := aKey(9) + " 10.10.0.9 203.0.113.9:51820"
+	for _, full := range []bool{true, false} {
+		var te *testEngine
+		if full {
+			te, _ = lockedClient(t, true)
+		} else {
+			te = newTestEngine(t, clientConfig(false))
+			if err := te.e.Up(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		te.store.mu.Lock()
+		before := slices.Clone(te.store.cfg.Peers)
+		te.store.mu.Unlock()
+		refused := func(when string) {
+			t.Helper()
+			for _, text := range []string{"peer remove " + hubKey, "peer add " + mine} {
+				if got, want := ask(te, text, allWords...), "refused "+saidHubOnly; got != want {
+					t.Errorf("full tunnel %v, %s: %q is answered\n %q\nwant\n %q", full, when, text, got, want)
+				}
+			}
+			te.store.mu.Lock()
+			now := slices.Clone(te.store.cfg.Peers)
+			te.store.mu.Unlock()
+			if !slices.EqualFunc(now, before, func(a, b state.Peer) bool {
+				return a.PublicKey == b.PublicKey && a.Address == b.Address && a.Endpoint == b.Endpoint
+			}) {
+				t.Fatalf("full tunnel %v, %s: the peers of config.json are %+v, and were %+v", full, when, now, before)
+			}
+		}
+		refused("with the adapter up")
+		if got := ask(te, "down", allWords...); !strings.HasPrefix(got, "ok") {
+			t.Fatalf("full tunnel %v: \"down\" is answered %q", full, got)
+		}
+		refused("with the adapter down")
+		if got := ask(te, "up", allWords...); got != "ok" {
+			t.Fatalf("full tunnel %v: \"up\" is answered %q", full, got)
+		}
+		// The tunnel that came up again is the one to the hub.
+		tr := te.lastTransport()
+		tr.mu.Lock()
+		peers := slices.Clone(tr.peers)
+		tr.mu.Unlock()
+		if len(peers) != 1 || peers[0].PublicKey != hubKey {
+			t.Errorf("full tunnel %v: after \"up\" the transport has the peers %+v, want the hub alone", full, peers)
+		}
+		// It may still read them.
+		if got := ask(te, "peer list", allWords...); !strings.HasPrefix(got, "ok 1 "+hubKey) {
+			t.Errorf("full tunnel %v: \"peer list\" is answered %q", full, got)
+		}
+		if !strings.Contains(te.log.String(), "this machine is no hub: refused") {
+			t.Errorf("full tunnel %v: the log does not say what was refused:\n%s", full, te.log.String())
+		}
+	}
+}
+
+// TestNoAnswerOfTheControlNamesAFile (CXT-03): an error that names a file
+// of this machine, as a save of config.json that failed does, goes to the
+// log of the server and not to the program. What the engine refuses for
+// what the program sent is still said to it.
+func TestNoAnswerOfTheControlNamesAFile(t *testing.T) {
+	te := newTestEngine(t, hubConfig(false))
+	place := filepath.Join(`C:\ProgramData\tuntap`, "config.json")
+	te.store.mu.Lock()
+	te.store.setErr = &os.PathError{Op: "rename", Path: place + ".tmp", Err: os.ErrPermission}
+	te.store.mu.Unlock()
+	for _, text := range []string{"allow add 10.10.0.9", "deny add 10.10.0.8",
+		"peer add " + aKey(3) + " 10.10.0.3"} {
+		got := ask(te, text, allWords...)
+		if got != "error "+saidFailed {
+			t.Errorf("%q is answered\n %q\nwant\n %q", text, got, "error "+saidFailed)
+		}
+		if strings.Contains(got, "config.json") || strings.Contains(got, "ProgramData") {
+			t.Errorf("the answer to %q names a file: %q", text, got)
+		}
+	}
+	if !strings.Contains(te.log.String(), place) || !strings.Contains(te.log.String(), "asked by its program, failed") {
+		t.Errorf("the log of the server does not say what failed:\n%s", te.log.String())
+	}
+	te.store.mu.Lock()
+	te.store.setErr = nil
+	te.store.mu.Unlock()
+	// What is refused for what was asked is said as before.
+	if got := ask(te, "allow add no-rule-at-all", allWords...); !strings.HasPrefix(got, "error ") || got == "error "+saidFailed {
+		t.Errorf("a rule that is none is answered %q", got)
+	}
+	if got := ask(te, "peer remove "+aKey(7), allWords...); !strings.Contains(got, "there is no peer") {
+		t.Errorf("a peer that is not there is answered %q", got)
+	}
+}

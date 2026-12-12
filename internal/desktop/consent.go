@@ -1,12 +1,15 @@
 package desktop
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/skycoin/tuntap/internal/api"
 )
 
 // The yes of the administrator (S5-17; docs/design/M5-desktop-gui.md,
@@ -59,6 +62,13 @@ const (
 // consent asks the administrator whether the change is made. It returns
 // "" for a yes, and else why the change is not made.
 func (b *Bridge) consent(change string) string {
+	return b.consentWith(change, "")
+}
+
+// consentWith is consent with a note: what the box says under the change,
+// of what the change brings that its words do not show. It is made by this
+// program (mayAsk), never by the page.
+func (b *Bridge) consentWith(change, note string) string {
 	if n := utf8.RuneCountInString(change); n > maxChangeText {
 		return fmt.Sprintf("The change is %d characters long, and the box in which the "+
 			"administrator says yes shows at most %d. It is not made from the window: "+
@@ -78,7 +88,7 @@ func (b *Bridge) consent(change string) string {
 		return fmt.Sprintf("The administrator said no a moment ago. The window asks "+
 			"for no change for %v more. Nothing is changed.", wait)
 	}
-	text := boxText(change, false)
+	text := boxText(change, note, false)
 	for try := 1; ; try++ {
 		shown := b.clock()
 		yes := b.hooks.Confirm(text)
@@ -106,15 +116,19 @@ func (b *Bridge) consent(change string) string {
 				fastYeses, change)
 			return saidFast
 		}
-		text = boxText(change, true)
+		text = boxText(change, note, true)
 	}
 }
 
-// boxText is what the box says. again is for a box that is shown once
-// more, because its yes came too soon.
-func boxText(change string, again bool) string {
-	text := "The window of tuntap asks for this change:\n\n    " + change +
-		"\n\nMake it?\n\nIf you did not ask for it in the window, answer No. " +
+// boxText is what the box says. note is what it says under the change, or
+// "". again is for a box that is shown once more, because its yes came too
+// soon.
+func boxText(change, note string, again bool) string {
+	text := "The window of tuntap asks for this change:\n\n    " + change + "\n\n"
+	if note != "" {
+		text += note + "\n\n"
+	}
+	text += "Make it?\n\nIf you did not ask for it in the window, answer No. " +
 		"Another program of this user can ask through the window. It cannot answer here."
 	if again {
 		text += "\n\nThe yes came in under a second, and was not taken. Read the change, and answer again."
@@ -148,4 +162,82 @@ func wordText(word string) string {
 		}
 	}
 	return word
+}
+
+// mayAsk is the note of the box for a "cx start" or a "cx restart" of the
+// page: what the instance may do for as long as its program runs. The
+// words of the command do not show it, and a program that may ask "tunnel"
+// or that every peer may start is not a program that may ask nothing
+// (CXT-01 of the security review of 2026-12-13). It is read from the
+// service now, and it is "" for every other command, and for an instance
+// that has none of it or that the service does not know.
+func (b *Bridge) mayAsk(argv []string) string {
+	if len(argv) != 3 || argv[0] != "cx" || (argv[1] != "start" && argv[1] != "restart") {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), askTimeout)
+	defer cancel()
+	instances, err := b.client.CXList(ctx)
+	if err != nil {
+		return "The service did not say what the program of this instance may ask of tuntap."
+	}
+	for _, i := range instances {
+		if i.Name == argv[2] {
+			return standingText(i)
+		}
+	}
+	return ""
+}
+
+// controlSays is what each word of the control lets a program ask, as the
+// box and the page say it (app.js has the same four).
+var controlSays = map[string]string{
+	"status": "read the status",
+	"lists":  "change the allow and deny lists",
+	"peers":  "change the peers of a hub",
+	"tunnel": "take the tunnel up and down",
+}
+
+// maxStanding is the most words of one kind that the box names. The
+// service holds an instance to fewer: 4 words, 3 kinds, 16 peers.
+const maxStanding = 16
+
+// standingText is what an instance may do for as long as its program
+// runs, in the sentences of the box. Every word of the service is shown as
+// the box shows a word of a command (wordText).
+func standingText(i api.CXStatus) string {
+	words := func(list []string, say map[string]string) string {
+		more := ""
+		if len(list) > maxStanding {
+			more = fmt.Sprintf(", and %d more", len(list)-maxStanding)
+			list = list[:maxStanding]
+		}
+		out := make([]string, 0, len(list))
+		for _, word := range list {
+			if said, ok := say[word]; ok {
+				out = append(out, said)
+			} else {
+				out = append(out, wordText(word))
+			}
+		}
+		return strings.Join(out, ", ") + more
+	}
+	var said []string
+	if len(i.Control) > 0 {
+		said = append(said, "its program may ask tuntap to: "+words(i.Control, controlSays))
+	}
+	if len(i.Events) > 0 {
+		said = append(said, "its program is told these events: "+words(i.Events, nil))
+	}
+	if len(i.Remote) == 1 && i.Remote[0] == "any" {
+		said = append(said, "every peer may start and stop it from their machine, "+
+			"also a peer that is added later")
+	} else if len(i.Remote) > 0 {
+		said = append(said, "these peers may start and stop it from their machine: "+
+			words(i.Remote, nil))
+	}
+	if len(said) == 0 {
+		return ""
+	}
+	return "While this instance runs:\n\n    " + strings.Join(said, "\n    ")
 }

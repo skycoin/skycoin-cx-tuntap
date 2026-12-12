@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/skycoin/tuntap/internal/api"
 	"github.com/skycoin/tuntap/internal/cxmgr"
+	"github.com/skycoin/tuntap/internal/state"
 )
 
 // The control of the CX programs (docs/design/CX-and-the-tunnel.md,
@@ -20,6 +23,15 @@ import (
 // what was asked is done: by the same functions that do it for the CLI.
 // Nothing else can be asked: not the kill switch, not a CX instance, not a
 // file.
+//
+// A program is not an administrator, and two things are held back from it
+// (the security review of 2026-12-13, CXT-06 and CXT-08):
+//
+//   - Its "down" does not leave the tunnel. While the kill switch holds
+//     the network lock, the lock stays (Engine.down).
+//   - It changes the peers of a hub alone. A client has one peer, its hub,
+//     and in a full tunnel that is where everything of the machine goes:
+//     only an administrator says which machine it is.
 
 // controlTimeout is how long a command of a program may take. The server
 // that stops ends it sooner.
@@ -35,10 +47,41 @@ type controlCommand struct {
 	// what they are, for the error.
 	least, most int
 	takes       string
+	// hub says that the command is done on a hub alone: on every other
+	// machine it is refused.
+	hub bool
 	// do does it, and returns what the answer says after "ok": "" when
 	// there is nothing to say.
 	do func(e *Engine, ctx context.Context, args []string) (string, error)
 }
+
+// asking is the key of who asks, in the context of a command.
+type asking struct{}
+
+// byProgram says in the context of a command that the CX program of the
+// instance asks it, and no administrator through the API.
+func byProgram(ctx context.Context, instance string) context.Context {
+	return context.WithValue(ctx, asking{}, instance)
+}
+
+// asker is who asked for what ctx is the context of, for the log.
+func asker(ctx context.Context) string {
+	if instance, ok := ctx.Value(asking{}).(string); ok {
+		return "by the CX program of the instance " + strconv.Quote(instance)
+	}
+	return "through the API"
+}
+
+// What a program is answered when the lock stays after its "down", when it
+// asks on a client what is done on a hub alone, and when a command fails
+// for a reason that is not the program's to read.
+const (
+	saidLockStays = "the tunnel is down, and the network lock stays, as the kill switch " +
+		"says: nothing leaves this machine until the tunnel is up again"
+	saidHubOnly = "a program changes the peers of a hub alone. This machine is no hub: its one " +
+		"peer is its hub, and only an administrator changes it"
+	saidFailed = "the server could not do it; the log of the server says why"
+)
 
 // controlCommands are the commands, all of them.
 var controlCommands = []controlCommand{
@@ -74,7 +117,7 @@ var controlCommands = []controlCommand{
 		do: func(e *Engine, ctx context.Context, args []string) (string, error) {
 			return "", e.RemoveRule(ctx, api.ListDeny, args[0])
 		}},
-	{words: []string{"peer", "add"}, need: cxmgr.ControlPeers, least: 2, most: 3,
+	{words: []string{"peer", "add"}, need: cxmgr.ControlPeers, least: 2, most: 3, hub: true,
 		takes: "a public key, an address, and an endpoint or none",
 		do: func(e *Engine, ctx context.Context, args []string) (string, error) {
 			peer := api.PeerConfig{PublicKey: args[0], Address: args[1]}
@@ -83,7 +126,7 @@ var controlCommands = []controlCommand{
 			}
 			return "", e.AddPeer(ctx, peer)
 		}},
-	{words: []string{"peer", "remove"}, need: cxmgr.ControlPeers, least: 1, most: 1, takes: "a public key",
+	{words: []string{"peer", "remove"}, need: cxmgr.ControlPeers, least: 1, most: 1, hub: true, takes: "a public key",
 		do: func(e *Engine, ctx context.Context, args []string) (string, error) {
 			return "", e.RemovePeer(ctx, args[0])
 		}},
@@ -93,7 +136,12 @@ var controlCommands = []controlCommand{
 		}},
 	{words: []string{"down"}, need: cxmgr.ControlTunnel,
 		do: func(e *Engine, ctx context.Context, _ []string) (string, error) {
-			return "", e.Down(ctx)
+			// Not Down: a program does not leave the tunnel.
+			stays, err := e.down(ctx, false)
+			if err != nil || !stays {
+				return "", err
+			}
+			return saidLockStays, nil
 		}},
 }
 
@@ -124,19 +172,51 @@ func (e *Engine) control(c cxmgr.Command) string {
 		return answerLine("error", strconv.Quote(strings.Join(cmd.words, " "))+" "+takes+
 			", and got "+strconv.Itoa(len(args))+" words")
 	}
+	if cmd.hub && !e.isHub() {
+		e.log.Printf("cx %s: its program asked %s, and this machine is no hub: refused",
+			c.Instance, strconv.Quote(strings.Join(cmd.words, " ")))
+		return answerLine("refused", saidHubOnly)
+	}
 	e.mu.Lock()
 	ctx := e.runCtx
 	e.mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background() // the server does not run: a test
 	}
-	ctx, cancel := context.WithTimeout(ctx, controlTimeout)
+	ctx, cancel := context.WithTimeout(byProgram(ctx, c.Instance), controlTimeout)
 	defer cancel()
 	data, err := cmd.do(e, ctx, args)
 	if err != nil {
-		return answerLine("error", err.Error())
+		return answerLine("error", e.saidOf(c.Instance, cmd, err))
 	}
 	return answerLine("ok", data)
+}
+
+// isHub says whether config.json makes this machine a hub. A file that
+// cannot be read makes it none: what is done on a hub alone is refused.
+func (e *Engine) isHub() bool {
+	cfg, err := e.opts.Store.Load()
+	return err == nil && cfg.Role == state.RoleHub
+}
+
+// saidOf is what a program is told of a command that failed. What the
+// engine refuses for what was asked (a rule that is none, a peer that is
+// there already) is an error of the API, made of what the program sent and
+// of what "status" and the lists show: the program reads it. Every other
+// error can name a file of this machine, as the path of config.json does
+// when a save fails: the log of the server gets it, and the program a
+// sentence that names nothing (CXT-03).
+func (e *Engine) saidOf(instance string, cmd controlCommand, err error) string {
+	var asked *api.Error
+	if errors.As(err, &asked) {
+		switch asked.Code {
+		case http.StatusBadRequest, http.StatusConflict, http.StatusNotFound:
+			return asked.Message
+		}
+	}
+	e.log.Printf("cx %s: %s, asked by its program, failed: %v", instance,
+		strconv.Quote(strings.Join(cmd.words, " ")), err)
+	return saidFailed
 }
 
 // findControl finds the command that the words begin with, and what

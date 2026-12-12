@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"io"
+	"log"
 	"os"
 	"slices"
 	"strconv"
@@ -407,6 +409,28 @@ func TestAnInstanceNamesWhatItMayAsk(t *testing.T) {
 		bad.Control = tt.control
 		if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("the control %q gave %v, want an error with %q", tt.control, err, tt.want)
+		}
+	}
+}
+
+// TestACommandThatWaitsIsNotDoneAfterTheStop (CXT-02 of the security
+// review of 2026-12-13): when a process is told nothing more, a command of
+// it that still waits is not begun. The goroutine of the commands looks at
+// the end first: with both there, a select takes one of them by chance.
+func TestACommandThatWaitsIsNotDoneAfterTheStop(t *testing.T) {
+	for round := 0; round < 200; round++ {
+		a, _ := taken()
+		done := 0
+		m := &Manager{log: log.New(io.Discard, "", 0), opts: Options{Control: func(Command) string {
+			done++
+			return "ok"
+		}}}
+		a.asked("status", false)
+		a.in.end()
+		m.runners.Add(1)
+		m.serve(a) // it returns: the process is told nothing more
+		if done != 0 {
+			t.Fatalf("round %d: a command that waited was done after the stop", round)
 		}
 	}
 }

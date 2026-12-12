@@ -155,7 +155,7 @@ func cxCommand(args []string, flags func(string) *flag.FlagSet,
 		if len(args) < least {
 			if sub == "open" {
 				fmt.Fprintf(stderr, "%s: cx open takes the name of an instance, and who it is "+
-					"opened to: the addresses of peers in the tunnel, or \"any\" for every peer. "+
+					"opened to: the addresses of peers in the tunnel, or \"any\" for every peer, also one that is added later. "+
 					"Got %d arguments\n\n", name, len(args))
 			} else {
 				fmt.Fprintf(stderr, "%s: cx close takes the name of an instance, and the "+
@@ -269,7 +269,7 @@ func cxProgramCommand(sub string, args []string,
 	if sub == "add" {
 		f.StringVar(&remote, "remote", "",
 			"the peers that may start and stop the instance from their machine with \"cx remote\", "+
-				"by their addresses in the tunnel, as 10.10.0.2,10.10.0.3, or any for every peer "+
+				"by their addresses in the tunnel, as 10.10.0.2,10.10.0.3, or any for every peer, also one that is added later "+
 				"(nobody when left out; \"cx open\" and \"cx close\" change it later)")
 	}
 	if err := f.Parse(args); err != nil {

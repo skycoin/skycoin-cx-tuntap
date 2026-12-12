@@ -7,8 +7,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 )
 
 // The files of the state folder. A temporary file ends with tempSuffix; a
@@ -286,13 +289,55 @@ func (s *Store) writeFile(name string, data []byte) error {
 		}
 		return errors.Join(werr, cerr)
 	}
-	if err := os.Rename(tmp, dst); err != nil {
+	if err := replace(tmp, dst); err != nil {
 		if rerr := os.Remove(tmp); rerr != nil {
 			err = errors.Join(err, rerr)
 		}
 		return err
 	}
 	return nil
+}
+
+// rename is os.Rename; a test stands in for it.
+var rename = os.Rename
+
+// renameWaits are how long the store waits before it tries again to put a
+// file in the place of the old one, when another program holds the old
+// one: 770 ms in all.
+var renameWaits = []time.Duration{20 * time.Millisecond, 50 * time.Millisecond,
+	100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond}
+
+// replace puts the file tmp in the place of dst.
+//
+// On Windows a file that another program has open without the right to
+// delete it cannot be replaced: the rename is refused ("Access is
+// denied"), and with it the change that was to be saved. A program that
+// reads config.json, as one that makes a copy of it, holds it for a
+// moment. So a rename that is refused for that is tried again a few times;
+// after that it is an error as before, and the old file stays whole
+// (CXT-07 of the security review of 2026-12-13).
+func replace(tmp, dst string) error {
+	err := rename(tmp, dst)
+	for _, wait := range renameWaits {
+		if err == nil || !heldOpen(err) {
+			break
+		}
+		time.Sleep(wait)
+		err = rename(tmp, dst)
+	}
+	return err
+}
+
+// heldOpen says whether a rename failed as it does when another program
+// has the file open: on Windows "Access is denied", or a sharing
+// violation.
+func heldOpen(err error) bool {
+	if errors.Is(err, fs.ErrPermission) {
+		return true
+	}
+	const sharingViolation = syscall.Errno(32) // ERROR_SHARING_VIOLATION
+	var errno syscall.Errno
+	return runtime.GOOS == "windows" && errors.As(err, &errno) && errno == sharingViolation
 }
 
 // removeTemps removes the temporary files that a crash left in dir.

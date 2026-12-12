@@ -1149,7 +1149,7 @@ func Usage(w io.Writer) {
                         the peers with these addresses in the tunnel may
                         start and stop it from their machine, as
                         "-remote 10.10.0.2", and every peer with
-                        "-remote any"
+                        "-remote any": also a peer that is added later
   cx start <name>       start the process of an instance
   cx stop <name>        ask the process to end, and end it after five
                         seconds
@@ -1165,8 +1165,9 @@ func Usage(w io.Writer) {
   cx open <name> <address|any> [address ...]
                         let the peers with these addresses in the tunnel
                         start and stop the instance from their machine,
-                        or every peer with "any". Nobody may until this,
-                        or "-remote" of "cx add", says so
+                        or every peer with "any": also a peer that is
+                        added later. Nobody may until this, or "-remote"
+                        of "cx add", says so
   cx close <name> [address ...]
                         take that away from these peers again, and from
                         everybody when no address is given

@@ -1324,6 +1324,20 @@
       return /fail|cannot|error/i.test(l) ? `<span class="bad">${out}</span>` : out;
     }
 
+    // What an instance may do for as long as its program runs, as
+    // "tuntap cx list" says it: what it may ask of tuntap, the events it is
+    // told, and the peers that may start and stop it from their machine.
+    const controlSays = { status: 'read the status', lists: 'change the allow and deny lists', peers: 'change the peers of a hub', tunnel: 'take the tunnel up and down' };
+    function cxStanding(i) {
+      const notes = [];
+      const control = i.control || [], events = i.events || [], remote = i.remote || [];
+      if (control.length) notes.push(`May ask tuntap to ${control.map((w) => controlSays[w] || w).join(', ')}`);
+      if (events.length) notes.push(`Is told these events: ${events.join(', ')}`);
+      if (remote.length === 1 && remote[0] === 'any') notes.push('Every peer may start and stop it from their machine, also a peer that is added later');
+      else if (remote.length) notes.push(`May be started and stopped from ${remote.join(', ')}`);
+      return notes;
+    }
+
     function sheetLogs(name, v) {
       const i = cxByName(name);
       if (!i) return '';
@@ -1337,6 +1351,7 @@
         `At most ${memText(i.memory).replace(/(\d)([MG])/, '$1 $2')}`,
         i.enable.length ? `May use the ${i.enable.join(' and ')} ${i.enable.length > 1 ? 'libraries' : 'library'}` : 'No system library',
         i.autostart ? 'Starts with the service' : 'Started by hand',
+        ...cxStanding(i),
       ];
       const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
       return sheetWrap(`${sheetHead(esc(name), `${cv.state}, ${cv.sub}${cv.err ? `. ${esc(cap(cv.err))}.` : ''}`, mark(cv.m, 22))}
