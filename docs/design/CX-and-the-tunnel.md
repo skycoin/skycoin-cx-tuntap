@@ -592,3 +592,26 @@ of Windows, and nothing listens at the port 51821. The folder of the
 runs (`C:\ProgramData\tuntap-s6b`) and its four tasks on the hub are
 removed. No run of this note locked the client: its tunnel was a split
 one with the kill switch off, so no dead man's switch was armed.
+
+**2026-12-12, later: the build is installed on both machines for the
+demo.** At the owner's request the machines are not as they were any
+more. The program built from the commit 8a4f273 (a clean checkout:
+`vcs.modified=false`; SHA-256 of `tuntap.exe` begins `38072ab419fdffd4`)
+is copied to `C:\Program Files\tuntap` on the hub and on the client,
+and `tuntap install` was run on each. The `config.json` that each
+machine had, of version 1, was kept: the hub at 10.10.0.1 with the
+client as its peer, the client at 10.10.0.2 with the hub at
+192.168.1.138:51820, a split tunnel, the kill switch off. One thing was
+added on each, with `tuntap allow add 10.10.0.0/24`: a file of version
+1 has an empty allow list, and nothing passes then. Both files are
+version 8 now. The service runs and starts with Windows, the client
+made its handshake, and each machine answers the ping of the other
+through the tunnel. No CX instance is saved.
+
+The three older programs of 2026-12-07 (`tuntap-cli.exe`,
+`tuntap-gui.exe`, `tuntap-server.exe`) are still in the folder and are
+not used. Before the install the three folders of tuntap were copied to
+`C:\ProgramData\tuntap-demo\backup` on each machine, with what was
+there written down in `out\before.txt`; `jobs\restore.ps1` in that
+folder puts a machine back and compares.
+
