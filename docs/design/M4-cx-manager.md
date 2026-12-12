@@ -8,6 +8,9 @@
   libraries, source vs. binaries in our repo). The note starts from
   "supervised only" (proposal, section 10, use 1) and the core of the
   official release.
+- 2026-12-12: the owner asked for the other three uses, and for a start
+  of a program from another machine. They are in
+  `docs/design/CX-and-the-tunnel.md`.
 
 ## 1. Where the manager sits
 
@@ -42,6 +45,10 @@ output matches the official Windows release byte for byte
 are relative to that folder; absolute paths, `..`, backslashes, colons,
 Windows device names (as `CON` or `NUL`), names that end with a dot or a
 space, and symlinks escaping the folder are refused (`os.OpenRoot`).
+The manager keeps the file open from that look until `cx` is started,
+and immediately before the start it looks at what the path leads to:
+that must be the open file, or the start is refused (S4-10). `cx` opens
+the path by itself after that.
 
 ## 3. Instances and states
 
@@ -77,6 +84,10 @@ Windows — and `signal` on Unix). An external kill moves the instance to
   so `Wait` finishes when the process exits even if a descendant holds
   stdout/stderr; descendants are then killed and the pipes drain for up
   to 500 ms.
+  2026-12-12: for an instance with `events` or `control`, whose program
+  reads its input, the SIGTERM comes half a second after the close of
+  stdin, inside the 5 s, so that the program can end by itself at the
+  end of its input (docs/design/CX-and-the-tunnel.md, section 5).
 - **Restart:** `on-failure` restarts on non-zero exit or signal;
   `always` also after 0; never after a stop. Backoff doubles from 1 s
   to 1 min, resetting to 1 s after a run of at least 1 min. Manual
@@ -108,6 +119,29 @@ Windows). This is recorded as an open finding for S4, as the playbook
 allows, and must be closed before S10 (a dedicated low-privilege local
 account created by `install` on Windows, and service accounts in M7/M9).
 
+Since 2026-12-12 it is ready on Windows (S4-01), and not by an account
+that `install` makes: such an
+account shows on the machine, has a password to make and keep, and must
+be taken away again. The server makes a token for each process
+(`internal/svc/cxtoken_windows.go`):
+
+- the account is `LOCAL SERVICE`, by a logon that SYSTEM may ask for
+  without a password. A server that is not SYSTEM uses its own account;
+- every privilege is taken out but the one to pass through a folder;
+- the token is restricted to four SIDs: one of the instance, Everyone,
+  Users and RESTRICTED. The SID of the instance is the one Windows gives
+  a service of the name `tuntap-cx-<name>`; no such service is made;
+- the integrity level is low.
+
+The process is started with `CreateProcessAsUser`, and the job and the
+handles are as in section 4. The folder of the instance is given to the
+account and to the SID of the instance, and is marked low
+(`state.GiveCXFolder`); the server does not walk it when it starts. The
+rest of the state folder, the pipe, the folder of the programs for
+writing, and the server process are closed to the process. When the
+token cannot be made, no process is started. macOS and Linux get their
+account with the service of each (M7, M9).
+
 ## 6. config.json, API, CLI, and open items
 
 `config.json` advances to version 3 with `"cx": {"instances": [...]}`
@@ -121,4 +155,4 @@ Open for R4 / the boss:
 - Shipping two `cx.exe` binaries (13.1 MB + 11.9 MB) in `third_party/`
   vs. vendoring/building CX source vs. operator-supplied binary.
 - Per-system process code in `internal/svc` alongside the firewall
-  (R2-07 is still open for the boss).
+  (R2-07 is still open for the boss; closed on 2026-12-12).

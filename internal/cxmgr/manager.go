@@ -17,6 +17,11 @@ const (
 	// StopTimeout is how long a process gets to end after it was asked
 	// to. Then it is killed, with every process it started.
 	StopTimeout = 5 * time.Second
+	// inputGrace is how long a process that reads its input, as one that
+	// is told events, gets to end by itself at the end of its input
+	// before it is asked to end with a signal. It is part of StopTimeout,
+	// and no more than a quarter of it.
+	inputGrace = 500 * time.Millisecond
 	// restartMin is the first wait before an instance that ended by
 	// itself is started again. It doubles each time, up to restartMax,
 	// and is restartMin again for an instance that ran for restartRan.
@@ -63,7 +68,7 @@ type Files interface {
 // Options says what the manager uses.
 type Options struct {
 	// Program is the cx program, with its path: cx.exe next to
-	// tuntap-server (svc.CXFiles). "" is none: an instance says then
+	// tuntap (svc.CXFiles). "" is none: an instance says then
 	// that it cannot be started.
 	Program string
 	// Programs is the folder the .cx files come from (svc.CXFiles): the
@@ -76,6 +81,13 @@ type Options struct {
 	// (svc.CXProcesses). nil is none: an instance says then that it
 	// cannot be started.
 	System System
+	// Control does what a process asked with a line of its output
+	// (control.go), and returns the answer: one line that begins with
+	// "ok", "refused" or "error". The engine gives it; it checks the
+	// words of the instance. It is called by one goroutine for each
+	// process, with no mutex of the manager held. nil answers every
+	// command with an error.
+	Control func(Command) string
 	// Logger is where the manager logs. nil is log.Default().
 	Logger *log.Logger
 
@@ -248,6 +260,12 @@ func (m *Manager) Run(def Instance) (Status, error) {
 	inst, err := newInstance(def)
 	if err != nil {
 		return Status{}, err
+	}
+	// Another machine starts only what the administrator of this one
+	// saved (docs/design/CX-and-the-tunnel.md, section 6).
+	if len(def.Remote) > 0 {
+		return Status{}, fmt.Errorf("%w: %q is a run, and a run is open to no other machine",
+			ErrInvalid, def.Name)
 	}
 	if old, err := m.the(def.Name); err == nil {
 		switch {
@@ -456,6 +474,32 @@ func (m *Manager) open() error {
 }
 
 // the is the instance with the name. The mutex is held.
+// SetRemote changes who the instance is open to (Instance.Remote), also
+// while it runs: it is nothing of the process. The caller saves it in
+// config.json. A run is open to nobody, and stays so (ErrInvalid).
+func (m *Manager) SetRemote(name string, remote []string) (Status, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, err := m.the(name)
+	if err != nil {
+		return Status{}, err
+	}
+	if inst.run {
+		return Status{}, fmt.Errorf("%w: %q is a run, and a run is open to no other machine",
+			ErrInvalid, name)
+	}
+	def := inst.def
+	def.Remote = slices.Clone(remote)
+	if def.Remote == nil {
+		def.Remote = []string{}
+	}
+	if err := def.Validate(); err != nil {
+		return Status{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	inst.def = def
+	return inst.status(), nil
+}
+
 func (m *Manager) the(name string) (*instance, error) {
 	if err := m.open(); err != nil {
 		return nil, err

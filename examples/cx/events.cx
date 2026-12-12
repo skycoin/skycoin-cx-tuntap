@@ -1,0 +1,31 @@
+package main
+
+import "sys/os"
+import "sys/string"
+
+var line [512]ui8
+
+// Prints every line that tuntap tells it on its standard input: the
+// events of the tunnel, for an instance that names them, as
+//   tuntap cx add -events tunnel,peers,conns watch examples/events.cx
+// It ends well when the input ends, which is how tuntap stops it.
+func main() { global line
+	var length i32
+	var count i32
+	var i i32
+	var text []ui8
+	string.PrintLine("waiting for events")
+	for count >= 0 {
+		length = os.InputLineRead(line)
+		if length < 0 {
+			printf("the input ended after %d lines\n", count)
+			os.Exit(0)
+		}
+		text = []ui8{}
+		for i = 0; i < length; i++ {
+			text = append(text, line[i])
+		}
+		count++
+		printf("%d: %s\n", count, string.StringOfBytes(text))
+	}
+}

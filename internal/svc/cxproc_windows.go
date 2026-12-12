@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/skycoin/tuntap/internal/cxmgr"
+	"github.com/skycoin/tuntap/internal/state"
 )
 
 // cxProgram is the cx program in the folder of the programs.
@@ -98,6 +99,11 @@ func newCXJob(memory uint64, lowerPriority bool) (windows.Handle, error) {
 
 // Start is cxmgr.System.Start on Windows.
 //
+// The process does not get the token of the server, which is SYSTEM: a
+// token is made for it, of an account that may do next to nothing, and its
+// folder is given to that token (S4-01; cxtoken_windows.go). When the
+// token cannot be made, no process is started.
+//
 // The server-wide job is established first, and the per-instance job is
 // created before launching the child. The child is created suspended
 // (CREATE_SUSPENDED) with only stdin, stdout and stderr inherited, then
@@ -108,30 +114,46 @@ func (CXProcesses) Start(run cxmgr.Run) (cxmgr.Tree, error) {
 	if err := ensureServerJob(); err != nil {
 		return nil, err
 	}
-	job, err := newCXJob(run.Memory, true)
+	account, err := newCXAccount(run.Name)
 	if err != nil {
 		return nil, err
 	}
+	if err := state.GiveCXFolder(run.Dir, account.sids()); err != nil {
+		return nil, errors.Join(fmt.Errorf("giving the folder of the instance to its "+
+			"process: %w", err), account.Close())
+	}
+	job, err := newCXJob(run.Memory, true)
+	if err != nil {
+		return nil, errors.Join(err, account.Close())
+	}
 	output, err := newCXOutput(run)
 	if err != nil {
-		return nil, errors.Join(err, windows.CloseHandle(job))
+		return nil, errors.Join(err, windows.CloseHandle(job), account.Close())
 	}
 	stdout, stderr := output.files()
-	pi, err := startSuspended(run, stdout, stderr)
+	pi, err := startSuspended(run, account.token, stdout, stderr)
+	// The process has a token of its own once it is started, and the one
+	// of the server is closed whether it was started or not.
+	tokenErr := account.Close()
 	if err != nil {
-		return nil, errors.Join(err, windows.CloseHandle(job), output.abandon())
+		return nil, errors.Join(err, tokenErr, windows.CloseHandle(job), output.abandon())
 	}
 	if err := assignProcessToJob(job, pi.Process); err != nil {
-		return nil, abortSuspended(pi, job, output,
-			fmt.Errorf("putting the process in a job object: %w", err))
+		return nil, abortSuspended(pi, job, output, errors.Join(
+			fmt.Errorf("putting the process in a job object: %w", err), tokenErr))
 	}
 	if _, err := windows.ResumeThread(pi.Thread); err != nil {
-		return nil, abortSuspended(pi, job, output,
-			fmt.Errorf("resuming the process in its job object: %w", err))
+		return nil, abortSuspended(pi, job, output, errors.Join(
+			fmt.Errorf("resuming the process in its job object: %w", err), tokenErr))
 	}
+	// The process runs. What could not be closed is said with its end, and
+	// does not make of a start that worked one that failed (rule C4).
 	var startErr error
+	if tokenErr != nil {
+		startErr = fmt.Errorf("closing the token of the CX process: %w", tokenErr)
+	}
 	if err := windows.CloseHandle(pi.Thread); err != nil {
-		startErr = fmt.Errorf("closing the thread handle: %w", err)
+		startErr = errors.Join(startErr, fmt.Errorf("closing the thread handle: %w", err))
 	}
 	output.given()
 	t := &cxTree{
@@ -146,10 +168,11 @@ func (CXProcesses) Start(run cxmgr.Run) (cxmgr.Tree, error) {
 	return t, nil
 }
 
-// startSuspended starts run.Program suspended with a clean environment,
-// hidden window, below-normal priority, and only stdin, stdout and stderr
-// inherited via PROC_THREAD_ATTRIBUTE_HANDLE_LIST.
-func startSuspended(run cxmgr.Run, stdout, stderr *os.File) (windows.ProcessInformation, error) {
+// startSuspended starts run.Program suspended with the token of its
+// account, a clean environment, hidden window, below-normal priority, and
+// only stdin, stdout and stderr inherited via
+// PROC_THREAD_ATTRIBUTE_HANDLE_LIST.
+func startSuspended(run cxmgr.Run, token windows.Token, stdout, stderr *os.File) (windows.ProcessInformation, error) {
 	appName, err := windows.UTF16PtrFromString(run.Program)
 	if err != nil {
 		return windows.ProcessInformation{}, fmt.Errorf("encoding program path: %w", err)
@@ -227,11 +250,12 @@ func startSuspended(run cxmgr.Run, stdout, stderr *os.File) (windows.ProcessInfo
 		windows.EXTENDED_STARTUPINFO_PRESENT
 
 	var pi windows.ProcessInformation
-	err = windows.CreateProcess(appName, &cmdLine[0], nil, nil, true, flags,
+	err = windows.CreateProcessAsUser(token, appName, &cmdLine[0], nil, nil, true, flags,
 		&env[0], dir, &si.StartupInfo, &pi)
 	runtime.KeepAlive(dup)
 	if err != nil {
-		return windows.ProcessInformation{}, err
+		return windows.ProcessInformation{}, fmt.Errorf("starting the process with the "+
+			"token of its account: %w", err)
 	}
 	return pi, nil
 }

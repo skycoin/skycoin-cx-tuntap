@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -97,7 +98,14 @@ func ensurePrivateDir(dir string) error {
 	if err := checkStateDir(dir); err != nil {
 		return fmt.Errorf("the state folder: %w", err)
 	}
-	if err := secureTree(dir, dirSDDL, fileSDDL, func() error { return checkStateDir(dir) }); err != nil {
+	// The folders of the CX instances are left as they are: each is given
+	// to the process of its instance (GiveCXFolder), which is not an
+	// administrator, and what is in it is of that process. Were they
+	// walked, a link that a CX program left in its folder would stop the
+	// server from starting.
+	instances := filepath.Join(dir, CXFolder)
+	leave := func(path string) bool { return strings.EqualFold(filepath.Dir(path), instances) }
+	if err := secureTree(dir, dirSDDL, fileSDDL, func() error { return checkStateDir(dir) }, leave); err != nil {
 		return fmt.Errorf("the state folder: %w", err)
 	}
 	return nil
@@ -193,7 +201,7 @@ func checkStateSecurity(found *windows.SECURITY_DESCRIPTOR, dir string) error {
 // "Program files are in a folder only administrators can write"), which is
 // in Program Files, where a normal user cannot make a folder.
 func SecureTree(dir, dirSDDL, fileSDDL string) error {
-	return secureTree(dir, dirSDDL, fileSDDL, nil)
+	return secureTree(dir, dirSDDL, fileSDDL, nil, nil)
 }
 
 // secureTree is SecureTree, with a check that is made again when the
@@ -202,8 +210,10 @@ func SecureTree(dir, dirSDDL, fileSDDL string) error {
 // appears between the caller's check and this call, the check is made
 // again, and the folder that another account made is refused instead of
 // taken over (S5). existing is nil where no account but an administrator
-// can make the folder (Program Files).
-func secureTree(dir, dirSDDL, fileSDDL string, existing func() error) error {
+// can make the folder (Program Files). A folder in the tree that leave says
+// yes to is not touched, and neither is what is in it; nil leaves none.
+func secureTree(dir, dirSDDL, fileSDDL string, existing func() error,
+	leave func(path string) bool) error {
 	dirSD, err := windows.SecurityDescriptorFromString(dirSDDL)
 	if err != nil {
 		return fmt.Errorf("%s is not a security descriptor: %w", dirSDDL, err)
@@ -221,7 +231,7 @@ func secureTree(dir, dirSDDL, fileSDDL string, existing func() error) error {
 			return err
 		}
 	}
-	return secureDir(dir, dirSD, fileSD)
+	return secureDir(dir, dirSD, fileSD, leave)
 }
 
 // MakePrivateDir makes dir when there is none, and makes sure that only
@@ -342,9 +352,10 @@ func checkPrivateSecurity(found *windows.SECURITY_DESCRIPTOR, dir string) error 
 	return nil
 }
 
-// secureDir gives path and everything in it its protection.
+// secureDir gives path and everything in it its protection. A folder in it
+// that leave says yes to is not touched; nil leaves none.
 func secureDir(path string, dirSD,
-	fileSD *windows.SECURITY_DESCRIPTOR) error {
+	fileSD *windows.SECURITY_DESCRIPTOR, leave func(path string) bool) error {
 	h, err := openItem(path, true)
 	if err != nil {
 		return err
@@ -365,9 +376,12 @@ func secureDir(path string, dirSD,
 	}
 	for _, entry := range entries {
 		name := filepath.Join(path, entry.Name())
-		if entry.IsDir() {
-			err = secureDir(name, dirSD, fileSD)
-		} else {
+		switch {
+		case entry.IsDir() && leave != nil && leave(name):
+			continue
+		case entry.IsDir():
+			err = secureDir(name, dirSD, fileSD, leave)
+		default:
 			err = secureFile(name, fileSD)
 		}
 		if err != nil {
@@ -393,6 +407,12 @@ func secureFile(path string, fileSD *windows.SECURITY_DESCRIPTOR) error {
 
 // openItem opens the file or folder path to read and change its protection.
 // A link is opened as itself and not followed.
+//
+// FILE_FLAG_BACKUP_SEMANTICS is what lets Windows open a folder, and it is
+// given for a file too: a junction is a folder, and Go lists it as none.
+// Without the flag Windows answered "Access is denied" for a junction, and
+// the error said that its owner had to give access to it. With the flag
+// the junction is opened as itself, and refuseLink says what it is.
 func openItem(path string, dir bool) (windows.Handle, error) {
 	path16, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -402,10 +422,10 @@ func openItem(path string, dir bool) (windows.Handle, error) {
 		windows.WRITE_OWNER)
 	share := uint32(windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE |
 		windows.FILE_SHARE_DELETE)
-	attrs := uint32(windows.FILE_FLAG_OPEN_REPARSE_POINT)
+	attrs := uint32(windows.FILE_FLAG_OPEN_REPARSE_POINT |
+		windows.FILE_FLAG_BACKUP_SEMANTICS)
 	if dir {
-		attrs |= windows.FILE_FLAG_BACKUP_SEMANTICS |
-			windows.FILE_ATTRIBUTE_DIRECTORY
+		attrs |= windows.FILE_ATTRIBUTE_DIRECTORY
 	}
 	h, err := windows.CreateFile(path16, access, share, nil,
 		windows.OPEN_EXISTING, attrs, 0)
@@ -609,4 +629,169 @@ func makeFile(path string, sd *windows.SECURITY_DESCRIPTOR,
 		return 0, fmt.Errorf("making %s: %w", path, err)
 	}
 	return h, nil
+}
+
+// The folder of a CX instance (S4-01).
+//
+// A process of a CX instance is not SYSTEM and not an administrator
+// (package svc, cxtoken_windows.go), and the state folder is closed to it.
+// Its own folder in there is given to it:
+//
+//	D:P                    the access list takes nothing from the folder above
+//	A;OICI;FA;;;SY and BA  SYSTEM and Administrators have full access
+//	A;OICI;0x1301bf;;;S    each SID of the process may read, write, run and
+//	                       delete what is in the folder, and may not change
+//	                       its protection
+//	S:(ML;OICI;NW;;;LW)    the folder is marked low: a process of low
+//	                       integrity may write in it. Without the mark
+//	                       Windows refuses the write, whatever the list says
+//
+// A file or folder that is made in it gets the same (OICI). The folder
+// above stays closed: the process comes to its folder by the full path,
+// which Windows lets every account do.
+const (
+	cxDirSDDL  = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)%sS:(ML;OICI;NW;;;LW)"
+	cxFileSDDL = "D:P(A;;FA;;;SY)(A;;FA;;;BA)%sS:(ML;;NW;;;LW)"
+	// cxAccess is "modify": everything but to change the protection or the
+	// owner, and to delete what the account was not given.
+	cxAccess = "0x1301bf"
+)
+
+// cxDescriptors makes the protection of the folder of an instance, and of
+// a file in it, for the SIDs of its process, given as text.
+func cxDescriptors(sids []string) (dirSD, fileSD *windows.SECURITY_DESCRIPTOR, err error) {
+	if len(sids) == 0 {
+		return nil, nil, errors.New("the folder of a CX instance is given to no account")
+	}
+	var dirACEs, fileACEs string
+	for _, text := range sids {
+		sid, err := windows.StringToSid(text)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%q is not a SID: %w", text, err)
+		}
+		if isTrusted(sid) {
+			return nil, nil, fmt.Errorf("the folder of a CX instance is not given to %s: "+
+				"a CX process is not SYSTEM and not an administrator", text)
+		}
+		dirACEs += "(A;OICI;" + cxAccess + ";;;" + sid.String() + ")"
+		fileACEs += "(A;;" + cxAccess + ";;;" + sid.String() + ")"
+	}
+	if dirSD, err = windows.SecurityDescriptorFromString(fmt.Sprintf(cxDirSDDL, dirACEs)); err != nil {
+		return nil, nil, fmt.Errorf("making the protection of the folder of a CX instance: %w", err)
+	}
+	if fileSD, err = windows.SecurityDescriptorFromString(fmt.Sprintf(cxFileSDDL, fileACEs)); err != nil {
+		return nil, nil, fmt.Errorf("making the protection of a file of a CX instance: %w", err)
+	}
+	return dirSD, fileSD, nil
+}
+
+// GiveCXFolder gives the folder dir of a CX instance to the process of the
+// instance: to the SIDs of its token, as text. The folder is there. A link
+// in its place is refused.
+//
+// What is in the folder is given too when, up to now, only SYSTEM and
+// Administrators could reach the folder: it is new, or it is of a server
+// from before S4-01, whose CX processes were SYSTEM. Then nobody else can
+// have put anything there, and nothing can change it while it is walked.
+// Once the folder is the instance's, what is in it is the instance's too
+// and is not walked again: a file made there gets the protection of the
+// folder by itself, and the server follows no path that a CX program can
+// change.
+func GiveCXFolder(dir string, sids []string) (err error) {
+	dirSD, fileSD, err := cxDescriptors(sids)
+	if err != nil {
+		return err
+	}
+	h, err := openItem(dir, true)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := windows.CloseHandle(h); err == nil {
+			err = cerr
+		}
+	}()
+	if err := refuseLink(h, dir); err != nil {
+		return err
+	}
+	found, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return fmt.Errorf("reading the protection of %s: %w", dir, err)
+	}
+	closed, err := onlyTrusted(found)
+	if err != nil {
+		return fmt.Errorf("reading the protection of %s: %w", dir, err)
+	}
+	if closed {
+		if err := giveCXTree(dir, dirSD, fileSD); err != nil {
+			return err
+		}
+	}
+	return giveCXItem(h, dir, dirSD)
+}
+
+// onlyTrusted reports whether the access list of found lets in nobody but
+// SYSTEM and Administrators. No list at all lets in everybody.
+func onlyTrusted(found *windows.SECURITY_DESCRIPTOR) (bool, error) {
+	acl, _, err := found.DACL()
+	if err != nil {
+		return false, err
+	}
+	if acl == nil {
+		return false, nil
+	}
+	for i := uint32(0); i < uint32(acl.AceCount); i++ {
+		ace, err := aceAt(acl, i)
+		if err != nil {
+			return false, err
+		}
+		if ace.kind == windows.ACCESS_ALLOWED_ACE_TYPE && !isTrusted(ace.sid) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// giveCXTree gives everything in the folder path the protection of a CX
+// instance. A link is refused, as everywhere in the state folder.
+func giveCXTree(path string, dirSD, fileSD *windows.SECURITY_DESCRIPTOR) error {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := filepath.Join(path, entry.Name())
+		h, err := openItem(name, entry.IsDir())
+		if err != nil {
+			return err
+		}
+		err = refuseLink(h, name)
+		if err == nil && entry.IsDir() {
+			err = giveCXItem(h, name, dirSD)
+		} else if err == nil {
+			err = giveCXItem(h, name, fileSD)
+		}
+		if cerr := windows.CloseHandle(h); err == nil {
+			err = cerr
+		}
+		if err == nil && entry.IsDir() {
+			err = giveCXTree(name, dirSD, fileSD)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// giveCXItem gives the item of handle h the access list and the low mark
+// of want. The owner stays.
+func giveCXItem(h windows.Handle, path string, want *windows.SECURITY_DESCRIPTOR) error {
+	err := windows.SetKernelObjectSecurity(h, windows.DACL_SECURITY_INFORMATION|
+		windows.PROTECTED_DACL_SECURITY_INFORMATION|windows.LABEL_SECURITY_INFORMATION, want)
+	if err != nil {
+		return fmt.Errorf("giving %s to its CX instance: %w", path, err)
+	}
+	return nil
 }

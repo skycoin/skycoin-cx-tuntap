@@ -7,9 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wireguard/tun"
@@ -136,6 +139,76 @@ func TestComErrorSaysWhatItIs(t *testing.T) {
 //	set TUNTAP_SERVICE_TEST=1
 //	go test -run "TestFirewallRule|TestTunnelFirewallRule" -v ./internal/svc
 //
+// TestFirewallRuleOfAHubOnSSH: a hub whose transport is the one on SSH
+// listens on a TCP port, and its rule is for that. A hub has one rule: the
+// one for TCP goes in the place of the one for UDP, and the other way
+// round.
+func TestFirewallRuleOfAHubOnSSH(t *testing.T) {
+	if os.Getenv("TUNTAP_SERVICE_TEST") == "" {
+		t.Skip("it runs only when TUNTAP_SERVICE_TEST is set: it changes the firewall of this machine")
+	}
+	if !state.IsAdmin() {
+		t.Skip("this test needs administrator rights")
+	}
+	f := Firewall{}
+	if err := f.RemoveRule(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.RemoveRule(); err != nil {
+			t.Errorf("taking the rule away after the test: %v", err)
+		}
+	})
+	before := countOfRules(t)
+	if err := f.AllowHubTCP(51820); err != nil {
+		t.Fatalf("making the rule: %v", err)
+	}
+	props, found := theRule(t)
+	if !found || !props.isTCPRuleFor(51820) || props.isRuleFor(51820) {
+		t.Fatalf("the rule is %+v (found: %v), want the rule of the TCP port 51820", props, found)
+	}
+	t.Logf("RESULT SSH: the firewall has the rule %q: %+v", Name, props)
+	if out := netshSays(t, Name); out != "" {
+		t.Logf("netsh says:\n%s", out)
+	}
+	// The transport is changed to WireGuard: the rule is for UDP, and
+	// there is one. And back.
+	if err := f.AllowHub(51820); err != nil {
+		t.Fatal(err)
+	}
+	if props, found = theRule(t); !found || !props.isRuleFor(51820) {
+		t.Errorf("after AllowHub the rule is %+v (found: %v), want the one of the UDP port", props, found)
+	}
+	if err := f.AllowHubTCP(51821); err != nil {
+		t.Fatal(err)
+	}
+	if props, found = theRule(t); !found || !props.isTCPRuleFor(51821) {
+		t.Errorf("after AllowHubTCP the rule is %+v (found: %v), want the one of the TCP port 51821", props, found)
+	}
+	if got := countOfRules(t); got != before+1 {
+		t.Errorf("there are %d rules, want %d: one, and not two", got, before+1)
+	}
+	if err := f.AllowHubTCP(0); err == nil {
+		t.Error("a rule for the port 0 was made")
+	}
+	// What install does for the config it finds.
+	cfg := state.DefaultConfig()
+	cfg.Role, cfg.Port, cfg.Transport = state.RoleHub, 51822, state.TransportSSH
+	if err := firewallFor(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if props, found = theRule(t); !found || !props.isTCPRuleFor(51822) {
+		t.Errorf("for a hub on SSH the rule is %+v (found: %v), want the one of the TCP port 51822", props, found)
+	}
+	cfg.Transport = state.TransportWireGuard
+	if err := firewallFor(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if props, found = theRule(t); !found || !props.isRuleFor(51822) {
+		t.Errorf("for a hub on WireGuard the rule is %+v (found: %v), want the one of the UDP port 51822", props, found)
+	}
+}
+
 // TestFirewallRule makes the rule, and takes it away. The rule is on: one
 // that is off lets no client in, and netsh says whether it is. Made again
 // for the same port, the rule stays as it is. Made for another port, there
@@ -224,6 +297,28 @@ func TestFirewallRule(t *testing.T) {
 		t.Errorf("after the rule was switched off and made anew there are %d rules, want %d",
 			got, before+1)
 	}
+
+	// Two rules of the name, made by hand (S4-11): Windows takes a second
+	// rule with the name of a first, and Item gives only the last. Both go
+	// before the wanted one comes: there is one rule, and it is for the
+	// port. A first one left would let in what it lets in, unchecked.
+	addRuleByHand(t, Name, 6) // TCP, to every port
+	addRuleByHand(t, Name, anyProtocol)
+	if got := countOfRules(t); got != before+3 {
+		t.Fatalf("with two rules made by hand there are %d rules, want %d", got, before+3)
+	}
+	if err := f.AllowHub(51821); err != nil {
+		t.Fatalf("making the rule anew over two of its name: %v", err)
+	}
+	if props, found = theRule(t); !found || !props.isRuleFor(51821) {
+		t.Errorf("the rule is %+v (found: %v), want the one of tuntap again", props, found)
+	}
+	if got := countOfRules(t); got != before+1 {
+		t.Errorf("after making the rule anew over two of its name there are %d rules, want %d: one",
+			got, before+1)
+	}
+	t.Logf("RESULT S4-11: two rules named %q made by hand, then AllowHub: %d rules of the firewall, want %d: the one of tuntap, and no other with the name",
+		Name, countOfRules(t), before+1)
 
 	// Away, and away again.
 	if err := f.RemoveRule(); err != nil {
@@ -328,6 +423,47 @@ func TestTunnelFirewallRule(t *testing.T) {
 		t.Errorf("after the rule was changed and made anew there are %d rules, want %d", got, before+1)
 	}
 
+	// A rule of the name for every adapter, made by hand (S4-11): it would
+	// let in what comes in on the other networks of the machine, where no
+	// filter of tuntap stands. The firewall gives its adapters as none,
+	// and Item, with two of the name, gives only the last. Both go before
+	// the wanted one comes.
+	addRuleByHand(t, tunnelRuleName, anyProtocol)
+	addRuleByHand(t, tunnelRuleName, udp)
+	if props, found = theRuleNamed(t, tunnelRuleName, true); !found || len(props.interfaces) != 0 {
+		t.Fatalf("the rule made by hand is %+v (found: %v), want one for every adapter: no adapters named",
+			props, found)
+	}
+	if got := countOfRules(t); got != before+3 {
+		t.Fatalf("with two rules made by hand there are %d rules, want %d", got, before+3)
+	}
+	if err := f.AllowTunnel(adapter); err != nil {
+		t.Fatalf("making the rule anew over rules made by hand for every adapter: %v", err)
+	}
+	if props, found = theRuleNamed(t, tunnelRuleName, true); !found || !props.isTunnelRuleFor(adapter) {
+		t.Errorf("the rule is %+v (found: %v), want the one of tuntap again, for %s only", props, found, adapter)
+	}
+	if got := countOfRules(t); got != before+1 {
+		t.Errorf("after making the rule anew over two made by hand there are %d rules, want %d: one",
+			got, before+1)
+	}
+	t.Logf("RESULT S4-11: two rules named %q made by hand, one for every adapter, then AllowTunnel: %+v; %d rules of the firewall, want %d",
+		tunnelRuleName, props, countOfRules(t), before+1)
+
+	// Taking the rule away takes every one with the name: two made by hand
+	// are not left behind one.
+	addRuleByHand(t, tunnelRuleName, anyProtocol)
+	addRuleByHand(t, tunnelRuleName, udp)
+	if err := f.RemoveTunnelRule(); err != nil {
+		t.Fatalf("taking two rules of the name away: %v", err)
+	}
+	if got := countOfRules(t); got != before {
+		t.Errorf("after taking the rule and two made by hand away there are %d rules, want %d", got, before)
+	}
+	if err := f.AllowTunnel(adapter); err != nil {
+		t.Fatal(err)
+	}
+
 	// Away, and away again. The rule of a hub is another one: taking the
 	// rule of the tunnel away leaves a rule of a hub, and the other way.
 	if err := f.AllowHub(51820); err != nil {
@@ -387,11 +523,99 @@ func TestTunnelFirewallRule(t *testing.T) {
 	}
 }
 
+// What a rule says of itself is read by the tests, to see what the firewall
+// has: tuntap itself does not read a rule before it goes (ensureRule).
+
+// ruleProps is what a rule says of itself: what tuntap sets, and nothing
+// more. The interfaces are read only for the rule of the tunnel, which is
+// the only one that sets them.
+type ruleProps struct {
+	enabled   bool
+	protocol  int32
+	direction int32
+	action    int32
+	profiles  int32
+	ports     string
+	// interfaces are the adapters the rule is for.
+	interfaces []string
+}
+
+// isRuleFor says whether the rule is the one that lets UDP packets to
+// port in. It has to be on for that: Windows keeps a rule that is off,
+// and lets nothing through it.
+func (r ruleProps) isRuleFor(port uint16) bool {
+	return r.enabled && r.protocol == udp && r.direction == ruleInbound &&
+		r.action == ruleAllow && r.profiles == everyProfile &&
+		r.ports == strconv.Itoa(int(port))
+}
+
+// isTCPRuleFor says whether the rule is the one of a hub whose transport
+// is the one on SSH: as isRuleFor, for TCP.
+func (r ruleProps) isTCPRuleFor(port uint16) bool {
+	return r.enabled && r.protocol == tcp && r.direction == ruleInbound &&
+		r.action == ruleAllow && r.profiles == everyProfile &&
+		r.ports == strconv.Itoa(int(port))
+}
+
+// isTunnelRuleFor says whether the rule is the one that lets what arrives
+// on the adapter come in: on, for every protocol, and for that adapter only.
+// A rule for every adapter is not it: it would let in what arrives on the
+// other networks of the machine, where no filter of tuntap stands.
+func (r ruleProps) isTunnelRuleFor(adapter string) bool {
+	return r.enabled && r.protocol == anyProtocol && r.direction == ruleInbound &&
+		r.action == ruleAllow && r.profiles == everyProfile &&
+		slices.Equal(r.interfaces, []string{adapter})
+}
+
+// props is what the rule says of itself. With interfaces, the adapters the
+// rule is for are read too.
+func (r *comObject) props(interfaces bool) (ruleProps, error) {
+	var p ruleProps
+	ports, err := r.string(rulePorts)
+	if err != nil {
+		return p, err
+	}
+	defer freeBSTR(ports)
+	p.ports = bstrToString(ports)
+	// Enabled is a VARIANT_BOOL: 16 bits, and no more are written.
+	var on int16
+	if err := r.call(ruleEnabled, uintptr(unsafe.Pointer(&on))); err != nil {
+		return p, err
+	}
+	p.enabled = uint16(on) == variantOn
+	for _, get := range []struct {
+		at int
+		to *int32
+	}{{ruleProtocol, &p.protocol}, {ruleDirection, &p.direction},
+		{ruleProfiles, &p.profiles}, {ruleAction, &p.action}} {
+		if err := r.call(get.at, uintptr(unsafe.Pointer(get.to))); err != nil {
+			return p, err
+		}
+	}
+	if interfaces {
+		if p.interfaces, err = r.interfaceNames(); err != nil {
+			return p, err
+		}
+	}
+	return p, nil
+}
+
+// interfaceNames is the adapters the rule is for, as its Interfaces property
+// says them (INetFwRule): an array of strings.
+func (r *comObject) interfaceNames() ([]string, error) {
+	var v variant
+	if err := r.call(ruleInterfaces, uintptr(unsafe.Pointer(&v))); err != nil {
+		return nil, err
+	}
+	defer v.free()
+	return v.strings()
+}
+
 // makeTheAdapter makes the adapter, as the service does, and says in the
 // log how long that took. The caller closes it with closeTheAdapter.
 func makeTheAdapter(t *testing.T, adapter string, try int) tun.Device {
 	t.Helper()
-	// A test program has no wintun.dll next to it, as tuntap-server.exe
+	// A test program has no wintun.dll next to it, as tuntap.exe
 	// has, unless a test puts it there.
 	wintuntest.BringDLL(t)
 	began := time.Now()
@@ -412,6 +636,25 @@ func closeTheAdapter(t *testing.T, dev *tun.Device, adapter string) {
 	*dev = nil
 	if err := old.Close(); err != nil {
 		t.Fatalf("taking the adapter %q away: %v", adapter, err)
+	}
+}
+
+// addRuleByHand adds a rule with the name as another program can: on,
+// inbound, in every profile, allowing, for every port and every adapter.
+// It is what an administrator's tool or an older version of tuntap leaves.
+func addRuleByHand(t *testing.T, name string, protocol int32) {
+	t.Helper()
+	err := withCOM(func() error {
+		rule, err := newRuleNamed(name, "made by hand, for a test", "the protocol",
+			func(rule *comObject) error { return rule.call(ruleSetProtocol, uintptr(protocol)) })
+		if err != nil {
+			return err
+		}
+		defer rule.release()
+		return withRules(func(rules *comObject) error { return rules.add(rule) })
+	})
+	if err != nil {
+		t.Fatalf("making the rule %q by hand: %v", name, err)
 	}
 }
 

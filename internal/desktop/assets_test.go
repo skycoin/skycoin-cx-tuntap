@@ -1,11 +1,17 @@
 package desktop
 
 import (
+	"encoding/json"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/skycoin/tuntap/internal/api"
+	"github.com/skycoin/tuntap/internal/cxmgr"
 )
 
 // The page of the window: what the program serves, and what the page has
@@ -256,5 +262,284 @@ func TestTheToastOfARemovedProgramSaysWhetherItWasKept(t *testing.T) {
 	if !strings.Contains(remove, "was run once") || !strings.Contains(remove, "from config.json.") {
 		t.Errorf("cxRemove does not say both, for a program that was run once and for one that is kept:\n%s",
 			remove)
+	}
+}
+
+// TestThePageCutsACopyToWhatTheProgramTakes is the page's part of S5-16:
+// the page copies at most what the bridge takes (maxCopyBytes) and what
+// one call carries without being cut into pieces, which the program
+// refuses (policy.go). A longer text is cut by the page, and a copy that
+// fails is said.
+func TestThePageCutsACopyToWhatTheProgramTakes(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+	if want := fmt.Sprintf("const COPY_MAX = %d * 1024;", maxCopyBytes/1024); !strings.Contains(text, want) {
+		t.Errorf("app.js does not say %q: the page and the bridge take another size of text", want)
+	}
+	// The runtime of Wails cuts a call of more than 524288 characters into
+	// pieces (runtime.js, CHUNK_THRESHOLD). What the page lets a copy be,
+	// with room for the word of the run and the names, is under that.
+	const piece = 524288
+	var call int
+	if at := strings.Index(text, "const CALL_MAX = "); at < 0 {
+		t.Fatal("app.js has no CALL_MAX")
+	} else if _, err := fmt.Sscanf(text[at:], "const CALL_MAX = %d;", &call); err != nil {
+		t.Fatalf("CALL_MAX of app.js is not a number: %v", err)
+	}
+	if room := piece - call; room < 2048 || call < piece/2 {
+		t.Errorf("CALL_MAX is %d: it leaves %d characters of a call of %d for the rest", call, room, piece)
+	}
+	start := strings.Index(text, "function copy(text, what) {")
+	if start < 0 {
+		t.Fatal("app.js has no function copy(text, what)")
+	}
+	end := strings.Index(text[start:], "\n    }\n")
+	if end < 0 {
+		t.Fatal("the function copy of app.js has no end")
+	}
+	copyFn := text[start : start+end]
+	for _, want := range []string{
+		"const part = tail(text);",          // the text is cut first
+		"live.call('copy', { text: part })", // and only the part is sent
+		"}, (err) => {",                     // a call that fails is said
+	} {
+		if !strings.Contains(copyFn, want) {
+			t.Errorf("the function copy of app.js has no %q:\n%s", want, copyFn)
+		}
+	}
+}
+
+// TestTheNotesUnderTheProgramsSayTheAccountOfAProgram: on Windows a CX
+// process is not the service (S4-01): it runs as LOCAL SERVICE, and it
+// writes only in the folder of its instance. Until 2026-12-12 the two
+// notes of the tab Programs still said "with the rights of the tuntap
+// service". Both notes take what they say from one place, cxRights, which
+// says it for Windows, where the window runs.
+func TestTheNotesUnderTheProgramsSayTheAccountOfAProgram(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+	part := func(from string) string {
+		t.Helper()
+		start := strings.Index(text, from)
+		if start < 0 {
+			t.Fatalf("app.js has no %q", from)
+		}
+		end := strings.Index(text[start:], "\n    }\n")
+		if from == "const cxRights = () =>" {
+			end = strings.Index(text[start:], ";\n")
+		}
+		if end < 0 {
+			t.Fatalf("%q of app.js has no end", from)
+		}
+		return text[start : start+end]
+	}
+	rights := part("const cxRights = () =>")
+	for _, want := range []string{
+		"A program does not have the rights of the tuntap service",
+		"runs as LOCAL SERVICE with low rights", "can write only in its own folder",
+	} {
+		if !strings.Contains(rights, want) {
+			t.Errorf("cxRights does not say %q:\n%s", want, rights)
+		}
+	}
+	// The window runs on Windows, and is told so.
+	main, err := fs.ReadFile(&assets, "assets/main.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(main), "platform: 'win',") {
+		t.Error("main.js does not start the page as on Windows: the note of the programs would be another")
+	}
+	// Both notes of the tab say it: with no program, and under the list.
+	pane := part("function panePrograms() {")
+	if n := strings.Count(pane, "${cxRights()}"); n != 2 {
+		t.Errorf("the tab Programs says what a program may do in %d of its notes, want in both", n)
+	}
+	if strings.Contains(pane, "rights of the tuntap service") {
+		t.Errorf("the tab Programs says the rights of a program in words of its own:\n%s", pane)
+	}
+}
+
+// TestThePageNamesAProgramAsTheServiceDoes: the form "Add a CX program"
+// proposed the name of the file with its folders ("examples/control" for
+// examples/control.cx), and then refused it for the "/". It also took a
+// name with a capital letter, which the service refuses. The page now has
+// the rule of the service (cxmgr.ValidName) in one place, proposes the
+// name of the file alone, and looks for the log of a run under the name
+// that the service gives it (the file without its folders).
+func TestThePageNamesAProgramAsTheServiceDoes(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+
+	// The rule of the page, read from the page.
+	var longest int
+	if at := strings.Index(text, "const NAME_MAX = "); at < 0 {
+		t.Fatal("app.js has no NAME_MAX")
+	} else if _, err := fmt.Sscanf(text[at:], "const NAME_MAX = %d;", &longest); err != nil {
+		t.Fatalf("NAME_MAX of app.js is not a number: %v", err)
+	}
+	if longest != cxmgr.MaxName {
+		t.Errorf("NAME_MAX of app.js is %d, and the service takes a name of %d", longest, cxmgr.MaxName)
+	}
+	pattern := func(name string) *regexp.Regexp {
+		t.Helper()
+		from := "const " + name + " = /"
+		start := strings.Index(text, from)
+		if start < 0 {
+			t.Fatalf("app.js has no %s", name)
+		}
+		start += len(from)
+		end := strings.Index(text[start:], "/;\n")
+		if end < 0 {
+			t.Fatalf("%s of app.js has no end", name)
+		}
+		re, err := regexp.Compile(text[start : start+end])
+		if err != nil {
+			t.Fatalf("%s of app.js is not read: %v", name, err)
+		}
+		return re
+	}
+	letters, device := pattern("NAME_LETTERS"), pattern("NAME_DEVICE")
+	start := strings.Index(text, "function nameWrong(name) {")
+	if start < 0 {
+		t.Fatal("app.js has no function nameWrong(name)")
+	}
+	end := strings.Index(text[start:], "\n  }\n")
+	if end < 0 {
+		t.Fatal("the function nameWrong of app.js has no end")
+	}
+	wrong := text[start : start+end]
+	for _, want := range []string{
+		"if (!name) return",
+		"if (name.length > NAME_MAX) return",
+		"if (name === '" + cxmgr.RunName + "') return",
+		"if (NAME_DEVICE.test(name)) return",
+		"if (!NAME_LETTERS.test(name)) return",
+	} {
+		if !strings.Contains(wrong, want) {
+			t.Errorf("nameWrong of app.js does not say %q:\n%s", want, wrong)
+		}
+	}
+	pageTakes := func(name string) bool {
+		return name != "" && len(name) <= longest && name != cxmgr.RunName &&
+			!device.MatchString(name) && letters.MatchString(name)
+	}
+	names := []string{
+		"", "a", "0", "relay", "echo-server", "events_2", "control", "examples/control",
+		"Relay", "RELAY", "run", "runs", "-a", "_a", "a-", "a_", "a b", "a.b", "a/b", `a\b`,
+		"nul.txt", "clock$", "conin$", "conout$", "com0", "com10", "lpt0", "lpt10", "cons",
+		"\u00e9", "a\u00e9", "a\n", " a", "a ",
+		strings.Repeat("a", cxmgr.MaxName), strings.Repeat("a", cxmgr.MaxName+1),
+	}
+	for _, d := range []string{"con", "prn", "aux", "nul"} {
+		names = append(names, d, strings.ToUpper(d))
+	}
+	for n := 1; n <= 9; n++ {
+		names = append(names, fmt.Sprintf("com%d", n), fmt.Sprintf("lpt%d", n))
+	}
+	for _, name := range names {
+		if page, service := pageTakes(name), cxmgr.ValidName(name); page != service {
+			t.Errorf("the name %q: the page takes it: %v; the service takes it: %v", name, page, service)
+		}
+	}
+
+	// The name is made from the file in one place, and nowhere by cutting
+	// ".cx" off the path.
+	if strings.Contains(text, `.replace(/\.cx$/`) {
+		t.Error(`app.js still makes a name by cutting ".cx" off the path of a file, which keeps the folders`)
+	}
+	for _, want := range []string{
+		"return { file, name: nameOf(file), named: false,", // the name that the form proposes
+		"ui.sheet.v.name = nameOf(val);",                   // and when another file is chosen
+		"const name = fileName(v.file);",                   // the name of a run, as the service gives it
+		"nameWrong(v.name.trim())",                         // the name in the form is checked by the rule
+		"return nameWrong(name) ? '' : name;",              // nothing is proposed that is refused
+		"text.slice(text.lastIndexOf('/') + 1)",            // the file without its folders
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("app.js does not say %q", want)
+		}
+	}
+}
+
+// TestTheWindowSaysTheTransportOnSSH: with the transport on SSH the sheet
+// of this machine says so and names a TCP port, which only a hub has; the
+// form of a peer asks for the TCP port of the hub. With WireGuard both
+// say what they said before. The bridge gives the page both fields.
+func TestTheWindowSaysTheTransportOnSSH(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+	for _, want := range []string{
+		"const ssh = s.transport === 'ssh';",
+		"if (ssh) port = s.tcp_port ? String(s.tcp_port) : s.role === 'hub' ? 'none while down' : 'none: a client dials its hub';",
+		"${ssh ? '<dt>Tunnel</dt><dd>over SSH (TCP)</dd>' : ''}",
+		"<dt>${ssh ? 'TCP' : 'UDP'} port</dt><dd>${esc(port)}</dd>",
+		"`The public address and the ${s.transport === 'ssh' ? 'TCP' : 'UDP'} port of the hub.`",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("app.js has no %q", want)
+		}
+	}
+	got := statusOf(api.Status{Role: "hub", Transport: "ssh", TCPPort: 51820})
+	if got.Transport != "ssh" || got.TCPPort != 51820 || got.UDPPort != 0 {
+		t.Errorf("the page is given the transport %q, the TCP port %d and the UDP port %d; want ssh, 51820, 0",
+			got.Transport, got.TCPPort, got.UDPPort)
+	}
+	data, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"transport":"ssh"`, `"tcp_port":51820`, `"udp_port":0`} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("the status that the page gets has no %s: %s", want, data)
+		}
+	}
+}
+
+// TestTheNotesUnderAProgramSayWhatItMayAsk (CXT-01 of the security review
+// of 2026-12-13): the page prints, under a program, what the instance may
+// ask of tuntap, the events it is told, and who may start and stop it from
+// another machine. Before, it printed the libraries alone.
+func TestTheNotesUnderAProgramSayWhatItMayAsk(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+	for _, want := range []string{
+		"...cxStanding(i),",
+		"const control = i.control || [], events = i.events || [], remote = i.remote || [];",
+		"if (control.length) notes.push(`May ask tuntap to ${control.map((w) => controlSays[w] || w).join(', ')}`);",
+		"if (events.length) notes.push(`Is told these events: ${events.join(', ')}`);",
+		"if (remote.length === 1 && remote[0] === 'any') notes.push('Every peer may start and stop it " +
+			"from their machine, also a peer that is added later');",
+		"else if (remote.length) notes.push(`May be started and stopped from ${remote.join(', ')}`);",
+		// Every note is written into the page as text, never as HTML.
+		"<p class=\"log-meta\">${meta.map(esc).join('. ')}.</p>",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("app.js has no %q", want)
+		}
+	}
+	// The page and the box say the four words of the control alike.
+	for word, said := range controlSays {
+		if want := word + ": '" + said + "'"; !strings.Contains(text, want) {
+			t.Errorf("app.js does not say %q of the word %q of the control", said, word)
+		}
+	}
+	if len(controlSays) != 4 {
+		t.Errorf("the box knows %d words of the control; want 4", len(controlSays))
 	}
 }

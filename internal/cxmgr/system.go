@@ -11,6 +11,9 @@ import (
 // It is what the manager knows, and the System says how the system takes
 // it.
 type Run struct {
+	// Name is the name of the instance. The system may give the process
+	// an account of its own by it.
+	Name string
 	// Program is the cx program, with its path.
 	Program string
 	// Args are the arguments of cx: its flags, the program, and the

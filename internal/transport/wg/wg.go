@@ -15,6 +15,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/skycoin/tuntap/internal/key"
+	"github.com/skycoin/tuntap/internal/netcfg"
 	"github.com/skycoin/tuntap/internal/transport"
 )
 
@@ -141,7 +142,9 @@ func (t *Transport) Start(dev tun.Device) error {
 			wgdevice.MaxContentSize))
 	}
 	if t.opts.Port != 0 {
-		if err := portIsFree(t.opts.Port); err != nil {
+		// On Windows a bind does not fail when another program has the
+		// port, so the system is asked first (netcfg.UDPPortFree).
+		if err := netcfg.UDPPortFree(t.opts.Port); err != nil {
 			return refusing(dev, t.listenError(err))
 		}
 	}

@@ -9,7 +9,7 @@ import "unsafe"
 // does not go in a register. It goes as a pointer to a copy that the caller
 // made, which is the variant here (variant_windows.go).
 //
-// Run on amd64 (docs/reviews/R3.md). On arm64 it is as the convention of
+// Run on amd64. On arm64 it is as the convention of
 // Windows says, and was not run.
 func variantArgs(v *variant) []uintptr {
 	return []uintptr{uintptr(unsafe.Pointer(v))}

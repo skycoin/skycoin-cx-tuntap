@@ -164,6 +164,79 @@
     return { pass: filter.default === 'allow', list: 'default' };
   }
 
+  // hubUse says what the lists of a hub make of one of its clients
+  // (S6-05), from what the service says of each address of the client:
+  // whether the hub forwards for it, which only a rule of the deny list
+  // stops, and whether it reaches the hub itself. null for a peer that the
+  // service said nothing of: the peer of a client, or an older service.
+  function hubUse(p) {
+    const use = p.use || [];
+    if (!use.length) return null;
+    const all = use.every((u) => u.forwarded);
+    const none = use.every((u) => !u.forwarded);
+    const rules = (list) => [...new Set(list.filter(Boolean))].join(', ');
+    // short is for a row, where a long line is cut; text is the whole of it.
+    let short, text;
+    if (all) short = text = 'May use the hub';
+    else if (none) {
+      short = 'Forwarded nothing';
+      text = `Forwarded nothing: deny ${rules(use.map((u) => u.denied_by))}`;
+    } else {
+      short = 'Forwarded in part';
+      text = use.map((u) => `${u.address} ${u.forwarded ? 'may use the hub' : `is forwarded nothing: deny ${u.denied_by}`}`).join('; ');
+    }
+    const why = (u) => (u.rule ? `${u.by} ${u.rule}` : 'the default');
+    let reach;
+    if (use.every((u) => u.hub)) reach = `May reach the hub itself: ${rules(use.map(why))}`;
+    else if (use.every((u) => !u.hub)) reach = `May not reach the hub itself: ${rules(use.map(why))}`;
+    else reach = use.map((u) => `${u.address} ${u.hub ? 'may reach' : 'may not reach'} the hub itself: ${why(u)}`).join('; ');
+    return { all, none, short, text, reach };
+  }
+
+  // ---------- The names of CX programs ----------
+  //
+  // The service takes a name of 1 to 32 letters in lower case, digits, "-"
+  // and "_", the first a letter or a digit, that is not "run" and not a
+  // name that Windows reads as a device (cxmgr.ValidName). The page says
+  // the same before the command is run, and proposes only such a name.
+
+  const NAME_MAX = 32;
+  const NAME_LETTERS = /^[a-z0-9][a-z0-9_-]*$/;
+  const NAME_DEVICE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
+
+  // nameWrong says in what a name is wrong, and '' of a name that the
+  // service takes.
+  function nameWrong(name) {
+    if (!name) return 'The name is missing.';
+    if (name.length > NAME_MAX) return `At most ${NAME_MAX} characters.`;
+    if (name === 'run') return 'The name "run" is the one that "cx run" needs for itself.';
+    if (NAME_DEVICE.test(name)) return `Windows reads "${name}" as a device, and not as a folder.`;
+    if (name !== name.toLowerCase()) return 'Letters in lower case only.';
+    if (!NAME_LETTERS.test(name)) return 'Letters in lower case, digits, - and _ only, and a letter or a digit first.';
+    return '';
+  }
+
+  // fileName is the name of a .cx file without its folders and without
+  // ".cx". The service names a run after it (engine, runInstance).
+  function fileName(file) {
+    const text = String(file);
+    const base = text.slice(text.lastIndexOf('/') + 1);
+    return base.endsWith('.cx') ? base.slice(0, -3) : base;
+  }
+
+  // nameOf is the name that the form proposes for a program of this file:
+  // the name of the file, in the letters that a name may have. It is ''
+  // when that gives no name the service takes: then the field is empty,
+  // and the administrator gives the name.
+  function nameOf(file) {
+    const name = fileName(file)
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^[^a-z0-9]+/, '')
+      .slice(0, NAME_MAX);
+    return nameWrong(name) ? '' : name;
+  }
+
   // ---------- Marks and icons ----------
 
   // The marks of road signs, as in the web GUI: a blue disc with an arrow
@@ -239,13 +312,16 @@
     ['conns', '', 'show what passed and what was dropped'],
     ['cx list', '', 'list the CX programs and their state'],
     ['cx files', '', 'list the .cx files that a program can run'],
-    ['cx add', '[-autostart] [-restart …] [-memory …] [-enable …] <name> <file.cx> [args]', 'keep a CX program in config.json'],
+    ['cx add', '[-autostart] [-restart …] [-memory …] [-enable …] [-events …] [-control …] [-remote …] <name> <file.cx> [args]', 'keep a CX program in config.json'],
     ['cx start', '<name>', 'start a program'],
     ['cx stop', '<name>', 'ask a program to end'],
     ['cx restart', '<name>', 'stop a program and start it again'],
     ['cx logs', '<name>', 'show the last lines a program printed'],
-    ['cx run', '[-memory …] [-enable …] <file.cx> [args]', 'run a CX program once'],
+    ['cx run', '[-memory …] [-enable …] [-events …] [-control …] <file.cx> [args]', 'run a CX program once'],
     ['cx remove', '<name>', 'take a program out of config.json'],
+    ['cx open', '<name> <address|any> […]', 'let these peers start and stop a program from their machine'],
+    ['cx close', '<name> [address …]', 'take that away again, from everybody with no address'],
+    ['cx remote', '[-port N] [-lines N] <address> list | start|stop|restart|logs <name>', 'ask a peer for the programs it opened to this machine'],
     ['version', '', 'print the version'],
   ];
 
@@ -273,6 +349,16 @@
       },
     };
     const mod = () => (app.ui.platform === 'mac' ? '⌘' : 'Ctrl');
+    // cxRights is what a CX process may do on the machine, for the notes
+    // under the programs. On Windows it is not the service: it runs as
+    // LOCAL SERVICE with a token of its own, of low rights, and it writes
+    // only in the folder of its instance (S4-01; internal/svc,
+    // cxtoken_windows.go). Where the service starts the process as itself
+    // (cxproc_other.go), the note says that.
+    const cxRights = () =>
+      app.ui.platform === 'mac'
+        ? 'Programs run with the rights of the tuntap service.'
+        : 'A program does not have the rights of the tuntap service: it runs as LOCAL SERVICE with low rights, and can write only in its own folder.';
     const keyOf = (k) => (k ? String(k) : '');
 
     // ----- World changes -----
@@ -299,12 +385,52 @@
       }
     }
 
+    // What one copy can carry. The program takes at most COPY_MAX bytes of
+    // text (bridge.go, maxCopyBytes). And a call to the program is at most
+    // CALL_MAX characters long with what JSON adds: the runtime cuts a
+    // longer call into pieces, and the program refuses pieces. The rest of
+    // a call is the word of the run and a few names.
+    const COPY_MAX = 512 * 1024;
+    const CALL_MAX = 500000;
+    function carried(text) {
+      return new TextEncoder().encode(text).length <= COPY_MAX
+        && JSON.stringify(JSON.stringify({ text })).length <= CALL_MAX;
+    }
+
+    // tail is the text, or the end of it that one copy can carry: of a
+    // long log the last lines, which are the ones that are looked for. It
+    // begins at a whole line when there is one.
+    function tail(text) {
+      if (carried(text)) return text;
+      let fits = 0; // so many characters from the end are carried
+      let over = text.length; // and so many are not
+      while (over - fits > 1) {
+        const mid = Math.floor((fits + over) / 2);
+        if (carried(text.slice(text.length - mid))) fits = mid;
+        else over = mid;
+      }
+      let end = text.slice(text.length - fits);
+      const line = end.indexOf('\n');
+      if (line >= 0 && line < end.length - 1) end = end.slice(line + 1);
+      // not from the middle of a character that takes two places
+      const first = end.charCodeAt(0);
+      if (first >= 0xdc00 && first <= 0xdfff) end = end.slice(1);
+      return end;
+    }
+
     // copy asks the program to put text on the clipboard, and says so
     // when it did: the window is drawn again then, as no click does it.
+    // A text that is too long for one copy is copied from where it fits,
+    // and the window says that too (S5-16).
     function copy(text, what) {
-      live.call('copy', { text }).then((r) => {
+      const part = tail(text);
+      live.call('copy', { text: part }).then((r) => {
         if (r.error) toast(r.error, null, true);
+        else if (part.length < text.length) toast(`Copied the end of ${what}: all of it is too long for one copy.`);
         else toast(`Copied ${what}.`);
+        render();
+      }, (err) => {
+        toast(`It could not be copied: ${err && err.message ? err.message : err}`, null, true);
         render();
       });
     }
@@ -407,6 +533,10 @@
       return change([list, 'remove', rule], quiet ? '' : `Took ${rule} out of the ${list} list.`, [list, 'add', rule]);
     }
 
+    // both says the addresses of a machine as one text: its address, and
+    // its second when it has one, of the other family.
+    const both = (x) => [x && x.address, x && (x.address6 || x.address4)].filter(Boolean).join(', ');
+
     function addPeer(key, address, endpoint) {
       const argv = ['peer', 'add', key, address];
       if (endpoint) argv.push(endpoint);
@@ -415,7 +545,7 @@
 
     function removePeer(key) {
       const p = st() && st().peers.find((q) => q.public_key === key);
-      const back = p ? ['peer', 'add', p.public_key, p.address].concat(p.endpoint ? [p.endpoint] : []) : null;
+      const back = p ? ['peer', 'add', p.public_key, both(p)].concat(p.endpoint ? [p.endpoint] : []) : null;
       return change(['peer', 'remove', key], 'Removed the peer.', back);
     }
 
@@ -465,9 +595,10 @@
     }
 
     // runOnce runs a program once. The service names the run after its
-    // file, without ".cx": the log of that name opens.
+    // file, without its folders and without ".cx": the log of that name
+    // opens.
     function runOnce(v, quiet) {
-      const name = v.file.replace(/\.cx$/i, '');
+      const name = fileName(v.file);
       return change(programArgv('run', v, false), quiet ? '' : `Running ${v.file} once.`).then((ok) => {
         if (ok && !quiet && cxByName(name)) openSheet('logs', name);
         return ok;
@@ -491,8 +622,10 @@
         case 'addRule':
           return { list: id === 'deny' ? 'deny' : 'allow', text: '' };
         case 'addProgram': {
-          const file = app.w.folder.find((f) => !app.w.cx.some((i) => i.file === f)) || app.w.folder[0];
-          return { file, name: file.replace(/\.cx$/, ''), named: false, args: '', restart: 'on-failure', memory: String(256 * MiB), file_: false, net: false, autostart: true };
+          // The first file that no program has yet. With no file in the
+          // folder the form has none, and nothing can be added from it.
+          const file = app.w.folder.find((f) => !app.w.cx.some((i) => i.file === f)) || app.w.folder[0] || '';
+          return { file, name: nameOf(file), named: false, args: '', restart: 'on-failure', memory: String(256 * MiB), file_: false, net: false, autostart: true };
         }
         case 'run':
           return { file: app.w.folder[0] || '', args: '', memory: String(256 * MiB), file_: false, net: false };
@@ -597,13 +730,13 @@
         toSub = 'add it in Peers';
       } else {
         const p = s.peers[0];
-        to = esc(p.address);
+        to = esc(both(p));
         if (down) toSub = 'hub, not reached';
         else if (p.last_handshake) toSub = ago(p.last_handshake, 'heard');
         else toSub = 'hub, not heard yet';
       }
       return `<div class="p-route">
-        <span class="p-big">${esc(s.address)}</span>
+        <span class="p-big">${esc(both(s))}</span>
         <span class="p-arrow${down ? ' dashed' : ''}" aria-hidden="true"><i></i><svg width="10" height="12" viewBox="0 0 10 12"><path d="M0 0 10 6 0 12z" fill="currentColor"/></svg></span>
         <span class="p-big p-r">${to}</span>
         <span class="p-small">${hub ? 'this hub' : 'this machine'}</span>
@@ -753,8 +886,10 @@
       return `<section class="me" aria-label="This machine">
         <div class="me-h"><h3>This machine</h3><button class="btn small ghost" data-act="sheet" data-arg="machine">Details</button></div>
         <dl class="me-facts">
-          <dt>Address</dt><dd class="sign">${esc(s.address)}</dd>
-          <dt>Network</dt><dd class="sign">${esc(s.routes.join(', '))}</dd>
+          <dt>Address</dt><dd class="sign">${esc(both(s))}</dd>
+          <dt>Network</dt><dd class="sign">${esc(s.routes.join(', '))}</dd>${s.dns && s.dns.length ? `
+          <dt>DNS</dt><dd class="sign">${esc(s.dns.join(', '))}</dd>` : ''}${s.full_tunnel ? `
+          <dt>Kill switch</dt><dd class="with-btn"><span id="kill-switch">${s.kill_switch ? 'on' : 'off'}</span><button class="btn small" data-act="killSwitch" data-id="kill switch">${s.kill_switch ? 'Turn off' : 'Turn on'}</button></dd>` : ''}
           <dt>Public key</dt><dd class="with-btn"><code>${esc(shortKey(s.public_key))}</code><button class="btn small" data-act="copy" data-arg="${esc(s.public_key)}" data-id="your public key">${icon('copy', 14)} Copy</button></dd>
         </dl>
       </section>`;
@@ -770,9 +905,13 @@
       else when = `<span class="r-num${live ? '' : ' quiet'}">${ago(p.last_handshake)}</span>`;
       const traffic = p.tx_bytes || p.rx_bytes ? `↑ ${bytes(p.tx_bytes)}  ↓ ${bytes(p.rx_bytes)}` : '&nbsp;';
       const where = p.endpoint ? esc(p.endpoint) : s.role === 'hub' ? 'not seen yet' : 'no endpoint';
-      return `<div ${rowAttrs('sheet', 'peer', p.public_key, 'peer')} aria-label="Peer ${esc(p.address)}">
+      // On a hub: a client that the deny list names is forwarded nothing.
+      // It is said before the endpoint: a long line is cut at its end.
+      const use = s.role === 'hub' ? hubUse(p) : null;
+      const denied = use && !use.all ? `${esc(use.short)} · ` : '';
+      return `<div ${rowAttrs('sheet', 'peer', p.public_key, 'peer')} aria-label="Peer ${esc(both(p))}">
         ${mark(live ? 'up' : 'off')}
-        <span class="r-main"><span class="r-title">${esc(p.address)}<small>${role}</small></span><span class="r-sub">${where}</span></span>
+        <span class="r-main"><span class="r-title">${esc(both(p))}<small>${role}</small></span><span class="r-sub">${denied}${where}</span></span>
         <span class="r-side">${when}<span class="r-sub">${traffic}</span></span>
         ${rowMore('peer', p.public_key, p.address)}
       </div>`;
@@ -811,13 +950,36 @@
         <p class="sec-p">${text}</p>
         ${f[list].length ? f[list].map((r) => ruleRow(list, r)).join('') : `<p class="sec-empty">No rule.</p>`}
       </section>`;
+      // On a hub the lists say two things (S6-05): what the clients may reach
+      // through the hub, and which clients may use it. The clients are shown
+      // with what the lists make of each, and with who is online now.
+      const hub = s.role === 'hub';
+      const clientRow = (p) => {
+        const use = hubUse(p);
+        const live = isLive(p);
+        const now = s.state !== 'up' ? 'not connected' : live ? 'online' : 'offline';
+        return `<div class="row" aria-label="Client ${esc(both(p))}">
+          ${mark(use && !use.all ? 'deny' : live ? 'up' : 'off')}
+          <span class="r-main"><span class="r-title">${esc(both(p))}</span><span class="r-sub">${use ? esc(use.short) : ''}</span></span>
+          <span class="r-side"><span class="r-num${live ? '' : ' quiet'}">${now}</span></span>
+          <span></span>
+        </div>${use ? `<p class="sec-p">${use.all ? '' : `${esc(use.text)}. `}${esc(use.reach)}.</p>` : ''}`;
+      };
+      const online = s.peers.filter(isLive).length;
+      const clients = !hub ? '' : `<section class="sec" aria-label="On this hub">
+          <div class="sec-h"><h3>On this hub</h3></div>
+          <p class="sec-p">The lists say two things here. What the clients may reach through the hub: a rule that names an address beyond the hub. And which clients may use the hub: a client that the deny list names is forwarded nothing.</p>
+          <p class="sec-p"><b>Clients:</b> ${s.peers.length}, ${online} online now.</p>
+          ${s.peers.length ? s.peers.map(clientRow).join('') : `<p class="sec-empty">No client yet.</p>`}
+        </section>`;
       return `<form class="check" data-act="noop" autocomplete="off">
           <label for="check-${uid}">Check an address</label>
           <input class="field sign" id="check-${uid}" data-in="check" data-fk="check" placeholder="10.10.0.7" spellcheck="false" value="${esc(q)}">
           <p class="check-out" aria-live="polite">${out}</p>
         </form>
-        ${section('deny', 'Deny', 'Checked first. A match is dropped, whatever the allow list says.')}
-        ${section('allow', 'Allow', 'A match passes.')}
+        ${clients}
+        ${section('deny', 'Deny', `Checked first. A match is dropped, whatever the allow list says.${hub ? ' On this hub: the clients may not reach it, and a client that is named is forwarded nothing.' : ''}`)}
+        ${section('allow', 'Allow', `A match passes.${hub ? ' On this hub: the clients may reach it.' : ''}`)}
         <section class="sec" aria-label="Everything else">
           <div class="sec-h"><h3>Everything else</h3></div>
           <p class="sec-p">An address in neither list gets the default.</p>
@@ -896,14 +1058,14 @@
           'No CX programs yet',
           'A program is a .cx file in the folder of the CX programs, next to tuntap. Add it to keep it, or run it once to try it.',
           `<button class="btn primary" data-act="sheet" data-arg="addProgram" data-fk="empty-act">${icon('plus', 14)} Add program</button><button class="btn" data-act="sheet" data-arg="run">Run once</button>`,
-        ) + `<p class="foot">Programs run outside the tunnel, each in a process of its own, with the rights of the tuntap service.</p>`;
+        ) + `<p class="foot">Programs run outside the tunnel, each in a process of its own. ${cxRights()}</p>`;
       }
       const running = w.cx.filter((i) => i.state === 'running').length;
       return `<div class="bar"><span class="bar-text">${plural(w.cx.length, 'program', 'programs')}, ${running} running</span>
           <button class="btn small ghost" data-act="sheet" data-arg="run" data-fk="bar-run">Run once</button>
           <button class="btn small" data-act="sheet" data-arg="addProgram" data-fk="bar-add">${icon('plus', 14)} Add</button></div>
         ${w.cx.map(cxRow).join('')}
-        <p class="foot">Each program runs in a process of its own, outside the packet path, so a program that fails does not touch the tunnel. Programs run with the rights of the tuntap service.</p>`;
+        <p class="foot">Each program runs in a process of its own, outside the packet path, so a program that fails does not touch the tunnel. ${cxRights()}</p>`;
     }
 
     function cxRow(i) {
@@ -940,7 +1102,7 @@
       }
       if (w.fail.code === 403) {
         return `<div class="whole"><h3>Why this happens</h3>
-          <p>The service answers only programs that run as administrator. tuntap-gui runs as administrator: Windows asks for it when the program starts. So this is not expected to happen.</p>
+          <p>The service answers only programs that run as administrator. tuntap runs as administrator: Windows asks for it when the program starts. So this is not expected to happen.</p>
           <p>Choose Try again. If it stays, the log of the service says why: tuntap.log, in the state folder.</p></div>`;
       }
       return `<div class="whole"><h3>Why this happens</h3>
@@ -1026,13 +1188,24 @@
       if (key && !/^[0-9a-fA-F]{64}$/.test(key) && !/^[A-Za-z0-9+/]{43}=$/.test(key)) out.key = 'A public key is 64 hex digits, or 44 characters of base64. The other machine prints it with “key”.';
       else if (key && s.peers.some((p) => p.public_key === key.toLowerCase() || base64(p.public_key) === key)) out.key = 'This machine is a peer already.';
       else if (key && (key.toLowerCase() === s.public_key || key === base64(s.public_key))) out.key = 'This is the key of this machine.';
-      const a = v.address.trim();
+      // The addresses as they are written: one, or two with a comma. The
+      // second is of the other family than the first.
+      const written = v.address.trim().split(',').map((x) => x.trim());
+      const a = written[0] || '';
+      const more = written[1] || '';
       if (a) {
         const ip = parseIP(a);
+        const mine = [s.address, s.address6, s.address4].filter(Boolean);
+        const second = more ? parseIP(more) : null;
         if (!ip) out.address = 'Write one address, as 10.10.0.3.';
+        else if (written.length > 2) out.address = 'A peer has one address in the tunnel, and at most one more.';
+        else if (more && !second) out.address = `The second address, ${more}, is not an IP address.`;
+        else if (second && second.v === ip.v) out.address = 'The second address is of the other family than the first.';
         else if (s.routes.length && !s.routes.some((r) => contains(r, a))) out.address = `It is outside ${s.routes.join(', ')}, the network of the tunnel.`;
-        else if (a === s.address) out.address = 'This is the address of this machine.';
-        else if (s.peers.some((p) => p.address === a)) out.address = 'Another peer has this address.';
+        else if (mine.includes(a)) out.address = 'This is an address of this machine.';
+        else if (more && mine.includes(more)) out.address = 'This is an address of this machine.';
+        else if (s.peers.some((p) => [p.address, p.address6, p.address4].includes(a))) out.address = 'Another peer has this address.';
+        else if (more && s.peers.some((p) => [p.address, p.address6, p.address4].includes(more))) out.address = 'Another peer has the second address.';
       }
       const e = v.endpoint.trim();
       if (e && !/^(\[[0-9a-fA-F:]+\]|[^\s:]+):\d{1,5}$/.test(e)) out.endpoint = 'Write it as address:port, as 203.0.113.7:51820.';
@@ -1044,7 +1217,7 @@
       const s = st();
       const c = checkPeer(v);
       const hub = s.role === 'hub';
-      const cmd = `tuntap-cli peer add ${v.key.trim() || '<public-key>'} ${v.address.trim() || '<address>'}${v.endpoint.trim() ? ` ${v.endpoint.trim()}` : hub ? '' : ' <endpoint>'}`;
+      const cmd = `tuntap peer add ${v.key.trim() || '<public-key>'} ${v.address.trim() || '<address>'}${v.endpoint.trim() ? ` ${v.endpoint.trim()}` : hub ? '' : ' <endpoint>'}`;
       const hint = (k, text) => (c[k] ? `<p class="hint bad" id="h-${k}-${uid}">${esc(c[k])}</p>` : `<p class="hint" id="h-${k}-${uid}">${text}</p>`);
       return sheetWrap(`${sheetHead('Add a peer', hub ? 'A client of this hub.' : 'The hub of this tunnel.')}
         <div class="sh-body">
@@ -1053,10 +1226,10 @@
           ${hint('key', 'The other machine prints it with “key” at its CLI.')}
           <label class="lab" for="pa-${uid}">Address in the tunnel</label>
           <input class="field sign" id="pa-${uid}" data-in="v.address" data-fk="f-address" value="${esc(v.address)}" placeholder="${hub ? '10.10.0.9' : '10.10.0.1'}" spellcheck="false" aria-invalid="${!!c.address}" aria-describedby="h-address-${uid}">
-          ${hint('address', `Inside ${esc(s.routes.join(', '))}.`)}
+          ${hint('address', `Inside ${esc(s.routes.join(', '))}. A machine with two addresses gives both, with a comma.`)}
           <label class="lab" for="pe-${uid}">Where it is reached${hub ? ', if known' : ''}</label>
           <input class="field sign" id="pe-${uid}" data-in="v.endpoint" data-fk="f-endpoint" value="${esc(v.endpoint)}" placeholder="203.0.113.7:51820" spellcheck="false" aria-invalid="${!!c.endpoint}" aria-describedby="h-endpoint-${uid}">
-          ${hint('endpoint', hub ? 'A hub leaves this empty: its clients reach it.' : 'The public address and the UDP port of the hub.')}
+          ${hint('endpoint', hub ? 'A hub leaves this empty: its clients reach it.' : `The public address and the ${s.transport === 'ssh' ? 'TCP' : 'UDP'} port of the hub.`)}
         </div>
         <div class="sh-foot">${cli(cmd)}<div class="sh-btns"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="submit" ${c.ok ? '' : 'disabled'}>Add peer</button></div></div>`);
     }
@@ -1092,7 +1265,7 @@
           <input class="field sign" id="rt-${uid}" data-in="v.text" data-fk="f-text" value="${esc(v.text)}" placeholder="10.10.0.0/24" spellcheck="false" aria-invalid="${!!p.err}">
           ${hint}
         </div>
-        <div class="sh-foot">${cli(`tuntap-cli ${v.list} add ${rule}`)}<div class="sh-btns"><button class="btn" data-act="close">Cancel</button><button class="btn ${deny ? 'danger' : 'primary'}" data-act="submit" ${p.ok ? '' : 'disabled'}>${deny ? 'Deny' : 'Allow'}${p.ok ? ` ${esc(p.rule)}` : ''}</button></div></div>`);
+        <div class="sh-foot">${cli(`tuntap ${v.list} add ${rule}`)}<div class="sh-btns"><button class="btn" data-act="close">Cancel</button><button class="btn ${deny ? 'danger' : 'primary'}" data-act="submit" ${p.ok ? '' : 'disabled'}>${deny ? 'Deny' : 'Allow'}${p.ok ? ` ${esc(p.rule)}` : ''}</button></div></div>`);
     }
 
     function sheetPeer(key) {
@@ -1106,7 +1279,7 @@
       const hs = s.state !== 'up' ? 'Not connected: the tunnel is down' : p.last_handshake ? ago(p.last_handshake) : 'Never';
       const keyB64 = app.ui.keyB64;
       const k = keyB64 ? base64(p.public_key) : p.public_key;
-      return sheetWrap(`${sheetHead(esc(p.address), `${role}, ${live ? 'heard lately' : 'not heard lately'}.`, mark(live ? 'up' : 'off', 22))}
+      return sheetWrap(`${sheetHead(esc(both(p)), `${role}, ${live ? 'heard lately' : 'not heard lately'}.`, mark(live ? 'up' : 'off', 22))}
         <div class="sh-body"><dl class="facts">
           <dt>Public key</dt><dd class="with-btn"><code>${esc(k)}</code><button class="iconbtn" data-act="copy" data-arg="${esc(k)}" data-id="the key" aria-label="Copy the key" title="Copy">${icon('copy', 14)}</button></dd>
           <dt>Reached at</dt><dd class="sign">${esc(p.endpoint || '—')}</dd>
@@ -1116,24 +1289,29 @@
           <dt>The lists</dt><dd>${mark(j.pass ? 'up' : 'deny', 14).replace('class="mark"', 'class="mark inl"')} ${esc(filt)}</dd>
         </dl>
         <button class="linkbtn" data-act="keyB64">${keyB64 ? 'Show the key in hex' : 'Show the key in base64'}</button></div>
-        <div class="sh-foot">${cli(`tuntap-cli peer remove ${p.public_key}`)}<div class="sh-btns"><button class="btn ghost left" data-act="confirm" data-arg="removePeer" data-id="${esc(p.public_key)}">Remove peer…</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`);
+        <div class="sh-foot">${cli(`tuntap peer remove ${p.public_key}`)}<div class="sh-btns"><button class="btn ghost left" data-act="confirm" data-arg="removePeer" data-id="${esc(p.public_key)}">Remove peer…</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`);
     }
 
     function sheetMachine() {
       const s = st();
       const k = app.ui.keyB64 ? base64(s.public_key) : s.public_key;
-      const port = s.udp_port ? (s.role === 'hub' ? String(s.udp_port) : `${s.udp_port}, chosen by the system`) : 'none while down';
+      // WireGuard has a UDP port, on every machine. The transport on SSH
+      // has a TCP port, and only where it listens: on a hub.
+      const ssh = s.transport === 'ssh';
+      let port = s.udp_port ? (s.role === 'hub' ? String(s.udp_port) : `${s.udp_port}, chosen by the system`) : 'none while down';
+      if (ssh) port = s.tcp_port ? String(s.tcp_port) : s.role === 'hub' ? 'none while down' : 'none: a client dials its hub';
       return sheetWrap(`${sheetHead('This machine', s.role === 'hub' ? 'The hub of the tunnel.' : 'A client of the tunnel.')}
         <div class="sh-body"><dl class="facts">
           <dt>Address</dt><dd class="sign">${esc(s.address || '—')}</dd>
           <dt>Network</dt><dd class="sign">${esc(s.routes.join(', ') || '—')}</dd>
           <dt>Adapter</dt><dd>${esc(s.adapter)}, MTU ${s.mtu || '—'}</dd>
-          <dt>UDP port</dt><dd>${esc(port)}</dd>
+          ${ssh ? '<dt>Tunnel</dt><dd>over SSH (TCP)</dd>' : ''}
+          <dt>${ssh ? 'TCP' : 'UDP'} port</dt><dd>${esc(port)}</dd>
           <dt>Public key</dt><dd class="with-btn"><code>${esc(k)}</code><button class="iconbtn" data-act="copy" data-arg="${esc(k)}" data-id="your public key" aria-label="Copy your public key" title="Copy">${icon('copy', 14)}</button></dd>
           <dt>Version</dt><dd>${esc(s.version)}</dd>
         </dl>
         <button class="linkbtn" data-act="keyB64">${app.ui.keyB64 ? 'Show the key in hex' : 'Show the key in base64'}</button></div>
-        <div class="sh-foot">${cli(app.ui.keyB64 ? 'tuntap-cli key -base64' : 'tuntap-cli status')}<div class="sh-btns"><button class="btn" data-act="openConfig">Open config.json</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`);
+        <div class="sh-foot">${cli(app.ui.keyB64 ? 'tuntap key -base64' : 'tuntap status')}<div class="sh-btns"><button class="btn" data-act="openConfig">Open config.json</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`);
     }
 
     function logLine(l) {
@@ -1144,6 +1322,20 @@
         else out += esc(ch);
       }
       return /fail|cannot|error/i.test(l) ? `<span class="bad">${out}</span>` : out;
+    }
+
+    // What an instance may do for as long as its program runs, as
+    // "tuntap cx list" says it: what it may ask of tuntap, the events it is
+    // told, and the peers that may start and stop it from their machine.
+    const controlSays = { status: 'read the status', lists: 'change the allow and deny lists', peers: 'change the peers of a hub', tunnel: 'take the tunnel up and down' };
+    function cxStanding(i) {
+      const notes = [];
+      const control = i.control || [], events = i.events || [], remote = i.remote || [];
+      if (control.length) notes.push(`May ask tuntap to ${control.map((w) => controlSays[w] || w).join(', ')}`);
+      if (events.length) notes.push(`Is told these events: ${events.join(', ')}`);
+      if (remote.length === 1 && remote[0] === 'any') notes.push('Every peer may start and stop it from their machine, also a peer that is added later');
+      else if (remote.length) notes.push(`May be started and stopped from ${remote.join(', ')}`);
+      return notes;
     }
 
     function sheetLogs(name, v) {
@@ -1159,6 +1351,7 @@
         `At most ${memText(i.memory).replace(/(\d)([MG])/, '$1 $2')}`,
         i.enable.length ? `May use the ${i.enable.join(' and ')} ${i.enable.length > 1 ? 'libraries' : 'library'}` : 'No system library',
         i.autostart ? 'Starts with the service' : 'Started by hand',
+        ...cxStanding(i),
       ];
       const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
       return sheetWrap(`${sheetHead(esc(name), `${cv.state}, ${cv.sub}${cv.err ? `. ${esc(cap(cv.err))}.` : ''}`, mark(cv.m, 22))}
@@ -1171,20 +1364,22 @@
         </div>
         <div class="log" tabindex="0" aria-label="Log of ${esc(name)}" data-follow="${v.follow}">${lines.length ? lines.map(logLine).join('\n') : '<span class="log-empty">The program has printed nothing yet.</span>'}</div>
         <p class="log-meta">${meta.map(esc).join('. ')}.</p>
-        <div class="sh-foot">${cli(`tuntap-cli cx logs ${name}`)}<div class="sh-btns"><button class="btn ghost left" data-act="confirm" data-arg="removeCx" data-id="${esc(name)}">Remove…</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`, true);
+        <div class="sh-foot">${cli(`tuntap cx logs ${name}`)}<div class="sh-btns"><button class="btn ghost left" data-act="confirm" data-arg="removeCx" data-id="${esc(name)}">Remove…</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`, true);
     }
 
     const MEM = [64, 128, 256, 512, 1024].map((m) => m * MiB);
 
     function programFields(v, withName) {
       const taken = withName && app.w.cx.some((i) => i.name === v.name.trim());
-      const badName = withName && v.name.trim() && !/^[a-z0-9][a-z0-9_-]*$/i.test(v.name.trim());
+      // What is wrong with the name is said as the service would say it,
+      // before the command is run. An empty field says nothing yet.
+      const badName = withName && v.name.trim() ? nameWrong(v.name.trim()) : '';
       return {
         html: `<label class="lab" for="pf-${uid}">File</label>
           <select class="field" id="pf-${uid}" data-in="v.file" data-fk="f-file">${app.w.folder.map((f) => `<option ${f === v.file ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select>
           <p class="hint">The .cx files in the folder of the CX programs. <button class="linkbtn" data-act="openFolder">Open the folder</button></p>
           ${withName ? `<label class="lab" for="pn-${uid}">Name</label><input class="field sign" id="pn-${uid}" data-in="v.name" data-fk="f-name" value="${esc(v.name)}" spellcheck="false" aria-invalid="${!!(taken || badName)}">
-          ${taken ? '<p class="hint bad">A program with this name exists.</p>' : badName ? '<p class="hint bad">Letters, digits, - and _ only.</p>' : '<p class="hint">How the program is shown, and called at the CLI.</p>'}` : ''}
+          ${taken ? '<p class="hint bad">A program with this name exists.</p>' : badName ? `<p class="hint bad">${esc(badName)}</p>` : '<p class="hint">How the program is shown, and called at the CLI.</p>'}` : ''}
           <label class="lab" for="pr-${uid}">Arguments</label>
           <input class="field mono" id="pr-${uid}" data-in="v.args" data-fk="f-args" value="${esc(v.args)}" placeholder="--mode fast" spellcheck="false">
           <div class="two">
@@ -1210,7 +1405,7 @@
     function sheetAddProgram(v) {
       const pf = programFields(v, true);
       const args = splitArgs(v.args).map(shellArg);
-      const cmd = ['tuntap-cli cx add', ...programFlags(v, true), v.name.trim() || '<name>', v.file, ...args].join(' ');
+      const cmd = ['tuntap cx add', ...programFlags(v, true), v.name.trim() || '<name>', v.file, ...args].join(' ');
       return sheetWrap(`${sheetHead('Add a CX program', 'It is kept in config.json, and starts with Start or with the service.')}
         <div class="sh-body">${pf.html}
           <label class="checkrow"><input type="checkbox" data-in="v.autostart" ${v.autostart ? 'checked' : ''}><span>Start it with the service</span></label>
@@ -1221,7 +1416,7 @@
     function sheetRun(v) {
       const pf = programFields(v, false);
       const args = splitArgs(v.args).map(shellArg);
-      const cmd = ['tuntap-cli cx run', ...programFlags(v, false), v.file, ...args].join(' ');
+      const cmd = ['tuntap cx run', ...programFlags(v, false), v.file, ...args].join(' ');
       return sheetWrap(`${sheetHead('Run a program once', 'It is not saved, and it is named after its file. Its log opens when it starts.')}
         <div class="sh-body">${pf.html}</div>
         <div class="sh-foot">${cli(cmd)}<div class="sh-btns"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="submit" ${pf.ok ? '' : 'disabled'}>${icon('play', 12)} Run</button></div></div>`, true);
@@ -1237,15 +1432,15 @@
       let btn = 'Remove';
       if (what === 'removePeer') {
         const p = s.peers.find((q) => q.public_key === arg);
-        title = `Remove the peer ${esc(p ? p.address : '')}?`;
+        title = `Remove the peer ${esc(p ? both(p) : '')}?`;
         text = s.role === 'hub' ? 'This client can no longer reach the hub through the tunnel. Add it again with its key to bring it back.' : 'This machine loses its way into the tunnel until the hub is added again.';
-        cmd = `tuntap-cli peer remove ${arg}`;
+        cmd = `tuntap peer remove ${arg}`;
       } else if (what === 'removeRule') {
         const list = arg.slice(0, arg.indexOf(':'));
         const rule = arg.slice(arg.indexOf(':') + 1);
         title = `Take ${esc(rule)} out of the ${list} list?`;
         text = list === 'allow' ? 'What it let pass is judged again: by another allow rule, or else by the default, deny.' : 'What it dropped is judged by the allow list again.';
-        cmd = `tuntap-cli ${list} remove ${rule}`;
+        cmd = `tuntap ${list} remove ${rule}`;
         btn = 'Take it out';
       } else if (what === 'removeCx') {
         title = `Remove ${esc(arg)}?`;
@@ -1254,11 +1449,11 @@
         text = i && i.run ? 'It was run once, and is not in config.json. It is taken off the list.'
           : `${i && i.state === 'running' ? 'It stops, and it' : 'It'} is taken out of config.json.`;
         text += ' Its log and its folder stay.';
-        cmd = `tuntap-cli cx remove ${arg}`;
+        cmd = `tuntap cx remove ${arg}`;
       } else if (what === 'down') {
         title = 'Take the hub down?';
         text = `${plural(s.peers.length, 'client loses', 'clients lose')} the tunnel until the hub is up again.`;
-        cmd = 'tuntap-cli down';
+        cmd = 'tuntap down';
         btn = 'Take down';
       }
       return dialogWrap(`<h2 id="sh-${uid}">${title}</h2><p>${text}</p>${cli(cmd)}
@@ -1278,7 +1473,7 @@
           const ok = !!s && !w.badconfig;
           return [
             item('This machine…', 'sheet', 'machine', '', { off: !ok }),
-            item('Copy my address', 'copy', s ? s.address : '', 'your address', { off: !ok, key: s && s.address }),
+            item('Copy my address', 'copy', s ? both(s) : '', 'your address', { off: !ok, key: s && s.address }),
             item('Copy my public key', 'copy', s ? s.public_key : '', 'your public key', { off: !ok }),
             sep,
             item('Open config.json', 'openConfig'),
@@ -1363,7 +1558,7 @@
     // The palette
 
     function palMatches(q) {
-      const words = q.trim().toLowerCase().replace(/^tuntap-cli\s+/, '');
+      const words = q.trim().toLowerCase().replace(/^tuntap\s+/, '');
       if (!words) return COMMANDS;
       return COMMANDS.filter(([name]) => name.startsWith(words) || words.startsWith(`${name} `) || words === name || name.includes(words));
     }
@@ -1379,7 +1574,7 @@
         : '';
       return `<div class="pal${app.ui.fresh.pal ? ' enter' : ''}" role="dialog" aria-label="Commands">${out}
         <div class="pal-list" role="listbox" aria-label="Commands of the CLI">
-          <p class="pal-h">${list.length ? 'The commands of tuntap-cli. Tab fills one in, Enter runs it.' : 'No command starts so. Enter runs it anyway and shows the answer.'}</p>
+          <p class="pal-h">${list.length ? 'The commands of tuntap. Tab fills one in, Enter runs it.' : 'No command starts so. Enter runs it anyway and shows the answer.'}</p>
           ${list
             .map(
               ([name, args, text], i) =>
@@ -1390,12 +1585,12 @@
     }
 
     // run is the CLI in the window: the program runs the command as
-    // tuntap-cli would, and shows what it said. The command line of the
+    // tuntap would, and shows what it said. The command line of the
     // window is cut into words as Windows cuts the command line of a
     // program, so quotes work there as they do in a command prompt.
     async function run(line) {
       const p = app.ui.pal;
-      const text = String(line).trim().replace(/^tuntap-cli\s+/, '');
+      const text = String(line).trim().replace(/^tuntap\s+/, '');
       p.q = '';
       p.sel = 0;
       if (!text) return;
@@ -1563,6 +1758,14 @@
         case 'minimize':
           live.call('minimize', {});
           break;
+        case 'killSwitch': {
+          ui.menu = null;
+          const on = !st().kill_switch;
+          doing(change(['kill-switch', on ? 'on' : 'off'], on
+            ? 'The kill switch is on: when the tunnel goes down by itself, nothing leaves this machine until it is up again.'
+            : 'The kill switch is off: when the tunnel goes down by itself, this machine uses the internet as before the tunnel.'));
+          break;
+        }
         case 'signIn': {
           ui.menu = null;
           const on = !ui.signIn;
@@ -1696,7 +1899,7 @@
         const f = k.slice(2);
         ui.sheet.v[f] = val;
         if (f === 'name') ui.sheet.v.named = true;
-        if (f === 'file' && ui.sheet.type === 'addProgram' && !ui.sheet.v.named) ui.sheet.v.name = String(val).replace(/\.cx$/, '');
+        if (f === 'file' && ui.sheet.type === 'addProgram' && !ui.sheet.v.named) ui.sheet.v.name = nameOf(val);
       }
       render();
     });

@@ -14,8 +14,8 @@ func TestGoFilesFindsOnlyOurGoFiles(t *testing.T) {
 	root := t.TempDir()
 	// In the order of goFiles: sorted.
 	ours := []string{
-		"cmd/tuntap-cli/main.go",
-		"cmd/tuntap-server/main.go",
+		"cmd/tuntap/main.go",
+		"internal/program/output_windows.go",
 		"tools/build/manifest_test.go",
 	}
 	theirs := []string{

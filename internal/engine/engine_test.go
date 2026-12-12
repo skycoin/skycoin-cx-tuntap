@@ -40,9 +40,12 @@ type memStore struct {
 	setUps  []bool // what SetUp was asked for, in order
 	loadErr error
 	setErr  error
-	keyErr  error
-	keyAsks int // how often Private was asked
-	private key.Private
+	// ksAsks counts the calls of SetKillSwitch; the ksFailAt one, from 1,
+	// is refused.
+	ksAsks, ksFailAt int
+	keyErr           error
+	keyAsks          int // how often Private was asked
+	private          key.Private
 }
 
 func newMemStore(t testing.TB, cfg state.Config) *memStore {
@@ -68,6 +71,20 @@ func (s *memStore) SetUp(up bool) error {
 		return s.setErr
 	}
 	s.cfg.Up = up
+	return nil
+}
+
+func (s *memStore) SetKillSwitch(on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ksAsks++
+	if s.setErr != nil {
+		return s.setErr
+	}
+	if s.ksAsks == s.ksFailAt {
+		return errDisk
+	}
+	s.cfg.KillSwitch = on
 	return nil
 }
 
@@ -382,18 +399,30 @@ func (tr *fakeTransport) lastSet() []transport.Peer {
 type fakeFirewall struct {
 	mu        sync.Mutex
 	ports     []uint16
+	tcpPorts  []uint16 // the ports of AllowHubTCP
 	removals  int
 	err       error // what AllowHub gives
 	removeErr error // what RemoveRule gives
 	adapters  []string
 	tunnelErr error  // what AllowTunnel gives
 	onTunnel  func() // called by AllowTunnel before it answers
+	// gone is how often the rule of the tunnel was taken away, and
+	// goneRefused what RemoveTunnelRule gives.
+	gone        int
+	goneRefused error
 }
 
 func (f *fakeFirewall) AllowHub(port uint16) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ports = append(f.ports, port)
+	return f.err
+}
+
+func (f *fakeFirewall) AllowHubTCP(port uint16) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tcpPorts = append(f.tcpPorts, port)
 	return f.err
 }
 
@@ -412,6 +441,20 @@ func (f *fakeFirewall) RemoveRule() error {
 	defer f.mu.Unlock()
 	f.removals++
 	return f.removeErr
+}
+
+func (f *fakeFirewall) RemoveTunnelRule() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gone++
+	return f.goneRefused
+}
+
+// tunnelGone is how often the rule of the tunnel was taken away.
+func (f *fakeFirewall) tunnelGone() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.gone
 }
 
 func (f *fakeFirewall) asked() []uint16 {
@@ -1954,7 +1997,7 @@ func TestUpStartsTheTransportWithTheKeyOfThisMachine(t *testing.T) {
 		Address: hubAddress, Endpoint: "192.0.2.1:51820"}}
 	if st.State != api.StateUp || st.Role != "client" || st.UDPPort != 0 ||
 		st.PublicKey != private.Public().String() ||
-		!slices.Equal(st.Peers, wantPeers) {
+		!samePeers(st.Peers, wantPeers) {
 		t.Errorf("the status is %+v, want the role client, the public key of "+
 			"this machine and the peer %+v", st, wantPeers[0])
 	}
@@ -2347,7 +2390,7 @@ func TestATransportThatStoppedByItselfTakesTheAdapterDown(t *testing.T) {
 	// The status says down at once; the engine takes the rest down and
 	// logs why a moment later.
 	waitFor(t, "the engine to take note", func() bool {
-		return strings.Contains(te.log.String(), "tuntap-cli up")
+		return strings.Contains(te.log.String(), "tuntap up")
 	})
 	st := te.e.Status()
 	if !strings.Contains(st.Error, "the transport stopped by itself") ||

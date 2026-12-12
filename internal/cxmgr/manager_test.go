@@ -41,6 +41,9 @@ type testFiles struct {
 	logs      map[string][]*testLog // what OpenLog gave, by instance
 	refuseLog bool                  // OpenLog fails then
 	removed   []string              // whose log RemoveLog was asked for
+	// whenLogOpens is called when the manager opens a log: after it took
+	// the program of the instance, and before it starts cx.
+	whenLogOpens func()
 }
 
 // testLog is the log of an instance as the manager got it. It says whether
@@ -78,6 +81,9 @@ func (f *testFiles) Dir() string { return f.dir }
 func (f *testFiles) OpenLog(name string) (io.WriteCloser, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.whenLogOpens != nil {
+		f.whenLogOpens()
+	}
 	if f.refuseLog {
 		return nil, errors.New("the log cannot be opened")
 	}
@@ -219,11 +225,12 @@ type fakeTree struct {
 	run     Run
 	problem string
 
-	mu     sync.Mutex
-	asks   int // how often it was asked to end
-	kills  int // how often it was killed
-	polite bool
-	end    chan Exit
+	mu      sync.Mutex
+	asks    int // how often it was asked to end
+	kills   int // how often it was killed
+	askedAt time.Time
+	polite  bool
+	end     chan Exit
 }
 
 func (t *fakeTree) PID() int        { return t.pid }
@@ -234,6 +241,7 @@ func (t *fakeTree) Ask() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.asks++
+	t.askedAt = time.Now()
 	if t.polite {
 		t.ends(Exit{}) // it ends by itself, as it was asked
 	}
@@ -892,8 +900,13 @@ func TestTheWaitBeforeARestartDoublesAndBeginsAgainAfterALongRun(t *testing.T) {
 // TestAProcessThatEndsAgainAndAgainIsWaitedForLongerEachTime: through the
 // manager, not through backoff alone.
 func TestAProcessThatEndsAgainAndAgainIsWaitedForLongerEachTime(t *testing.T) {
-	tm := newTestManagerWith(t, testStopTimeout, 30*time.Millisecond, 240*time.Millisecond,
-		testRestartRan)
+	// The first wait is long enough to be seen. The instance is "exited"
+	// for exactly as long as the wait lasts, and the test has to look in
+	// that time: with 30 ms it failed in the run of a whole suite, where
+	// other packages of tests run at the same time on a machine with two
+	// processors (R6).
+	const first, longest = 200 * time.Millisecond, 1600 * time.Millisecond
+	tm := newTestManagerWith(t, testStopTimeout, first, longest, testRestartRan)
 	tm.add(tm.instance("worker", "worker.cx", always))
 	tm.start("worker")
 	// The wait of a restart is known between two moments: it is not
@@ -920,7 +933,7 @@ func TestAProcessThatEndsAgainAndAgainIsWaitedForLongerEachTime(t *testing.T) {
 	}
 	// Each wait is about twice the one before, up to restartMax.
 	for n, w := range waits {
-		want := min(30*time.Millisecond<<n, 240*time.Millisecond)
+		want := min(first<<n, longest)
 		if w.shortest > want || w.longest < want {
 			t.Errorf("restart %d comes between %v and %v after the end, want %v (all: %v)",
 				n+1, w.shortest, w.longest, want, waits)
@@ -1096,6 +1109,120 @@ func TestALinkThatLeadsOutOfTheFolderOfTheCXProgramsIsRefused(t *testing.T) {
 	if tm.sys.started() != 0 {
 		t.Errorf("%d processes were started for links that lead out of the folder",
 			tm.sys.started())
+	}
+}
+
+// TestAProgramThatIsChangedWhileItIsStartedIsNotRun is S4-10. The manager
+// looks at the program in the folder, and cx opens its path a moment
+// later. What is put in its place in between is not run: the manager keeps
+// the file open, and looks at the path once more immediately before it
+// starts cx. The test makes the change when the manager opens the log,
+// which is after it took the program.
+func TestAProgramThatIsChangedWhileItIsStartedIsNotRun(t *testing.T) {
+	if err := os.Symlink("nothing", filepath.Join(t.TempDir(), "link")); err != nil {
+		t.Skipf("a link cannot be made on this system: %v", err)
+	}
+	const source = "package main\n"
+	// put moves what is at path out of the way and puts the link in its
+	// place. A file that is open can be renamed on every system we build
+	// for; a folder that holds an open file cannot on Windows.
+	link := func(to, path string) error {
+		if err := os.Rename(path, path+".before"); err != nil {
+			return err
+		}
+		return os.Symlink(to, path)
+	}
+	tests := []struct {
+		name, file string
+		// leadsOut says that what is there after the change is a link out
+		// of the folder: a start after it is refused too.
+		leadsOut bool
+		change   func(programs, outside string) error
+	}{
+		{"a-link-to-a-file", "prog.cx", true, func(programs, outside string) error {
+			return link(filepath.Join(outside, "prog.cx"), filepath.Join(programs, "prog.cx"))
+		}},
+		{"a-link-to-a-folder", "jobs/prog.cx", true, func(programs, outside string) error {
+			return link(outside, filepath.Join(programs, "jobs"))
+		}},
+		{"another-file", "prog.cx", false, func(programs, _ string) error {
+			path := filepath.Join(programs, "prog.cx")
+			if err := os.Rename(path, path+".before"); err != nil {
+				return err
+			}
+			return os.WriteFile(path, []byte(source), 0o600)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tm := newTestManager(t)
+			outside := t.TempDir()
+			for _, dir := range []string{tm.programs, outside} {
+				path := filepath.Join(dir, filepath.FromSlash(tt.file))
+				if dir == outside {
+					path = filepath.Join(dir, "prog.cx")
+				}
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tm.add(tm.instance(tt.name, tt.file))
+
+			var changed error
+			tm.files.whenLogOpens = func() { changed = tt.change(tm.programs, outside) }
+			_, err := tm.m.Start(tt.name)
+			tm.files.whenLogOpens = nil
+			if changed != nil {
+				// Windows does not let a folder be renamed while a file in
+				// it is open, and the manager holds the program open: the
+				// change cannot be made at all, and the program that was
+				// looked at is the one that runs.
+				if runtime.GOOS != "windows" {
+					t.Fatalf("the change could not be made: %v", changed)
+				}
+				t.Logf("the system refused the change while the manager held the "+
+					"program open: %v", changed)
+				if err != nil || tm.sys.started() != 1 {
+					t.Errorf("Start gave %v and %d processes, want the program that "+
+						"was looked at started", err, tm.sys.started())
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "was changed for another file, or for a link") {
+				t.Fatalf("Start gave %v, want that the program was changed while "+
+					"the instance was being started", err)
+			}
+			if tm.sys.started() != 0 {
+				t.Errorf("%d processes were started with a program that was changed",
+					tm.sys.started())
+			}
+			if st := tm.status(tt.name); st.State != StateStopped || st.Error == nil {
+				t.Errorf("the instance is %+v, want stopped, with the reason", st)
+			}
+			if given, closed := tm.files.logsGiven(tt.name), tm.files.closedLogs(tt.name); given != 1 || closed != 1 {
+				t.Errorf("%d logs were opened and %d closed, want 1 and 1: nothing "+
+					"stays open after a start that was refused", given, closed)
+			}
+
+			// And a start after it takes what is there now: a link out of
+			// the folder is refused when it is looked at, and another file
+			// in the folder is run.
+			_, err = tm.m.Start(tt.name)
+			switch {
+			case tt.leadsOut:
+				if err == nil || !strings.Contains(err.Error(),
+					"cannot be taken from the folder of the CX programs") || tm.sys.started() != 0 {
+					t.Errorf("the start after it gave %v and %d processes, want the "+
+						"link refused", err, tm.sys.started())
+				}
+			case err != nil || tm.sys.started() != 1:
+				t.Errorf("the start after it gave %v and %d processes, want the "+
+					"file that is in the folder now started", err, tm.sys.started())
+			}
+		})
 	}
 }
 

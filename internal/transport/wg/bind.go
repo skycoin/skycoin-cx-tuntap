@@ -32,7 +32,7 @@ const wsaEConnReset = syscall.Errno(10054)
 // SIO_UDP_CONNRESET (net/fd_windows.go). The bind of WireGuard on Windows
 // is not one of Go's net: it makes its sockets with registered I/O, and
 // the socket stays as WireGuard makes it (as with SO_EXCLUSIVEADDRUSE, in
-// port_windows.go). So the reset is taken out of what the receive gives
+// internal/netcfg/port_windows.go). So the reset is taken out of what the receive gives
 // WireGuard: the receive goes on after it, as it goes on after an error
 // that is temporary. The request of the socket that failed is put back by
 // the bind itself, before it gives the error.

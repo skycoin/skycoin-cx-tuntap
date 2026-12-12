@@ -86,10 +86,10 @@ func run() error {
 		{"go vet ./...", func() error { return gobuild.Run(goBin, root, []string{"vet", "./..."}) }},
 		{"go vet ./... with GOOS set for " + named,
 			func() error { return vetFor(goBin, root, others) }},
-		{"go vet with the tag production for windows/amd64, as tools/build builds tuntap-gui",
+		{"go vet with the tag production for windows/amd64, as tools/build builds tuntap",
 			func() error {
 				return gobuild.Run(goBin, root,
-					[]string{"vet", "-tags", "production", "./internal/desktop/", "./cmd/tuntap-gui/"},
+					[]string{"vet", "-tags", "production", "./internal/desktop/", "./cmd/tuntap/"},
 					"GOOS=windows", "GOARCH=amd64")
 			}},
 		{"go tool staticcheck ./...", func() error {

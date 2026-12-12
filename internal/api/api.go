@@ -15,7 +15,10 @@ const (
 	StatusPath = "/v1/status"
 	UpPath     = "/v1/up"
 	DownPath   = "/v1/down"
-	PeersPath  = "/v1/peers"
+	// KillSwitchPath is where the kill switch is turned (M6): PUT with
+	// {"on": true} or {"on": false}.
+	KillSwitchPath = "/v1/kill-switch"
+	PeersPath      = "/v1/peers"
 	// PeerPath is the path of the peer with the public key, which goes
 	// after it.
 	PeerPath = PeersPath + "/"
@@ -30,13 +33,21 @@ const (
 	// CXRunPath is the path that runs a program once.
 	CXRunPath = CXPath + "/run"
 	// CXNamePath is the path of the instance with the name, which goes
-	// after it, and after that start, stop, restart or logs.
+	// after it, and after that start, stop, restart, logs, open or close.
 	CXNamePath = CXPath + "/"
 	// CXFilesPath is the path of the list of the .cx files that an
 	// instance can run. It is not under /v1/cx: "files" can be the name
 	// of an instance.
 	CXFilesPath = "/v1/cx-files"
+	// CXRemotePath is the path that asks another machine of the tunnel
+	// for one of its CX instances (docs/design/CX-and-the-tunnel.md,
+	// section 6). It is not under /v1/cx either.
+	CXRemotePath = "/v1/cx-remote"
 )
+
+// CXRemoteMaxLines is the most lines of a log that another machine
+// sends, and what "cx remote ... logs" can ask for.
+const CXRemoteMaxLines = 200
 
 // What CXStatus.State says of an instance (docs/design/M4-cx-manager.md,
 // section 4).
@@ -104,11 +115,16 @@ type Status struct {
 	// brings the adapter up or down, for example through the minutes
 	// that Windows needs after a boot, or while a peer goes to the
 	// transport.
-	Busy    bool     `json:"busy"`
-	Adapter string   `json:"adapter"`
-	Address string   `json:"address"`
-	Routes  []string `json:"routes"`
-	MTU     int      `json:"mtu"`
+	Busy    bool   `json:"busy"`
+	Adapter string `json:"adapter"`
+	// Address is the address of this machine in the tunnel, and Address6
+	// or Address4 its second address when it has one: of the family of
+	// the key, and of the other family than Address (R6-02).
+	Address  string   `json:"address"`
+	Address6 string   `json:"address6,omitempty"`
+	Address4 string   `json:"address4,omitempty"`
+	Routes   []string `json:"routes"`
+	MTU      int      `json:"mtu"`
 	// Error is the last error of "up" or "down", or the error that the
 	// server retries while Busy. It is "" when there is none.
 	Error string `json:"error"`
@@ -122,8 +138,17 @@ type Status struct {
 	PublicKey string `json:"public_key"`
 	// UDPPort is the UDP port the transport listens on: for a hub the
 	// one config.json names, for a client one that the system chose. 0
-	// while the adapter is down.
+	// while the adapter is down, and with the transport on SSH, which
+	// has no UDP port.
 	UDPPort int `json:"udp_port"`
+	// Transport is how the packets go between this machine and its
+	// peers: "wireguard" or "ssh". "" when config.json could not be
+	// read.
+	Transport string `json:"transport"`
+	// TCPPort is the TCP port the transport on SSH listens on: the one
+	// of a hub. It is left out when there is none: with WireGuard, for a
+	// client (which only dials its hub), and while the adapter is down.
+	TCPPort int `json:"tcp_port,omitempty"`
 	// Peers are the peers of this machine, each with what the transport
 	// knows of it.
 	Peers []PeerStatus `json:"peers"`
@@ -134,14 +159,38 @@ type Status struct {
 	// up, for example a firewall rule that could not be made. "" when there
 	// is none.
 	Warning string `json:"warning"`
+	// FullTunnel says whether all traffic goes through the tunnel (M6):
+	// the routes have a default route.
+	FullTunnel bool `json:"full_tunnel"`
+	// KillSwitch is on when the network lock stays as it is when the
+	// tunnel goes down by itself, or the server dies (M6): nothing leaves
+	// the machine until the tunnel is up again.
+	KillSwitch bool `json:"kill_switch"`
+	// DNS are the DNS servers that the adapter uses while the tunnel is
+	// up. They are reached through the tunnel.
+	DNS []string `json:"dns"`
+	// Lock says whether the network lock is on (M6), and LockError what
+	// went wrong with it: "" when nothing did. It says too when config.json
+	// and the rules are apart (the kill switch).
+	Lock      bool   `json:"lock"`
+	LockError string `json:"lock_error,omitempty"`
+}
+
+// Switch is what turns a setting on or off in the body of a request.
+type Switch struct {
+	On bool `json:"on"`
 }
 
 // PeerStatus is one peer as "status" and "peers" say it.
 type PeerStatus struct {
 	// PublicKey is the public key of the peer, as 64 hex characters.
 	PublicKey string `json:"public_key"`
-	// Address is the address of the peer in the tunnel.
-	Address string `json:"address"`
+	// Address is the address of the peer in the tunnel, and Address6 or
+	// Address4 its second address when it has one, of the other family
+	// than Address (R6-02).
+	Address  string `json:"address"`
+	Address6 string `json:"address6,omitempty"`
+	Address4 string `json:"address4,omitempty"`
 	// Endpoint is where the peer is reached now: the one in config.json,
 	// or the one the transport learned from the packets of the peer. ""
 	// when none is known.
@@ -153,6 +202,40 @@ type PeerStatus struct {
 	// the transport.
 	TxBytes uint64 `json:"tx_bytes"`
 	RxBytes uint64 `json:"rx_bytes"`
+	// Online says whether the peer is there now: it made a handshake in
+	// the last three minutes (OnlineFor).
+	Online bool `json:"online"`
+	// Use is what the lists of this hub say of the peer, which is its
+	// client, for each address of the client in the tunnel (S6-05). Only
+	// a hub sends it.
+	Use []PeerUse `json:"use,omitempty"`
+}
+
+// OnlineFor is for how long after a handshake a peer counts as online. A
+// peer that is there makes a new handshake every two minutes while
+// packets go, and every 25 seconds a packet goes to keep the way open.
+const OnlineFor = 3 * time.Minute
+
+// PeerUse is what the lists of a hub say of one address of a client. On a
+// hub the lists say two things. They say what the clients reach through
+// the hub: a packet that the hub forwards is asked of them by its far
+// end, as on every machine. And they say which clients use the hub: a
+// client whose address the deny list names is forwarded nothing. What a
+// client reaches of the hub itself is asked by the address of the
+// client, as of every peer.
+type PeerUse struct {
+	// Address is the address of the client in the tunnel.
+	Address string `json:"address"`
+	// Forwarded says whether the hub forwards for the address: no rule of
+	// the deny list names it. DeniedBy is the rule that does.
+	Forwarded bool   `json:"forwarded"`
+	DeniedBy  string `json:"denied_by,omitempty"`
+	// Hub says whether the address reaches the hub itself. By says what
+	// in the lists says so, "deny", "allow" or "default", and Rule the
+	// rule, when it is one.
+	Hub  bool   `json:"hub"`
+	By   string `json:"by"`
+	Rule string `json:"rule,omitempty"`
 }
 
 // FilterStatus is what "status" says of the filter (playbook, M3).
@@ -215,7 +298,12 @@ type PeerConfig struct {
 	// PublicKey is the public key of the peer, as 64 hex characters.
 	PublicKey string `json:"public_key"`
 	// Address is the address of the peer in the tunnel: one address.
-	Address string `json:"address"`
+	// A peer with two has its second in Address6 when this one is of
+	// IPv4, and in Address4 when it is of IPv6: at most one of the two
+	// (R6-02).
+	Address  string `json:"address"`
+	Address6 string `json:"address6,omitempty"`
+	Address4 string `json:"address4,omitempty"`
 	// Endpoint is where the peer is reached: "address:port" or
 	// "name:port". It can be left out for a peer of a hub, which sends
 	// first.
@@ -241,6 +329,18 @@ type CXStatus struct {
 	// cx: a library, as "file", or one operation of one, as
 	// "cipher.HashStateNew", as "--enable" of cx takes them.
 	Enable []string `json:"enable"`
+	// Events names what the process is told of the tunnel, as lines on
+	// its standard input: "tunnel", "peers" and "conns"
+	// (docs/design/CX-and-the-tunnel.md, section 4).
+	Events []string `json:"events"`
+	// Control names what the program may ask of the server with a line
+	// of its output: "status", "lists", "peers" and "tunnel"
+	// (docs/design/CX-and-the-tunnel.md, section 5).
+	Control []string `json:"control"`
+	// Remote names the peers that may start and stop the instance from
+	// their machine, by their addresses in the tunnel, or is "any" for
+	// every peer (docs/design/CX-and-the-tunnel.md, section 6).
+	Remote []string `json:"remote"`
 	// Run says that the instance is a run: started with "cx run", and not
 	// in config.json. Left out when it is not.
 	Run bool `json:"run,omitempty"`
@@ -282,17 +382,21 @@ type CXExit struct {
 }
 
 // CXConfig is what "cx add" sends: an instance as config.json keeps it.
-// What is left out gets its value: no autostart, "never", 256 MiB, and no
-// library.
+// What is left out gets its value: no autostart, "never", 256 MiB, no
+// library, no event, no control, and open to no other machine.
 type CXConfig struct {
 	Name string   `json:"name"`
 	File string   `json:"file"`
 	Args []string `json:"args"`
-	// Autostart, Restart, Memory and Enable can be left out.
+	// Autostart, Restart, Memory, Enable, Events, Control and Remote can
+	// be left out.
 	Autostart bool     `json:"autostart"`
 	Restart   string   `json:"restart"`
 	Memory    uint64   `json:"memory"`
 	Enable    []string `json:"enable"`
+	Events    []string `json:"events"`
+	Control   []string `json:"control"`
+	Remote    []string `json:"remote"`
 }
 
 // CXRun is what "cx run" sends: a program to run once, with what the
@@ -300,9 +404,69 @@ type CXConfig struct {
 type CXRun struct {
 	File string   `json:"file"`
 	Args []string `json:"args"`
-	// Memory and Enable can be left out, as for CXConfig.
-	Memory uint64   `json:"memory"`
-	Enable []string `json:"enable"`
+	// Memory, Enable, Events and Control can be left out, as for
+	// CXConfig.
+	Memory  uint64   `json:"memory"`
+	Enable  []string `json:"enable"`
+	Events  []string `json:"events"`
+	Control []string `json:"control"`
+}
+
+// CXAccess is what "cx open" and "cx close" send: the peers that an
+// instance is opened or closed to, by their addresses in the tunnel, or
+// the one word "any" for every peer. To close, none is everybody too.
+type CXAccess struct {
+	Addresses []string `json:"addresses"`
+}
+
+// CXRemote is what "cx remote" sends: what the server of this machine
+// asks the server of another machine of the tunnel.
+type CXRemote struct {
+	// Address is the address of the other machine in the tunnel. It is
+	// that of a peer of this machine.
+	Address string `json:"address"`
+	// Port is the port that the other machine is asked at. Left out, it
+	// is the "cx.remote_port" of this machine, which is 51821 when
+	// config.json names none.
+	Port int `json:"port,omitempty"`
+	// Command is "list", "start", "stop", "restart" or "logs".
+	Command string `json:"command"`
+	// Name is the name of the instance on the other machine; none for
+	// the list.
+	Name string `json:"name,omitempty"`
+	// Lines is how many lines of the log are asked for, CXRemoteMaxLines
+	// at most. Left out, the other machine sends 50.
+	Lines int `json:"lines,omitempty"`
+}
+
+// CXRemoteAnswer is what the other machine answered.
+type CXRemoteAnswer struct {
+	// Address is the address that was asked.
+	Address string `json:"address"`
+	// Command is what was asked for.
+	Command string `json:"command"`
+	// Instances are the instances of the other machine that are open to
+	// this one, for the list; for start, stop and restart the one
+	// instance as it is after. A list, also when there is none.
+	Instances []CXRemoteInstance `json:"instances"`
+	// Lines are the last lines of what the instance printed, for logs.
+	Lines []string `json:"lines"`
+}
+
+// CXRemoteInstance is what another machine tells of one of its
+// instances: how it is, and nothing of what it runs.
+type CXRemoteInstance struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+	// StartedAt and EndedAt are as in CXStatus.
+	StartedAt string `json:"started_at,omitempty"`
+	EndedAt   string `json:"ended_at,omitempty"`
+	// Exit is how the process ended by itself; left out when it did not.
+	Exit *CXExit `json:"exit,omitempty"`
+	// Problem says that the process could not be started, or that
+	// something else is wrong with the instance; the log of the server
+	// of that machine says what.
+	Problem bool `json:"problem,omitempty"`
 }
 
 // Backend is what the handlers call. The engine is the backend.
@@ -310,6 +474,8 @@ type Backend interface {
 	Status() Status
 	Up(ctx context.Context) error
 	Down(ctx context.Context) error
+	// SetKillSwitch turns the kill switch on or off (M6).
+	SetKillSwitch(ctx context.Context, on bool) error
 	// AddPeer adds a peer while the adapter is up, and saves it in
 	// config.json. The error is Invalid, Conflict or NotFound for what the
 	// request got wrong; any other error is a fault of the server.
@@ -366,6 +532,21 @@ type Backend interface {
 	// CXFiles lists the .cx files that an instance can run, from the
 	// folder of the CX programs. It is a list, also when there is none.
 	CXFiles() ([]string, error)
+	// CXOpen opens the instance to the peers with the addresses, or to
+	// every peer with "any", and saves it in config.json: they may start
+	// and stop it from their machine. CXClose closes it to them again,
+	// and to everybody with no address or with "any". Both answer with
+	// the instance as it is after. The error is Invalid for what is no
+	// address, Conflict for a run, and NotFound for a name that no
+	// instance has.
+	CXOpen(ctx context.Context, name string, addresses []string) (CXStatus, error)
+	CXClose(ctx context.Context, name string, addresses []string) (CXStatus, error)
+	// CXRemote asks another machine of the tunnel for one of its CX
+	// instances, and returns what it answered. The error is Invalid for
+	// what cannot be asked, NotFound when the address is that of no
+	// peer, and Conflict when the tunnel is down, when the other machine
+	// refused, and for what the other machine said went wrong.
+	CXRemote(ctx context.Context, ask CXRemote) (CXRemoteAnswer, error)
 }
 
 // Error is the error of a request, in the one form of the API:

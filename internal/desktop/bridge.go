@@ -14,6 +14,7 @@ import (
 
 	"github.com/skycoin/tuntap/internal/api"
 	"github.com/skycoin/tuntap/internal/cli"
+	"github.com/skycoin/tuntap/internal/cxmgr"
 	"github.com/skycoin/tuntap/internal/ipc"
 	"github.com/skycoin/tuntap/internal/sign"
 	"github.com/skycoin/tuntap/internal/version"
@@ -39,11 +40,35 @@ const pollEvery = time.Second
 const askTimeout = 3 * time.Second
 
 // cliTimeout is how long a command of the CLI may take. "up" can take a
-// while after a boot, as for tuntap-cli.
+// while after a boot, as for tuntap.
 const cliTimeout = 2 * time.Minute
 
 // logLines is how many lines of the log of a program the window is given.
 const logLines = 1000
+
+// The limits of a call of the page (S5-16). The page has the word of the
+// run, and through "cli" the powers of the CLI, so these are no wall
+// against it. They keep a page that goes wrong from making the program
+// read, hold or hand on more than the window ever needs.
+const (
+	// maxWatchedLogs is how many logs the page may look at at once. The
+	// window shows one, in the sheet of a program. Each one is read from
+	// the service once a second (Poll).
+	maxWatchedLogs = 4
+	// maxCLIBytes is how long a command of the CLI may be, all its words
+	// together. The longest that the service takes is "cx add" with 16384
+	// bytes of arguments for the program (cxmgr.MaxArgsTotal).
+	maxCLIBytes = 64 << 10
+	// maxCopyBytes is the most text that goes to the clipboard at once.
+	// It is what one call of the page can carry: the runtime of Wails
+	// cuts a longer call into pieces, and the program refuses pieces
+	// (policy.go). The page cuts a longer text itself (app.js, COPY_MAX).
+	maxCopyBytes = 512 << 10
+	// maxCallBytes is how long the arguments of any call may be. The
+	// longest that the window makes is a copy of maxCopyBytes, and JSON
+	// makes a text at most six times as long.
+	maxCallBytes = 6*maxCopyBytes + 1024
+)
 
 // BridgeName is the name under which the page calls the bridge. It is the
 // Call of pageBridge, and not of Bridge: Wails binds every exported method
@@ -62,7 +87,11 @@ type Hooks struct {
 	SignIn    func() (bool, error)
 	SetSignIn func(bool) error
 	Copy      func(string) error
-	Pin       func(bool)
+	// Confirm shows the administrator a box of this program with text,
+	// and says whether the answer was yes. Before a change that the page
+	// asks for is made, the bridge asks here (consent.go).
+	Confirm func(text string) bool
+	Pin     func(bool)
 	// Minimize is the button of the window that is kept open: the window
 	// goes to the taskbar, and stays.
 	Minimize func()
@@ -88,6 +117,7 @@ func (h Hooks) missing() error {
 		{"asking about the sign-in task", h.SignIn != nil},
 		{"the sign-in task", h.SetSignIn != nil},
 		{"the clipboard", h.Copy != nil},
+		{"asking the administrator about a change", h.Confirm != nil},
 		{"the pin", h.Pin != nil},
 		{"minimizing the window", h.Minimize != nil},
 		{"hiding the window", h.Hide != nil},
@@ -106,10 +136,26 @@ func (h Hooks) missing() error {
 // own, new at every start, that the page is given: a call without it is
 // refused, so that nothing that is not the page this program opened can
 // ask.
+//
+// The word keeps out what comes through the page. It does not keep out a
+// program of the signed-in user, which can read it in the processes of the
+// web engine (S5-17). So a call that changes anything waits for the yes of
+// the administrator, in a box of this program (consent.go).
 type Bridge struct {
 	token  string
 	client *api.Client
 	hooks  Hooks
+	// clock is the time, for the answers of the administrator.
+	clock func() time.Time
+
+	// asking is held while the administrator is asked about a change: one
+	// box at a time. What is under it is read and written only with it
+	// held: noes is how many times in a row the answer was no, lastNo when
+	// the last one came, and quietUntil until when no change is asked.
+	asking     sync.Mutex
+	noes       int
+	lastNo     time.Time
+	quietUntil time.Time
 
 	mu      sync.Mutex
 	pinned  bool
@@ -137,7 +183,8 @@ func NewBridge(client *api.Client, hooks Hooks) (*Bridge, error) {
 	if _, err := rand.Read(b); err != nil {
 		return nil, fmt.Errorf("making the word of the bridge: %w", err)
 	}
-	return &Bridge{token: hex.EncodeToString(b), client: client, hooks: hooks}, nil
+	return &Bridge{token: hex.EncodeToString(b), client: client, hooks: hooks,
+		clock: time.Now}, nil
 }
 
 // Token is the word of this run. The app writes it into the page.
@@ -161,6 +208,11 @@ func (p *pageBridge) Call(token, name, args string) (string, error) {
 // argument that is not as it should be: what goes wrong in the service is
 // in the answer, for the page to say.
 //
+// A call that changes anything is made after the administrator said yes
+// to it in a box of this program (consent.go): a command of the CLI that
+// is more than a reading (changes), startService, openConfig and
+// setSignIn. The rest reads, or is of the window alone.
+//
 //	snapshot     {}                      the world, read now
 //	watch        {"conns": bool,         what the page looks at, and the world
 //	              "logs": [names]}       read for it
@@ -179,6 +231,34 @@ func (b *Bridge) Call(token, name, args string) (string, error) {
 	if subtle.ConstantTimeCompare([]byte(token), []byte(b.token)) != 1 {
 		return "", errors.New("this is not the page that the program opened")
 	}
+	return b.call(name, args, true)
+}
+
+// Tray is a call of the menu of the tray, with the names and the arguments
+// of Call. The menu is of this program and not of the page: Windows lets
+// no program below the administrator choose in it, so what it asks is
+// made without the box.
+func (b *Bridge) Tray(name, args string) (string, error) {
+	return b.call(name, args, false)
+}
+
+// call answers a call of the table of Call. page says that the page asks,
+// and not the program itself: then a change waits for the yes of the
+// administrator.
+func (b *Bridge) call(name, args string, page bool) (string, error) {
+	// refused is the answer to a change that the administrator did not
+	// say yes to, and whether there is one.
+	refused := func(change string) (string, bool) {
+		if !page {
+			return "", false
+		}
+		why := b.consent(change)
+		return why, why != ""
+	}
+	if len(args) > maxCallBytes {
+		return "", fmt.Errorf("%w: they are %d bytes, and a call has at most %d",
+			errArgs, len(args), maxCallBytes)
+	}
 	var nothing struct{}
 	switch name {
 	case "snapshot":
@@ -191,15 +271,21 @@ func (b *Bridge) Call(token, name, args string) (string, error) {
 		if err := decode(args, &w); err != nil {
 			return "", err
 		}
+		if err := w.check(); err != nil {
+			return "", err // and what the page looked at before stays
+		}
 		b.mu.Lock()
 		b.watched = w
 		b.mu.Unlock()
 		return b.answer(b.world(w))
 	case "cli":
-		return b.runCLI(args)
+		return b.runCLI(args, page)
 	case "startService":
 		if err := decode(args, &nothing); err != nil {
 			return "", err
+		}
+		if why, no := refused("start the service of tuntap"); no {
+			return b.answer(failed{Error: why})
 		}
 		if err := b.hooks.StartService(); err != nil {
 			b.hooks.Logf("starting the service: %v", err)
@@ -212,8 +298,13 @@ func (b *Bridge) Call(token, name, args string) (string, error) {
 		if err := decode(args, &nothing); err != nil {
 			return "", err
 		}
+		// The folder is opened by Explorer with the rights of the user of
+		// the desktop: nothing is changed, and nothing is asked.
 		open := b.hooks.OpenFolder
 		if name == "openConfig" {
+			if why, no := refused("open config.json in Notepad, with the rights of an administrator"); no {
+				return b.answer(failed{Error: why})
+			}
 			open = b.hooks.OpenConfig
 		}
 		if err := open(); err != nil {
@@ -225,6 +316,13 @@ func (b *Bridge) Call(token, name, args string) (string, error) {
 		var on flag
 		if err := decode(args, &on); err != nil {
 			return "", err
+		}
+		change := "do not open tuntap at sign-in any more"
+		if on.On {
+			change = "open tuntap at sign-in, with the rights of an administrator"
+		}
+		if why, no := refused(change); no {
+			return b.answer(failed{Error: why})
 		}
 		if err := b.hooks.SetSignIn(on.On); err != nil {
 			b.hooks.Logf("setSignIn(%v): %v", on.On, err)
@@ -256,6 +354,10 @@ func (b *Bridge) Call(token, name, args string) (string, error) {
 		}
 		if err := decode(args, &c); err != nil {
 			return "", err
+		}
+		if len(c.Text) > maxCopyBytes {
+			return b.answer(failed{Error: fmt.Sprintf("The text is %d bytes, and at most "+
+				"%d are copied at once. Nothing is copied.", len(c.Text), maxCopyBytes)})
 		}
 		if err := b.hooks.Copy(c.Text); err != nil {
 			b.hooks.Logf("copy: %v", err)
@@ -334,9 +436,10 @@ type cliResult struct {
 	World *world `json:"world,omitempty"`
 }
 
-// runCLI runs a command of the CLI, as tuntap-cli runs it, in this
-// process.
-func (b *Bridge) runCLI(args string) (string, error) {
+// runCLI runs a command of the CLI, as tuntap runs it, in this
+// process. page says that the page asks: then a command that changes
+// anything is shown to the administrator first, and run after a yes.
+func (b *Bridge) runCLI(args string, page bool) (string, error) {
 	var a struct {
 		Argv []string `json:"argv"`
 		Line string   `json:"line"`
@@ -351,10 +454,37 @@ func (b *Bridge) runCLI(args string) (string, error) {
 	case a.Line != "":
 		argv = splitLine(a.Line)
 	}
+	// A command that is too long is not run, and is answered as the CLI
+	// answers what is no command: with the code 2, and why.
+	size := len(a.Line)
+	for _, word := range a.Argv {
+		size += len(word) + 1
+	}
+	if size > maxCLIBytes {
+		return b.answer(cliResult{Code: 2, Err: fmt.Sprintf("tuntap: the command is %d "+
+			"bytes long, and at most %d are run.\n", size, maxCLIBytes)})
+	}
+	// The command is read once, before anything is asked, and what was
+	// read is what is run after the yes. Reading it asks nothing of the
+	// service or of the machine (cli.Parse). What is no command (a word
+	// that is none, a word too many, a flag that is not known) has
+	// nothing that is run, and so no change to say yes to: it is answered
+	// as in a terminal, with the code 2 and why, and no box is shown.
 	var out, errOut strings.Builder
+	command, code := cli.Parse(argv, &out, &errOut)
+	if command == nil {
+		return b.answer(cliResult{Code: code, Out: out.String(), Err: errOut.String()})
+	}
+	if page && changes(argv) {
+		// The words are shown as they are run, also when they came as a
+		// line: the line is cut into them above.
+		if why := b.consentWith(commandText(argv), b.mayAsk(argv)); why != "" {
+			return b.answer(cliResult{Code: 1, Err: "tuntap: " + why + "\n"})
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), cliTimeout)
 	defer cancel()
-	code := cli.Run(ctx, b.client, cliTimeout, argv, &out, &errOut)
+	code = command.Run(ctx, b.client, cliTimeout, &out, &errOut)
 	result := cliResult{Code: code, Out: out.String(), Err: errOut.String()}
 	// The code 2 is of a command that is not one: nothing was asked of
 	// the service, so there is nothing to read again.
@@ -366,8 +496,14 @@ func (b *Bridge) runCLI(args string) (string, error) {
 	return b.answer(result)
 }
 
-// changes says whether the command can change anything of the tunnel: the
-// page is given the world after it, and the tray is told.
+// changes says whether the command can change anything: of the tunnel, of
+// the service or of this machine. Then the page is given the world after
+// it, the tray is told, and, when the page asks, the administrator says
+// yes first (S5-17). So it names the commands that only read, and takes
+// every other one for a change: a command that the CLI runs and that is
+// not known here is asked about, and is not run unseen. It is asked of
+// what the CLI read as a command (runCLI): a word that is no command is
+// not run at all.
 func changes(argv []string) bool {
 	if len(argv) == 0 {
 		return false
@@ -378,6 +514,8 @@ func changes(argv []string) bool {
 		return false
 	case "peer", "allow", "deny":
 		return len(argv) < 2 || argv[1] != "list"
+	case "kill-switch", "sign-in":
+		return len(argv) > 1 // alone it only says whether it is on
 	case "cx":
 		return len(argv) < 2 ||
 			(argv[1] != "list" && argv[1] != "files" && argv[1] != "logs")
@@ -449,6 +587,22 @@ type watch struct {
 	Logs  []string `json:"logs"`
 }
 
+// check refuses a watch that asks for more than the window shows: more
+// logs than maxWatchedLogs, or the log of a name that no program can have.
+// Such a name is not asked of the service at all.
+func (w watch) check() error {
+	if len(w.Logs) > maxWatchedLogs {
+		return fmt.Errorf("%w: %d logs are asked for, and the window looks at %d at most",
+			errArgs, len(w.Logs), maxWatchedLogs)
+	}
+	for _, name := range w.Logs {
+		if !cxmgr.ValidName(name) {
+			return fmt.Errorf("%w: a log is asked for by a name that no program can have", errArgs)
+		}
+	}
+	return nil
+}
+
 // world is what the window shows, in the shape of the design of the
 // window (new-app-ui/data.js): the fields of the API, with the times in
 // milliseconds since 1970. The private key is nowhere in it.
@@ -488,29 +642,49 @@ type failure struct {
 // status, peer, filter, conn, cx and cxExit are what the API sends, with
 // the times in milliseconds since 1970, and 0 when there was none.
 type status struct {
-	Version   string   `json:"version"`
-	State     string   `json:"state"`
-	Busy      bool     `json:"busy"`
-	Adapter   string   `json:"adapter"`
+	Version string `json:"version"`
+	State   string `json:"state"`
+	Busy    bool   `json:"busy"`
+	Adapter string `json:"adapter"`
+	// Address is the address of this machine in the tunnel; Address6 or
+	// Address4 its second address when it has one (R6-02).
 	Address   string   `json:"address"`
+	Address6  string   `json:"address6,omitempty"`
+	Address4  string   `json:"address4,omitempty"`
 	Routes    []string `json:"routes"`
 	MTU       int      `json:"mtu"`
 	Error     string   `json:"error"`
 	Role      string   `json:"role"`
 	PublicKey string   `json:"public_key"`
 	UDPPort   int      `json:"udp_port"`
-	Peers     []peer   `json:"peers"`
-	Filter    filter   `json:"filter"`
-	Warning   string   `json:"warning"`
+	// Transport is "wireguard" or "ssh", and TCPPort the port that the
+	// transport on SSH listens on, on a hub.
+	Transport string `json:"transport"`
+	TCPPort   int    `json:"tcp_port"`
+	Peers     []peer `json:"peers"`
+	Filter    filter `json:"filter"`
+	Warning   string `json:"warning"`
+	// What full-tunnel mode adds (M6).
+	FullTunnel bool     `json:"full_tunnel"`
+	KillSwitch bool     `json:"kill_switch"`
+	DNS        []string `json:"dns"`
+	Lock       bool     `json:"lock"`
+	LockError  string   `json:"lock_error,omitempty"`
 }
 
 type peer struct {
 	PublicKey     string `json:"public_key"`
 	Address       string `json:"address"`
+	Address6      string `json:"address6,omitempty"`
+	Address4      string `json:"address4,omitempty"`
 	Endpoint      string `json:"endpoint"`
 	LastHandshake int64  `json:"last_handshake"`
 	TxBytes       uint64 `json:"tx_bytes"`
 	RxBytes       uint64 `json:"rx_bytes"`
+	// Online and Use are as the API gives them: whether the peer is there
+	// now and, on a hub, what the lists say of this client (S6-05).
+	Online bool          `json:"online"`
+	Use    []api.PeerUse `json:"use,omitempty"`
 }
 
 type filter struct {
@@ -542,6 +716,13 @@ type cx struct {
 	Restart   string   `json:"restart"`
 	Memory    uint64   `json:"memory"`
 	Enable    []string `json:"enable"`
+	// What the instance may do for as long as its program runs: the kinds
+	// of events it is told, the words of what it may ask of tuntap, and
+	// the peers that may start and stop it from their machine ("any" for
+	// every peer). The page prints them under the program (CXT-01).
+	Events    []string `json:"events"`
+	Control   []string `json:"control"`
+	Remote    []string `json:"remote"`
 	Run       bool     `json:"run,omitempty"`
 	State     string   `json:"state"`
 	PID       int      `json:"pid"`
@@ -626,7 +807,7 @@ func failureOf(err error) *failure {
 	case errors.Is(err, ipc.ErrNotRunning):
 		return &failure{Code: 503, Text: "The tuntap service is not running."}
 	case errors.Is(err, ipc.ErrDenied):
-		// Only when tuntap-gui does not run as administrator.
+		// Only when tuntap does not run as administrator.
 		return &failure{Code: 403, Text: "The service answers only programs that run as administrator."}
 	}
 	return &failure{Code: 500, Text: "The service did not answer: " + err.Error()}
@@ -637,17 +818,24 @@ func statusOf(st api.Status) *status {
 	out := &status{
 		Version: st.Version, State: st.State, Busy: st.Busy, Adapter: st.Adapter,
 		Address: st.Address, MTU: st.MTU, Error: st.Error, Role: st.Role,
+		Address6: st.Address6, Address4: st.Address4,
 		PublicKey: st.PublicKey, UDPPort: st.UDPPort, Warning: st.Warning,
+		Transport: st.Transport, TCPPort: st.TCPPort,
 		Peers: []peer{}, Filter: filter{Default: st.Filter.Default},
 	}
+	out.FullTunnel, out.KillSwitch, out.Lock = st.FullTunnel, st.KillSwitch, st.Lock
+	out.LockError = st.LockError
 	out.Routes = listOrEmpty(st.Routes)
+	out.DNS = listOrEmpty(st.DNS)
 	out.Filter.Allow = listOrEmpty(st.Filter.Allow)
 	out.Filter.Deny = listOrEmpty(st.Filter.Deny)
 	for _, p := range st.Peers {
 		out.Peers = append(out.Peers, peer{
 			PublicKey: p.PublicKey, Address: p.Address, Endpoint: p.Endpoint,
+			Address6: p.Address6, Address4: p.Address4,
 			LastHandshake: millis(p.LastHandshake),
-			TxBytes:       p.TxBytes, RxBytes: p.RxBytes})
+			TxBytes:       p.TxBytes, RxBytes: p.RxBytes,
+			Online: p.Online, Use: p.Use})
 	}
 	return out
 }
@@ -681,7 +869,9 @@ func cxsOf(list []api.CXStatus) []cx {
 		one := cx{
 			Name: i.Name, File: i.File, Args: listOrEmpty(i.Args),
 			Autostart: i.Autostart, Restart: i.Restart, Memory: i.Memory,
-			Enable: listOrEmpty(i.Enable), Run: i.Run, State: i.State, PID: i.PID,
+			Enable: listOrEmpty(i.Enable), Events: listOrEmpty(i.Events),
+			Control: listOrEmpty(i.Control), Remote: listOrEmpty(i.Remote),
+			Run: i.Run, State: i.State, PID: i.PID,
 			Error: i.Error, Warning: i.Warning,
 			StartedAt: millis(i.StartedAt), EndedAt: millis(i.EndedAt),
 			RestartAt: millis(i.RestartAt), Restarts: i.Restarts,

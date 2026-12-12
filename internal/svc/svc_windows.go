@@ -23,6 +23,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/skycoin/tuntap/internal/device"
+	"github.com/skycoin/tuntap/internal/lock"
 	"github.com/skycoin/tuntap/internal/state"
 )
 
@@ -38,10 +39,10 @@ var ErrNotInProgramFolder = errors.New(
 	"the program files are not in Program Files")
 
 // requiredFiles must be in the program folder. wintun.dll sits next to
-// tuntap-server.exe: the Go binding loads it only from there and from
+// tuntap.exe: the Go binding loads it only from there and from
 // System32.
 var requiredFiles = []string{
-	"tuntap-server.exe", "tuntap-cli.exe", "wintun.dll",
+	"tuntap.exe", "wintun.dll",
 }
 
 // The protection that install gives the program folder and its files:
@@ -132,6 +133,15 @@ func install(opts InstallOptions) (err error) {
 	if err := firewallFor(cfg); err != nil {
 		return err
 	}
+	// When the install fails from here on and no server of tuntap runs,
+	// the rules go again: no port stays open with nothing listening behind
+	// it, and no rule lets what nothing filtered come in (S4-12). A server
+	// of before, which the failure left running, keeps them: it listens.
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, rulesUnlessServerRuns())
+		}
+	}()
 
 	// A service has no console: what goes wrong before there is a log
 	// file goes to the event log. The source is made once: a second
@@ -165,10 +175,12 @@ func install(opts InstallOptions) (err error) {
 		DisplayName:  Name,
 		Description:  "tuntap: the virtual network adapter and its control API",
 	}
+	var wasRunning bool
 	s, err := m.OpenService(Name)
 	switch {
 	case err == nil:
 		defer func() { err = closeError(err, "the service", s.Close()) }()
+		wasRunning = serviceRuns(mustQuery(s))
 		config.BinaryPathName = syscall.EscapeArg(exe) + " " + ServiceCommand
 		config.ServiceStartName = "LocalSystem"
 		if err := s.UpdateConfig(config); err != nil {
@@ -196,14 +208,115 @@ func install(opts InstallOptions) (err error) {
 		return fmt.Errorf(
 			"making Windows start the service again after an error: %w", err)
 	}
-	if err := s.Start(); err != nil &&
-		!errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
+	// A service that ran is started anew: what it ran is a version before
+	// this one (another program, as tuntap-server.exe, or these files before
+	// they were replaced), and after the install the program of the install
+	// is to answer. It is stopped after the settings took, so that a
+	// service that refuses the change keeps running.
+	if wasRunning {
+		if err := stopService(s, stopTimeout); err != nil {
+			return fmt.Errorf("the service is installed, but the one that "+
+				"ran, of the version before, could not be stopped: %w", err)
+		}
+	}
+	if err := s.Start(); err != nil {
 		return fmt.Errorf("starting the service: %w", err)
 	}
 	if err := waitService(s, svc.Running, startTimeout); err != nil {
 		return fmt.Errorf("the service did not come up: %w", err)
 	}
+
+	// The task that starts the program at sign-in is made anew for this
+	// program when a version before the one program made it, for
+	// tuntap-gui.exe. What goes wrong there is said, and does not keep the
+	// install from going well: "tuntap sign-in on" makes the task.
+	if err := bringSignInTo(exe); err != nil {
+		logPrintf("install: the task that starts tuntap at sign-in starts "+
+			"another program, and could not be made anew: %v", err)
+	}
+
+	// The PATH of the machine comes at the end, when everything else is
+	// there: a PATH to a folder with no program in it would be a way to
+	// nowhere. It is changed only when the folder is not in it (M6).
+	folder := filepath.Dir(exe)
+	if _, err := addToPath(folder); err != nil {
+		return fmt.Errorf("the service is installed, but the PATH of the "+
+			"machine could not be changed to hold %s: %w", folder, err)
+	}
 	return nil
+}
+
+// What install and uninstall do with the PATH, what install does for the
+// sign-in task, and how the adapter is taken away at an uninstall. Tests
+// stand in for them.
+var (
+	addToPath       = AddProgramFolderToPath
+	removeFromPath  = RemoveProgramFolderFromPath
+	removeTheDevice = device.Remove
+	// bringSignInTo makes the task of the sign-in anew for this program when
+	// it starts another program of the folder (an older tuntap-gui.exe).
+	bringSignInTo = moveSignInTaskTo
+)
+
+// serverRunsHere says whether a server of tuntap runs on this machine: the
+// service has a process.
+func serverRunsHere() (runs bool, err error) {
+	m, err := mgr.Connect()
+	if err != nil {
+		return false, fmt.Errorf("reaching the service control manager: %w", err)
+	}
+	defer func() {
+		err = closeError(err, "the connection to the service control manager",
+			m.Disconnect())
+	}()
+	s, err := m.OpenService(Name)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("opening the service: %w", err)
+	}
+	defer func() { err = closeError(err, "the service", s.Close()) }()
+	st, err := s.Query()
+	if err != nil {
+		return false, err
+	}
+	return serviceRuns(st), nil
+}
+
+// rulesUnlessServerRuns takes both rules of the firewall away when no
+// server of tuntap runs: a rule is for a server that listens behind it.
+// When that cannot be said, they go all the same: a rule too few is made at
+// the next start, and one with nothing behind it stays until then.
+func rulesUnlessServerRuns() error {
+	runs, err := serverRunsHere()
+	if err == nil && runs {
+		return nil
+	}
+	return errors.Join(err, (Firewall{}).RemoveRules())
+}
+
+// moveSignInTaskTo makes the task of the sign-in anew for exe when it starts
+// another program from the folder of the programs: that is what the task of
+// a version before the one program says (tuntap-gui.exe). A task that starts
+// another program is not ours, and is left. A task for exe already is left
+// as it is.
+func moveSignInTaskTo(exe string) error {
+	task, there, err := signInTask()
+	if err != nil || !there {
+		return err
+	}
+	if taskStarts(task, exe) {
+		return nil
+	}
+	folder, err := programFolder()
+	if err != nil {
+		return err
+	}
+	if !taskStarts(task, folder+string(filepath.Separator)) {
+		return nil // not ours to change
+	}
+	return setSignIn(true)
 }
 
 // protectProgramFolder checks that the program files are where only
@@ -266,21 +379,7 @@ func uninstall() (err error) {
 	}
 	if s != nil {
 		defer func() { err = closeError(err, "the service", s.Close()) }()
-		st, err := s.Query()
-		if err != nil {
-			return fmt.Errorf("checking whether the service is running: %w", err)
-		}
-		if st.State != svc.Stopped && st.State != svc.StopPending {
-			_, err := s.Control(svc.Stop)
-			// A stop that Windows got already is not an error:
-			// the service is stopping.
-			if err != nil &&
-				!errors.Is(err, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL) &&
-				!errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
-				return fmt.Errorf("asking the service to stop: %w", err)
-			}
-		}
-		if err := waitService(s, svc.Stopped, stopTimeout); err != nil {
+		if err := stopService(s, stopTimeout); err != nil {
 			return fmt.Errorf("the service did not stop: %w", err)
 		}
 		if err := s.Delete(); err != nil {
@@ -288,26 +387,87 @@ func uninstall() (err error) {
 		}
 	}
 
-	// With the service gone the adapter is gone too: it exists only
-	// while the server runs. One that a crash left is removed now.
-	if err := device.Remove(device.Name); err != nil {
+	// The rules go with the service, and first of what is left. The ones
+	// of the firewall: no port stays open for a program that is not there,
+	// and no rule lets what it let pass come in. The ones of the network
+	// lock that stay (the kill switch on) (M6): no rule of ours is left in
+	// the system. Each goes although the other cannot, and although the
+	// adapter cannot be taken away (S4-12).
+	var errs []error
+	errs = append(errs, (Firewall{}).RemoveRules())
+	if _, err := (lock.Locker{}).Disable(); err != nil {
+		errs = append(errs, fmt.Errorf("the service is gone, but the rules of "+
+			"the network lock could not all be taken off: %w", err))
+	}
+	if err := errors.Join(errs...); err != nil {
 		return err
 	}
-	// And the firewall rules go with the service: no port stays open for
-	// a program that is not there, and no rule lets what it let pass come
-	// in.
-	if err := (Firewall{}).RemoveRules(); err != nil {
+	// With the service gone the adapter is gone too: it exists only
+	// while the server runs. One that a crash left is removed now.
+	if err := removeTheDevice(device.Name); err != nil {
 		return err
 	}
 	if err := eventlog.Remove(Name); err != nil &&
 		!errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
 		return fmt.Errorf("removing %s as a source of the event log: %w", Name, err)
 	}
-	// And the task that starts tuntap-gui at sign-in goes with the service:
+	// And the task that starts tuntap at sign-in goes with the service:
 	// there is nothing left for it to control.
 	if err := removeSignInWithService(); err != nil {
 		return fmt.Errorf("the service is gone, but the task that starts "+
-			"tuntap-gui at sign-in could not be taken away: %w", err)
+			"tuntap at sign-in could not be taken away: %w", err)
+	}
+	// And the folder of the programs goes out of the PATH of the machine
+	// (M6). It stays in when the service was not installed from it.
+	folder, err := programFolder()
+	if err != nil {
+		return err
+	}
+	if _, err := removeFromPath(folder); err != nil {
+		return fmt.Errorf("the service is gone, but the folder %s could not "+
+			"be taken out of the PATH of the machine: %w", folder, err)
+	}
+	return nil
+}
+
+// serviceRuns says whether the service has a process: it is starting,
+// running, pausing or paused. Stopping and stopped it has none to speak of.
+func serviceRuns(st svc.Status) bool {
+	switch st.State {
+	case svc.Stopped, svc.StopPending:
+		return false
+	}
+	return true
+}
+
+// mustQuery is the state of the service; install has just opened it.
+func mustQuery(s *mgr.Service) svc.Status {
+	st, err := s.Query()
+	if err != nil {
+		return svc.Status{State: svc.Stopped}
+	}
+	return st
+}
+
+// stopService asks the service to stop, unless it is stopped or stopping,
+// and waits until it has.
+func stopService(s *mgr.Service, timeout time.Duration) error {
+	st, err := s.Query()
+	if err != nil {
+		return fmt.Errorf("checking whether the service is running: %w", err)
+	}
+	if st.State == svc.Stopped {
+		return nil
+	}
+	if st.State != svc.StopPending {
+		if _, err := s.Control(svc.Stop); err != nil &&
+			!errors.Is(err, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL) &&
+			!errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
+			return fmt.Errorf("asking the service to stop: %w", err)
+		}
+	}
+	if err := waitService(s, svc.Stopped, timeout); err != nil {
+		return fmt.Errorf("it did not stop: %w", err)
 	}
 	return nil
 }
@@ -370,7 +530,7 @@ func runService(run RunFunc) error {
 	if !inService {
 		return errors.New(
 			`this program was not started by Windows as a service. ` +
-				`To run the server in a console, use "tuntap-server run"`)
+				`To run the server in a console, use "tuntap run"`)
 	}
 	return svc.Run(Name, &handler{run: run})
 }
@@ -511,14 +671,17 @@ func logClose(what string, c io.Closer) {
 	}
 }
 
-func runConsole(run RunFunc) error {
+func runConsole(to io.Writer, run RunFunc) error {
+	if to == nil {
+		to = os.Stderr
+	}
 	ctx, stop := signal.NotifyContext(context.Background(),
 		os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	fmt.Fprintln(os.Stderr,
-		"tuntap-server runs in this console until Ctrl+C is pressed.")
+	fmt.Fprintln(to,
+		"the service of tuntap runs in this console until Ctrl+C is pressed.")
 	return run(ctx, func() {
-		fmt.Fprintln(os.Stderr,
-			"tuntap-server is ready: the CLI can connect now.")
+		fmt.Fprintln(to,
+			"the service of tuntap is ready: commands can connect now.")
 	})
 }

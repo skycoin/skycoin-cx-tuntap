@@ -75,7 +75,7 @@ func newRealCX(t testing.TB, times ...time.Duration) *cxTest {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return newCXTest(t, cx, programs, times...)
+	return newCXTest(t, cx, programsFor(t, programs), times...)
 }
 
 // TestTheCXOfTheRepositoryIsTheVersionTheTestsName: third_party/cx has
@@ -234,6 +234,10 @@ func TestAProgramCannotLeaveItsSandbox(t *testing.T) {
 		[]byte("inside"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// An administrator put the file there, in a folder that only
+	// administrators reach, as every folder in the state folder is before
+	// its instance starts. The start gives it to the instance.
+	closedAsOnAServer(t, folder)
 
 	pid := ct.start(def).PID
 	if st := ct.isExited("escape"); st.Exit.Code != 0 {

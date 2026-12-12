@@ -1,4 +1,4 @@
-// Package winres makes the resources of tuntap-gui for Windows: the
+// Package winres makes the resources of tuntap for Windows: the
 // section of an object file that the Go linker puts into the program as its
 // .rsrc section. It holds the application manifest, which makes Windows ask
 // for administrator rights when the program starts, and the icon of the

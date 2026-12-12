@@ -20,6 +20,12 @@ const MaxLogSize = 1 << 20
 
 // MaxLogLine is how much of one line of a log "cx logs" shows. A program
 // can print a line as long as its log file.
+//
+// It is also the longest line that the log of the server takes
+// (Store.OpenLog): a longer one is cut there, and says so. A line of the
+// server is short by itself; one that is not has text in it that came from
+// outside, and eight lines of 256 KiB would push everything else out of
+// both files of the log (SSH-05 of the security review of 2026-12-13).
 const MaxLogLine = 4096
 
 // fileAppender opens a file at its end for writing and makes it when
@@ -37,6 +43,10 @@ type Log struct {
 	path       string
 	max        int64
 	openAppend fileAppender
+	// lineMost is the longest line that is written, or 0 for no limit of
+	// its own. What is written at once is one line (log.Logger writes
+	// so).
+	lineMost int
 
 	mu     sync.Mutex
 	f      *os.File
@@ -86,6 +96,10 @@ func (l *Log) Write(p []byte) (int, error) {
 	if l.closed {
 		return 0, os.ErrClosed
 	}
+	whole := len(p)
+	if l.lineMost > 0 && len(p) > l.lineMost {
+		p = shortLine(p, l.lineMost)
+	}
 	if int64(len(p)) > l.max {
 		p = p[:l.max]
 	}
@@ -103,7 +117,20 @@ func (l *Log) Write(p []byte) (int, error) {
 	}
 	n, err := l.f.Write(p)
 	l.size += int64(n)
+	if err == nil && n == len(p) && l.lineMost > 0 {
+		n = whole // all of it was taken: what was cut is not asked for again
+	}
 	return n, err
+}
+
+// shortLine is a line that is longer than most as the log takes it: its
+// beginning, and how long it was.
+func shortLine(line []byte, most int) []byte {
+	said := fmt.Sprintf(" ... (this line was %d bytes long, and is cut)\n", len(line))
+	keep := max(most-len(said), 0)
+	cut := make([]byte, 0, keep+len(said))
+	cut = append(cut, bytes.ToValidUTF8(line[:keep], nil)...)
+	return append(cut, said...)
 }
 
 // rotate makes the file before it of the current log file, and starts a

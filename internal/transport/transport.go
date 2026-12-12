@@ -62,13 +62,15 @@ type Transport interface {
 	Close() error
 }
 
-// PortError is the error of a transport that could not listen on the UDP
-// port it was given. As a rule another program has the port, and trying
-// again a second later cannot change that: the engine stops trying and says
-// why.
+// PortError is the error of a transport that could not listen on the port
+// it was given. As a rule another program has the port, and trying again a
+// second later cannot change that: the engine stops trying and says why.
 type PortError struct {
-	// Port is the UDP port that could not be listened on.
+	// Port is the port that could not be listened on.
 	Port uint16
+	// TCP says that it is a TCP port, as the transport on SSH has. The
+	// port of WireGuard is a UDP port.
+	TCP bool
 	// Err is why: what was asked and what it said.
 	Err error
 }
@@ -77,9 +79,13 @@ func (e *PortError) Error() string {
 	// The errors of Windows end with a full stop. The sentence goes on
 	// after it, with one.
 	why := strings.TrimSuffix(fmt.Sprint(e.Err), ".")
-	return fmt.Sprintf("cannot listen on the UDP port %d: %s. Another program "+
+	kind := "UDP"
+	if e.TCP {
+		kind = "TCP"
+	}
+	return fmt.Sprintf("cannot listen on the %s port %d: %s. Another program "+
 		"may have the port; give the hub another port in config.json",
-		e.Port, why)
+		kind, e.Port, why)
 }
 
 // Unwrap is why the port could not be listened on.
@@ -131,6 +137,12 @@ type PeerStatus struct {
 	// LastHandshake is when the last handshake with the peer ended. The
 	// zero time when there was none since the transport started.
 	LastHandshake time.Time
+	// Ended says that the transport knows that the peer is not connected
+	// now, although its last handshake was a moment ago: a transport on a
+	// connection knows when the connection has ended. A transport without
+	// connections, as the one on WireGuard, never says it: there the last
+	// handshake is all that is known.
+	Ended bool
 	// TxBytes went to the peer, and RxBytes came from it: whole packets
 	// of the transport, as the transport counts them.
 	TxBytes uint64

@@ -35,6 +35,7 @@ Starting decisions (from the proposal):
     can be added.
   - "All system traffic" (full tunnel and network lock) is the second
     part of milestone M6. Confirm it with the boss before starting it.
+    Confirmed by the owner on 2026-12-10.
 
 
 ======================================================================
@@ -44,7 +45,8 @@ Starting decisions (from the proposal):
 Build rules (self-contained, offline, dependencies in the repo)
 
   B1. One Go version, fixed in go.mod ("go" and "toolchain" lines).
-      The current release is Go 1.27.4.
+      The current release is Go 1.27.5 (from 2026-12-13; 1.27.4 before,
+      changed with the fix of SSH-08 of docs/reviews/S-SSH.md).
   B2. All Go dependencies are in vendor/ and committed.
   B3. Every build runs with:
         GOFLAGS=-mod=vendor     use only vendor/
@@ -132,6 +134,11 @@ Code rules
       proposal, playbook, BUILD.md, SECURITY.md
       design/           short design notes (section 7)
       reviews/          review records: R<n>.md and S<n>.md
+                        (2026-12-13, the owner: the records of the
+                        reviews are not kept in the repository. This
+                        folder is on the owner's machine only. Where
+                        this file names a file in it, the record is
+                        there.)
     go.mod, go.sum
 
 
@@ -222,7 +229,8 @@ These parts are fixed early, because every milestone builds on them.
   device.NewDevice(dev, conn.NewDefaultBind(), logger), configured
   with IpcSet (keys are written as hex in that text), then Up.
   An SSH transport would be a second implementation of the same
-  interface.
+  interface. (2026-12-12: it is: internal/transport/ssh, chosen with
+  "transport": "ssh" in config.json. docs/design/SSH-transport.md.)
 
 5.3 Platform layer (one implementation per OS)
 
@@ -528,7 +536,8 @@ Closed: 2026-12-08. R4 and S4 passed. The records are
 docs/reviews/R4.md and S4.md. S4-01 is open: it must close before S10,
 by a fix or by the owner accepting it in writing for the release. (The
 line was added here on 2026-12-10; docs/steps.txt and the README said
-it on that day.)
+it on that day.) (2026-12-12: S4-01 is fixed on Windows; S4.md, the
+last section. macOS and Linux get the account with M7 and M9.)
 
 ----------------------------------------------------------------------
 M5. The program of the tray
@@ -598,6 +607,12 @@ M6 has two parts. Part 1 is the one program: the owner decided it on
 two programs it has. Part 2 is all system traffic. The confirmation of
 the boss is for part 2 only.
 
+Changed on 2026-12-10, by the owner: part 2 is confirmed, and it comes
+right after part 1. Every desktop system can be a hub: Windows in M6,
+macOS in M7 and Linux in M9. Only Android is a client. What happens
+when the tunnel goes down is the kill switch, a setting that the user
+chooses. R6 and S6 run once, after both parts.
+
 Part 1. One program: tuntap
 
 Goal: one program named tuntap starts by a double-click into the tray,
@@ -651,8 +666,8 @@ Done when:
 
 Part 2. All system traffic
 
-Confirm with the boss before starting (proposal, section 14,
-question 3).
+Confirmed by the owner on 2026-12-10 (proposal, section 14, question
+3).
 
 Goal: in full-tunnel mode all traffic of the machine goes through
 the filter, and nothing can go around the tunnel.
@@ -671,15 +686,23 @@ Work:
     Allow: loopback, traffic on the tuntap adapter, the server's own
     connection to the hub, DHCP. Block everything else, IPv4 and
     IPv6, including DNS outside the tunnel.
-  - Behaviour after a crash is a setting:
-      "open"    the rules disappear when the server dies. Use this
-                during development, so that a bug cannot cut the
-                machine off.
-      "closed"  the rules stay until the server is back. Nothing
-                leaks, but the machine has no network until then.
-  - For the tests the hub can be a normal WireGuard server on Linux
-    with NAT, because our transport is standard WireGuard. Our own
-    Linux hub comes in M9.
+  - Behaviour after a crash is the kill switch, a setting that the
+    user chooses ("tuntap kill-switch off" or "on"):
+      off       the rules disappear when the server dies, and they go
+                when the tunnel goes down: the machine switches back to
+                the internet. Use this during development, so that a
+                bug cannot cut the machine off.
+      on        the rules stay until the server is back and the tunnel
+                is up. Nothing leaks, but the machine has no network
+                until then.
+  - The hub forwards what its lists let through to the internet.
+    Changed on 2026-12-10, by the owner: the Windows hub does that in
+    M6, by forwarding on the adapter of the tunnel and on the way to
+    the internet, and by a translation of addresses (NAT) for the
+    addresses of the tunnel. The hub on macOS comes with M7 and the
+    one on Linux with M9.
+    Decided on 2026-12-10 at R6, by the owner: the Windows hub keeps
+    the relay in userspace of M6, and a ping of IPv4 crosses it too.
 
 Done when:
   - In full-tunnel mode a test server on the internet side sees the
@@ -693,6 +716,30 @@ Done when:
   - After a crash the behaviour matches the setting.
 
 Gates: R6, then S6 (full).
+
+Closed: 2026-12-11. R6 passed on the owner's reduced scope, with the
+checks of security left to S6. S6 passed after its run on the pair at
+the desk (docs/reviews/S6.md, the last section): the leak test with the
+lock on and the tunnel down shows only ARP, DHCP and the discovery of
+IPv6 on the wire, IPv4 and IPv6; after a crash with the kill switch on
+nothing leaves until the tunnel is up again. The three medium findings
+of S6 are closed by the owner's decisions of 2026-12-11, in writing
+(docs/reviews/S6.md, the last part of its last section): S6-05 and S6-07
+are fixed, with tests; S6-04 is accepted, and WSL, Docker and virtual
+machines on a client are not supported yet.
+2026-12-12, at the owner's request ("Fix ALL open things"): the low
+findings of S6 are fixed too, S6-10 to S6-17 and lose6, and from S4 the
+two that the playbook gives to M6, S4-11 and S4-12 (docs/reviews/S6.md
+and docs/reviews/S4.md, their last parts). Shown on the pair with the
+program: the lock cuts a connection made before it, lets the same
+program as another account through nowhere, and has its twins for the
+start of Windows in the firewall; the leak test leaves 13 frames in six
+and a half minutes under the lock, 9 of ARP and 4 of DHCP. Not shown: a
+restart with the twins (S6-14), and a packet that the client forwards
+under the new block. (Run later the same day, one check at a time:
+docs/reviews/S6.md, "After the close".) For M10 and the owner: the internet over IPv6
+through a hub that has it, and the findings of S4 and S5 that other
+milestones own.
 
 Read first: Tailscale wf/firewall.go and
 wgengine/router/osrouter/router_windows.go. Eddie
@@ -710,6 +757,8 @@ Work:
   - svc: a launchd service running as root, install and uninstall.
   - ipc: Unix socket that only root can open.
   - lock: pf rules in our own anchor.
+  - The hub on macOS forwards to the internet too, with forwarding
+    and NAT (the owner, 2026-12-10).
   - cxmgr: CX runs under a low-privilege user.
   - Builds for Intel and Apple Silicon.
   - Note for M10: programs for other Macs must be signed and
@@ -733,6 +782,7 @@ M8. Android
 ----------------------------------------------------------------------
 
 Goal: an Android app that connects to the hub and enforces the lists.
+Android is a client only, and never a hub (the owner, 2026-12-10).
 
 Before coding: a design note of at most one page (how Go is loaded,
 what the app stores, minimum Android version), reviewed first.
@@ -963,10 +1013,51 @@ S<n> is the security review gate of milestone M<n>.
     [ ] No API call returns a private key.
 
   Transport and keys (from M2)
-    [ ] No cryptography of our own. wireguard-go is used unchanged.
+    [ ] No cipher, hash or key exchange of our own. What is ours is
+        the making of the keys and of the hint of a pair, and the gate
+        of a handshake: X25519, HKDF-SHA256, HMAC-SHA256 and Ed25519,
+        each of Go's library. That making is read line by line in a
+        security review, and the parsers of the transport are fuzzed.
+        wireguard-go and golang.org/x/crypto/ssh are used unchanged
+        (vendor proven, rule D3).
+        (Changed on 2026-12-13, as the security review of the tunnel
+        over SSH proposed: docs/reviews/S-SSH.md, P9. The line was "No
+        cryptography of our own. wireguard-go is used unchanged.", and
+        with the second transport that was no longer true. The making
+        of the host key was changed after that review, for its finding
+        SSH-02, and nobody but the author has read the new one: this
+        line is not ticked for the tunnel over SSH until a reviewer
+        has.)
     [ ] Keys come from the system's random source.
     [ ] The key file has the strictest permissions.
     [ ] Peers are accepted only by their public key.
+
+  Transport on SSH (added on 2026-12-13; proposed by S-SSH, A8, and
+  two lines more for what its fixes made)
+    [ ] Only the key of the pair is taken. No password, no shell, no
+        command, no forwarding.
+    [ ] A machine that is no peer gets no answer and no key exchange.
+        One that sends a recorded hint again learns no key of a pair,
+        and holds no place and no memory for longer than the handshake.
+    [ ] Only the machine with the private key of the hub can show the
+        host key that a client takes: a key of a client does not make
+        it (SSH-02).
+    [ ] The keys of a pair are apart from every other use of the keys
+        of the machines.
+    [ ] The lock lets the program reach its hub over TCP, and nothing
+        else.
+    [ ] The parsers of the transport were fuzzed, and their fuzz tests
+        are in the tree.
+    [ ] A failed handshake leaves nothing behind in a machine that
+        listens (SSH-01).
+    [ ] The library was read where a machine that is no peer reaches
+        it, and its known faults were checked by name (A7).
+    [ ] The log of the hub says of a machine that is no peer one short
+        line a minute, and nobody outside can make a line long (SSH-05).
+    [ ] The port offers what the design note says, name for name, and
+        a test reads it from the port (SSH-09).
+    [ ] The hub and its clients have a build of the same making of the
+        keys.
 
   Filter (from M3)
     [ ] The parser was fuzzed and never reads outside the packet.
@@ -1088,9 +1179,10 @@ S<n> is the security review gate of milestone M<n>.
              Windows 10 and one Windows 11, 64-bit. Take a snapshot
              of the clean state and go back to it before each
              install test.
-  From M6    One Linux machine with a normal WireGuard server and
-             NAT as the test hub. A way to capture packets outside
-             the Windows machine (on the host or on the hub).
+  From M6    A Windows machine as the hub, with a way to the
+             internet. A way to capture packets outside the client
+             machine (on the host of a virtual machine, or on the
+             hub).
   From M7    One Mac. Intel and Apple Silicon if both are available.
   From M8    One Android phone and the emulator.
   From M9    Two Linux machines.
@@ -1115,6 +1207,9 @@ Open with the boss (proposal, section 14):
   - CX: what the programs should do with the tunnel, graphics
     libraries, CX on Android, CX source in our repo. Needed before
     M4.
+    2026-12-12: the owner asked for every use of section 10 of the
+    proposal, and for a start of a program from another machine:
+    docs/design/CX-and-the-tunnel.md. The other three stay open.
   - Licence of the project. Needed before the first code is reused
     from Tailscale or wireguard-go.
   - cgo for the GUI on macOS and Linux (added with M5). Wails v3 needs
@@ -1142,8 +1237,8 @@ Risks:
     antivirus programs react to new network drivers. Test on a
     machine with a common antivirus before the release.
   - A wrong lock rule can cut a machine off from the network. Use
-    virtual machines with snapshots, and the "open" crash setting,
-    while developing M6.
+    virtual machines with snapshots, and the kill switch off, while
+    developing M6.
   - The GUI of version 1 runs as administrator (added with M5), but
     its web engine does not: WebView2 starts its browser process below
     the administrator. The page reaches the elevated program only

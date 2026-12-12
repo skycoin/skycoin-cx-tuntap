@@ -19,6 +19,10 @@ closed only when R<n> and S<n> have both passed.
 HOW THE GATES WORK
 ======================================================================
 
+(2026-12-13, the owner: the records of the reviews are not kept in the
+repository. The folder docs/reviews is on the owner's machine only.
+Where this file names a file in it, the record is there.)
+
 R<n>: tech and code review (playbook, section 7)
   Do:         run tools/check, run the "done when" list of M<n> on
               real machines, go through the checklist.
@@ -189,6 +193,11 @@ Allow / deny lists
            maintainer").
            R2-07 is for the boss: rule C1, and
            internal/transport/wg/port_windows.go.
+           2026-12-12: R2-07 is closed, at the owner's word ("do
+           what is best"). The check of the UDP port is moved into
+           internal/netcfg, a platform package, and the transport
+           has no file for one system. No module is added: the
+           tree builds offline as before.
 
   Before M3: design note (one page), reviewed. The boss's answer on
   the list details is needed (default, which address).
@@ -444,6 +453,9 @@ CX manager
                server account (SYSTEM on Windows) in M4. S4-01; must
                close before S10, and the owner must accept it in
                writing for the release or fix it.
+               2026-12-12: done on Windows. A CX process is LOCAL
+               SERVICE with a restricted token of low integrity and
+               a SID of its instance. macOS and Linux: M7 and M9.
              - The tunnel rule of R2-02 was read by S4: no high or
                medium in the normal path. The repair of an unreadable
                rule and its lifetime are lows for M6.
@@ -452,6 +464,98 @@ CX manager
                operator-supplied binary; CX tunnel use and graphics
                libraries; R2-07 (per-system code outside section 5.3
                packages).
+               2026-12-12: the owner asked for all four uses of
+               the proposal (section 10), and for one more: a
+               machine asks another to start a CX program there.
+               The note is docs/design/CX-and-the-tunnel.md,
+               written before the code. Use 1 is what M4 built;
+               each of the others is one change, noted here as it
+               is made.
+               Use 2, the same day: a CX program that opens
+               sockets with the library net of cx talks through
+               the tunnel as every program does. No code of the
+               server is changed. Shown with two examples in CX
+               on the pair, in both directions, and stopped by the
+               deny list of the hub. The build puts the examples
+               in cx/examples next to the program.
+               Use 3, the same day: an instance names the events
+               that its program is told of ("events" in
+               config.json, which is version 6 with it; -events of
+               "cx add" and "cx run"). The lines come on the
+               standard input of the program, from one goroutine of
+               the engine that looks once a second at what "status"
+               and "conns" read, and not from the packet path. The
+               server never waits for a program. Shown with
+               events.cx under the service on the pair.
+               Use 4, the same day: an instance names what its
+               program may ask the server ("control" in config.json,
+               which is version 7 with it; -control of "cx add" and
+               "cx run"; the words status, lists, peers, tunnel). The
+               program asks with a line of its output that begins
+               with "@tuntap ", and reads one line as the answer: ok,
+               refused or error. The server checks the word, does
+               what the command of the CLI does, and writes each
+               command in its log. Shown with control.cx under the
+               service on the pair: a program on the hub put the
+               client on the deny list and took it off again, and the
+               ping of the client followed.
+               Found on the way, and fixed with tests: on macOS a
+               stop could say "operation not permitted" when the
+               program ended at the same moment (cxproc_other.go); a
+               program that reads its input is given half a second
+               to end by itself at a stop before the signal, inside
+               the five seconds; and one test of the firewall rule
+               read a warning before it was written.
+               The remote start, the same day: a machine lets its
+               peers start, stop and restart a saved instance of its
+               own, and read its state and its log ("remote" in
+               config.json, which is version 8 with it, and
+               "cx.remote_port", 51821). Nobody may by default. The
+               administrator says who: -remote of "cx add", "cx open
+               <name> <address ...>" and "cx close <name> [address
+               ...]", and "any" for every peer. The other machine
+               asks with "cx remote <address> list|start|stop|restart
+               |logs [name]": its server connects through the tunnel
+               to a TCP port that is open only on the addresses of
+               the tunnel and only while an instance is open. Each
+               request and each answer has a proof made with the
+               keys of WireGuard of the two machines (HMAC-SHA256,
+               the key from X25519 and HKDF, with a number of each
+               side that is used once), so it comes from the server
+               of a peer. One refusal for every reason; no file and
+               no argument is sent; every request is in the log
+               (internal/remote, internal/engine/cxremote.go). Shown
+               on the pair under the service: the client listed and
+               started echo-server.cx on the hub, talked to it with
+               echo-client.cx, read its log, restarted and stopped
+               it; closed, opened to "any", opened to another client
+               only, and after a restart of the hub's service, each
+               did what it says; the hub started a program of the
+               client the same way.
+               After the four uses and the remote start both machines
+               were put back from the copies made before them, and
+               are as they were: 11 of 11 files and 13 of 13 rights
+               the same on each, no service, no adapter, no task and
+               no folder of the runs (the design note, section 9).
+               2026-12-12, later: the check of the CI on Ubuntu
+               failed on a test of the remote start. From 2026-12-10
+               (15:19 UTC) until this run no job of the CI had
+               started (a matter of the account at GitHub, not of
+               the code), so this was its first run of these tests.
+               Two tests depended on when a
+               goroutine runs, and failed with one or two processors.
+               (1) A request that came at once after another could
+               find both places of its address still taken on the
+               machine that was asked: the asker now waits until that
+               machine closed the connection, and the place is freed
+               before the close (internal/remote). (2) The test of a
+               program that reads nothing counted the lines lost
+               since the last one that fit, which is a matter of
+               timing: it now fills the pipe first, and then every
+               line must be counted as lost; the program is not
+               changed (internal/cxmgr). Every test passes three
+               times with one and with two processors, and the three
+               packages under the race detector.
   [x] R4   Tech and code review of M4.
            2026-12-08: the review is in docs/reviews/R4.md, by Codex:
            pass after fixes. R4-01 (medium; S4-02) is fixed in
@@ -477,6 +581,20 @@ CX manager
            Open: S4-01 (medium, high impact; CX as SYSTEM; close
            before S10), and S4-08, S4-10 to S4-14 (low, with an owner
            each). M4 is closed.
+           2026-12-12: S4-01 is fixed on Windows. A CX process no
+           longer has the token of the service: it is LOCAL SERVICE,
+           without privileges, restricted to a SID of its instance,
+           and of low integrity; its folder is given to it and the
+           rest of the state folder, the pipe, the folder of the
+           programs and the server process are closed to it. Shown
+           by tests that fail without it, as an administrator and as
+           SYSTEM on the hub, and with the service and the real
+           cx.exe there (docs/reviews/S4.md, the last section).
+           macOS and Linux get the account with M7 and M9.
+           2026-12-12: S4-08 was fixed with M5 (e79d267), and is
+           marked so now in docs/reviews/S4.md. S4-10 is fixed: the
+           manager keeps the program open and looks at its path
+           once more immediately before it starts cx.
            What ran: tools/check; the tests with -race; the real-cx
            tests with cx from v0.9.0-alpha2 built for macOS, including
            the sandbox escape; FuzzParse for 60 minutes (501,316,037
@@ -820,23 +938,338 @@ The program of the tray (a web GUI first)
            govulncheck ran against vuln.go.dev itself: no
            vulnerability. Open for M10: S5-17 (medium, the owner's),
            S5-11 and S5-13 to S5-16 (low).
+           2026-12-12: S5-14 is fixed: a task is ours by the
+           command of its one action, and a task of the name that
+           is not ours is not written over. S5-16 is fixed: the
+           page looks at 4 logs at most, a command has 64 KiB and
+           a copy 512 KiB at most, and the page cuts a long log
+           to its end before it copies.
+           The same day, at the owner's request: S5-17 is fixed.
+           The page changes nothing by itself any more: before a
+           change the program shows it in a box of its own, which
+           no program below the administrator can answer, and
+           makes it after a yes. What only reads is not asked,
+           and the menu of the tray is not. Tried on the hub: the
+           box took no answer from a program of the user, and the
+           window made a change after a yes only. What stays: such
+           a program still reads what the page reads, and can put
+           a window over the box (docs/reviews/S5.md, the last
+           section).
 
 Windows: one program, and all system traffic
 
   M6 has two parts (playbook, M6). Part 1 is the one program tuntap,
   moved here from M5 on 2026-12-09. Part 2 needs the confirmation of
   the boss, and a design note (one page), reviewed.
+  2026-12-10: the owner confirmed part 2, right after part 1. Every
+  desktop system can be a hub (Windows here, macOS in M7, Linux in
+  M9) and only Android is a client. What happens after a crash is the
+  kill switch, which the user chooses. R6 and S6 run once, after
+  both parts. The owner said to go on without asking: the design
+  note of part 2 is written and used, not reviewed by a second
+  person first.
 
-  [ ] M6   Part 1, the one program: cmd/tuntap is the window program and
+  [x] M6   Part 1, the one program: cmd/tuntap is the window program and
            runs every command in a terminal (tuntap-cli and tuntap-gui
            become one program); "service start" and "sign-in [on|off]";
            install puts the program folder in the PATH of the machine.
            Part 2, full-tunnel routes, DNS, network lock with the
-           Windows Filtering Platform, crash setting, test hub.
-  [ ] R6   Tech and code review of M6.
-  [ ] S6   Security review of M6 (full).
+           Windows Filtering Platform, the kill switch, and the hub
+           on Windows that forwards to the internet.
+           2026-12-10: both parts are coded and pushed, with two design
+           notes (docs/design/M6-one-program.md and M6-all-traffic.md).
+           The design note of part 2 was not reviewed by a second person
+           before coding, as the playbook asks: the owner said to go on
+           without asking. It is for R6.
+           What ran on macOS: tools/check (gofmt, vet, staticcheck and
+           every test), and the tests of internal/forward and
+           internal/engine with -race.
+           What ran on the two Windows 10 machines, with the build in
+           review folders and "tuntap run" in place of the service; the
+           client is the virtual machine on the hub:
+           - Part 1, on the hub: tuntap version, status and up in six
+             ways with the whole answer and the right exit code (pipes,
+             the console of cmd, "> file", "start /wait", "start /wait
+             cmd /c ... > file", PowerShell with a pipe); help; run in a
+             console.
+           - Part 2, full tunnel on the client with the hub on Windows:
+             the 27 rules of the lock in the firewall; the machine
+             unreachable from outside (port 22) and the hub's address on
+             the network not reached from it; through the tunnel a name
+             looked up by 1.1.1.1, http://1.1.1.1/ 301 and
+             https://www.google.com/ 200 with 89 kB; the same
+             connections in "conns" on the hub, and in netstat as made
+             by tuntap.exe of the hub.
+           - An address denied on the hub: nothing came from it on the
+             client, the rest worked; "conns" on the hub says deny.
+           - Kill switch on: "down" took the lock off with the switch
+             on. After the server was killed the rules stayed and the
+             machine stayed cut off, until "tuntap kill-switch off",
+             which works without a server.
+           - Kill switch off: after the server was killed the machine
+             was reachable at once, with no rule left.
+           - The window of the one program on the desktop of the client
+             shows the two new rows (DNS, kill switch).
+           - The Windows-only tests of the final code, on the client.
+           Found by these runs and fixed: "tuntap kill-switch on"
+           answered "takes no body" and did nothing (two tests go
+           through the real server now); the route of one address that
+           keeps a hub outside the tunnel was never taken off at "down"
+           (found while writing the design note; it is tested without
+           Windows, as the hub of the test machines is on their own
+           network); multicast packets of a client were counted as
+           passed by the lists; the read of the forwarder waited for
+           every buffer that WireGuard gives it, so a hub on Linux sent
+           nothing of its own into the tunnel (found by CI on Ubuntu:
+           Windows and macOS ask for one packet at a time).
+           One lesson: the first run locked the client with no way back
+           but its console, through the hypervisor's keyboard. From then
+           on every run that locks a machine schedules a task first that
+           takes the tunnel down and the lock off minutes later.
+           What did not run: install and uninstall with the PATH, and
+           "sign-in on" and "off" (settings of the machine: the owner's
+           go-ahead was not asked for); a double-click; a packet capture
+           outside the machine (the leak test of the playbook); a server
+           on the internet side that logs the address it sees; a hub
+           reached through a default route; uninstall with rules that
+           stayed; IPv6; the button of the kill switch in the window; the
+           throughput. Both machines are as they were: state folders as
+           before (by hash on the hub), no process, no rule, no task.
+           2026-12-11: M6 is closed. R6 passed on the owner's reduced
+           scope, with the checks of security left to S6, and S6 passed
+           after its run on the pair at the desk. Later the same day the
+           owner closed the three medium findings of S6, in writing:
+           S6-04 accepted (WSL, Docker and virtual machines on a client
+           are not supported yet), S6-05 and S6-07 fixed, with tests.
+           For M10 and the owner: S6-14 and the other lows
+           (docs/reviews/S6.md), and the internet over IPv6 through a
+           hub that has it. Both machines are as they were.
+  [x] R6   Tech and code review of M6 (reduced scope).
+           2026-12-10: fail; findings and two-machine results are in
+           docs/reviews/R6.md. Keep R6 open.
+           2026-12-10, later: the six findings are fixed, and each ran
+           on machines: first on two in the cloud (a hub on Windows 11
+           with a public address, a client on Windows 10), then on the
+           pair at the desk, with the owner's go-ahead for install,
+           uninstall, the PATH and "start at sign-in" on both. Section 9
+           of docs/design/M6-all-traffic.md has what ran. Two defects
+           found there are fixed too: the adapter was made before the
+           lock went on, and through a hub without IPv6 every site with
+           an address of IPv6 failed. Open for the review again.
+           2026-12-10, after the repeat: fail again on two findings of
+           the lock (R6-R01, R6-R02). Both are fixed: a set is made with
+           its block first, what a dead server left is made whole and
+           taken off at the next call, a cleanup that failed is retried,
+           and the kill switch is saved before the lock follows. The
+           lock tests and the live firewall test ran on the hub. Still
+           open from R6-03 and R6-06: the external capture with the
+           tunnel down and the lock active, and the rest of the D3
+           review.
+           2026-12-10, after the third review: fail on two more of the
+           lock (R6-R01a: the session of a failed change ended before
+           its rules were taken off; R6-R01b: one block of four was said
+           to be a lock). Both are fixed, and a teardown that is refused
+           puts the set back whole. The lock tests ran on the hub.
+           2026-12-10, after the fourth review: fail on two more
+           (R6-R01c: a server killed among the four blocks left part of
+           a lock; R6-R01d: a failed teardown was not read). Every
+           change of the rules is now one change of the firewall, a
+           transaction, and what is on is read after a failed change.
+           2026-12-10, after the fifth review: fail on two more
+           (R6-R01e: a change that failed and could not be abandoned
+           ended the session of the current rules; R6-R01f: two early
+           errors did not read the firewall). Both are fixed. The live
+           test now has a process that dies while the kill switch is
+           turned on, and the engine tests have the restart after it.
+           2026-12-10, after the sixth review: fail on one more
+           (R6-R01g: a session whose rules could not be read was taken
+           for lost, and left behind). Only a session this process ended
+           is lost now.
+           2026-12-10, after the seventh review: fail on one more
+           (R6-R01h: a session the firewall cancelled was used again).
+           The word of the firewall that it ended a session is taken
+           now, and the handle is released.
+           2026-12-10, after the eighth review: fail on one more
+           (R6-R01i: a session of the old rules that would not end was
+           forgotten, and its error dropped). It is kept and ended by
+           the next change or the teardown now. The live test found
+           that the lock closed a session twice, which crashes the
+           process; fixed.
+           2026-12-10, ninth review: complete for the owner's reduced
+           scope. Cybersecurity checks were excluded. See
+           docs/reviews/R6.md for the test results and remaining items.
+  [x] S6   Security review of M6 (full).
            Areas: the one program and the network lock, plus every
            area from S0 to S5.
+           2026-12-11: the owner asks for S6 to run. R6 closed on a
+           reduced scope, with the checks of security left out. They
+           are S6's. Each is in docs/reviews/R6.md; what ran on the
+           pair and how to run there is in
+           docs/design/M6-all-traffic.md, section 9.
+           - The leak test with the lock on and the tunnel down: a
+             capture of packets outside the client (playbook, M6,
+             "Done when"). The capture outside ran with the tunnel
+             up only (R6-03, R6-06).
+           - IPv6: the internet, and DNS, over IPv6 through a hub
+             that has it (R6-02).
+           - The whole program stopped while the kill switch is
+             turned, and its restart. The test of the lock and the
+             tests of the engine were stopped, not the service
+             (R6-R01c). The interval without a lock is in the design
+             note, section 6.
+           - The ways the lock fails, on a real firewall: a session
+             the firewall cancels, a session that will not end, a
+             teardown that is refused, rules that cannot be read.
+             Each ran against the stand-in for the firewall only
+             (R6-R01d to R6-R01i). No live firewall fault was
+             induced.
+           - The rest of the D3 review: the vendored code, gVisor
+             included (R6-06).
+           - To read: the lock finds the handle of the session of the
+             library by name, and makes the calls of the transaction
+             itself (design note, section 5).
+           What R6 ran of the "Done when" of M6 is in section 9 of
+           the design note; S6 says what that is worth.
+           2026-12-11: fail, on 2534302, by Claude (Opus 5.5) with
+           three second reviewers in fresh contexts. The code is read,
+           every area: one high (S6-01: a client reached every other
+           client of the hub, as the hub) and three medium (S6-02: one
+           ICMP message ended the hub's service; S6-03: the DHCP permit
+           of the lock went to any host; S6-06: the limit of the
+           forwarder's flows bounded nothing) are fixed in this change,
+           with tests; three medium are open for the owner (S6-04: the
+           lock does not stop what Windows forwards for virtual
+           machines and WSL; S6-05: a client the hub denies still has
+           its way to the internet; S6-07: the limits of the forwarder
+           are not by client). The fail is for what did not run: the
+           Windows machines were not reachable, so the leak test with
+           the tunnel down and the items above are still to run, with
+           the fix of S6-03. The run is in docs/reviews/S6.md, "For
+           the Windows run".
+           2026-12-11: pass, after the run on the pair at the desk by
+           the maintainer, at the owner's request (docs/reviews/S6.md,
+           the last section). On both machines, with the build of the
+           fixes: the Windows tests, the lock against the real firewall
+           too; S6-01 and S6-02 shown, before and after; the leak test
+           with the lock on, the kill switch on and the tunnel down,
+           three runs, IPv4 and IPv6: only ARP, DHCP and the neighbour
+           discovery of IPv6 on the wire; the server killed 14 times
+           while the switch was turned or settled: with the kill switch
+           on nothing leaves until the tunnel is up again; a restart of
+           the client with the kill switch on (S6-14 seen: 7 frames that
+           no rule permits in the first 19 seconds of Windows); S6-04
+           shown by a packet that the client forwards (109 left the
+           locked client for the internet in 80 s). Open then for the
+           release or the owner's written acceptance: S6-04, S6-05 and
+           S6-07 (medium). 2026-12-11, later: the owner decided, in
+           writing. S6-04 is accepted: WSL, Docker and virtual machines
+           on a client are not supported yet (BUILD.md, the README).
+           S6-05 is fixed: a forwarded packet is asked of the lists at
+           both of its ends, so deny add of a client cuts it off from
+           the hub and from the internet; a deny alone counts at the
+           client's end. S6-07 is fixed: limits by client (16 being
+           made, 512 places, 128 pings), a connection of TCP closed
+           after 30 minutes without data, buffers of 128 KiB that grow
+           to 1 MiB, no fragments of TCP. Seven tests, each failing
+           without its fix; the test programs of the forwarder and the
+           filter passed on the hub. Not tried live on the pair. Still
+           not run: the internet over IPv6 through a hub that has it;
+           WSL or a virtual machine on the client. Both machines are as
+           they were (state folders by hash, no process, no rule, no
+           task).
+           2026-12-12: at the owner's request, everything open in
+           M6 is fixed: S6-10 to S6-17 and lose6, and S4-11 and
+           S4-12 (docs/reviews/S6.md and docs/reviews/S4.md, their
+           last parts). The lock stands at three places (a
+           connection made before it is cut; Windows forwards
+           nothing while it is on), has the highest weight, a
+           condition on the user for the way to the hub, twins for
+           the start of Windows with the kill switch on, and its
+           state is read from the firewall. The rule of the tunnel
+           goes with its adapter. Shown on the pair with the
+           program: the live test of the lock; the leak test (13
+           frames in six and a half minutes under the lock, 9 of
+           ARP and 4 of DHCP, 0 of any other kind); what goes
+           through the hub. Not shown: a restart with the twins, a
+           packet forwarded under the new block, and
+           TestInstallAndUninstall on Windows. Both machines are
+           as they were again.
+           2026-12-12, later: at the owner's request, what was not
+           shown is run on the pair, one check at a time
+           (docs/reviews/S6.md, "After the close"). So far: the
+           layout test of the lock, on the client;
+           TestInstallAndUninstall with the steps of S4-12, on the
+           client, after two faults of the test were put right;
+           plain HTTP through the hub, three sites, each page the
+           same through the tunnel as on the hub's own line;
+           S6-13, the hub by name with the kill switch on: the
+           server was killed twice, and the tunnel came back by
+           itself while the name could not be looked up;
+           S6-12: the engine of the firewall cannot be restarted
+           on the client (ending its process stopped Windows,
+           0xEF), so the rules were taken off from outside, twice,
+           and the server put all 52 on again in about 2 s;
+           S6-14: a restart of the client with the twins is
+           captured at the card of the hub: 39 frames of the
+           client, all ARP, neighbour discovery, DHCP and DHCPv6,
+           and none that no rule permits (7 on 2026-12-11);
+           S6-05 tried live: "deny add" of the client on the hub
+           cut it off from the hub and from the internet at once,
+           and "deny remove" gave both back;
+           S6-07 tried live: of 600 connections of the client the
+           first 502 were made and 98 refused (512 places for one
+           client), and a connection without data was closed by
+           the hub after 1800 s;
+           the block where Windows forwards, with a packet: locked
+           as after a crash the client took in 80 echo requests of
+           the hub and let none out (109 out on 2026-12-11).
+           Still not shown: IPv6 through a hub that has it (the
+           hub at the desk has none), WSL or a virtual machine on
+           a client (not supported), and the engine of the
+           firewall itself restarted. Both machines are as they
+           were again, by the hashes written down before the run;
+           the client keeps the dump of the stop error.
+           Later on 2026-12-12 the owner switched IPv6 on at the
+           hub. Its line has IPv6 in its own network only (a
+           unique-local range, no default route), so the internet
+           over IPv6 is still not shown. Through the hub a client
+           gets "unreachable" for every address of IPv6, also for
+           one of the hub's own network, and its pages over IPv4
+           (docs/reviews/S6.md, the last section). For the owner:
+           whether such a hub should carry IPv6 to its own
+           network. Both machines are as they were.
+           The owner said yes, and it is fixed the same day: a
+           network of IPv6 that the hub's machine is in needs no
+           way to the internet. Tried on the pair: through the
+           hub the client reached the Mac, and the name service
+           and the page of the router, over IPv6; the internet
+           over IPv6 is answered "unreachable" as before, and is
+           still not shown. Both machines are as they were.
+           Decided by the owner on 2026-12-12: the block where
+           Windows forwards is kept, and the rule of the tunnel
+           goes with its adapter.
+           Fixed the same day, at the owner's request: what a hub
+           does not send on (a ping of IPv6, and the rest that is
+           neither TCP, UDP nor a ping of IPv4) is not asked of
+           the lists, and is not in "conns" as allowed.
+           And a hub without a way to the IPv6 internet carries
+           IPv6 to a network that its machine has a route to,
+           behind a router: the routes are read from the table of
+           Windows. Both tried on the pair: no entry of ICMPv6 for
+           the pings of the client; with a route to a network
+           where nothing answers, the hub dialed, where it said
+           "unreachable" without the route. Both machines are as
+           they were.
+           Added the same day, at the owner's request: on a hub
+           "allow list" and "deny list" show both things that the
+           lists say there (S6-05): what the clients may reach
+           through the hub, and which clients may use it, each
+           with whether it is online now. "peer list", "status"
+           and the window show it too. The status has "online"
+           for every peer and, on a hub, "use". Tried on the
+           pair: the client online, denied by one address and by
+           both, let again, and offline 3 minutes after its last
+           handshake. Both machines are as they were.
 
 macOS
 
@@ -874,6 +1307,197 @@ Hardening and release
   [ ] M10  Fix the findings still open from R0 to R9 and S0 to S9,
            stronger key storage, installers, signing, upgrade test,
            documents, release tag.
+           2026-12-12, ahead of M10 and at the owner's request: the
+           README.md is the front page of the project now (what it
+           does, where it runs, a quick start, what does not work on
+           Windows today, what is still to come on Windows, the
+           roadmap). New in docs/: TUTORIAL.md (two Windows machines,
+           step by step), README.md (the list of all documents) and
+           HISTORY.md (the status text that the README had, word for
+           word). The user guide, the admin guide, SECURITY.md and
+           the file of licence notices stay with M10.
+           The owner's rule, the same day: the whole project builds
+           and runs from the ZIP file of the repository with Go
+           1.27.4 alone, without Git and without an internet
+           connection. Shown on the ZIP of 07e3604: every target
+           built with the network denied and only Go on the PATH,
+           and tools/check passed (BUILD.md, "From the ZIP file,
+           without Git"). Not run: a build on Windows itself from
+           the ZIP.
+           Pictures, the same day and at the owner's request: 16
+           pictures in docs/images/, of the window (each tab, the
+           forms, the menus), of its command line (Ctrl+K) and of
+           the terminal. The README shows three of them under
+           "Three ways to use it", and docs/USING.md all of them,
+           with what to do in each. They were taken on the hub of
+           the test pair, with the build that is installed there for
+           the demo: of the window of tuntap alone, and of one
+           PowerShell window that the helper opened and closed. The
+           address of the client in the local network is covered in
+           three of them, and one is cut under the row of the
+           program. For them, on the hub: the saved instance
+           echo-server was started and stopped again, the rule
+           "deny 10.10.0.9" was added and taken away again, and the
+           window was opened and closed. config.json is the same
+           after as before (SHA-256), no task and no file of the
+           helper is left. On the client nothing was changed: two
+           TCP connections and four pings went through the tunnel.
+           Later the same day, at the owner's request: the four
+           small faults that were seen while the pictures were taken
+           are fixed, each in a commit of its own. "tuntap help" said
+           twice that every command needs administrator rights. The
+           two notes of the tab Programs said that a program runs
+           with the rights of the service; since S4-01 it runs as
+           LOCAL SERVICE on Windows, and they say that. The form
+           "Add a CX program" proposed a name with the folder of the
+           file in it and refused it; it proposes the name of the
+           file alone, and checks a name by the rule of the service.
+           A line that is no command brought the box that asks
+           before a change; it is answered as in a terminal, and a
+           command that the CLI runs is asked about as before
+           (docs/design/M5-desktop-gui.md, section 4). Each has a
+           test. Not run on Windows: the build that is installed on
+           the pair for the demo is older than these four, and the
+           pictures are not taken again.
+           Later the same day, at the owner's request: a second
+           transport, the tunnel over SSH, next to WireGuard (Option
+           D of the design proposal, section 6; the playbook, 5.2).
+           "transport": "ssh" in config.json (version 9) carries the
+           packets in an SSH connection, on a TCP port of the hub,
+           for a network that lets no UDP pass. A peer is still its
+           public key: the SSH keys of a pair are made of the keys
+           of the two machines, and nothing new is written anywhere.
+           The firewall rule of a hub, the exception of the network
+           lock, the status, the window and the API follow the
+           transport. No new module: golang.org/x/crypto was there,
+           and its package ssh is vendored now (33 files). The design,
+           and everything that ran, is in
+           docs/design/SSH-transport.md. Run: the tests on the build
+           machine, also under the race detector and with 1, 2 and 4
+           processors; tools/check; on the test pair (Windows 10) the
+           Windows tests of the lock, of the firewall rule and of the
+           transport, and the program as the installed service: the
+           split tunnel over SSH, 64 MB each way, a restart of the
+           hub, a machine that is no peer, and the full tunnel with
+           the kill switch, with the hub taken down under it. Every
+           run that locked the client was started by a task as
+           SYSTEM, with a task that takes the tunnel down made
+           first. After it both machines have the program and the
+           config.json they had before (SHA-256), with WireGuard up
+           and both online; no task and no file of the run is left.
+           Three pictures of that run are in docs/images: the sheet
+           "This machine" on SSH (new, the public key covered), the
+           status in a terminal (new), and the menu of the window
+           (taken again: the note behind it is the one of today).
+           Open: the code review and the security review of this
+           transport (the making of its keys is our own design), a
+           run over the internet and on a line that loses packets,
+           and more than one client. It is in the README under
+           "Still to come".
+           Later the same day, at the owner's request: the security
+           review of the tunnel over SSH and of the CX parts that no
+           review had read, from the manual
+           docs/reviews/S-manual-SSH-and-CX.md. Two records:
+           docs/reviews/S-SSH.md (the tunnel over SSH) and
+           docs/reviews/S-CX-tunnel.md (the CX parts, and the 18 fixes
+           of S4, S5 and S6 that nobody had read again: every finding
+           closed by reading, and the tests that run on macOS pass; the
+           tests that need Windows were not run).
+           The code was read in full; the tests ran with 1 and 2
+           processors and under the race detector; three fuzz tests were
+           added for the parsers of the transport (fuzz_test.go) and
+           ran an hour each, nothing found; the vendor tree was proven
+           again (2,687 files alike); govulncheck ran (nothing in
+           x/crypto; four known faults of the standard library of Go
+           1.27.4, fixed in 1.27.5). No high finding. Two medium ones
+           are open, both in S-SSH: SSH-01, a machine that is no peer
+           leaves goroutines and memory in a hub with every failed
+           handshake; and SSH-02, who has the private key of a client
+           can stand in for its hub. The code reviews of these parts are
+           still to come.
+           2026-12-13: the same review on the two Windows machines,
+           the hub and the client, reached by SSH, with a build of
+           the commit read. Every check by hand of the manual was
+           made: A5-1 to A5-14 of S-SSH, and the eleven of part B
+           of S-CX-tunnel, with five runs that locked the client (a
+           task as SYSTEM, and a task that ends the lock first).
+           S-SSH passes: the lock lets nothing around it, on the
+           card of the client and on the wire; SSH-01 was shown on
+           the real hub (35 to 43 KB left for good with each failed
+           handshake of a stranger). S-CX-tunnel fails on two high
+           findings, CXT-06 and CXT-08: in a full tunnel with the
+           kill switch on, a CX program with the word tunnel takes
+           the network lock off by asking down; and with tunnel and
+           peers it takes the place of the hub, so that everything
+           of the client goes to an endpoint of its own. Both block
+           the release. Also found in the run: CXT-07 (low; a
+           reader of config.json makes a change that is saved
+           fail), SSH-10 and SSH-11 (low; status says online for
+           three minutes after a connection ended; a renew of the
+           lease ends the tunnel for some seconds). The tests of
+           the lock ran on the client (33 pass). Both machines were
+           put back as they were, by SHA-256, and nothing of the run
+           is left on them.
+           2026-12-13, later, at the owner's request: the findings of
+           both records are fixed, all but one, and each record has a
+           last part that says what was made, by which test, and what
+           differs from what it proposed. The reviewer has not read
+           the fixes.
+           S-CX-tunnel: CXT-06, the down of a CX program leaves the
+           network lock on while the kill switch is on, and
+           config.json still says up; CXT-08, a program changes the
+           peers of a hub alone, and on a client peer add and peer
+           remove are refused; CXT-01, the window and the box of a
+           start say what an instance may ask; CXT-02, -03, -04, -05,
+           -07 as proposed. Not made: that cx add refuses tunnel and
+           peers for one instance, which the record gives as the
+           measure until the control refuses.
+           S-SSH: SSH-01, a first line without the hint of a peer
+           ends the connection with no answer, and the library reads
+           a handshake through a gate that hands it 12 packets at
+           most, so no reader is left behind; for the gate the cipher
+           is AES-256-GCM alone. SSH-02 and SSH-04, in another way
+           than proposed: the host key is of one connection, made of
+           a fresh key in the hint and the key of the hub, so only
+           the hub can show it and config.json has still nothing for
+           SSH; this making is new and ours, and needs a reader.
+           SSH-03, 10 failed handshakes a minute with the hint of
+           one peer from one network, and 20 lines a minute in the
+           log of all of them. SSH-05, -06, -07, -09, -10, -11 as
+           proposed. SSH-08: later the same day the owner installed
+           Go 1.27.5, go.mod names it in the toolchain line, and the
+           whole project builds and passes on it with the network
+           off, so the four faults of the standard library are out of
+           the build. Not sent yet: the report of the fault of the
+           library to its authors; the owner has asked for it after
+           this work is pushed. And the owner chose to keep the host
+           key as it was made (SSH-02), not the key of the hub in
+           the config of every client. The lines of the checklist
+           are in the playbook, 8.2.
+           The hub and its clients need the same build from here on,
+           for the tunnel over SSH and for cx remote: the keys are
+           made in another way.
+           Ran: every test at 1 and 2 processors, the changed
+           packages under the race detector, tools/check; four fuzz
+           tests (the gate 12 minutes, the hint 6, the two of the
+           frames 3 each), nothing found; and on the client of the
+           pair, with test programs built for Windows, the packages
+           of the transport (25 rounds), the engine, state, key,
+           remote and cxmgr. That run found a fault of the fix of
+           SSH-03, which is fixed. Not run: the program with the
+           fixes as the installed service on the pair, so no check by
+           hand of the records was made again, and the window was
+           not seen.
+           On Go 1.27.5, the same day: tools/check, every test at 1
+           and 2 processors, every package under the race detector;
+           govulncheck built with it, for six targets and the
+           production build: nothing that the program calls. And the
+           owner's rule, on the ZIP of e838a2c with the network
+           denied and only Go on the PATH: every target built, and
+           tools/check passed (BUILD.md, "From the ZIP file, without
+           Git"). That proof found a test of S6 that failed about
+           once in twenty runs, TestOnlyUDPCrossesInFragments: a
+           fault of the test, fixed in e838a2c.
   [ ] R10  Tech and code review of M10. Every "done when" list from
            M1 to M9 is run again on the release build.
            Also on the Windows test machines, from R1 and S1: an

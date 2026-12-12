@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -38,6 +39,8 @@ type fakeBackend struct {
 	rulesAdded    []askedRule   // what AddRule was asked for
 	rulesRemoved  []askedRule   // what RemoveRule was asked for
 	block         chan struct{} // when not nil, Up waits until it is closed
+	killAsked     []bool        // what SetKillSwitch was asked for
+	killErr       error
 
 	cx        []CXStatus // what the CX paths answer
 	cxErr     error      // what every CX path answers that can fail
@@ -46,6 +49,10 @@ type fakeBackend struct {
 	cxRuns    []CXRun    // what CXRun was asked for
 	cxRemoved []string   // what CXRemove was asked for
 	cxFiles   []string   // what "cx files" answers
+
+	cxAccess       [][]string     // the peers that CXOpen and CXClose were asked for
+	cxRemoteAsked  []CXRemote     // what CXRemote was asked for
+	cxRemoteAnswer CXRemoteAnswer // what "cx remote" answers
 }
 
 // askedRule is a rule that the backend was asked for, and its list.
@@ -78,6 +85,15 @@ func (b *fakeBackend) Down(context.Context) error {
 	defer b.mu.Unlock()
 	b.calls = append(b.calls, "down")
 	return b.downErr
+}
+
+func (b *fakeBackend) SetKillSwitch(_ context.Context, on bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, "kill-switch")
+	b.killAsked = append(b.killAsked, on)
+	b.status.KillSwitch = on
+	return b.killErr
 }
 
 func (b *fakeBackend) AddPeer(_ context.Context, peer PeerConfig) error {
@@ -210,6 +226,38 @@ func (b *fakeBackend) CXFiles() ([]string, error) {
 	return b.cxFiles, nil
 }
 
+func (b *fakeBackend) CXOpen(_ context.Context, name string, addresses []string) (CXStatus, error) {
+	return b.cxAccessed("open", name, addresses)
+}
+
+func (b *fakeBackend) CXClose(_ context.Context, name string, addresses []string) (CXStatus, error) {
+	return b.cxAccessed("close", name, addresses)
+}
+
+func (b *fakeBackend) cxAccessed(action, name string, addresses []string) (CXStatus, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, "cx "+action+" "+name)
+	b.cxAccess = append(b.cxAccess, addresses)
+	if b.cxErr != nil {
+		return CXStatus{}, b.cxErr
+	}
+	st := b.cxOf(name)
+	st.Remote = addresses
+	return st, nil
+}
+
+func (b *fakeBackend) CXRemote(_ context.Context, ask CXRemote) (CXRemoteAnswer, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, "cx remote "+ask.Address+" "+ask.Command)
+	b.cxRemoteAsked = append(b.cxRemoteAsked, ask)
+	if b.cxErr != nil {
+		return CXRemoteAnswer{}, b.cxErr
+	}
+	return b.cxRemoteAnswer, nil
+}
+
 // cxOf is the instance with the name as the test says of it.
 func (b *fakeBackend) cxOf(name string) CXStatus {
 	for _, st := range b.cx {
@@ -265,6 +313,7 @@ var upStatus = Status{
 	PublicKey: ownKey,
 	Peers:     []PeerStatus{hubPeer},
 	Filter:    upFilter,
+	DNS:       []string{},
 }
 
 // sameStatus reports whether a and b say the same.
@@ -272,9 +321,12 @@ func sameStatus(a, b Status) bool {
 	same := a.Version == b.Version && a.State == b.State && a.Busy == b.Busy && a.Adapter == b.Adapter &&
 		a.Address == b.Address && a.MTU == b.MTU && a.Error == b.Error &&
 		a.Role == b.Role && a.PublicKey == b.PublicKey && a.UDPPort == b.UDPPort &&
-		a.Warning == b.Warning && a.Filter.Default == b.Filter.Default
+		a.Warning == b.Warning && a.Filter.Default == b.Filter.Default &&
+		a.FullTunnel == b.FullTunnel && a.KillSwitch == b.KillSwitch &&
+		a.Lock == b.Lock && a.LockError == b.LockError
 	return same && strings.Join(a.Routes, " ") == strings.Join(b.Routes, " ") &&
-		slices.Equal(a.Peers, b.Peers) &&
+		strings.Join(a.DNS, " ") == strings.Join(b.DNS, " ") &&
+		samePeers(a.Peers, b.Peers) &&
 		strings.Join(a.Filter.Allow, " ") == strings.Join(b.Filter.Allow, " ") &&
 		strings.Join(a.Filter.Deny, " ") == strings.Join(b.Filter.Deny, " ")
 }
@@ -337,10 +389,12 @@ func TestStatusJSONIsWhatTheDocumentSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{"version":"1.2.3","state":"up","busy":false,"adapter":"tuntap","address":"10.10.0.2","routes":["10.10.0.0/24"],"mtu":1420,"error":"",` +
-		`"role":"client","public_key":"` + ownKey + `","udp_port":0,` +
-		`"peers":[{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"192.0.2.1:51820","last_handshake":"2026-12-07T10:00:00Z","tx_bytes":1000,"rx_bytes":2500}],` +
+		`"role":"client","public_key":"` + ownKey + `","udp_port":0,"transport":"",` +
+		`"peers":[{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"192.0.2.1:51820","last_handshake":"2026-12-07T10:00:00Z","tx_bytes":1000,"rx_bytes":2500,"online":false}],` +
 		`"filter":{"default":"deny","allow":["10.10.0.0/24"],"deny":["10.20.0.1/32","fd00::/8"]},` +
-		`"warning":""}`
+		`"warning":"",` +
+		// Full-tunnel mode (M6).
+		`"full_tunnel":false,"kill_switch":false,"dns":[],"lock":false}`
 	if string(data) != want {
 		t.Fatalf("the status is sent as:\n%s\nwant:\n%s", data, want)
 	}
@@ -353,9 +407,27 @@ func TestAPeerWithNoHandshakeSaysSo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"","last_handshake":"","tx_bytes":0,"rx_bytes":0}`
+	want := `{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"","last_handshake":"","tx_bytes":0,"rx_bytes":0,"online":false}`
 	if string(data) != want {
 		t.Fatalf("the peer is sent as:\n%s\nwant:\n%s", data, want)
+	}
+	// A client of a hub, online: what the lists of the hub say of each of
+	// its addresses is sent with it (S6-05). A peer of a client has no
+	// such part, as above.
+	data, err = json.Marshal(PeerStatus{PublicKey: hubKey, Address: "10.10.0.2", Online: true,
+		Use: []PeerUse{
+			{Address: "10.10.0.2", Forwarded: false, DeniedBy: "10.10.0.2/32", Hub: false, By: "deny", Rule: "10.10.0.2/32"},
+			{Address: "fd00::2", Forwarded: true, Hub: true, By: "allow", Rule: "::/0"},
+			{Address: "fd00::9", Forwarded: true, Hub: false, By: "default"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = `{"public_key":"` + hubKey + `","address":"10.10.0.2","endpoint":"","last_handshake":"","tx_bytes":0,"rx_bytes":0,"online":true,` +
+		`"use":[{"address":"10.10.0.2","forwarded":false,"denied_by":"10.10.0.2/32","hub":false,"by":"deny","rule":"10.10.0.2/32"},` +
+		`{"address":"fd00::2","forwarded":true,"hub":true,"by":"allow","rule":"::/0"},` +
+		`{"address":"fd00::9","forwarded":true,"hub":false,"by":"default"}]}`
+	if string(data) != want {
+		t.Fatalf("the client of a hub is sent as:\n%s\nwant:\n%s", data, want)
 	}
 }
 
@@ -367,7 +439,7 @@ func TestPeersAnswerWithTheListOfTheStatus(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("peers answered %d: %s", rec.Code, rec.Body.String())
 	}
-	want := `[{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"192.0.2.1:51820","last_handshake":"2026-12-07T10:00:00Z","tx_bytes":1000,"rx_bytes":2500}]` + "\n"
+	want := `[{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"192.0.2.1:51820","last_handshake":"2026-12-07T10:00:00Z","tx_bytes":1000,"rx_bytes":2500,"online":false}]` + "\n"
 	if got := rec.Body.String(); got != want {
 		t.Fatalf("the answer is:\n%s\nwant:\n%s", got, want)
 	}
@@ -618,6 +690,60 @@ func TestUpAndDownAnswerWithTheStatusThatFollows(t *testing.T) {
 	}
 	if calls := b.called(); strings.Join(calls, " ") != "up status down status" {
 		t.Errorf("the backend got %v", calls)
+	}
+}
+
+// TestKillSwitchIsTurnedAsTheBodySays goes through the server, and not
+// only through a stand-in for it.
+func TestKillSwitchIsTurnedAsTheBodySays(t *testing.T) {
+	b := &fakeBackend{status: upStatus}
+	s := NewServer(b, t.Logf)
+
+	rec := serve(t, s, http.MethodPut, KillSwitchPath, `{"on":true}`, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("kill-switch on answered %d: %s", rec.Code, rec.Body.String())
+	}
+	var st Status
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.KillSwitch {
+		t.Errorf("after kill-switch on the status says the kill switch is off: %+v", st)
+	}
+
+	rec = serve(t, s, http.MethodPut, KillSwitchPath, `{"on":false}`, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("kill-switch off answered %d: %s", rec.Code, rec.Body.String())
+	}
+	if asked := b.killAsked; len(asked) != 2 || asked[0] != true || asked[1] != false {
+		t.Errorf("the backend was asked for %v, and not for on and then off", asked)
+	}
+}
+
+// TestKillSwitchRefusesWhatIsNoSwitch goes through the server too: the
+// first test of the kill switch had a stand-in for it, and so did not see
+// that the request was refused.
+func TestKillSwitchRefusesWhatIsNoSwitch(t *testing.T) {
+	b := &fakeBackend{status: upStatus}
+	s := NewServer(b, t.Logf)
+
+	for _, tc := range []struct {
+		name, method, body string
+		code               int
+	}{
+		{"another method", http.MethodPost, "", http.StatusMethodNotAllowed},
+		{"no body", http.MethodPut, "", http.StatusBadRequest},
+		{"a field that is not known", http.MethodPut, `{"kill":true}`,
+			http.StatusBadRequest},
+	} {
+		rec := serve(t, s, tc.method, KillSwitchPath, tc.body, false)
+		if rec.Code != tc.code {
+			t.Errorf("%s: answered %d, and not %d: %s", tc.name, rec.Code,
+				tc.code, rec.Body.String())
+		}
+	}
+	if asked := b.killAsked; len(asked) != 0 {
+		t.Errorf("the backend was asked for %v", asked)
 	}
 }
 
@@ -1030,7 +1156,7 @@ func TestPeersThroughTheAPI(t *testing.T) {
 	ctx := context.Background()
 
 	peers, err := c.Peers(ctx)
-	if err != nil || !slices.Equal(peers, []PeerStatus{hubPeer}) {
+	if err != nil || !samePeers(peers, []PeerStatus{hubPeer}) {
 		t.Fatalf("peers: %+v, %v", peers, err)
 	}
 	peer := PeerConfig{PublicKey: hubKey, Address: "10.10.0.1",
@@ -1536,4 +1662,10 @@ func TestAnErrorAnswerThatCannotBeSentIsSaid(t *testing.T) {
 	if !strings.Contains(joined, "sending the error answer") || !strings.Contains(joined, "the client is gone") {
 		t.Errorf("nothing says that the error answer could not be sent; the log is:\n%s", joined)
 	}
+}
+
+// samePeers says whether two lists of peers say the same. A peer has a
+// list in it (Use), so the lists are not compared with ==.
+func samePeers(a, b []PeerStatus) bool {
+	return slices.EqualFunc(a, b, func(x, y PeerStatus) bool { return reflect.DeepEqual(x, y) })
 }

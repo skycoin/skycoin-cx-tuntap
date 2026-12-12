@@ -1,8 +1,8 @@
 // Package sign draws the marks of the road signs of tuntap as images: a
 // rounded plate with an arrow, in the colour of the state of the tunnel.
 //
-// tuntap-gui draws its icon in the tray with it, and the build puts the
-// plate into the program file of tuntap-gui as its icon. The forms are
+// tuntap draws its icon in the tray with it, and the build puts the
+// plate into the program file of tuntap as its icon. The forms are
 // those of the design of the window (docs/design/M5-desktop-gui.md), which
 // the page draws as SVG in a box of 16 units; here they are drawn at any
 // size. The package needs only the standard library.

@@ -32,12 +32,15 @@ import (
 func sameCXConfig(a, b CXConfig) bool {
 	return a.Name == b.Name && a.File == b.File && a.Autostart == b.Autostart &&
 		a.Restart == b.Restart && a.Memory == b.Memory &&
-		slices.Equal(a.Args, b.Args) && slices.Equal(a.Enable, b.Enable)
+		slices.Equal(a.Args, b.Args) && slices.Equal(a.Enable, b.Enable) &&
+		slices.Equal(a.Events, b.Events) && slices.Equal(a.Control, b.Control) &&
+		slices.Equal(a.Remote, b.Remote)
 }
 
 func sameCXRun(a, b CXRun) bool {
 	return a.File == b.File && a.Memory == b.Memory &&
-		slices.Equal(a.Args, b.Args) && slices.Equal(a.Enable, b.Enable)
+		slices.Equal(a.Args, b.Args) && slices.Equal(a.Enable, b.Enable) &&
+		slices.Equal(a.Events, b.Events) && slices.Equal(a.Control, b.Control)
 }
 
 // aCXStatus is an instance as the engine says of one that runs.
@@ -115,8 +118,8 @@ func TestCXStatusJSONIsWhatTheDocumentSays(t *testing.T) {
 		got = append(got, name)
 	}
 	slices.Sort(got)
-	want := []string{"args", "autostart", "enable", "ended_at", "error", "exit",
-		"file", "memory", "name", "pid", "restart", "restart_at", "restarts",
+	want := []string{"args", "autostart", "control", "enable", "ended_at", "error", "events", "exit",
+		"file", "memory", "name", "pid", "remote", "restart", "restart_at", "restarts",
 		"run", "started_at", "state", "warning"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the fields are %q, want %q", got, want)
@@ -132,7 +135,8 @@ func TestCXStatusJSONIsWhatTheDocumentSays(t *testing.T) {
 		Restart: "never", Memory: 256 << 20, State: CXStateStopped}}}, t.Logf)
 	rec = serve(t, s2, http.MethodGet, CXPath, "", false)
 	if strings.TrimSpace(rec.Body.String()) != `[{"name":"quiet","file":"q.cx","args":null,`+
-		`"autostart":false,"restart":"never","memory":268435456,"enable":null,"state":"stopped","pid":0}]` {
+		`"autostart":false,"restart":"never","memory":268435456,"enable":null,"events":null,`+
+		`"control":null,"remote":null,"state":"stopped","pid":0}]` {
 		t.Errorf("the answer is %s", rec.Body.String())
 	}
 }
@@ -141,7 +145,8 @@ func TestCXAddGivesTheInstanceOfTheBodyToTheBackend(t *testing.T) {
 	b := &fakeBackend{cx: []CXStatus{aCXStatus()}}
 	s := NewServer(b, t.Logf)
 	body := `{"name": "worker", "file": "jobs/worker.cx", "args": ["-v", "3"], "autostart": true,
-	  "restart": "on-failure", "memory": 536870912, "enable": ["file"]}`
+	  "restart": "on-failure", "memory": 536870912, "enable": ["file"], "events": ["tunnel", "peers"],
+	  "control": ["status"], "remote": ["10.10.0.2"]}`
 
 	rec := serve(t, s, http.MethodPost, CXPath, body, false)
 	if rec.Code != http.StatusOK {
@@ -151,7 +156,9 @@ func TestCXAddGivesTheInstanceOfTheBodyToTheBackend(t *testing.T) {
 		t.Errorf("the answer is %+v, want the instance as it is after", st)
 	}
 	want := CXConfig{Name: "worker", File: "jobs/worker.cx", Args: []string{"-v", "3"},
-		Autostart: true, Restart: "on-failure", Memory: 512 << 20, Enable: []string{"file"}}
+		Autostart: true, Restart: "on-failure", Memory: 512 << 20, Enable: []string{"file"},
+		Events: []string{"tunnel", "peers"}, Control: []string{"status"},
+		Remote: []string{"10.10.0.2"}}
 	if len(b.cxAdded) != 1 || !sameCXConfig(b.cxAdded[0], want) {
 		t.Errorf("the backend was asked for %+v, want %+v", b.cxAdded, want)
 	}
@@ -204,7 +211,7 @@ func TestCXRunGivesTheProgramOfTheBodyToTheBackend(t *testing.T) {
 	b := &fakeBackend{cx: []CXStatus{{Name: "hello", File: "hello.cx", Run: true,
 		State: CXStateRunning, PID: 7}}}
 	s := NewServer(b, t.Logf)
-	body := `{"file": "hello.cx", "args": ["one"], "memory": 134217728, "enable": ["file"]}`
+	body := `{"file": "hello.cx", "args": ["one"], "memory": 134217728, "enable": ["file"], "events": ["conns"], "control": ["lists", "tunnel"]}`
 
 	rec := serve(t, s, http.MethodPost, CXRunPath, body, false)
 	if rec.Code != http.StatusOK {
@@ -214,7 +221,7 @@ func TestCXRunGivesTheProgramOfTheBodyToTheBackend(t *testing.T) {
 		t.Errorf("the answer is %+v, want the run as it is after", st)
 	}
 	want := CXRun{File: "hello.cx", Args: []string{"one"}, Memory: 128 << 20,
-		Enable: []string{"file"}}
+		Enable: []string{"file"}, Events: []string{"conns"}, Control: []string{"lists", "tunnel"}}
 	if len(b.cxRuns) != 1 || !sameCXRun(b.cxRuns[0], want) {
 		t.Errorf("the backend was asked for %+v, want %+v", b.cxRuns, want)
 	}
@@ -381,6 +388,10 @@ func TestTheCXPathsTakeTheMethodsTheyTake(t *testing.T) {
 		{http.MethodDelete, CXNamePath + "worker/stop", "POST"},
 		{http.MethodPost, CXNamePath + "worker/logs", "GET"},
 		{http.MethodDelete, CXNamePath + "worker/logs", "GET"},
+		{http.MethodGet, CXNamePath + "worker/open", "POST"},
+		{http.MethodPut, CXNamePath + "worker/close", "POST"},
+		{http.MethodGet, CXRemotePath, "POST"},
+		{http.MethodDelete, CXRemotePath, "POST"},
 	}
 	for _, tt := range tests {
 		rec := serve(t, s, tt.method, tt.path, "", false)
@@ -581,5 +592,108 @@ func TestCXFilesThroughTheAPI(t *testing.T) {
 	if !errors.As(err, &apiErr) || apiErr.Code != http.StatusServiceUnavailable ||
 		apiErr.Message != "reading the folder: the disk is not there" {
 		t.Errorf("the error came back as %v, want the *Error of the service", err)
+	}
+}
+
+// TestCXOpenAndCloseTakeTheNameFromThePathAndThePeersFromTheBody: who may
+// start an instance from another machine.
+func TestCXOpenAndCloseTakeTheNameFromThePathAndThePeersFromTheBody(t *testing.T) {
+	b := &fakeBackend{cx: []CXStatus{aCXStatus()}}
+	s := NewServer(b, t.Logf)
+	rec := serve(t, s, http.MethodPost, CXNamePath+"worker/open", `{"addresses": ["10.10.0.2", "any"]}`, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("open answered %d: %s", rec.Code, rec.Body.String())
+	}
+	if st := decodeCXStatus(t, rec); st.Name != "worker" || !slices.Equal(st.Remote, []string{"10.10.0.2", "any"}) {
+		t.Errorf("open answered with %+v", st)
+	}
+	rec = serve(t, s, http.MethodPost, CXNamePath+"worker/close", `{"addresses": []}`, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("close answered %d: %s", rec.Code, rec.Body.String())
+	}
+	if calls := b.called(); strings.Join(calls, ", ") != "cx open worker, cx close worker" {
+		t.Errorf("the backend got %v", calls)
+	}
+	if len(b.cxAccess) != 2 || !slices.Equal(b.cxAccess[0], []string{"10.10.0.2", "any"}) || len(b.cxAccess[1]) != 0 {
+		t.Errorf("the backend was asked for the peers %q", b.cxAccess)
+	}
+	// What is no body of it is refused before the backend is asked.
+	for _, body := range []string{"", `["10.10.0.2"]`, `{"addresses": "10.10.0.2"}`,
+		`{"addresses": ["10.10.0.2"], "name": "other"}`, `{"addresses": []} {}`} {
+		rec := serve(t, s, http.MethodPost, CXNamePath+"worker/open", body, false)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("open with the body %q answered %d, want 400", body, rec.Code)
+		}
+	}
+	if len(b.cxAccess) != 2 {
+		t.Errorf("the backend was asked %d times, want 2", len(b.cxAccess))
+	}
+	// What the backend says is wrong keeps its code.
+	b.cxErr = Conflict("%q is a run", "worker")
+	if rec := serve(t, s, http.MethodPost, CXNamePath+"worker/open", `{"addresses": ["any"]}`, false); rec.Code != http.StatusConflict ||
+		decodeError(t, rec).Message != `"worker" is a run` {
+		t.Errorf("the error of the backend came as %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestCXRemoteGivesWhatIsAskedToTheBackendAndAnswersWithWhatItSaid: the
+// server of this machine asks the other machine; the API passes it on.
+func TestCXRemoteGivesWhatIsAskedToTheBackendAndAnswersWithWhatItSaid(t *testing.T) {
+	b := &fakeBackend{cxRemoteAnswer: CXRemoteAnswer{Address: "10.10.0.1", Command: "start",
+		Instances: []CXRemoteInstance{{Name: "worker", State: CXStateRunning, StartedAt: "2026-12-12T10:00:00Z"}}}}
+	s := NewServer(b, t.Logf)
+	rec := serve(t, s, http.MethodPost, CXRemotePath,
+		`{"address": "10.10.0.1", "command": "start", "name": "worker"}`, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("it answered %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"address":"10.10.0.1","command":"start",`+
+		`"instances":[{"name":"worker","state":"running","started_at":"2026-12-12T10:00:00Z"}],"lines":[]}` {
+		t.Errorf("the answer is %s", got)
+	}
+	if len(b.cxRemoteAsked) != 1 || b.cxRemoteAsked[0] != (CXRemote{Address: "10.10.0.1", Command: "start", Name: "worker"}) {
+		t.Errorf("the backend was asked %+v", b.cxRemoteAsked)
+	}
+	// With everything, and through the client.
+	b.cxRemoteAnswer = CXRemoteAnswer{Address: "fd00::1", Command: "logs", Lines: []string{"one", "two"}}
+	c := clientServer(t, b)
+	got, err := c.CXRemote(context.Background(), CXRemote{Address: "fd00::1", Port: 40000,
+		Command: "logs", Name: "worker", Lines: 20})
+	if err != nil || got.Address != "fd00::1" || !slices.Equal(got.Lines, []string{"one", "two"}) ||
+		got.Instances == nil || len(got.Instances) != 0 {
+		t.Errorf("the client got %+v, %v", got, err)
+	}
+	if last := b.cxRemoteAsked[len(b.cxRemoteAsked)-1]; last != (CXRemote{Address: "fd00::1", Port: 40000,
+		Command: "logs", Name: "worker", Lines: 20}) {
+		t.Errorf("the backend was asked %+v", last)
+	}
+	// What the other machine refused comes back with its code and words.
+	b.cxErr = Conflict("10.10.0.1 refused")
+	_, err = c.CXRemote(context.Background(), CXRemote{Address: "10.10.0.1", Command: "list"})
+	var apiErr *Error
+	if !errors.As(err, &apiErr) || apiErr.Code != http.StatusConflict || apiErr.Message != "10.10.0.1 refused" {
+		t.Errorf("the refusal came back as %v", err)
+	}
+	b.cxErr = nil
+	asked := len(b.cxRemoteAsked)
+	for _, body := range []string{"", `"10.10.0.1"`, `{"address": "10.10.0.1", "command": "list", "file": "x.cx"}`,
+		`{"address": "10.10.0.1", "command": "list"} {}`, `{"address": 1}`} {
+		if rec := serve(t, s, http.MethodPost, CXRemotePath, body, false); rec.Code != http.StatusBadRequest {
+			t.Errorf("the body %q answered %d, want 400", body, rec.Code)
+		}
+	}
+	if len(b.cxRemoteAsked) != asked {
+		t.Errorf("the backend was asked for a body that is none")
+	}
+	// The client's open and close.
+	if st, err := c.CXOpen(context.Background(), "worker", []string{"10.10.0.2"}); err != nil ||
+		!slices.Equal(st.Remote, []string{"10.10.0.2"}) {
+		t.Errorf("CXOpen gave %+v, %v", st, err)
+	}
+	if st, err := c.CXClose(context.Background(), "worker", nil); err != nil || len(st.Remote) != 0 {
+		t.Errorf("CXClose gave %+v, %v", st, err)
+	}
+	if n := len(b.cxAccess); n != 2 || b.cxAccess[1] == nil {
+		t.Errorf("the backend was asked for the peers %#v", b.cxAccess)
 	}
 }

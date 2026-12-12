@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -30,7 +31,8 @@ type fakeServer struct {
 	cxFiles    []string
 	cxStatus   api.CXStatus
 	cxLogs     []string
-	cxErr      error // what a cx request answers, and with what code
+	cxRemote   api.CXRemoteAnswer // what "cx remote" answers
+	cxErr      error              // what a cx request answers, and with what code
 	cxCode     int
 	upErr      error
 	addErr     error // what "peer add" and "allow add" answer, and with what code
@@ -113,6 +115,12 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, s.cxFiles)
+	case r.URL.Path == api.CXRemotePath && r.Method == http.MethodPost:
+		if s.cxErr != nil {
+			writeJSONError(w, s.cxCode, s.cxErr.Error())
+			return
+		}
+		writeJSON(w, s.cxRemote)
 	case (r.URL.Path == api.CXPath || r.URL.Path == api.CXRunPath) &&
 		r.Method == http.MethodPost:
 		if s.cxErr != nil {
@@ -233,6 +241,7 @@ Peer 10.10.0.1:
   Key:        ` + hubKey + `
   Endpoint:   192.0.2.1:51820
   Handshake:  2026-01-02T03:04:05Z
+  Online:     no
   Sent:       1.5 kB
   Received:   2.4 MB
 Filter:   default deny
@@ -292,7 +301,7 @@ func TestStatusAsJSON(t *testing.T) {
 	}
 	if st.State != api.StateUp || st.Adapter != "tuntap" || len(st.Routes) != 2 ||
 		st.MTU != 1420 || st.PublicKey != ownKey ||
-		!slices.Equal(st.Peers, []api.PeerStatus{hubPeer}) ||
+		!samePeers(st.Peers, []api.PeerStatus{hubPeer}) ||
 		st.Filter.Default != api.VerdictDeny ||
 		!slices.Equal(st.Filter.Allow, []string{"10.10.0.0/24"}) ||
 		!slices.Equal(st.Filter.Deny, []string{"10.20.0.1/32", "fd00::/8"}) {
@@ -333,7 +342,7 @@ func TestErrorOfTheServerIsSaidAsItIs(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit code %d, want 1", code)
 	}
-	if want := "tuntap-cli: making the adapter: the driver is missing\n"; stderr != want {
+	if want := "tuntap: making the adapter: the driver is missing\n"; stderr != want {
 		t.Fatalf("stderr is %q, want %q", stderr, want)
 	}
 }
@@ -346,10 +355,10 @@ func TestWhatTheCLISaysWhenItCannotReachTheServer(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"not running", ipc.ErrNotRunning, `tuntap-cli: The tuntap service is not running. Start it with "net start tuntap".` + "\n"},
-		{"no right", fmt.Errorf("%w: %w", ipc.ErrDenied, errors.New("Access is denied")), "tuntap-cli: Access is denied. Only an administrator can control tuntap: start the command prompt with \"Run as administrator\".\n"},
-		{"not this system", ipc.ErrUnsupported, "tuntap-cli: tuntap does not run on this system yet: macOS comes with M7 and Linux with M9.\n"},
-		{"too long", context.DeadlineExceeded, "tuntap-cli: The server did not answer in 1m0s.\n"},
+		{"not running", ipc.ErrNotRunning, `tuntap: The tuntap service is not running. Start it with "net start tuntap".` + "\n"},
+		{"no right", fmt.Errorf("%w: %w", ipc.ErrDenied, errors.New("Access is denied")), "tuntap: Access is denied. Only an administrator can control tuntap: start the command prompt with \"Run as administrator\".\n"},
+		{"not this system", ipc.ErrUnsupported, "tuntap: tuntap does not run on this system yet: macOS comes with M7 and Linux with M9.\n"},
+		{"too long", context.DeadlineExceeded, "tuntap: The server did not answer in 1m0s.\n"},
 		{"other", errors.New("open: the pipe is broken"), ""},
 	}
 	for _, tt := range tests {
@@ -367,7 +376,7 @@ func TestWhatTheCLISaysWhenItCannotReachTheServer(t *testing.T) {
 					// An error that is not known says what
 					// failed, and where: the URL names no
 					// real host.
-					want = fmt.Sprintf("tuntap-cli: %s: open: the pipe is broken\n", map[string]string{
+					want = fmt.Sprintf("tuntap: %s: open: the pipe is broken\n", map[string]string{
 						"status": api.StatusPath, "up": api.UpPath, "down": api.DownPath,
 						"key": api.StatusPath, "peer list": api.PeersPath,
 						"allow list": api.AllowPath, "deny list": api.DenyPath,
@@ -402,7 +411,7 @@ func TestCommandsThatDoNotWork(t *testing.T) {
 		args []string
 		want string // is in stderr
 	}{
-		{nil, "Usage: tuntap-cli <command>"},
+		{nil, "Usage: tuntap <command>"},
 		{[]string{"start"}, `"start" is not a command`},
 		{[]string{"status", "now"}, `status takes no argument "now"`},
 		{[]string{"up", "now"}, `up takes no argument "now"`},
@@ -453,7 +462,7 @@ func TestVersionAndHelp(t *testing.T) {
 	if code := Command([]string{"version"}, &out, io.Discard); code != 0 {
 		t.Errorf("version: exit code %d", code)
 	}
-	if !strings.HasPrefix(out.String(), "tuntap-cli ") {
+	if !strings.HasPrefix(out.String(), "tuntap ") {
 		t.Errorf("version printed %q", out.String())
 	}
 
@@ -479,10 +488,10 @@ func aKeyCLI(n byte) string { return strings.Repeat(fmt.Sprintf("%02x", n), 32) 
 func TestAHubIsShownAsAHub(t *testing.T) {
 	startCLI(t, &fakeServer{status: api.Status{
 		Version: "1.2.3", State: api.StateUp, Adapter: "tuntap",
-		Role: "hub", Address: "10.10.0.1", Routes: []string{"10.10.0.0/24"},
+		Role: "hub", Address: "10.10.0.1", Address6: "fd00::1", Routes: []string{"10.10.0.0/24"},
 		MTU: 1420, PublicKey: ownKey, UDPPort: 51820,
 		Peers: []api.PeerStatus{
-			{PublicKey: aKeyCLI(3), Address: "10.10.0.3"},
+			{PublicKey: aKeyCLI(3), Address: "10.10.0.3", Address6: "fd00::3"},
 			{PublicKey: aKeyCLI(4), Endpoint: "192.0.2.9:51820"},
 		},
 		Warning: "the firewall rule for the UDP port 51820 of the hub could not be made: access is denied",
@@ -495,21 +504,24 @@ func TestAHubIsShownAsAHub(t *testing.T) {
 Adapter:  tuntap
 Role:     hub
 Address:  10.10.0.1
+Also:     fd00::1
 Routes:   10.10.0.0/24
 MTU:      1420
 Key:      ` + ownKey + `
 UDP port: 51820
 Peers:    2
-Peer 10.10.0.3:
+Peer 10.10.0.3, fd00::3:
   Key:        ` + aKeyCLI(3) + `
   Endpoint:   (none)
   Handshake:  (none)
+  Online:     no
   Sent:       0 B
   Received:   0 B
 Peer (unknown):
   Key:        ` + aKeyCLI(4) + `
   Endpoint:   192.0.2.9:51820
   Handshake:  (none)
+  Online:     no
   Sent:       0 B
   Received:   0 B
 Filter:   (none)
@@ -520,6 +532,44 @@ Version:  1.2.3
 `
 	if stdout != want {
 		t.Fatalf("the CLI printed:\n%s\nwant:\n%s", stdout, want)
+	}
+}
+
+// TestAMachineOnSSHIsShownWithItsTransport: with the transport on SSH the
+// status says so, and the port is the TCP port of a hub. A client listens
+// nowhere and has none. No line of a UDP port: there is none.
+func TestAMachineOnSSHIsShownWithItsTransport(t *testing.T) {
+	for _, c := range []struct {
+		role string
+		port int
+		want string
+	}{
+		{"hub", 51820, "Tunnel:   over SSH (TCP)\nTCP port: 51820\n"},
+		{"client", 0, "Tunnel:   over SSH (TCP)\nTCP port: (none)\n"},
+	} {
+		startCLI(t, &fakeServer{status: api.Status{
+			Version: "1.2.3", State: api.StateUp, Adapter: "tuntap",
+			Role: c.role, Address: "10.10.0.1", Routes: []string{"10.10.0.0/24"},
+			MTU: 1420, PublicKey: ownKey, Transport: "ssh", TCPPort: c.port,
+		}})
+		stdout, stderr, code := runCLI(t, "status")
+		if code != 0 || stderr != "" {
+			t.Fatalf("%s: exit code %d, stderr %q", c.role, code, stderr)
+		}
+		if !strings.Contains(stdout, "Key:      "+ownKey+"\n"+c.want+"Peers:    (none)\n") {
+			t.Errorf("%s: the CLI printed:\n%s\nwant, after the key and before the peers:\n%s", c.role, stdout, c.want)
+		}
+		if strings.Contains(stdout, "UDP port") {
+			t.Errorf("%s: the status of a machine on SSH names a UDP port:\n%s", c.role, stdout)
+		}
+	}
+	// With WireGuard nothing of it is said: the status is as it was.
+	startCLI(t, &fakeServer{status: api.Status{
+		Version: "1.2.3", State: api.StateUp, Role: "hub", Transport: "wireguard", UDPPort: 51820,
+	}})
+	stdout, _, _ := runCLI(t, "status")
+	if !strings.Contains(stdout, "UDP port: 51820\n") || strings.Contains(stdout, "TCP") || strings.Contains(stdout, "SSH") {
+		t.Errorf("the status of a hub on WireGuard:\n%s", stdout)
 	}
 }
 
@@ -593,7 +643,7 @@ func TestKeyWhenTheServerHasNone(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit code %d, want 1", code)
 	}
-	want := "tuntap-cli: the server has no public key. The server says: " +
+	want := "tuntap: the server has no public key. The server says: " +
 		"reading the private key: private.key is not a key\n"
 	if stderr != want {
 		t.Errorf("stderr is %q, want %q", stderr, want)
@@ -612,6 +662,7 @@ func TestPeerList(t *testing.T) {
   Key:        ` + hubKey + `
   Endpoint:   192.0.2.1:51820
   Handshake:  2026-01-02T03:04:05Z
+  Online:     no
   Sent:       1.5 kB
   Received:   2.4 MB
 `
@@ -625,7 +676,7 @@ func TestPeerList(t *testing.T) {
 	stdout, _, code = runCLI(t, "peer", "list", "-json")
 	var peers []api.PeerStatus
 	if code != 0 || json.Unmarshal([]byte(stdout), &peers) != nil ||
-		!slices.Equal(peers, []api.PeerStatus{hubPeer}) {
+		!samePeers(peers, []api.PeerStatus{hubPeer}) {
 		t.Errorf("peer list -json: exit code %d, stdout %q", code, stdout)
 	}
 }
@@ -654,6 +705,31 @@ func TestPeerAddSendsThePeer(t *testing.T) {
 	if got := server.requests[1]; got != want {
 		t.Errorf("the server got %q, want %q", got, want)
 	}
+
+	// A machine with two addresses gives both, with a comma (R6-02). The
+	// second goes under the key of its family, whichever is written first.
+	for _, tc := range []struct{ given, body string }{
+		{"10.10.0.3,fd00::3", `"address":"10.10.0.3","address6":"fd00::3"`},
+		{"fd00::3,10.10.0.3", `"address":"fd00::3","address4":"10.10.0.3"`},
+		{"10.10.0.3, fd00::3", `"address":"10.10.0.3","address6":"fd00::3"`},
+	} {
+		if _, stderr, code := runCLI(t, "peer", "add", hubKey, tc.given); code != 0 || stderr != "" {
+			t.Errorf("peer add %s: exit code %d, stderr %q", tc.given, code, stderr)
+		}
+		want = "POST " + api.PeersPath + ` {"public_key":"` + hubKey + `",` + tc.body + `}`
+		if got := server.requests[len(server.requests)-1]; got != want {
+			t.Errorf("peer add %s: the server got %q, want %q", tc.given, got, want)
+		}
+	}
+	// At most two.
+	if _, stderr, code := runCLI(t, "peer", "add", hubKey, "10.10.0.3,fd00::3,10.10.0.4"); code != 2 ||
+		!strings.Contains(stderr, "at most one more") {
+		t.Errorf("peer add with three addresses: exit code %d, stderr %q", code, stderr)
+	}
+	if _, stderr, code := runCLI(t, "peer", "add", hubKey, "10.10.0.3,no"); code != 2 ||
+		!strings.Contains(stderr, "is not an IP address") {
+		t.Errorf("peer add with a second address that is none: exit code %d, stderr %q", code, stderr)
+	}
 }
 
 // TestPeerRemoveSendsTheKeyInThePath
@@ -680,11 +756,50 @@ func TestAPeerRequestThatTheServerRefuses(t *testing.T) {
 	server.removeCode = http.StatusNotFound
 
 	_, stderr, code := runCLI(t, "peer", "add", hubKey, "10.10.0.1")
-	if code != 1 || stderr != "tuntap-cli: "+server.addErr.Error()+"\n" {
+	if code != 1 || stderr != "tuntap: "+server.addErr.Error()+"\n" {
 		t.Errorf("peer add: exit code %d, stderr %q", code, stderr)
 	}
 	_, stderr, code = runCLI(t, "peer", "remove", "abcd")
-	if code != 1 || stderr != "tuntap-cli: "+server.removeErr.Error()+"\n" {
+	if code != 1 || stderr != "tuntap: "+server.removeErr.Error()+"\n" {
 		t.Errorf("peer remove: exit code %d, stderr %q", code, stderr)
+	}
+}
+
+// samePeers says whether two lists of peers say the same. A peer has a
+// list in it (Use), so the lists are not compared with ==.
+func samePeers(a, b []api.PeerStatus) bool {
+	return slices.EqualFunc(a, b, func(x, y api.PeerStatus) bool { return reflect.DeepEqual(x, y) })
+}
+
+// TestAParsedCommandRunsAsTheCommandLineDoes: Parse asks the server
+// nothing, and Run of what it read asks and says what the command line
+// does for the same words.
+func TestAParsedCommandRunsAsTheCommandLineDoes(t *testing.T) {
+	server := &fakeServer{status: upStatus}
+	startCLI(t, server)
+	for _, args := range [][]string{{"up"}, {"status"}, {"deny", "add", "10.10.0.9"}} {
+		server.requests = nil
+		var out, errOut strings.Builder
+		command, code := Parse(args, &out, &errOut)
+		if command == nil || code != 0 {
+			t.Fatalf("Parse of %q gave no command and the code %d: %s", args, code, errOut.String())
+		}
+		if len(server.requests) != 0 {
+			t.Fatalf("Parse of %q asked the server %v; want nothing asked before Run", args, server.requests)
+		}
+		client := api.NewClient(dial)
+		code = command.Run(context.Background(), client, timeout, &out, &errOut)
+		client.Close()
+		asked := strings.Join(server.requests, " | ")
+
+		server.requests = nil
+		wantOut, wantErr, wantCode := runCLI(t, args...)
+		if code != wantCode || out.String() != wantOut || errOut.String() != wantErr {
+			t.Errorf("%q, parsed and run, gave %d, %q and %q; the command line gives %d, %q and %q",
+				args, code, out.String(), errOut.String(), wantCode, wantOut, wantErr)
+		}
+		if want := strings.Join(server.requests, " | "); asked != want || asked == "" {
+			t.Errorf("%q, parsed and run, asked the server %q; the command line asks %q", args, asked, want)
+		}
 	}
 }

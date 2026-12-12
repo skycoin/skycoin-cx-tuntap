@@ -13,7 +13,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// tuntap-gui runs as administrator. A program that it starts gets the
+// tuntap runs as administrator. A program that it starts gets the
 // administrator's token, and the desktop's file manager is the user's to
 // change: it loads what the user put in the folder of the shell extensions,
 // as any program of the user could. Any program of the user could so run as
@@ -26,11 +26,11 @@ import (
 // I start a program as the desktop user from an elevated app?" (MSDN),
 // which Chromium follows (base/win/elevation_util.cc).
 //
-// When that cannot be done, openFolder fails, and tuntap-gui says so. It
+// When that cannot be done, openFolder fails, and tuntap says so. It
 // never falls back to a start of its own. It cannot be done when there is
 // no shell, when the shell runs as administrator too (UAC off) or above
 // medium integrity, when the shell belongs to another account than
-// tuntap-gui (an administrator who typed a password on another user's
+// tuntap (an administrator who typed a password on another user's
 // desktop: that user's programs would get the session), or when the
 // Secondary Logon service is off.
 
@@ -66,7 +66,7 @@ func openFolder(folder string) (err error) {
 	// user, or does not open.
 	if uerr := openAsShellUser(explorer, folder); uerr != nil {
 		if err != nil {
-			uerr = errors.Join(fmt.Errorf("reading the elevation of tuntap-gui: %w", err), uerr)
+			uerr = errors.Join(fmt.Errorf("reading the elevation of tuntap: %w", err), uerr)
 		}
 		return fmt.Errorf("opening the folder without administrator rights: %w", uerr)
 	}
@@ -89,7 +89,7 @@ func windowsProgram(name string) (string, error) {
 // startWithOwnToken starts app with args, with the rights of this process.
 // Nothing waits for the program: it is the user's to end. A goroutine waits
 // for it only to let go of what Start kept; it ends with the program, or
-// with tuntap-gui (rule C3).
+// with tuntap (rule C3).
 func startWithOwnToken(app string, args ...string) error {
 	cmd := exec.Command(app, args...)
 	cmd.Dir = filepath.Dir(app)
@@ -198,7 +198,7 @@ func readShellFacts(token windows.Token) (shellFacts, error) {
 	}
 	ownUser, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
-		return f, fmt.Errorf("reading the account of tuntap-gui: %w", err)
+		return f, fmt.Errorf("reading the account of tuntap: %w", err)
 	}
 	f.sameUser = windows.EqualSid(shellUser.User.Sid, ownUser.User.Sid)
 	return f, nil
@@ -206,7 +206,7 @@ func readShellFacts(token windows.Token) (shellFacts, error) {
 
 // checkShellToken says whether the browser may get the shell's token: not
 // elevated, at most medium integrity, and of the same account as
-// tuntap-gui.
+// tuntap.
 func checkShellToken(f shellFacts) error {
 	switch {
 	case f.elevated || f.integrity > mediumIntegrity:
@@ -214,7 +214,7 @@ func checkShellToken(f shellFacts) error {
 			"(integrity 0x%x; is UAC off?)", f.integrity)
 	case !f.sameUser:
 		return errors.New("the desktop belongs to another account than " +
-			"tuntap-gui; that account's programs would get the session")
+			"tuntap; that account's programs would get the session")
 	}
 	return nil
 }

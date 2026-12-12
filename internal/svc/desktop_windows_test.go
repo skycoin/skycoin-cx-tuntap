@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"golang.org/x/sys/windows"
 
@@ -237,7 +238,7 @@ func (f *fakeSchtasks) asked() []string {
 }
 
 // signInTest is the sign-in task with a Task Scheduler of a test, and
-// tuntap-gui in the folder of the programs.
+// tuntap in the folder of the programs.
 func signInTest(t *testing.T, scheduler *fakeSchtasks) (exe string, folder string) {
 	t.Helper()
 	requireAdminForTest(t)
@@ -245,7 +246,7 @@ func signInTest(t *testing.T, scheduler *fakeSchtasks) (exe string, folder strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	exe = filepath.Join(programs, "tuntap-gui.exe")
+	exe = filepath.Join(programs, "tuntap.exe")
 	folder = t.TempDir()
 	prevRun, prevProgram, prevUser, prevFolder := runSchtasks, guiProgram, taskUser, signInFolder
 	runSchtasks = scheduler.run
@@ -285,14 +286,17 @@ func TestSetSignInMakesTheTask(t *testing.T) {
 	var got []byte
 	s.onCreate = func(file string) {
 		if filepath.Dir(file) != folder || filepath.Base(file) != signInFile {
-			t.Errorf("the file for schtasks is %s, want %s in the folder of tuntap-gui", file, signInFile)
+			t.Errorf("the file for schtasks is %s, want %s in the folder of tuntap", file, signInFile)
 		}
 		got, _ = os.ReadFile(file)
 	}
 	if err := SetSignIn(true); err != nil {
 		t.Fatalf("SetSignIn(true) gave %v", err)
 	}
-	want := []string{"/Create /TN " + SignInTask + " /XML " + filepath.Join(folder, signInFile) + " /F"}
+	// The Task Scheduler is asked first whether a task with the name is
+	// there (S5-14); there is none.
+	want := []string{"/Query /FO CSV /NH",
+		"/Create /TN " + SignInTask + " /XML " + filepath.Join(folder, signInFile) + " /F"}
 	if !slices.Equal(s.asked(), want) {
 		t.Errorf("asked %v, want %v", s.asked(), want)
 	}
@@ -354,8 +358,8 @@ func TestATaskOfAnotherProgramIsNotOursToChange(t *testing.T) {
 	}
 
 	// A task that starts a program of the folder of the programs, under
-	// another name than tuntap-gui.exe, is ours as far as uninstall cares.
-	other := filepath.Join(filepath.Dir(exe), "tuntap-gui-old.exe")
+	// another name than tuntap.exe, is ours as far as uninstall cares.
+	other := filepath.Join(filepath.Dir(exe), "tuntap-old.exe")
 	s.task = SignInTaskXML(other, testSID)
 	if installed, err := SignInInstalled(); err == nil || installed {
 		t.Errorf("a task that starts another program of the folder is taken for this one's (%v, %v)", installed, err)
@@ -370,6 +374,167 @@ func TestATaskOfAnotherProgramIsNotOursToChange(t *testing.T) {
 	}
 }
 
+// TestSetSignInLeavesATaskThatIsNotOurs is S5-14: turning the sign-in on
+// makes the task with "/F", which puts it in the place of any task with
+// the name. So the task that is there is looked at first, and one that is
+// not ours stays, with an error that says so. A task of ours is made anew:
+// that is how the task of a version before comes to start this program.
+func TestSetSignInLeavesATaskThatIsNotOurs(t *testing.T) {
+	exe, folder := signInTest(t, nil)
+	there := "\"" + SignInTask + "\",\"N/A\",\"Ready\"\r\n"
+	query := []string{"/Query /FO CSV /NH", "/Query /TN " + SignInTask + " /XML"}
+	create := "/Create /TN " + SignInTask + " /XML " + filepath.Join(folder, signInFile) + " /F"
+
+	// A task that starts our program only in the arguments of another is
+	// not ours either: it was, while the whole task was searched.
+	inArguments := strings.Replace(SignInTaskXML(`C:\Users\a\evil.exe`, testSID),
+		"<Arguments>hidden</Arguments>", `<Arguments>"`+exe+`"</Arguments>`, 1)
+	for name, task := range map[string]string{
+		"a program from elsewhere":            SignInTaskXML(`C:\Users\a\evil.exe`, testSID),
+		"our program in another's arguments":  inArguments,
+		"what cannot be read as a task":       "ERROR: the task cannot be shown",
+		"a program below the folder of ours":  SignInTaskXML(filepath.Join(filepath.Dir(exe), "cx", "x.exe"), testSID),
+		"our program and another, one by one": strings.Replace(SignInTaskXML(exe, testSID), "</Exec>", `</Exec><Exec><Command>"C:\Users\a\evil.exe"</Command></Exec>`, 1),
+	} {
+		s := &fakeSchtasks{list: there, task: task}
+		runSchtasks = s.run
+		err := SetSignIn(true)
+		if err == nil || !strings.Contains(err.Error(), "not ours to change") {
+			t.Errorf("%s: SetSignIn(true) gave %v, want an error that says the task is not ours", name, err)
+		}
+		if !slices.Equal(s.asked(), query) {
+			t.Errorf("%s: asked %v, want only %v: the task stays as it is", name, s.asked(), query)
+		}
+		if _, err := os.Stat(filepath.Join(folder, signInFile)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: a file for schtasks was written (%v)", name, err)
+		}
+		// And it is not taken for installed, nor taken away.
+		if installed, err := SignInInstalled(); err == nil || installed {
+			t.Errorf("%s: SignInInstalled gave %v, %v; want an error", name, installed, err)
+		}
+		s.calls = nil
+		if err := SetSignIn(false); err == nil {
+			t.Errorf("%s: SetSignIn(false) gave no error for a task that is not ours", name)
+		}
+		if err := removeSignInWithService(); err != nil {
+			t.Errorf("%s: uninstall fails for a task that is not ours: %v", name, err)
+		}
+		for _, call := range s.asked() {
+			if strings.HasPrefix(call, "/Delete") || strings.HasPrefix(call, "/Create") {
+				t.Errorf("%s: asked %s", name, call)
+			}
+		}
+	}
+
+	// A task of ours is made anew: for this program, and for another
+	// program of the folder, which is what a version before left.
+	for name, task := range map[string]string{
+		"this program":                  SignInTaskXML(exe, testSID),
+		"another program of the folder": SignInTaskXML(filepath.Join(filepath.Dir(exe), "tuntap-gui.exe"), testSID),
+	} {
+		s := &fakeSchtasks{list: there, task: task}
+		runSchtasks = s.run
+		if err := SetSignIn(true); err != nil {
+			t.Errorf("%s: SetSignIn(true) gave %v", name, err)
+		}
+		if want := append(slices.Clone(query), create); !slices.Equal(s.asked(), want) {
+			t.Errorf("%s: asked %v, want %v", name, s.asked(), want)
+		}
+	}
+
+	// When the Task Scheduler cannot say what is there, nothing is made.
+	s := &fakeSchtasks{list: there, failOn: "/XML", fail: errors.New("it ended with exit status 1")}
+	runSchtasks = s.run
+	if err := SetSignIn(true); !errors.Is(err, s.fail) {
+		t.Errorf("SetSignIn(true) gave %v, want the error of schtasks", err)
+	}
+	if !slices.Equal(s.asked(), query) {
+		t.Errorf("asked %v, want only %v", s.asked(), query)
+	}
+}
+
+// TestTheTaskSchedulerPrintsATaskAsItIsRead is S5-14 on the machine: what
+// the real schtasks prints of a task is read for what the task starts.
+// It makes two tasks in the Task Scheduler, with names of their own and
+// switched off, and takes them away. So it runs only when asked, like the
+// test that installs the service:
+//
+//	set TUNTAP_SERVICE_TEST=1
+func TestTheTaskSchedulerPrintsATaskAsItIsRead(t *testing.T) {
+	if os.Getenv("TUNTAP_SERVICE_TEST") != "1" {
+		t.Skip("it runs only when TUNTAP_SERVICE_TEST is set: it makes two tasks in the Task Scheduler")
+	}
+	requireAdminForTest(t)
+	programs, err := programFolder()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid, err := currentUserSID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(programs, "tuntap.exe")
+	folder := programs + string(filepath.Separator)
+	// The tasks are switched off: nothing starts, whatever happens to
+	// the test.
+	off := func(task string) string {
+		const on = "<Enabled>true</Enabled>\n    <ExecutionTimeLimit>"
+		if !strings.Contains(task, on) {
+			t.Fatal("the task has no setting that switches it on")
+		}
+		return strings.Replace(task, on, "<Enabled>false</Enabled>\n    <ExecutionTimeLimit>", 1)
+	}
+	tasks := []struct {
+		name, task string
+		ours       bool
+	}{
+		{SignInTask + " test of ours", off(SignInTaskXML(exe, sid)), true},
+		{SignInTask + " test of another", off(strings.Replace(
+			SignInTaskXML(filepath.Join(os.Getenv("SystemRoot"), "System32", "whoami.exe"), sid),
+			"<Arguments>hidden</Arguments>", `<Arguments>"`+exe+`"</Arguments>`, 1)), false},
+	}
+	for _, tt := range tasks {
+		file := filepath.Join(t.TempDir(), "task.xml")
+		if err := os.WriteFile(file, utf16File(tt.task), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if out, err := runSchtasks("/Delete", "/TN", tt.name, "/F"); err != nil {
+				t.Errorf("the task %s could not be taken away: %v: %s", tt.name, err, firstLine(out))
+			}
+			if list, err := runSchtasks("/Query", "/FO", "CSV", "/NH"); err != nil || taskListHas(list, tt.name) {
+				t.Errorf("the task %s is still there after the test (%v)", tt.name, err)
+			}
+		})
+		if out, err := runSchtasks("/Create", "/TN", tt.name, "/XML", file, "/F"); err != nil {
+			t.Fatalf("making the task %s: %v: %s", tt.name, err, firstLine(out))
+		}
+		list, err := runSchtasks("/Query", "/FO", "CSV", "/NH")
+		if err != nil || !taskListHas(list, tt.name) {
+			t.Fatalf("the list of the Task Scheduler does not have %s (%v)", tt.name, err)
+		}
+		if taskListHas(list, SignInTask) {
+			t.Logf("this machine has the task %s too; it is not touched", SignInTask)
+		}
+		printed, err := runSchtasks("/Query", "/TN", tt.name, "/XML")
+		if err != nil {
+			t.Fatalf("asking for the task %s: %v: %s", tt.name, err, firstLine(printed))
+		}
+		command, ok := taskCommand(printed)
+		t.Logf("RESULT S5-14: schtasks printed the task %q in %d bytes (valid UTF-8: %v; begins with the mark of UTF-16: %v); its one command is read as %s (%v)",
+			tt.name, len(printed), utf8.ValidString(printed), strings.HasPrefix(printed, "\xff\xfe"), command, ok)
+		if !ok {
+			t.Errorf("the task that schtasks printed is not read:\n%s", printed)
+		}
+		if got := taskStarts(printed, exe); got != tt.ours {
+			t.Errorf("%s: taskStarts for our program gave %v, want %v", tt.name, got, tt.ours)
+		}
+		if got := taskStarts(printed, folder); got != tt.ours {
+			t.Errorf("%s: taskStarts for our folder gave %v, want %v", tt.name, got, tt.ours)
+		}
+	}
+}
+
 // TestSetSignInNeedsTheProgramInTheFolderOfThePrograms: the task starts
 // the program with the rights of an administrator, so it is made only for
 // a program that no other account can change.
@@ -378,7 +543,7 @@ func TestSetSignInNeedsTheProgramInTheFolderOfThePrograms(t *testing.T) {
 	s := &fakeSchtasks{}
 	runSchtasks = s.run
 	guiProgram = func() (string, error) {
-		return filepath.Join(os.TempDir(), "tuntap-gui.exe"), nil
+		return filepath.Join(os.TempDir(), "tuntap.exe"), nil
 	}
 	err := SetSignIn(true)
 	if !errors.Is(err, ErrNotInProgramFolder) {
@@ -412,11 +577,11 @@ func TestWhatTheTaskSchedulerSaysIsSaid(t *testing.T) {
 
 // TestTheFolderOfTheGUIIsPrivate: it is next to the state folder, and
 // only SYSTEM and Administrators can reach it. It makes the folder of
-// tuntap-gui on the machine, so it runs only when asked, like the test
+// tuntap on the machine, so it runs only when asked, like the test
 // that installs the service.
 func TestTheFolderOfTheGUIIsPrivate(t *testing.T) {
 	if os.Getenv("TUNTAP_SERVICE_TEST") != "1" {
-		t.Skip("it runs only when TUNTAP_SERVICE_TEST is set: it makes the folder of tuntap-gui")
+		t.Skip("it runs only when TUNTAP_SERVICE_TEST is set: it makes the folder of tuntap")
 	}
 	requireAdminForTest(t)
 	dir, err := GUIFolder()
@@ -424,7 +589,7 @@ func TestTheFolderOfTheGUIIsPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if dir != guiFolderPlace() {
-		t.Errorf("the folder of tuntap-gui is %s, want %s", dir, guiFolderPlace())
+		t.Errorf("the folder of tuntap is %s, want %s", dir, guiFolderPlace())
 	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		t.Errorf("the folder is not there: %v", err)
@@ -434,7 +599,7 @@ func TestTheFolderOfTheGUIIsPrivate(t *testing.T) {
 }
 
 // TestAProgramStartedAsTheDesktopUserHasNoAdministratorRights is the
-// Windows test of S5-05 for what tuntap-gui starts: this test binary,
+// Windows test of S5-05 for what tuntap starts: this test binary,
 // started as the desktop's user (TestRightsRecorder), writes its rights to
 // a file. It runs only when asked, from an elevated process on the desktop
 // (it needs the desktop's shell, which an SSH session does not have):
@@ -516,9 +681,9 @@ func TestRightsRecorder(t *testing.T) {
 
 // TestAConsoleProgramStartedByTheProgramHasNoWindow is the Windows test
 // of a finding of the S5 Windows run: runCommand starts schtasks, a
-// program of the console, and from tuntap-gui, which has no console, the
+// program of the console, and from tuntap, which has no console, the
 // box of it was on the desktop for as long as it ran. This test binary is
-// started again without a console, as tuntap-gui is
+// started again without a console, as tuntap is
 // (TestConsoleProgramHelper), and the desktop is watched while it runs
 // runCommand. Like the test above, it runs only when asked:
 //

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -47,6 +49,7 @@ func TestParseConfigKeepsWhatIsWritten(t *testing.T) {
 	doc := `{
 	  "version": 1,
 	  "address": "fd00::5",
+	  "address4": "10.20.0.5",
 	  "routes": ["10.20.0.0/16", "fd00::/64"],
 	  "mtu": 1300,
 	  "up": false
@@ -56,8 +59,9 @@ func TestParseConfigKeepsWhatIsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{
-		Version: ConfigVersion,
-		Address: netip.MustParseAddr("fd00::5"),
+		Version:       ConfigVersion,
+		Address:       netip.MustParseAddr("fd00::5"),
+		SecondAddress: netip.MustParseAddr("10.20.0.5"),
 		Routes: []netip.Prefix{
 			netip.MustParsePrefix("10.20.0.0/16"),
 			netip.MustParsePrefix("fd00::/64"),
@@ -130,6 +134,8 @@ func TestParseConfigPassesOverAByteOrderMark(t *testing.T) {
 }
 
 func TestParseConfigRefusesTheFile(t *testing.T) {
+	// The version of this program, and the one after it.
+	this, next := strconv.Itoa(ConfigVersion), strconv.Itoa(ConfigVersion+1)
 	tests := []struct {
 		name string
 		doc  string
@@ -138,16 +144,16 @@ func TestParseConfigRefusesTheFile(t *testing.T) {
 		{"not JSON", `{`, "invalid config"},
 		{"two values", `{"version": 1} {"version": 1}`, "after top-level value"},
 		{"no version", `{"address": "10.10.0.2"}`, `"version" is missing`},
-		{"a newer version", `{"version": 4, "address": "10.10.0.2"}`,
-			"it has version 4, and this program reads versions 1 to 3"},
+		{"a newer version", `{"version": ` + next + `, "address": "10.10.0.2"}`,
+			"it has version " + next + ", and this program reads versions 1 to " + this},
 		{"version zero", `{"version": 0, "address": "10.10.0.2"}`,
-			"it has version 0, and this program reads versions 1 to 3"},
+			"it has version 0, and this program reads versions 1 to " + this},
 		{
 			// A field of a newer version is not reported: the
 			// version is refused first.
 			"other version with a field we do not know",
-			`{"version": 7, "address": "10.10.0.2", "something": "new"}`,
-			"it has version 7",
+			`{"version": ` + next + `, "address": "10.10.0.2", "something": "new"}`,
+			"it has version " + next,
 		},
 		{"unknown field", `{"version": 1, "address": "10.10.0.2", "adress": "10.10.0.3"}`, "unknown field"},
 		{"wrong type", `{"version": 1, "address": "10.10.0.2", "mtu": "big"}`, "mtu"},
@@ -163,9 +169,37 @@ func TestParseConfigRefusesTheFile(t *testing.T) {
 		{"address is link local", `{"version": 1, "address": "169.254.1.1"}`, "link-local"},
 		{"address is link local v6", `{"version": 1, "address": "fe80::1"}`, "link-local"},
 		{"address is broadcast", `{"version": 1, "address": "255.255.255.255"}`, "broadcast"},
+		// The second address of a machine (R6-02): one more, of the other
+		// family, under the key of its family.
+		{"the second address is of the family of the first",
+			`{"version": 5, "address": "10.10.0.2", "address6": "10.10.0.3"}`,
+			`"address6" is 10.10.0.3, which is of IPv4`},
+		{"address4 holds an address of IPv6",
+			`{"version": 5, "address": "fd00::2", "address4": "fd00::3"}`,
+			`"address4" is fd00::3, which is of IPv6`},
+		{"both second addresses are given",
+			`{"version": 5, "address": "10.10.0.2", "address4": "10.10.0.3", "address6": "fd00::3"}`,
+			`"address4" and "address6" are both given`},
+		{"the second address is link local",
+			`{"version": 5, "address": "10.10.0.2", "address6": "fe80::3"}`,
+			"the second address fe80::3 is a link-local address"},
+		{"the second address is IPv4 in IPv6",
+			`{"version": 5, "address": "10.10.0.2", "address6": "::ffff:10.10.0.3"}`,
+			"write it as 10.10.0.3"},
+		// A route of a family needs an address of that family.
+		{"a route of IPv6 without an address of IPv6",
+			`{"version": 4, "address": "10.10.0.2", "routes": ["::/0"]}`,
+			`route ::/0 is of IPv6, and this machine has no address of that ` +
+				`family in the tunnel. Give it one as "address6"`},
+		{"a route of IPv4 without an address of IPv4",
+			`{"version": 5, "address": "fd00::2", "routes": ["10.0.0.0/8"]}`,
+			`route 10.0.0.0/8 is of IPv4, and this machine has no address of ` +
+				`that family in the tunnel. Give it one as "address4"`},
 		{"route is not a network", `{"version": 1, "address": "10.10.0.2", "routes": ["10.0.0.0"]}`, `10.0.0.0`},
-		{"route is a default route", `{"version": 1, "address": "10.10.0.2", "routes": ["10.0.0.0/8", "0.0.0.0/0"]}`, "route 0.0.0.0/0 is a default route"},
-		{"route is a default route v6", `{"version": 1, "address": "fd00::2", "routes": ["::/0"]}`, "route ::/0 is a default route"},
+		// A default route is full-tunnel mode (M6): for a client. A hub
+		// would send its own traffic into the tunnel.
+		{"route is a default route of a hub", `{"version": 1, "address": "10.10.0.1", "role": "hub", "routes": ["0.0.0.0/0"]}`, "route 0.0.0.0/0 is a default route"},
+		{"route is a default route of a hub v6", `{"version": 1, "address": "fd00::1", "role": "hub", "routes": ["::/0"]}`, "route ::/0 is a default route"},
 		{"route is loopback", `{"version": 1, "address": "10.10.0.2", "routes": ["127.0.0.0/8"]}`, "route 127.0.0.0/8 is a loopback network"},
 		{"route is loopback v6", `{"version": 1, "address": "fd00::2", "routes": ["::1/128"]}`, "route ::1/128 is a loopback network"},
 		{"route is multicast", `{"version": 1, "address": "10.10.0.2", "routes": ["224.0.0.0/24"]}`, "multicast"},
@@ -188,6 +222,69 @@ func TestParseConfigRefusesTheFile(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("got error %q, it does not say %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// TestTheSecondAddressIsReadAndWrittenByFamily (R6-02): next to an
+// "address" of IPv4 the second is "address6", and next to one of IPv6 it
+// is "address4". A file of version 4 has one address, and is written
+// without the key.
+func TestTheSecondAddressIsReadAndWrittenByFamily(t *testing.T) {
+	tests := []struct {
+		name string
+		doc  string
+		// The keys of the second address in the file, in their order
+		// after "address".
+		second []string
+	}{
+		{"next to an address of IPv4",
+			`{"version": 5, "address": "10.10.0.2", "address6": "fd00::2", "routes": ["0.0.0.0/0", "::/0"]}`,
+			[]string{`"address6": "fd00::2"`}},
+		{"next to an address of IPv6",
+			`{"version": 5, "address": "fd00::2", "address4": "10.10.0.2", "routes": ["0.0.0.0/0", "::/0"]}`,
+			[]string{`"address4": "10.10.0.2"`}},
+		{"one address, as in version 4", `{"version": 4, "address": "10.10.0.2"}`, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := ParseConfig([]byte(tt.doc))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Version != ConfigVersion {
+				t.Errorf("the config has version %d; want %d", c.Version, ConfigVersion)
+			}
+			s := testStore(t)
+			if err := s.Save(c); err != nil {
+				t.Fatal(err)
+			}
+			text := readFile(t, filepath.Join(s.Dir(), ConfigFile))
+			at := strings.Index(text, `"address": `)
+			if at < 0 {
+				t.Fatalf("the file has no address:\n%s", text)
+			}
+			for _, key := range []string{`"address4"`, `"address6"`} {
+				if !slices.ContainsFunc(tt.second, func(want string) bool {
+					return strings.HasPrefix(want, key)
+				}) && strings.Contains(text, key) {
+					t.Errorf("the file has %s, and the machine has one address:\n%s", key, text)
+				}
+			}
+			for _, want := range tt.second {
+				found := strings.Index(text, want)
+				if found < at {
+					t.Errorf("the file has no %s after the address:\n%s", want, text)
+				}
+				at = found
+			}
+			again, err := s.Load()
+			if err != nil {
+				t.Fatalf("reading the file again gave %v", err)
+			}
+			if !sameConfig(again, c) {
+				t.Errorf("the file does not say what was read: got %+v, want %+v", again, c)
 			}
 		})
 	}

@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // testStore returns a store in a new temporary folder. Its files are made
@@ -83,7 +85,7 @@ func TestSaveWritesWhatAnAdministratorCanReadAndEdit(t *testing.T) {
 	}
 	text := readFile(t, filepath.Join(s.Dir(), ConfigFile))
 	want := `{
-  "version": 3,
+  "version": ` + strconv.Itoa(ConfigVersion) + `,
   "address": "10.10.0.2",
   "routes": [
     "10.10.0.0/24"
@@ -92,6 +94,7 @@ func TestSaveWritesWhatAnAdministratorCanReadAndEdit(t *testing.T) {
   "up": true,
   "role": "client",
   "port": 51820,
+  "transport": "wireguard",
   "peers": [],
   "filter": {
     "default": "deny",
@@ -327,7 +330,8 @@ func TestRemoveTemps(t *testing.T) {
 // sameConfig reports whether a and b have the same fields. No routes and
 // an empty list of routes are the same, and so for the rules.
 func sameConfig(a, b Config) bool {
-	if a.Version != b.Version || a.Address != b.Address || a.MTU != b.MTU || a.Up != b.Up {
+	if a.Version != b.Version || a.Address != b.Address ||
+		a.SecondAddress != b.SecondAddress || a.MTU != b.MTU || a.Up != b.Up {
 		return false
 	}
 	if a.Role != b.Role || a.Port != b.Port || a.Filter.Default != b.Filter.Default {
@@ -363,7 +367,9 @@ func sameInstances(a, b []CXInstance) bool {
 		x, y := a[i], b[i]
 		if x.Name != y.Name || x.File != y.File || x.Autostart != y.Autostart ||
 			x.Restart != y.Restart || x.Memory != y.Memory ||
-			!slices.Equal(x.Args, y.Args) || !slices.Equal(x.Enable, y.Enable) {
+			!slices.Equal(x.Args, y.Args) || !slices.Equal(x.Enable, y.Enable) ||
+			!slices.Equal(x.Events, y.Events) || !slices.Equal(x.Control, y.Control) ||
+			!slices.Equal(x.Remote, y.Remote) {
 			return false
 		}
 	}
@@ -401,9 +407,9 @@ func TestSetFilterChangesOnlyTheLists(t *testing.T) {
 		MTU: got.MTU, Role: got.Role, Port: got.Port, Filter: f}) {
 		t.Errorf("after SetFilter the config is %+v", got)
 	}
-	// The file is now of version 3, and it keeps the lists.
+	// The file is now of the version of this program, and it keeps the lists.
 	text := readFile(t, filepath.Join(s.Dir(), ConfigFile))
-	for _, want := range []string{`"version": 3,`, `"address": "10.10.0.99"`,
+	for _, want := range []string{`"version": ` + strconv.Itoa(ConfigVersion) + `,`, `"address": "10.10.0.99"`,
 		`"filter": {`, `"default": "deny",`, `"allow": [`, `"10.10.0.1/32"`, `"deny": []`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("config.json has no %s:\n%s", want, text)
@@ -447,12 +453,125 @@ func listDir(t *testing.T, dir string) []string {
 
 func TestErrorTexts(t *testing.T) {
 	// The text is what an administrator reads in the log and in "status".
-	_, err := ParseConfig([]byte(`{"version": 1, "address": "10.10.0.2", "routes": ["0.0.0.0/0"]}`))
-	want := `invalid config: route 0.0.0.0/0 is a default route. All traffic goes through the tunnel only in full-tunnel mode, which is milestone M6`
+	_, err := ParseConfig([]byte(`{"version": 1, "address": "10.10.0.1", "role": "hub", "routes": ["0.0.0.0/0"]}`))
+	want := `invalid config: route 0.0.0.0/0 is a default route, which makes every other machine send all its traffic through the tunnel. A hub is where that traffic ends: it would send its own into the tunnel, where no machine waits for it`
 	if err == nil || err.Error() != want {
 		t.Fatalf("got %v\nwant %s", err, want)
 	}
 	if !strings.Contains(ErrNotAdmin.Error(), "administrator") {
 		t.Fatalf("ErrNotAdmin does not say what to do: %v", ErrNotAdmin)
 	}
+}
+
+// TestAChangeIsSavedWhenAReaderIsThereForAMoment (CXT-07 of the security
+// review of 2026-12-13): on Windows a program that has config.json open
+// makes the rename of a save fail with "Access is denied". Such a reader
+// is usually gone in a moment, so the rename is tried again a few times.
+// The rename of the test is refused twice, as Windows refuses it.
+func TestAChangeIsSavedWhenAReaderIsThereForAMoment(t *testing.T) {
+	s := testStore(t)
+	if err := s.Save(DefaultConfig()); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	setRename(t, func(from, to string) error {
+		if asked++; asked <= 2 {
+			return &os.LinkError{Op: "rename", Old: from, New: to, Err: fs.ErrPermission}
+		}
+		return os.Rename(from, to)
+	})
+	want := !DefaultConfig().Up
+	if err := s.SetUp(want); err != nil {
+		t.Fatalf("a change with a reader that is gone after a moment: %v", err)
+	}
+	if asked != 3 {
+		t.Errorf("the rename was asked for %d times, want 3", asked)
+	}
+	if c, err := s.Load(); err != nil || c.Up != want {
+		t.Errorf("after the change config.json says up %v (%v)", c.Up, err)
+	}
+	if names := listDir(t, s.Dir()); len(names) != 1 || names[0] != ConfigFile {
+		t.Errorf("the folder has %v", names)
+	}
+}
+
+// TestAReaderThatStaysFailsTheChangeAndLeavesTheFileWhole: a reader that
+// does not go makes the change fail, as before, after a few tries. The old
+// file is whole, and nothing is left next to it. An error of another kind
+// is not tried again.
+func TestAReaderThatStaysFailsTheChangeAndLeavesTheFileWhole(t *testing.T) {
+	s := testStore(t)
+	if err := s.Save(DefaultConfig()); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(s.Dir(), ConfigFile)
+	before := readFile(t, path)
+	asked := 0
+	setRename(t, func(from, to string) error {
+		asked++
+		return &os.LinkError{Op: "rename", Old: from, New: to, Err: fs.ErrPermission}
+	})
+	want := !DefaultConfig().Up
+	if err := s.SetUp(want); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("a change with a reader that stays gave %v", err)
+	}
+	if asked != 1+len(renameWaits) {
+		t.Errorf("the rename was asked for %d times, want %d", asked, 1+len(renameWaits))
+	}
+	if got := readFile(t, path); got != before {
+		t.Errorf("the change that failed changed the file:\n%s", got)
+	}
+	if names := listDir(t, s.Dir()); len(names) != 1 || names[0] != ConfigFile {
+		t.Errorf("the change that failed left files behind: %v", names)
+	}
+
+	full := errors.New("the disk is full")
+	asked = 0
+	setRename(t, func(string, string) error {
+		asked++
+		return full
+	})
+	if err := s.SetUp(want); !errors.Is(err, full) || asked != 1 {
+		t.Errorf("an error of another kind gave %v after %d tries, want it after one", err, asked)
+	}
+}
+
+// TestAChangeIsSavedWhileAProgramReadsTheFile is the same with a real
+// reader: a program opens config.json as Go opens a file to read, and
+// closes it a moment later. On Windows that reader refuses the rename
+// while it is there; elsewhere a rename never waits for a reader.
+func TestAChangeIsSavedWhileAProgramReadsTheFile(t *testing.T) {
+	s := testStore(t)
+	if err := s.Save(DefaultConfig()); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(filepath.Join(s.Dir(), ConfigFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := make(chan error, 1)
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		gone <- reader.Close()
+	}()
+	want := !DefaultConfig().Up
+	if err := s.SetUp(want); err != nil {
+		t.Errorf("a change while a program read the file for a moment: %v", err)
+	}
+	if err := <-gone; err != nil {
+		t.Error(err)
+	}
+	if c, err := s.Load(); err != nil || c.Up != want {
+		t.Errorf("after the change config.json says up %v (%v)", c.Up, err)
+	}
+}
+
+// setRename makes the store rename with f until the test ends, without
+// the waits between two tries.
+func setRename(t *testing.T, f func(from, to string) error) {
+	t.Helper()
+	was, waits := rename, renameWaits
+	rename = f
+	renameWaits = make([]time.Duration, len(waits))
+	t.Cleanup(func() { rename, renameWaits = was, waits })
 }

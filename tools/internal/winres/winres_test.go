@@ -122,7 +122,7 @@ var names = []string{"rsrc1", "rsrc2", "rsrc3", "rsrc4"}
 
 // The linker of Go reads the object file and writes the resources into
 // the program. This builds a program for Windows from a package that has
-// the object file, as tuntap-gui has, and reads the resources from it.
+// the object file, as tuntap has, and reads the resources from it.
 func TestTheLinkerPutsTheResourcesIntoTheProgram(t *testing.T) {
 	if testing.Short() {
 		t.Skip("the link of two programs takes a moment")

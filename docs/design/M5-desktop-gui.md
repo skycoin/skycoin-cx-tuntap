@@ -91,6 +91,17 @@ navigated away would be outside the page of this program, and the bridge
 would still ask for the word of the run. The review records the missing
 filter as a low finding (S5-11).
 
+**On a hub the page shows what the lists say there (2026-12-12).** The
+world carries, for every peer, `online` and, on a hub, `use`, as the
+service sends them (S6-05; `docs/design/M6-all-traffic.md`, section 11).
+On a hub the Lists tab has a part "On this hub": what the clients may
+reach through the hub and which clients may use it, in words, and a row
+for each client with "online" or "offline" and whether the hub forwards
+for it, with the rules under the row. The row of a client in the Peers
+tab says when the deny list names it. The page does not work this out
+from the rules: it shows what the service said. On a client the tabs are
+as before.
+
 ## 4. The bridge
 
 `pageBridge.Call(token, name, args)` answers a JSON object. Wails binds
@@ -119,6 +130,38 @@ with the fields of the call and no others.
 
 That is all. There is no name that starts a program, reads a file the
 service does not name, or opens an address.
+
+**A change waits for the administrator (S5-17, 2026-12-12).** The word
+of the run keeps out what comes through the page. It does not keep out a
+program of the signed-in user: the web engine runs below the
+administrator, and such a program can read the word in its processes. So
+the page is not trusted with a change. `cli` with a command that is more
+than a reading, `startService`, `openConfig` and `setSignIn` are made
+after the administrator said yes in a box of the program
+(`consent.go`). The box shows the change as it is run. It is a window of
+the program, which runs as administrator, so Windows takes no answer for
+it from a program below. No is the button that Enter reaches; a yes in
+under a second is not taken; one box at a time; after a no the window is
+quiet for a while. The other names only read, or are of the window alone, and are
+answered as before. The menu of the tray is the program's own and is not
+asked (`Bridge.Tray`).
+
+*What is no command (2026-12-12, later).* The command of `cli` is read
+before anything is asked (`cli.Parse`), and what was read is what is run
+after the yes. Reading it asks nothing of the service or of the machine.
+A line that is no command of the CLI (a word that is none, a word too
+many, a flag that is not known) has nothing that is run, so there is no
+change to say yes to: it is answered as in a terminal, with the code 2
+and how the command is used, and no box is shown. Before, a mistyped line
+in the command line of the window brought the box, and a no to it kept
+the window quiet for a while. A command that the CLI runs and that the
+bridge does not know as a reading is asked about, as before.
+
+A call has a longest size (S5-16): its arguments are 3 MiB at most; the
+page looks at 4 logs at most, each by a name that a program can have; a
+command of the CLI is 64 KiB at most, all its words together; a text for
+the clipboard is 512 KiB at most, which is what one call of the page can
+carry. The page cuts a longer text to its end before it asks.
 
 The world is what the window shows: the status of the API with the times
 in milliseconds, the connection table (only while the Traffic tab is
@@ -187,6 +230,9 @@ bridge, which asks for the word of the run.
 - **No way in from outside.** No port, no cookie, no address: nothing
   from another machine or from a browser reaches the page. A program of
   the same user can reach the processes of the engine; that is S5-17.
+  Since 2026-12-12 it changes nothing that way without the yes of the
+  administrator (section 4). It still reads what the page reads, and it
+  can put a window over the box: it cannot press its buttons.
 - **What the window starts.** The folder of the CX programs is opened by
   Explorer with the token of the desktop's user (the code that closed
   S5-05). `config.json` is opened in Notepad from System32, with our
@@ -280,6 +326,10 @@ asking. So it is made only when `tuntap-gui` is in
 `C:\Program Files\tuntap`, where only administrators can change the
 files (`ErrNotInProgramFolder` anywhere else). A task with the name of
 ours that starts another program is an error: it is not ours to change.
+It is neither taken away nor written over. What a task starts is the
+command of its one action, read from the XML of the task; a task that
+names our program anywhere else, or that does more than start it, is not
+ours (S5-14).
 `tuntap-server uninstall` takes the task away with the service.
 
 **This changes a setting of the machine.** The owner agreed to the
@@ -345,7 +395,11 @@ In `internal/desktop`, on every system:
 - the page server: the four files, the policy, the word of the run in
   `index.html` and nowhere else, nothing else served, GET and HEAD only;
 - what the page must not have (section 3); the command line cut into
-  words; the texts of the tray; `Main`.
+  words; the texts of the tray; `Main`;
+- the yes of the administrator (S5-17): every call that changes
+  something, with a no and with a yes; what only reads; the menu of the
+  tray; the text of the box; a yes that comes too fast; one box at a
+  time; the quiet time after a no.
 
 On Windows (in `internal/desktop`, `internal/svc`, `internal/state`),
 only on a Windows machine: `splitLine` against `CommandLineToArgvW`;

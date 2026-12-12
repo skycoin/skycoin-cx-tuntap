@@ -47,11 +47,11 @@ var webview2Root = registry.LOCAL_MACHINE
 // ErrNoWebView2 says that the web engine of the window is not installed for
 // the whole machine.
 var ErrNoWebView2 = errors.New(
-	"this machine has no WebView2 Runtime for all users, and tuntap-gui " +
+	"this machine has no WebView2 Runtime for all users, and tuntap " +
 		"needs it for its window. A copy that one user installed cannot be " +
 		"used by a program that runs as an administrator: install the " +
 		"WebView2 Runtime of Microsoft Edge for all users, and start " +
-		"tuntap-gui again")
+		"tuntap again")
 
 // webview2BrowserFolder is the folder of the machine-wide WebView2 Runtime,
 // for the options of Wails: with it, Wails loads the runtime from that
@@ -81,9 +81,9 @@ func webview2DataFolder() (string, error) {
 	return filepath.Join(local, userFolderName, "webview"), nil
 }
 
-// userFolderName is the folder of tuntap-gui in the local data of the
+// userFolderName is the folder of tuntap in the local data of the
 // user. It has the name of the folder of the program next to the state
-// folder (svc.GUIFolder), so that what is of tuntap-gui on a machine is
+// folder (svc.GUIFolder), so that what is of tuntap on a machine is
 // found under one name.
 const userFolderName = "tuntap-gui"
 

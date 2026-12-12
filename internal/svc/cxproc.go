@@ -41,7 +41,7 @@ type CXPlace struct {
 }
 
 // CXFiles says where the cx program is and where the .cx files come from:
-// both in the folder of the program that runs, tuntap-server. The build
+// both in the folder of the program that runs, tuntap. The build
 // puts cx next to the programs, and install makes the folder.
 func CXFiles() (CXPlace, error) {
 	exe, err := os.Executable()

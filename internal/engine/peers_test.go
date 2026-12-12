@@ -7,12 +7,14 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/skycoin/tuntap/internal/api"
+	"github.com/skycoin/tuntap/internal/filter"
 	"github.com/skycoin/tuntap/internal/state"
 	"github.com/skycoin/tuntap/internal/transport"
 )
@@ -41,8 +43,8 @@ func TestAPeerIsAddedAndRemovedThroughTheAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("peer add gave %v", err)
 	}
-	want := []api.PeerStatus{{PublicKey: aKey(1), Address: "10.10.0.2"}}
-	if !slices.Equal(st.Peers, want) {
+	want := []api.PeerStatus{{PublicKey: aKey(1), Address: "10.10.0.2", Use: asClient("10.10.0.2")}}
+	if !samePeers(st.Peers, want) {
 		t.Errorf("after peer add the status says %+v, want %+v", st.Peers, want)
 	}
 	tr := te.lastTransport()
@@ -69,15 +71,15 @@ func TestAPeerIsAddedAndRemovedThroughTheAPI(t *testing.T) {
 		t.Fatalf("peer add with a key in base64 gave %v", err)
 	}
 	want = append(want, api.PeerStatus{PublicKey: aKey(255),
-		Address: "10.10.0.3", Endpoint: "192.0.2.9:51820"})
-	if !slices.Equal(st.Peers, want) {
+		Address: "10.10.0.3", Endpoint: "192.0.2.9:51820", Use: asClient("10.10.0.3")})
+	if !samePeers(st.Peers, want) {
 		t.Errorf("after the second peer add the status says %+v, want %+v", st.Peers, want)
 	}
 	if got := peersOf(t, te.store); len(got) != 2 || got[1].PublicKey != aKey(255) {
 		t.Errorf("config.json keeps %+v; the key must be in hex", got)
 	}
 	// The list says what the status says.
-	if peers, err := client.Peers(ctx); err != nil || !slices.Equal(peers, want) {
+	if peers, err := client.Peers(ctx); err != nil || !samePeers(peers, want) {
 		t.Errorf("the list of the peers is %+v, %v, want %+v", peers, err, want)
 	}
 
@@ -86,7 +88,7 @@ func TestAPeerIsAddedAndRemovedThroughTheAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("peer remove gave %v", err)
 	}
-	if !slices.Equal(st.Peers, want[1:]) {
+	if !samePeers(st.Peers, want[1:]) {
 		t.Errorf("after peer remove the status says %+v, want %+v", st.Peers, want[1:])
 	}
 	wantSet[0] = transport.Peer{PublicKey: aKey(255),
@@ -113,6 +115,52 @@ func TestAPeerIsAddedAndRemovedThroughTheAPI(t *testing.T) {
 		t.Errorf("after the second peer remove the status says %+v, the transport "+
 			"has %+v and config.json %+v; want no peer", st.Peers, tr.lastSet(),
 			peersOf(t, te.store))
+	}
+}
+
+// TestAPeerWithTwoAddressesGoesToTheTransportWithBoth (R6-02): a peer
+// may have a second address, of the other family. The transport gets it
+// as a network of one address more, and the status and config.json say
+// it under the key of its family.
+func TestAPeerWithTwoAddressesGoesToTheTransportWithBoth(t *testing.T) {
+	cfg := hubConfig(true) // with a network of IPv6 too, or the peers below are refused
+	cfg.SecondAddress = netip.MustParseAddr("fd00::1")
+	cfg.Routes = append(slices.Clone(cfg.Routes), netip.MustParsePrefix("fd00::/64"))
+	te := newTestEngine(t, cfg)
+	client := runEngine(t, te)
+	ctx := context.Background()
+	waitFor(t, "the adapter", func() bool {
+		return te.e.Status().State == api.StateUp
+	})
+
+	// Of IPv4, with its second of IPv6.
+	st, err := client.AddPeer(ctx, api.PeerConfig{
+		PublicKey: aKey(1), Address: "10.10.0.2", Address6: "fd00::2"})
+	if err != nil {
+		t.Fatalf("peer add with a second address gave %v", err)
+	}
+	// Of IPv6, with its second of IPv4.
+	if st, err = client.AddPeer(ctx, api.PeerConfig{
+		PublicKey: aKey(2), Address: "fd00::3", Address4: "10.10.0.3"}); err != nil {
+		t.Fatalf("peer add with a second address of IPv4 gave %v", err)
+	}
+	want := []api.PeerStatus{
+		{PublicKey: aKey(1), Address: "10.10.0.2", Address6: "fd00::2", Use: asClient("10.10.0.2", "fd00::2")},
+		{PublicKey: aKey(2), Address: "fd00::3", Address4: "10.10.0.3", Use: asClient("fd00::3", "10.10.0.3")}}
+	if !samePeers(st.Peers, want) {
+		t.Errorf("the status says %+v; want %+v", st.Peers, want)
+	}
+	wantSet := []transport.Peer{
+		{PublicKey: aKey(1), Address: netip.MustParseAddr("10.10.0.2"), AllowedIPs: []netip.Prefix{
+			netip.MustParsePrefix("10.10.0.2/32"), netip.MustParsePrefix("fd00::2/128")}},
+		{PublicKey: aKey(2), Address: netip.MustParseAddr("fd00::3"), AllowedIPs: []netip.Prefix{
+			netip.MustParsePrefix("fd00::3/128"), netip.MustParsePrefix("10.10.0.3/32")}}}
+	if tr := te.lastTransport(); !sameTransportPeers(tr.lastSet(), wantSet) {
+		t.Errorf("the transport has %+v; want %+v", tr.lastSet(), wantSet)
+	}
+	if got := peersOf(t, te.store); len(got) != 2 ||
+		got[0].SecondAddress.String() != "fd00::2" || got[1].SecondAddress.String() != "10.10.0.3" {
+		t.Errorf("config.json keeps %+v; want the second addresses too", got)
 	}
 }
 
@@ -161,6 +209,20 @@ func TestWhatAPeerRequestRefuses(t *testing.T) {
 			api.PeerConfig{PublicKey: aKey(3), Address: "10.10.0.4",
 				Endpoint: "192.0.2.9"},
 			http.StatusBadRequest, "endpoint"},
+		// The second address of a peer (R6-02).
+		{"a second address of the family of the first",
+			api.PeerConfig{PublicKey: aKey(3), Address: "10.10.0.4", Address4: "10.10.0.5"},
+			http.StatusBadRequest, "of the other family"},
+		{"a second address under the key of the other family",
+			api.PeerConfig{PublicKey: aKey(3), Address: "10.10.0.4", Address6: "10.10.0.5"},
+			http.StatusBadRequest, "of the other family"},
+		{"both second addresses",
+			api.PeerConfig{PublicKey: aKey(3), Address: "10.10.0.4",
+				Address4: "10.10.0.5", Address6: "fd00::5"},
+			http.StatusBadRequest, "both given"},
+		{"a second address that is no address",
+			api.PeerConfig{PublicKey: aKey(3), Address: "10.10.0.4", Address6: "no"},
+			http.StatusBadRequest, "not an IP address"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := client.AddPeer(ctx, tc.peer)
@@ -305,8 +367,8 @@ func TestAPeerChangedWhileTheAdapterIsDownChangesOnlyConfigJSON(t *testing.T) {
 	if len(te.trs) != 0 {
 		t.Errorf("%d transports were made although the adapter is down", len(te.trs))
 	}
-	want := []api.PeerStatus{{PublicKey: aKey(1), Address: "10.10.0.2"}}
-	if st := te.e.Status(); st.State != api.StateDown || !slices.Equal(st.Peers, want) {
+	want := []api.PeerStatus{{PublicKey: aKey(1), Address: "10.10.0.2", Use: asClient("10.10.0.2")}}
+	if st := te.e.Status(); st.State != api.StateDown || !samePeers(st.Peers, want) {
 		t.Errorf("the status is %+v, want down and the peer %+v", st, want[0])
 	}
 	if got := peersOf(t, te.store); len(got) != 1 || got[0].PublicKey != aKey(1) {
@@ -352,8 +414,8 @@ func TestTheStatusSaysWhatTheTransportKnowsOfAPeer(t *testing.T) {
 
 	want := []api.PeerStatus{{PublicKey: aKey(1), Address: "10.10.0.2",
 		Endpoint: "192.0.2.9:51820", LastHandshake: "2026-12-07T09:00:00Z",
-		TxBytes: 1000, RxBytes: 2500}}
-	if got := te.e.Status().Peers; !slices.Equal(got, want) {
+		TxBytes: 1000, RxBytes: 2500, Use: asClient("10.10.0.2")}}
+	if got := te.e.Status().Peers; !samePeers(got, want) {
 		t.Errorf("the status says %+v, want %+v: the time in UTC, to the second", got, want)
 	}
 
@@ -361,8 +423,126 @@ func TestTheStatusSaysWhatTheTransportKnowsOfAPeer(t *testing.T) {
 	tr.mu.Lock()
 	tr.handshake = nil
 	tr.mu.Unlock()
-	want = []api.PeerStatus{{PublicKey: aKey(1), Address: "10.10.0.2"}}
-	if got := te.e.Status().Peers; !slices.Equal(got, want) {
+	want = []api.PeerStatus{{PublicKey: aKey(1), Address: "10.10.0.2", Use: asClient("10.10.0.2")}}
+	if got := te.e.Status().Peers; !samePeers(got, want) {
 		t.Errorf("before a handshake the status says %+v, want %+v", got, want)
+	}
+}
+
+// samePeers says whether two lists of peers say the same. A peer has a
+// list in it (Use), so the lists are not compared with ==.
+func samePeers(a, b []api.PeerStatus) bool {
+	return slices.EqualFunc(a, b, func(x, y api.PeerStatus) bool { return reflect.DeepEqual(x, y) })
+}
+
+// asClient is what the lists of a hub of these tests say of a client with
+// these addresses. The filter of a new installation names nothing: so the
+// hub forwards for the client, and the default, deny, keeps the client
+// from the hub itself.
+func asClient(addresses ...string) []api.PeerUse {
+	var use []api.PeerUse
+	for _, address := range addresses {
+		use = append(use, api.PeerUse{Address: address, Forwarded: true, By: filter.ByDefault})
+	}
+	return use
+}
+
+// TestAHubSaysOfEachClientWhatItsListsMakeOfIt: on a hub the lists say
+// what the clients reach, and which clients use the hub (S6-05). The
+// status says the second of each client, address by address: whether the
+// hub forwards for it, which a rule of the deny list stops and nothing
+// else, and whether it reaches the hub itself. And it says which clients
+// are online now: those that made a handshake in the last three minutes.
+// After a "deny add" of a client the status says so at once.
+func TestAHubSaysOfEachClientWhatItsListsMakeOfIt(t *testing.T) {
+	cfg := hubConfig(false,
+		state.Peer{PublicKey: aKey(1), Address: netip.MustParseAddr("10.10.0.2"),
+			SecondAddress: netip.MustParseAddr("fd00::2")},
+		state.Peer{PublicKey: aKey(2), Address: netip.MustParseAddr("10.10.0.3")},
+		state.Peer{PublicKey: aKey(3), Address: netip.MustParseAddr("10.10.0.4")})
+	cfg.Filter = state.Filter{Default: state.DefaultDeny,
+		Allow: []state.Rule{aRule("0.0.0.0/0")}, Deny: []state.Rule{aRule("10.10.0.3/32")}}
+	te := newTestEngine(t, cfg)
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	tr := te.lastTransport()
+	tr.mu.Lock()
+	tr.handshake = map[string]transport.PeerStatus{
+		aKey(1): {LastHandshake: now.Add(-10 * time.Second)},
+		aKey(2): {LastHandshake: now.Add(-10 * time.Minute)},
+	}
+	tr.mu.Unlock()
+
+	peers := te.e.Status().Peers
+	if len(peers) != 3 {
+		t.Fatalf("the status has %d peers; want 3", len(peers))
+	}
+	for i, want := range []struct {
+		online bool
+		use    []api.PeerUse
+	}{
+		// Not named by the deny list: the hub forwards for both of its
+		// addresses. The allow list has IPv4 only, so by its address of
+		// IPv6 it does not reach the hub itself.
+		{true, []api.PeerUse{
+			{Address: "10.10.0.2", Forwarded: true, Hub: true, By: filter.ByAllow, Rule: "0.0.0.0/0"},
+			{Address: "fd00::2", Forwarded: true, Hub: false, By: filter.ByDefault}}},
+		// Named by the deny list, and its last handshake is ten minutes old.
+		{false, []api.PeerUse{
+			{Address: "10.10.0.3", Forwarded: false, DeniedBy: "10.10.0.3/32", Hub: false, By: filter.ByDeny, Rule: "10.10.0.3/32"}}},
+		// Never heard.
+		{false, []api.PeerUse{
+			{Address: "10.10.0.4", Forwarded: true, Hub: true, By: filter.ByAllow, Rule: "0.0.0.0/0"}}},
+	} {
+		if peers[i].Online != want.online || !reflect.DeepEqual(peers[i].Use, want.use) {
+			t.Errorf("of the client %s the status says online %v and %+v; want online %v and %+v",
+				peers[i].Address, peers[i].Online, peers[i].Use, want.online, want.use)
+		}
+	}
+
+	// A "deny add" of the first client: the status says at once that it
+	// is forwarded nothing.
+	if err := te.e.AddRule(context.Background(), api.ListDeny, "10.10.0.2"); err != nil {
+		t.Fatalf("deny add gave %v", err)
+	}
+	first := te.e.Status().Peers[0]
+	if len(first.Use) != 2 || first.Use[0].Forwarded || first.Use[0].DeniedBy != "10.10.0.2/32" ||
+		first.Use[0].Hub || !first.Use[1].Forwarded {
+		t.Errorf("after deny add 10.10.0.2 the status says %+v of that client; want its address of IPv4 "+
+			"forwarded nothing, by that rule, and its address of IPv6 as before", first.Use)
+	}
+
+	// A handshake that the clock puts after now says nothing of now.
+	tr.mu.Lock()
+	tr.handshake[aKey(3)] = transport.PeerStatus{LastHandshake: now.Add(time.Hour)}
+	tr.mu.Unlock()
+	if third := te.e.Status().Peers[2]; third.Online {
+		t.Errorf("a client whose handshake is an hour after now is said to be online")
+	}
+}
+
+// TestTheOnlineMarkOfAPeer: a peer is online for three minutes after a
+// handshake, on a client as on a hub. A client says nothing of lists for
+// its peer: that is of a hub.
+func TestTheOnlineMarkOfAPeer(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	cfg := clientConfig(false)
+	for _, c := range []struct {
+		ago    time.Duration
+		online bool
+	}{
+		{0, true}, {time.Second, true}, {api.OnlineFor - time.Second, true},
+		{api.OnlineFor, false}, {time.Hour, false}, {-time.Second, false},
+	} {
+		got := peerStatuses(cfg, []transport.PeerStatus{{PublicKey: hubKey, LastHandshake: now.Add(-c.ago)}}, now)
+		if len(got) != 1 || got[0].Online != c.online || got[0].Use != nil {
+			t.Errorf("a peer whose handshake was %v ago is said as %+v; want online %v, and nothing of lists on a client",
+				c.ago, got, c.online)
+		}
+	}
+	if got := peerStatuses(cfg, nil, now); len(got) != 1 || got[0].Online {
+		t.Errorf("a peer that was never heard is said as %+v; want not online", got)
 	}
 }

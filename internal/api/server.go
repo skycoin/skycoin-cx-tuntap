@@ -242,6 +242,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = s.route(w, r, s.up, http.MethodPost)
 	case r.URL.Path == DownPath:
 		err = s.route(w, r, s.down, http.MethodPost)
+	case r.URL.Path == KillSwitchPath:
+		err = s.route(w, r, s.killSwitch, http.MethodPut)
 	case r.URL.Path == PeersPath:
 		err = s.route(w, r, s.peers, http.MethodGet, http.MethodPost)
 	case strings.HasPrefix(r.URL.Path, PeerPath):
@@ -261,6 +263,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = s.route(w, r, s.cxFiles, http.MethodGet)
 	case r.URL.Path == CXRunPath:
 		err = s.route(w, r, s.cxRun, http.MethodPost)
+	case r.URL.Path == CXRemotePath:
+		err = s.route(w, r, s.cxRemote, http.MethodPost)
 	case strings.HasPrefix(r.URL.Path, CXNamePath):
 		err = s.cxNamed(w, r)
 	default:
@@ -323,6 +327,20 @@ func (s *Server) status(w http.ResponseWriter, _ *http.Request) error {
 
 func (s *Server) up(w http.ResponseWriter, r *http.Request) error {
 	return s.change(w, r, s.backend.Up)
+}
+
+// killSwitch turns the kill switch as the body says, and answers with the
+// status of after.
+func (s *Server) killSwitch(w http.ResponseWriter, r *http.Request) error {
+	var sw Switch
+	if err := decodeBody(r, &sw, "the kill switch"); err != nil {
+		return err
+	}
+	// The body is read: it is apply, and not change, which would refuse
+	// a body that is still counted by the request.
+	return s.apply(w, r, func(ctx context.Context) error {
+		return s.backend.SetKillSwitch(ctx, sw.On)
+	})
 }
 
 func (s *Server) down(w http.ResponseWriter, r *http.Request) error {
@@ -493,6 +511,26 @@ func (s *Server) cxRun(w http.ResponseWriter, r *http.Request) error {
 	return s.writeJSON(w, st)
 }
 
+// cxRemote reads in the body what another machine is asked, has the
+// backend ask it, and answers with what that machine said.
+func (s *Server) cxRemote(w http.ResponseWriter, r *http.Request) error {
+	var ask CXRemote
+	if err := decodeBody(r, &ask, "what another machine is asked"); err != nil {
+		return err
+	}
+	answer, err := s.backend.CXRemote(r.Context(), ask)
+	if err != nil {
+		return err
+	}
+	if answer.Instances == nil {
+		answer.Instances = []CXRemoteInstance{} // lists, and not null
+	}
+	if answer.Lines == nil {
+		answer.Lines = []string{}
+	}
+	return s.writeJSON(w, answer)
+}
+
 // cxNamed is the request on the instance that the path names, as
 // /v1/cx/<name>/start: start, stop and restart, the log, and with DELETE
 // and no action, taking the instance away. A change answers with the
@@ -541,6 +579,23 @@ func (s *Server) cxNamed(w http.ResponseWriter, r *http.Request) error {
 		return s.route(w, r, func(w http.ResponseWriter, r *http.Request) error {
 			return s.cxLogs(w, r, name)
 		}, http.MethodGet)
+	case "open", "close":
+		// Who may start the instance from another machine: the body
+		// names the peers.
+		ops := map[string]func(context.Context, string, []string) (CXStatus, error){
+			"open": s.backend.CXOpen, "close": s.backend.CXClose,
+		}
+		return s.route(w, r, func(w http.ResponseWriter, r *http.Request) error {
+			var access CXAccess
+			if err := decodeBody(r, &access, "the peers that the instance is opened or closed to"); err != nil {
+				return err
+			}
+			st, err := ops[action](r.Context(), name, access.Addresses)
+			if err != nil {
+				return err
+			}
+			return s.writeJSON(w, st)
+		}, http.MethodPost)
 	}
 	return fail(http.StatusNotFound, "there is no API path %s", r.URL.Path)
 }
@@ -598,9 +653,10 @@ func boundedLog(log []string, maxBytes int) []string {
 
 // change refuses a body, runs op, and answers with the status that
 // follows. It is for the requests that take none: "up", "down", "peer
-// remove" and "allow remove" and "deny remove".
-// apiOp is what a request makes the backend do: Up, Down, RemovePeer or
-// RemoveRule.
+// remove" and "allow remove" and "deny remove". A request that takes a
+// body reads it first, and calls apply.
+// apiOp is what a request makes the backend do: Up, Down, SetKillSwitch,
+// RemovePeer or RemoveRule.
 type apiOp func(context.Context) error
 
 func (s *Server) change(w http.ResponseWriter, r *http.Request,

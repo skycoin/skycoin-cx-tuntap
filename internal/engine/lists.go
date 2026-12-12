@@ -50,7 +50,7 @@ func (e *Engine) changeRule(ctx context.Context, list api.List, text string,
 	if !add {
 		verb, said = "remove", "removed"
 	}
-	e.log.Printf("%s %s: asked through the API", list, verb)
+	e.log.Printf("%s %s: asked %s", list, verb, asker(ctx))
 	rule, err := filter.ParseRule(text)
 	if err != nil {
 		err = api.Invalid("%v", err)

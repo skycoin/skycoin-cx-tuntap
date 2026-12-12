@@ -12,7 +12,7 @@ import (
 //
 // The Go binding loads wintun.dll only from the folder of the program,
 // or from System32. In production that is the folder of
-// tuntap-server.exe, which install fills. A test program has none there,
+// tuntap.exe, which install fills. A test program has none there,
 // so it cannot load the driver. The copy goes next to the test program,
 // which is in the temporary folder of go test: that is gone after the
 // run.

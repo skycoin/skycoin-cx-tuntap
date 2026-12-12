@@ -45,8 +45,8 @@ func TestSplitLineCutsACommandLineAsWindowsDoes(t *testing.T) {
 			[]string{`C:\tuntap\x\\y`}},
 		{"a backslash at the end stays", `a\`, []string{`a\`}},
 		{"two quotes in quotes are a quote", `"a""b"`, []string{`a"b`}},
-		{"the path of a program of Windows", `"C:\Program Files\tuntap\tuntap-gui.exe" hidden`,
-			[]string{`C:\Program Files\tuntap\tuntap-gui.exe`, "hidden"}},
+		{"the path of a program of Windows", `"C:\Program Files\tuntap\tuntap.exe" hidden`,
+			[]string{`C:\Program Files\tuntap\tuntap.exe`, "hidden"}},
 	}
 	for _, test := range tests {
 		if got := splitLine(test.line); !slices.Equal(got, test.want) {

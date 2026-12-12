@@ -1,6 +1,7 @@
 package state
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -267,5 +268,54 @@ func TestLogRecoversWhenARotationFails(t *testing.T) {
 	}
 	if current != line {
 		t.Errorf("the current file has %q, want %q", current, line)
+	}
+}
+
+// TestALineOfTheServerIsNotLongerThanALine (SSH-05 of the security review
+// of 2026-12-13): the log of the server takes at most MaxLogLine bytes of
+// one line, and says how long the line was. A line that a machine outside
+// made long cannot push the rest out of the log. The log of a CX instance
+// has what its program prints, as before.
+func TestALineOfTheServerIsNotLongerThanALine(t *testing.T) {
+	s := testStore(t)
+	log, err := s.OpenLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	long := append(bytes.Repeat([]byte("x"), 286313), '\n')
+	for _, line := range [][]byte{[]byte("before\n"), long, []byte("after\n")} {
+		if n, err := log.Write(line); err != nil || n != len(line) {
+			t.Fatalf("a line of %d bytes: %d, %v", len(line), n, err)
+		}
+	}
+	text := readFile(t, filepath.Join(s.Dir(), LogFile))
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	if len(lines) != 3 || lines[0] != "before" || lines[2] != "after" {
+		t.Fatalf("the log has %d lines; want the three that were written", len(lines))
+	}
+	if len(lines[1])+1 != MaxLogLine {
+		t.Errorf("the long line is %d bytes in the log, want %d", len(lines[1])+1, MaxLogLine)
+	}
+	if want := " ... (this line was 286314 bytes long, and is cut)"; !strings.HasSuffix(lines[1], want) {
+		t.Errorf("the long line ends with %q, want %q", lines[1][len(lines[1])-60:], want)
+	}
+	// A line of exactly the limit is whole.
+	exact := append(bytes.Repeat([]byte("y"), MaxLogLine-1), '\n')
+	if _, err := log.Write(exact); err != nil {
+		t.Fatal(err)
+	}
+	if text := readFile(t, filepath.Join(s.Dir(), LogFile)); !strings.HasSuffix(text, string(exact)) {
+		t.Error("a line of exactly the limit was cut")
+	}
+
+	// The log of an instance is not cut.
+	cx, err := s.OpenCXLog("worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cx.Close()
+	if n, err := cx.Write(long[:20000]); err != nil || n != 20000 {
+		t.Fatalf("a long line of a program: %d, %v", n, err)
 	}
 }

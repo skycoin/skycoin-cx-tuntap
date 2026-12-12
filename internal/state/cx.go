@@ -27,6 +27,24 @@ type CX struct {
 	// Instances are the CX program instances, in the order in which they
 	// are written: those with autostart start in that order.
 	Instances []CXInstance `json:"instances"`
+	// RemotePort is the TCP port at which the server takes what peers ask
+	// of the instances that are open to them, on the address of this
+	// machine in the tunnel (docs/design/CX-and-the-tunnel.md, section
+	// 6). 0, and a file without it, is DefaultCXRemotePort. Nothing
+	// listens while no instance is open to a peer.
+	RemotePort int `json:"remote_port,omitempty"`
+}
+
+// DefaultCXRemotePort is the port of CX.RemotePort when the file names
+// none: the one after the UDP port of a hub.
+const DefaultCXRemotePort = 51821
+
+// Port is the port that peers ask at.
+func (c CX) Port() uint16 {
+	if c.RemotePort == 0 {
+		return DefaultCXRemotePort
+	}
+	return uint16(c.RemotePort)
 }
 
 // Restart is what the manager does when an instance ended by itself.
