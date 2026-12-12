@@ -4,17 +4,24 @@ The repository builds offline and downloads nothing. Everything the
 build needs is in the repository, except the Go toolchain. The rules
 are in `tuntap-playbook.txt`, section 2 (B1 to B7) and section 4.
 
+This file is also the manual of the program, from "Running on Windows"
+on. For a first walk on two machines, read
+[`TUTORIAL.md`](TUTORIAL.md); the list of all documents is in
+[`README.md`](README.md) of this folder.
+
 ## What must be installed
 
 - **Go**, in exactly the version of the `toolchain` line in `go.mod`.
   `go version` must print it. `tools/build` and `tools/check` stop with
   an error for any other version. The build never downloads another Go
   version.
-- **Git**, to clone the repository.
+- **The repository**, as its ZIP file (on GitHub: "Code", then
+  "Download ZIP"), unpacked, or as a clone. Git is not needed for the
+  ZIP: nothing in the build asks Git for anything.
 
-Nothing else. There is no make and no shell script. The Go
-dependencies are in `vendor/`. The files from others are in
-`third_party/`. Server, CLI and GUI have no cgo, so no C compiler is
+Nothing else, and no internet connection. There is no make and no shell
+script. The Go dependencies are in `vendor/`. The files from others are
+in `third_party/`. Server, CLI and GUI have no cgo, so no C compiler is
 needed.
 
 Set the build environment below before running `go run ./tools/build`
@@ -1372,6 +1379,44 @@ with the sandbox of the system. Local commands still work:
 
     sandbox-exec -p '(version 1)(allow default)(deny network*)' \
         go run ./tools/build -os windows -arch amd64
+
+### From the ZIP file, without Git
+
+The ZIP file of the repository (on GitHub: "Code", then "Download
+ZIP") builds as a clone does, with Go and nothing else. It has no
+`.git` folder, so the programs carry no commit: `vcs.revision` and
+`vcs.modified` are not in them. Everything else is the same. The folder
+in the ZIP has the name of the repository and of the branch.
+
+    unzip tuntap-main.zip
+    cd tuntap-main
+    export GOFLAGS=-mod=vendor GOPROXY=off GOTOOLCHAIN=local CGO_ENABLED=0 GOWORK=off
+    export GOMODCACHE=$(mktemp -d) GOCACHE=$(mktemp -d)
+    go run ./tools/build -os windows -arch amd64
+    go run ./tools/check
+
+A build from an empty cache writes about 300 MB into `GOCACHE`, and the
+check about 1 GB.
+
+2026-12-12: this was run on macOS (Intel) with Go 1.27.4, on the ZIP of
+commit `07e3604` (made with `git archive`, as GitHub makes it: 2968
+files, 18 MB, no `.git`).
+
+- The builds had the network denied by the sandbox of macOS, and a
+  `PATH` with the folder of Go alone (`go` and `gofmt`): no Git and no
+  other tool. Each of windows/amd64, windows/arm64, windows/386,
+  darwin/amd64, darwin/arm64, linux/amd64 and linux/arm64 was built
+  from an empty build cache. The module cache held no file after any
+  of them.
+- The program for the machine itself ran: `tuntap version` printed
+  `tuntap 0.0.0`.
+- `go run ./tools/check` ended with "all checks passed": 21 packages
+  with tests, none failed, and no file in the module cache. For it the
+  sandbox let through only what stays on the machine, because some
+  tests talk over the loopback address.
+
+Not run: a build on Windows itself from the ZIP. The CI builds and
+tests on Windows from a clone.
 
 ## Adding or changing a Go dependency
 

@@ -1284,6 +1284,41 @@ Hardening and release
   [ ] M10  Fix the findings still open from R0 to R9 and S0 to S9,
            stronger key storage, installers, signing, upgrade test,
            documents, release tag.
+           2026-12-12, ahead of M10 and at the owner's request: the
+           README.md is the front page of the project now (what it
+           does, where it runs, a quick start, what does not work on
+           Windows today, what is still to come on Windows, the
+           roadmap). New in docs/: TUTORIAL.md (two Windows machines,
+           step by step), README.md (the list of all documents) and
+           HISTORY.md (the status text that the README had, word for
+           word). The user guide, the admin guide, SECURITY.md and
+           the file of licence notices stay with M10.
+           The owner's rule, the same day: the whole project builds
+           and runs from the ZIP file of the repository with Go
+           1.27.4 alone, without Git and without an internet
+           connection. Shown on the ZIP of 07e3604: every target
+           built with the network denied and only Go on the PATH,
+           and tools/check passed (BUILD.md, "From the ZIP file,
+           without Git"). Not run: a build on Windows itself from
+           the ZIP.
+           Pictures, the same day and at the owner's request: 16
+           pictures in docs/images/, of the window (each tab, the
+           forms, the menus), of its command line (Ctrl+K) and of
+           the terminal. The README shows three of them under
+           "Three ways to use it", and docs/USING.md all of them,
+           with what to do in each. They were taken on the hub of
+           the test pair, with the build that is installed there for
+           the demo: of the window of tuntap alone, and of one
+           PowerShell window that the helper opened and closed. The
+           address of the client in the local network is covered in
+           three of them, and one is cut under the row of the
+           program. For them, on the hub: the saved instance
+           echo-server was started and stopped again, the rule
+           "deny 10.10.0.9" was added and taken away again, and the
+           window was opened and closed. config.json is the same
+           after as before (SHA-256), no task and no file of the
+           helper is left. On the client nothing was changed: two
+           TCP connections and four pings went through the tunnel.
   [ ] R10  Tech and code review of M10. Every "done when" list from
            M1 to M9 is run again on the release build.
            Also on the Windows test machines, from R1 and S1: an
