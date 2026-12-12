@@ -1120,6 +1120,9 @@ Windows: one program, and all system traffic
            and the page of the router, over IPv6; the internet
            over IPv6 is answered "unreachable" as before, and is
            still not shown. Both machines are as they were.
+           Decided by the owner on 2026-12-12: the block where
+           Windows forwards is kept, and the rule of the tunnel
+           goes with its adapter.
 
 macOS
 

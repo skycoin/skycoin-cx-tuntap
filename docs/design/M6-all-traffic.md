@@ -1025,3 +1025,12 @@ over IPv6 is answered "no route" as before, and a page asked with no
 family comes over IPv4 in 0.6 s. A ping of IPv6 does not cross a hub. A
 network that the hub reaches through a router without being in it, and
 without a default route, is not covered.
+
+**Two decisions of the owner (the same day).** The block where Windows
+forwards is kept: while the lock is on, a client forwards nothing for
+others, where the acceptance of S6-04 had said that this would not be
+stopped. And the rule of the tunnel goes with its adapter. Both were
+made by the maintainer on 2026-12-12 and left for the owner to say;
+they are the owner's decisions now, and nothing of the program changes
+for them. WSL, Docker and virtual machines on a client are still not
+supported.
