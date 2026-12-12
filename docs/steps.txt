@@ -478,7 +478,9 @@ CX manager
            before S10), and S4-08, S4-10 to S4-14 (low, with an owner
            each). M4 is closed.
            2026-12-12: S4-08 was fixed with M5 (e79d267), and is
-           marked so now in docs/reviews/S4.md.
+           marked so now in docs/reviews/S4.md. S4-10 is fixed: the
+           manager keeps the program open and looks at its path
+           once more immediately before it starts cx.
            What ran: tools/check; the tests with -race; the real-cx
            tests with cx from v0.9.0-alpha2 built for macOS, including
            the sandbox escape; FuzzParse for 60 minutes (501,316,037

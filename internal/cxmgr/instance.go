@@ -175,10 +175,19 @@ func (m *Manager) launch(inst *instance) (*process, error) {
 		return nil, fmt.Errorf("the cx program is not next to the program of "+
 			"the server, where the build puts it: %w", err)
 	}
-	file, err := m.programFile(inst.def.File)
+	prog, err := m.programFile(inst.def.File)
 	if err != nil {
 		return nil, err
 	}
+	// The file stays open until cx is started: it is what the last look
+	// is held against (program.same).
+	defer func() {
+		// The error of the close is said and not dropped (rule C4).
+		if err := prog.file.Close(); err != nil {
+			m.log.Printf("cx %s: closing %s after the start: %v", inst.def.Name,
+				inst.def.File, err)
+		}
+	}()
 	dir := filepath.Join(m.opts.Files.Dir(), inst.def.Name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("making the folder of the instance: %w", err)
@@ -194,9 +203,17 @@ func (m *Manager) launch(inst *instance) (*process, error) {
 		}
 		return nil, errors.Join(fmt.Errorf("making the input of the process: %w", err))
 	}
+	// The last look, with nothing left to do before cx is started
+	// (S4-10).
+	if err := prog.same(); err != nil {
+		for _, c := range []io.Closer{log, reader, writer} {
+			err = errors.Join(err, c.Close())
+		}
+		return nil, err
+	}
 	tree, err := m.opts.System.Start(Run{
 		Program: m.opts.Program,
-		Args:    cxArguments(inst.def, m.opts.Programs, file, dir),
+		Args:    cxArguments(inst.def, m.opts.Programs, prog.path, dir),
 		Dir:     dir,
 		Stdin:   reader,
 		Stdout:  log,
@@ -233,15 +250,52 @@ func cxArguments(def Instance, programs, file, dir string) []string {
 	return args
 }
 
-// programFile is where the program of an instance is: the .cx file in the
-// folder of the CX programs, and nowhere else (docs/design/M4-cx-manager.md,
+// program is the program of an instance as the manager took it from the
+// folder of the CX programs: the file, opened under the folder, and the
+// path that cx is given.
+//
+// cx opens the path by itself, after the manager looked at the file. A
+// file that is changed for a link in between would be followed, out of the
+// folder (S4-10). So the manager keeps the file open, and looks once more
+// immediately before it starts cx (same).
+type program struct {
+	name string      // as config.json names it
+	path string      // what cx is given
+	file *os.File    // the file, opened under the folder
+	info fs.FileInfo // of the open file
+}
+
+// same looks at what the path leads to now, as cx will when it opens it:
+// by the path, through every link on the way. That must be the file that
+// the manager took from the folder, and no other.
+//
+// What is changed after this look and before cx opens the path is still
+// followed. Only a program that cx is given without a path closes that:
+// it is for the work on the account of CX (M10).
+func (p *program) same() error {
+	now, err := os.Stat(p.path)
+	if err != nil {
+		return fmt.Errorf("%s in the folder of the CX programs was there when "+
+			"the start began and cannot be looked at now: %w", p.name, err)
+	}
+	if !os.SameFile(p.info, now) {
+		return fmt.Errorf("%s in the folder of the CX programs was changed for "+
+			"another file, or for a link, while the instance was being started. "+
+			"It is not run; start the instance again", p.name)
+	}
+	return nil
+}
+
+// programFile takes the program of an instance: the .cx file in the folder
+// of the CX programs, and nowhere else (docs/design/M4-cx-manager.md,
 // section 2). The name was checked when the instance was given to the
 // manager. This looks at the disk: a link in the folder that leads out of
-// it is refused.
-func (m *Manager) programFile(name string) (string, error) {
+// it is refused. The file comes back open, and the one who asked closes
+// it.
+func (m *Manager) programFile(name string) (_ *program, err error) {
 	root, err := os.OpenRoot(m.opts.Programs)
 	if err != nil {
-		return "", fmt.Errorf("opening the folder of the CX programs: %w", err)
+		return nil, fmt.Errorf("opening the folder of the CX programs: %w", err)
 	}
 	defer func() {
 		// The error of the close is said and not dropped (rule C4).
@@ -249,17 +303,45 @@ func (m *Manager) programFile(name string) (string, error) {
 			m.log.Printf("cx: closing the folder of the CX programs: %v", err)
 		}
 	}()
+	// What is there is looked at before it is opened: a thing that is no
+	// file is not opened at all.
 	info, err := root.Stat(name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return "", fmt.Errorf("%s is not in the folder of the CX programs", name)
+		return nil, fmt.Errorf("%s is not in the folder of the CX programs", name)
 	case err != nil:
-		return "", fmt.Errorf("%s cannot be taken from the folder of the CX "+
+		return nil, fmt.Errorf("%s cannot be taken from the folder of the CX "+
 			"programs: %w", name, err)
 	case !info.Mode().IsRegular():
-		return "", fmt.Errorf("%s in the folder of the CX programs is not a file", name)
+		return nil, fmt.Errorf("%s in the folder of the CX programs is not a file", name)
 	}
-	return filepath.Join(m.opts.Programs, filepath.FromSlash(name)), nil
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, fmt.Errorf("%s cannot be taken from the folder of the CX "+
+			"programs: %w", name, err)
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, file.Close())
+		}
+	}()
+	// And the open file is looked at, as it is the one that is kept: it
+	// is the file that was looked at before, and no other.
+	opened, err := file.Stat()
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("%s cannot be taken from the folder of the CX "+
+			"programs: %w", name, err)
+	case !opened.Mode().IsRegular() || !os.SameFile(info, opened):
+		return nil, fmt.Errorf("%s in the folder of the CX programs was changed "+
+			"while it was taken, and is not run; start the instance again", name)
+	}
+	return &program{
+		name: name,
+		path: filepath.Join(m.opts.Programs, filepath.FromSlash(name)),
+		file: file,
+		info: opened,
+	}, nil
 }
 
 // takeAway takes what a run left, its log and its folder, before the next

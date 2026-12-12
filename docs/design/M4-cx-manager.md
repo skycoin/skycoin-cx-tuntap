@@ -42,6 +42,10 @@ output matches the official Windows release byte for byte
 are relative to that folder; absolute paths, `..`, backslashes, colons,
 Windows device names (as `CON` or `NUL`), names that end with a dot or a
 space, and symlinks escaping the folder are refused (`os.OpenRoot`).
+The manager keeps the file open from that look until `cx` is started,
+and immediately before the start it looks at what the path leads to:
+that must be the open file, or the start is refused (S4-10). `cx` opens
+the path by itself after that.
 
 ## 3. Instances and states
 
