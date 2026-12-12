@@ -1415,8 +1415,8 @@ files, 18 MB, no `.git`).
   sandbox let through only what stays on the machine, because some
   tests talk over the loopback address.
 
-Not run: a build on Windows itself from the ZIP. The CI builds and
-tests on Windows from a clone.
+Not run: a build on Windows itself from the ZIP. The CI runs
+`tools/check` on Windows from a clone, and its builds on Ubuntu.
 
 ## Adding or changing a Go dependency
 
