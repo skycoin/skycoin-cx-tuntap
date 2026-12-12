@@ -1034,3 +1034,10 @@ made by the maintainer on 2026-12-12 and left for the owner to say;
 they are the owner's decisions now, and nothing of the program changes
 for them. WSL, Docker and virtual machines on a client are still not
 supported.
+
+**What a hub does not send on is not in its table (the same day).** The
+forwarder asked the lists about every packet of a client for the
+internet, and then dropped what it does not send on. `conns` of the hub
+showed the pings of IPv6 of a client as allowed, and they went nowhere.
+The forwarder looks first now: only TCP, UDP and an echo request of IPv4
+are asked of the lists (section 7), and the rest is in no entry.

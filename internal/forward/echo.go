@@ -88,6 +88,13 @@ func isPing(protocol tcpip.NetworkProtocolNumber, packet []byte) bool {
 	return protocol == ipv4.ProtocolNumber && len(packet) > 9 && packet[9] == protoICMP
 }
 
+// isEchoRequest says whether a packet of ICMP of IPv4 is an echo request:
+// the one message of ICMP that the hub sends on.
+func isEchoRequest(packet []byte) bool {
+	_, _, _, _, _, ok := echoOf(packet, echoRequest)
+	return ok
+}
+
 // isTCPOrUDP says whether a packet carries TCP or UDP right after the
 // header of IP, which is all the stack has. Of IPv6 that is without an
 // extension header.

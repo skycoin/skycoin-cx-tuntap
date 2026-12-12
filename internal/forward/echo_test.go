@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/skycoin/tuntap/internal/filter"
 )
 
 // rawReply is an echo reply the test gives as coming from the internet.
@@ -378,5 +380,109 @@ func TestWhatIsNoPingIsDropped(t *testing.T) {
 	}
 	if len(r.dialed()) != 0 {
 		t.Errorf("the internet was dialed for %v; want not", r.dialed())
+	}
+}
+
+// icmp6Packet is a message of ICMPv6 of a client, with its checksum.
+func icmp6Packet(src, dst netip.Addr, typ byte, rest []byte) []byte {
+	message := make([]byte, 8+len(rest))
+	message[0] = typ
+	copy(message[8:], rest)
+	binary.BigEndian.PutUint16(message[2:4], csumParts(pseudo6(src, dst, protoICMP6, len(message)), message))
+	return ip6(src, dst, protoICMP6, message)
+}
+
+// notSentOn is packets of a client for the internet, of each kind that
+// the hub does not send on.
+func notSentOn() map[string][]byte {
+	// A message of ICMP of IPv4 that is no echo request, with its checksum.
+	icmp4 := func(typ byte) []byte {
+		packet := pingPacket(client, web, 1, 1, []byte("x"))
+		message := packet[20:]
+		message[0], message[2], message[3] = typ, 0, 0
+		binary.BigEndian.PutUint16(message[2:4], checksumOf(message))
+		return packet
+	}
+	// TCP behind an extension header of IPv6 (the options of the
+	// destination, 8 bytes): the stack has TCP right after the header only.
+	behind := append([]byte{6, 0, 1, 4, 0, 0, 0, 0}, tcpHeader(40000, 443, seqOne, 0, syn, nil)...)
+	return map[string][]byte{
+		"an echo request of ICMPv6":           icmp6Packet(client6, dns6, 128, make([]byte, 32)),
+		"a neighbour solicitation of ICMPv6":  icmp6Packet(client6, dns6, 135, make([]byte, 20)),
+		"GRE in IPv6":                         ip6(client6, dns6, 47, make([]byte, 8)),
+		"TCP behind an extension header":      ip6(client6, dns6, 60, behind),
+		"an echo reply of ICMP":               icmp4(echoReply),
+		"\"destination unreachable\" of ICMP": icmp4(3),
+		"GRE in IPv4":                         ip(client, web, 47, make([]byte, 8)),
+	}
+}
+
+// TestWhatTheHubDoesNotSendOnIsNotAskedOfTheLists (found on the pair on
+// 2026-12-12): the lists were asked about every packet of a client for the
+// internet, and counted it as passed, before the forwarder dropped what it
+// does not send on. "conns" of the hub showed the pings of IPv6 of a
+// client as allowed, and they went nowhere. The lists are asked only
+// about what goes on: TCP, UDP, and an echo request of IPv4.
+func TestWhatTheHubDoesNotSendOnIsNotAskedOfTheLists(t *testing.T) {
+	r := makeRigLocal(t, nil, []netip.Addr{hub, hub6})
+	for name, packet := range notSentOn() {
+		r.from(packet)
+		if asked := r.lists.askedBy(); asked != "" {
+			t.Fatalf("for %s the lists were asked %q; want nothing: it goes nowhere", name, asked)
+		}
+	}
+	readNoneRaw(t, r.d)
+	if sentTo, _ := r.udp.wrote(); r.opens != 0 || len(r.dialed()) != 0 || len(sentTo) != 0 {
+		t.Errorf("the socket of ICMP was asked for %d times, the internet dialed for %v and sent %q; want none of it",
+			r.opens, r.dialed(), sentTo)
+	}
+	if asked := r.lists.askedBy(); asked != "" {
+		t.Errorf("the lists were asked %q; want nothing", asked)
+	}
+
+	// What goes on is asked, as before: a ping of IPv4, and a datagram of
+	// each family.
+	r.from(pingPacket(client, web, 7, 1, []byte("x")))
+	if _, _, ok := r.raw.wrote(); !ok {
+		t.Fatal("a ping of IPv4 was not sent on")
+	}
+	r.from(udpSeg(client, dns, 53001, 53, []byte("four?")), udp6Seg(client6, dns6, 53002, 53, []byte("six?")))
+	deadline := time.Now().Add(5 * time.Second)
+	for r.sentUDP("four?")+r.sentUDP("six?") < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if r.sentUDP("four?") != 1 || r.sentUDP("six?") != 1 {
+		t.Fatalf("the datagrams were sent on %d and %d times; want once each", r.sentUDP("four?"), r.sentUDP("six?"))
+	}
+	if asked, want := r.lists.askedBy(), "out "+web.String()+"; out "+dns.String()+"; out "+dns6.String(); asked != want {
+		t.Errorf("the lists were asked %q; want %q", asked, want)
+	}
+}
+
+// TestTheTableOfTheHubShowsNoPingOfIPv6AsPassed is the same with the real
+// lists, as "conns" of a hub reads them: a ping of IPv6 of a client is in
+// no entry, and its datagram of IPv6 is in one, allowed and out.
+func TestTheTableOfTheHubShowsNoPingOfIPv6AsPassed(t *testing.T) {
+	everything := []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}
+	r := makeRigFiltered(t, filter.Rules{Default: filter.Deny, Allow: everything})
+	for i := 0; i < 4; i++ {
+		r.from(icmp6Packet(client6, dns6, 128, make([]byte, 32)))
+	}
+	r.from(udp6Seg(client6, dns6, 53001, 53, []byte("six?")))
+	if !r.udp.waitWrote() {
+		t.Fatal("the datagram of IPv6 was not sent on")
+	}
+	datagrams := 0
+	for _, c := range r.real.Conns() {
+		switch {
+		case c.Proto == protoICMP6:
+			t.Errorf("the table has %s %s of ICMPv6 (%s) from %s to %s, %d packets; want no entry: a ping of IPv6 goes nowhere",
+				c.Verdict, c.Direction, c.ICMPText(), c.Src, c.Dst, c.Packets)
+		case c.Proto == protoUDP && c.Dst == dns6 && c.Direction == filter.Out && c.Verdict == filter.Allow:
+			datagrams++
+		}
+	}
+	if datagrams != 1 {
+		t.Errorf("the table has %d entries for the datagram of IPv6, allowed and out; want one: %+v", datagrams, r.real.Conns())
 	}
 }

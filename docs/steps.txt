@@ -1123,6 +1123,10 @@ Windows: one program, and all system traffic
            Decided by the owner on 2026-12-12: the block where
            Windows forwards is kept, and the rule of the tunnel
            goes with its adapter.
+           Fixed the same day, at the owner's request: what a hub
+           does not send on (a ping of IPv6, and the rest that is
+           neither TCP, UDP nor a ping of IPv4) is not asked of
+           the lists, and is not in "conns" as allowed.
 
 macOS
 

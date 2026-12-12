@@ -628,15 +628,22 @@ func (d *Device) toInternet(packet []byte) {
 		d.unreachable6(packet)
 		return
 	}
+	// What the hub does not send on is not asked of the lists: asked, it
+	// stands in the table of the hub as passed, and it goes nowhere
+	// (found on the pair on 2026-12-12: "conns" of the hub showed the
+	// pings of IPv6 of a client as allowed). Of ICMP only an echo request
+	// of IPv4 goes on, by the relay. ICMPv6 and the rest do not: the
+	// stack would answer in a name that is not its own.
+	ping := isPing(protocol, packet)
+	if ping && !isEchoRequest(packet) || !ping && !isTCPOrUDP(protocol, packet) {
+		return
+	}
 	if !d.lists.Forwarded(packet, filter.Out) {
 		return
 	}
-	if isPing(protocol, packet) {
-		d.echoRequest(packet) // and what is not an echo request is dropped
+	if ping {
+		d.echoRequest(packet)
 		return
-	}
-	if !isTCPOrUDP(protocol, packet) {
-		return // ICMPv6 and the rest: the stack would answer in a name that is not its own
 	}
 	pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{
 		Payload: buffer.MakeWithData(slices.Clone(packet)),
