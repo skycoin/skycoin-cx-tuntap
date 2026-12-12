@@ -94,6 +94,13 @@ The short list of all steps is in [`docs/steps.txt`](docs/steps.txt).
     `cx/examples` next to the program (`hello.cx`, `echo-server.cx`,
     `echo-client.cx`); two of them were run against each other on two
     Windows machines, through the tunnel.
+  - *Events.* With `-events tunnel,peers,conns` a program is told what
+    happens to the tunnel, as lines on its standard input: the tunnel
+    up or down, a peer online or offline, a connection first seen or
+    gone. The lines come from what `status` and `conns` read, once a
+    second, and never from the packet path; a slow program loses lines
+    and the server does not wait. `events.cx` in the examples prints
+    them.
 - **The program of the tray (M5, closed):** `tuntap-gui` (it is `tuntap`
   since M6) is a desktop program for 64-bit Windows. A double-click starts it; Windows asks
   once for the rights of an administrator, and the sign of the tunnel is

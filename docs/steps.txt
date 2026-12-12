@@ -474,6 +474,15 @@ CX manager
                on the pair, in both directions, and stopped by the
                deny list of the hub. The build puts the examples
                in cx/examples next to the program.
+               Use 3, the same day: an instance names the events
+               that its program is told of ("events" in
+               config.json, which is version 6 with it; -events of
+               "cx add" and "cx run"). The lines come on the
+               standard input of the program, from one goroutine of
+               the engine that looks once a second at what "status"
+               and "conns" read, and not from the packet path. The
+               server never waits for a program. Shown with
+               events.cx under the service on the pair.
   [x] R4   Tech and code review of M4.
            2026-12-08: the review is in docs/reviews/R4.md, by Codex:
            pass after fixes. R4-01 (medium; S4-02) is fixed in

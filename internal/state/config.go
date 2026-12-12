@@ -18,7 +18,7 @@ import (
 // brings a file of the old version to the new one (playbook, section 5.5).
 // That step is in ParseConfig: it reads every version from
 // firstConfigVersion on.
-const ConfigVersion = 5
+const ConfigVersion = 6
 
 // firstConfigVersion is the oldest version of config.json that this
 // program reads. Version 1 is that of M1 and M2: it has no lists, so a
@@ -29,6 +29,9 @@ const ConfigVersion = 5
 // with no DNS server and with the kill switch off. Version 5 (R6) adds
 // the second address of a machine, "address6" or "address4" next to
 // "address": a file of an older version is read with one address.
+// Version 6 adds "events" to a CX instance, the kinds of events that its
+// program is told of (docs/design/CX-and-the-tunnel.md): an instance of
+// an older version is read with none.
 const firstConfigVersion = 1
 
 // The values of a new installation. The address plan of the tunnel is not in

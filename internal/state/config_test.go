@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -133,6 +134,8 @@ func TestParseConfigPassesOverAByteOrderMark(t *testing.T) {
 }
 
 func TestParseConfigRefusesTheFile(t *testing.T) {
+	// The version of this program, and the one after it.
+	this, next := strconv.Itoa(ConfigVersion), strconv.Itoa(ConfigVersion+1)
 	tests := []struct {
 		name string
 		doc  string
@@ -141,16 +144,16 @@ func TestParseConfigRefusesTheFile(t *testing.T) {
 		{"not JSON", `{`, "invalid config"},
 		{"two values", `{"version": 1} {"version": 1}`, "after top-level value"},
 		{"no version", `{"address": "10.10.0.2"}`, `"version" is missing`},
-		{"a newer version", `{"version": 6, "address": "10.10.0.2"}`,
-			"it has version 6, and this program reads versions 1 to 5"},
+		{"a newer version", `{"version": ` + next + `, "address": "10.10.0.2"}`,
+			"it has version " + next + ", and this program reads versions 1 to " + this},
 		{"version zero", `{"version": 0, "address": "10.10.0.2"}`,
-			"it has version 0, and this program reads versions 1 to 5"},
+			"it has version 0, and this program reads versions 1 to " + this},
 		{
 			// A field of a newer version is not reported: the
 			// version is refused first.
 			"other version with a field we do not know",
-			`{"version": 7, "address": "10.10.0.2", "something": "new"}`,
-			"it has version 7",
+			`{"version": ` + next + `, "address": "10.10.0.2", "something": "new"}`,
+			"it has version " + next,
 		},
 		{"unknown field", `{"version": 1, "address": "10.10.0.2", "adress": "10.10.0.3"}`, "unknown field"},
 		{"wrong type", `{"version": 1, "address": "10.10.0.2", "mtu": "big"}`, "mtu"},

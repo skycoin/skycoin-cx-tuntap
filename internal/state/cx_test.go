@@ -25,6 +25,7 @@ func aCXInstance() CXInstance {
 		Restart:   RestartOnFailure,
 		Memory:    512 << 20,
 		Enable:    []string{"file"},
+		Events:    []string{"tunnel", "conns"},
 	}
 }
 
@@ -41,7 +42,8 @@ func TestParseConfigBringsAnInstanceIntoOneForm(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := CXInstance{Name: "ticker", File: "ticker.cx", Args: []string{},
-		Restart: RestartNever, Memory: DefaultCXMemory, Enable: []string{}}
+		Restart: RestartNever, Memory: DefaultCXMemory, Enable: []string{},
+		Events: []string{}}
 	if !sameInstances(got.CX.Instances, []CXInstance{want}) {
 		t.Fatalf(" got %+v\nwant %+v", got.CX.Instances, want)
 	}
@@ -51,7 +53,7 @@ func TestParseConfigBringsAnInstanceIntoOneForm(t *testing.T) {
 	}
 	for _, field := range []string{`"name": "ticker"`, `"file": "ticker.cx"`,
 		`"args": []`, `"autostart": false`, `"restart": "never"`,
-		`"memory": 268435456`, `"enable": []`} {
+		`"memory": 268435456`, `"enable": []`, `"events": []`} {
 		if !strings.Contains(string(data), field) {
 			t.Errorf("the file written has no %s:\n%s", field, data)
 		}
@@ -194,6 +196,12 @@ func TestCXInstanceRefusesWhatCannotBeUsed(t *testing.T) {
 		{"an operation twice", func(i *CXInstance) {
 			i.Enable = []string{"cipher.HashStateNew", "cipher.HashStateNew"}
 		}, `enables "cipher.HashStateNew" twice`},
+		{"an event that is no kind", func(i *CXInstance) { i.Events = []string{"tunnel", "packets"} },
+			`instance "worker" is told the events "packets": it is one of tunnel, peers, conns`},
+		{"an event twice", func(i *CXInstance) { i.Events = []string{"peers", "tunnel", "peers"} },
+			`instance "worker" is told the events "peers" twice`},
+		{"an event in upper case", func(i *CXInstance) { i.Events = []string{"Tunnel"} },
+			`is told the events "Tunnel"`},
 	}
 	for _, tt := range tests {
 		instance := aCXInstance()
@@ -256,6 +264,47 @@ func TestCXInstanceTakesWhatCanBeUsed(t *testing.T) {
 	instance.Enable = []string{"file", "net", "cipher.HashStateNew", "osproc.Run", "reflect.Array2D"}
 	if err := instance.Validate(); err != nil {
 		t.Errorf("a library or an operation that follows the rules is refused: %v", err)
+	}
+	// Every kind of event, in any order, and none.
+	for _, events := range [][]string{{"conns", "tunnel", "peers"}, {"peers"}, {}} {
+		instance.Events = events
+		if err := instance.Validate(); err != nil {
+			t.Errorf("the events %q are refused: %v", events, err)
+		}
+	}
+}
+
+// TestAnInstanceOfAnOlderVersionIsToldNoEvents: "events" came with version
+// 6. A file of version 5 has instances without it: they are read with
+// none, and the file is written as this version, with the field.
+func TestAnInstanceOfAnOlderVersionIsToldNoEvents(t *testing.T) {
+	doc := `{"version": 5, "address": "10.10.0.2", "cx": {"instances": [
+	  {"name": "worker", "file": "worker.cx", "args": [], "autostart": true,
+	   "restart": "always", "memory": 268435456, "enable": ["net"]}
+	]}}`
+	got, err := ParseConfig([]byte(doc))
+	if err != nil {
+		t.Fatalf("a file of version 5 is refused: %v", err)
+	}
+	if len(got.CX.Instances) != 1 || got.CX.Instances[0].Events == nil ||
+		len(got.CX.Instances[0].Events) != 0 {
+		t.Fatalf("the instances are %+v, want one that is told no events", got.CX.Instances)
+	}
+	if got.Version != ConfigVersion || ConfigVersion < 6 {
+		t.Errorf("the config has version %d, want %d, which is 6 or later", got.Version, ConfigVersion)
+	}
+	data := string(mustMarshal(t, got))
+	if !strings.Contains(data, `"events":[]`) && !strings.Contains(data, `"events": []`) {
+		t.Errorf("the file written has no empty list of events:\n%s", data)
+	}
+	// And one that names them keeps them, in its order.
+	with := strings.Replace(doc, `"enable": ["net"]`, `"enable": ["net"], "events": ["peers", "tunnel"]`, 1)
+	got, err = ParseConfig([]byte(with))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.CX.Instances[0].Events, []string{"peers", "tunnel"}) {
+		t.Errorf("the events are %q, want peers and tunnel", got.CX.Instances[0].Events)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -111,6 +112,11 @@ type Instance struct {
 	// example "file", "net" or "cipher.HashStateNew". With none, a
 	// program reaches no file, no network and no command.
 	Enable []string `json:"enable"`
+	// Events names what the process is told of, as lines on its standard
+	// input: "tunnel", "peers" and "conns"
+	// (docs/design/CX-and-the-tunnel.md, section 4). With none it is told
+	// nothing.
+	Events []string `json:"events"`
 }
 
 // Filled is the instance as the server writes it: every field that may be
@@ -128,6 +134,9 @@ func (i Instance) Filled() Instance {
 	}
 	if i.Enable == nil {
 		i.Enable = []string{}
+	}
+	if i.Events == nil {
+		i.Events = []string{}
 	}
 	return i
 }
@@ -191,6 +200,24 @@ func (i Instance) Validate() error {
 				`the operation, as "cipher.HashStateNew"`, what, name)
 		}
 		seen[name] = true
+	}
+	if err := checkWords(i.Events, eventKinds); err != nil {
+		return fmt.Errorf("%sis told the events %s", what, err)
+	}
+	return nil
+}
+
+// checkWords says what is wrong with a list of words that an instance
+// names, as the kinds of its events: each is one of known, and none is
+// there twice.
+func checkWords(words, known []string) error {
+	for n, word := range words {
+		switch {
+		case !slices.Contains(known, word):
+			return fmt.Errorf("%q: it is one of %s", word, strings.Join(known, ", "))
+		case slices.Contains(words[:n], word):
+			return fmt.Errorf("%q twice", word)
+		}
 	}
 	return nil
 }

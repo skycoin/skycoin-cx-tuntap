@@ -32,12 +32,14 @@ import (
 func sameCXConfig(a, b CXConfig) bool {
 	return a.Name == b.Name && a.File == b.File && a.Autostart == b.Autostart &&
 		a.Restart == b.Restart && a.Memory == b.Memory &&
-		slices.Equal(a.Args, b.Args) && slices.Equal(a.Enable, b.Enable)
+		slices.Equal(a.Args, b.Args) && slices.Equal(a.Enable, b.Enable) &&
+		slices.Equal(a.Events, b.Events)
 }
 
 func sameCXRun(a, b CXRun) bool {
 	return a.File == b.File && a.Memory == b.Memory &&
-		slices.Equal(a.Args, b.Args) && slices.Equal(a.Enable, b.Enable)
+		slices.Equal(a.Args, b.Args) && slices.Equal(a.Enable, b.Enable) &&
+		slices.Equal(a.Events, b.Events)
 }
 
 // aCXStatus is an instance as the engine says of one that runs.
@@ -115,7 +117,7 @@ func TestCXStatusJSONIsWhatTheDocumentSays(t *testing.T) {
 		got = append(got, name)
 	}
 	slices.Sort(got)
-	want := []string{"args", "autostart", "enable", "ended_at", "error", "exit",
+	want := []string{"args", "autostart", "enable", "ended_at", "error", "events", "exit",
 		"file", "memory", "name", "pid", "restart", "restart_at", "restarts",
 		"run", "started_at", "state", "warning"}
 	if !slices.Equal(got, want) {
@@ -132,7 +134,8 @@ func TestCXStatusJSONIsWhatTheDocumentSays(t *testing.T) {
 		Restart: "never", Memory: 256 << 20, State: CXStateStopped}}}, t.Logf)
 	rec = serve(t, s2, http.MethodGet, CXPath, "", false)
 	if strings.TrimSpace(rec.Body.String()) != `[{"name":"quiet","file":"q.cx","args":null,`+
-		`"autostart":false,"restart":"never","memory":268435456,"enable":null,"state":"stopped","pid":0}]` {
+		`"autostart":false,"restart":"never","memory":268435456,"enable":null,"events":null,`+
+		`"state":"stopped","pid":0}]` {
 		t.Errorf("the answer is %s", rec.Body.String())
 	}
 }
@@ -141,7 +144,7 @@ func TestCXAddGivesTheInstanceOfTheBodyToTheBackend(t *testing.T) {
 	b := &fakeBackend{cx: []CXStatus{aCXStatus()}}
 	s := NewServer(b, t.Logf)
 	body := `{"name": "worker", "file": "jobs/worker.cx", "args": ["-v", "3"], "autostart": true,
-	  "restart": "on-failure", "memory": 536870912, "enable": ["file"]}`
+	  "restart": "on-failure", "memory": 536870912, "enable": ["file"], "events": ["tunnel", "peers"]}`
 
 	rec := serve(t, s, http.MethodPost, CXPath, body, false)
 	if rec.Code != http.StatusOK {
@@ -151,7 +154,8 @@ func TestCXAddGivesTheInstanceOfTheBodyToTheBackend(t *testing.T) {
 		t.Errorf("the answer is %+v, want the instance as it is after", st)
 	}
 	want := CXConfig{Name: "worker", File: "jobs/worker.cx", Args: []string{"-v", "3"},
-		Autostart: true, Restart: "on-failure", Memory: 512 << 20, Enable: []string{"file"}}
+		Autostart: true, Restart: "on-failure", Memory: 512 << 20, Enable: []string{"file"},
+		Events: []string{"tunnel", "peers"}}
 	if len(b.cxAdded) != 1 || !sameCXConfig(b.cxAdded[0], want) {
 		t.Errorf("the backend was asked for %+v, want %+v", b.cxAdded, want)
 	}
@@ -204,7 +208,7 @@ func TestCXRunGivesTheProgramOfTheBodyToTheBackend(t *testing.T) {
 	b := &fakeBackend{cx: []CXStatus{{Name: "hello", File: "hello.cx", Run: true,
 		State: CXStateRunning, PID: 7}}}
 	s := NewServer(b, t.Logf)
-	body := `{"file": "hello.cx", "args": ["one"], "memory": 134217728, "enable": ["file"]}`
+	body := `{"file": "hello.cx", "args": ["one"], "memory": 134217728, "enable": ["file"], "events": ["conns"]}`
 
 	rec := serve(t, s, http.MethodPost, CXRunPath, body, false)
 	if rec.Code != http.StatusOK {
@@ -214,7 +218,7 @@ func TestCXRunGivesTheProgramOfTheBodyToTheBackend(t *testing.T) {
 		t.Errorf("the answer is %+v, want the run as it is after", st)
 	}
 	want := CXRun{File: "hello.cx", Args: []string{"one"}, Memory: 128 << 20,
-		Enable: []string{"file"}}
+		Enable: []string{"file"}, Events: []string{"conns"}}
 	if len(b.cxRuns) != 1 || !sameCXRun(b.cxRuns[0], want) {
 		t.Errorf("the backend was asked for %+v, want %+v", b.cxRuns, want)
 	}

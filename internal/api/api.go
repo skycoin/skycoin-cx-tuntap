@@ -312,6 +312,10 @@ type CXStatus struct {
 	// cx: a library, as "file", or one operation of one, as
 	// "cipher.HashStateNew", as "--enable" of cx takes them.
 	Enable []string `json:"enable"`
+	// Events names what the process is told of the tunnel, as lines on
+	// its standard input: "tunnel", "peers" and "conns"
+	// (docs/design/CX-and-the-tunnel.md, section 4).
+	Events []string `json:"events"`
 	// Run says that the instance is a run: started with "cx run", and not
 	// in config.json. Left out when it is not.
 	Run bool `json:"run,omitempty"`
@@ -353,17 +357,18 @@ type CXExit struct {
 }
 
 // CXConfig is what "cx add" sends: an instance as config.json keeps it.
-// What is left out gets its value: no autostart, "never", 256 MiB, and no
-// library.
+// What is left out gets its value: no autostart, "never", 256 MiB, no
+// library and no event.
 type CXConfig struct {
 	Name string   `json:"name"`
 	File string   `json:"file"`
 	Args []string `json:"args"`
-	// Autostart, Restart, Memory and Enable can be left out.
+	// Autostart, Restart, Memory, Enable and Events can be left out.
 	Autostart bool     `json:"autostart"`
 	Restart   string   `json:"restart"`
 	Memory    uint64   `json:"memory"`
 	Enable    []string `json:"enable"`
+	Events    []string `json:"events"`
 }
 
 // CXRun is what "cx run" sends: a program to run once, with what the
@@ -371,9 +376,10 @@ type CXConfig struct {
 type CXRun struct {
 	File string   `json:"file"`
 	Args []string `json:"args"`
-	// Memory and Enable can be left out, as for CXConfig.
+	// Memory, Enable and Events can be left out, as for CXConfig.
 	Memory uint64   `json:"memory"`
 	Enable []string `json:"enable"`
+	Events []string `json:"events"`
 }
 
 // Backend is what the handlers call. The engine is the backend.

@@ -32,6 +32,7 @@ func TestCXListEmptyAndAsText(t *testing.T) {
 			Restart:   "always",
 			Memory:    512 << 20,
 			Enable:    []string{"file", "cipher.HashStateNew"},
+			Events:    []string{"tunnel", "conns"},
 			State:     api.CXStateRunning,
 			PID:       4242,
 			StartedAt: "2026-01-02T03:04:05Z",
@@ -71,6 +72,7 @@ func TestCXListEmptyAndAsText(t *testing.T) {
 		"worker", "running", "pid 4242", "yes", "always", "work.cx --mode fast",
 		"memory 512.0 MB",
 		"libraries file, cipher.HashStateNew",
+		"events tunnel, conns",
 		"started again 1 time after it ended by itself",
 		"once", "exited", "code 3", "once.cx (run)",
 		"broken", "signal killed",
@@ -166,7 +168,7 @@ func TestCXAddAndRunSendTheirBodies(t *testing.T) {
 	startCLI(t, srv)
 	stdout, stderr, code := runCLI(t, "cx", "add",
 		"-autostart", "-restart", "on-failure", "-memory", "512MiB",
-		"-enable", "file, cipher.HashStateNew",
+		"-enable", "file, cipher.HashStateNew", "-events", "tunnel,peers",
 		"job", "prog.cx", "--flag-for-prog", "arg 2")
 	if code != 0 || stderr != "" {
 		t.Fatalf("cx add: exit %d, stderr %q", code, stderr)
@@ -184,6 +186,7 @@ func TestCXAddAndRunSendTheirBodies(t *testing.T) {
 	if cfg.Name != "job" || cfg.File != "prog.cx" || !cfg.Autostart ||
 		cfg.Restart != "on-failure" || cfg.Memory != 512<<20 ||
 		!slices.Equal(cfg.Enable, []string{"file", "cipher.HashStateNew"}) ||
+		!slices.Equal(cfg.Events, []string{"tunnel", "peers"}) ||
 		!slices.Equal(cfg.Args, []string{"--flag-for-prog", "arg 2"}) {
 		t.Errorf("cx add sent %+v", cfg)
 	}
@@ -191,7 +194,7 @@ func TestCXAddAndRunSendTheirBodies(t *testing.T) {
 	srv.requests = nil
 	srv.cxStatus = api.CXStatus{Name: "prog", State: api.CXStateRunning, PID: 77}
 	stdout, stderr, code = runCLI(t, "cx", "run", "-memory", "64M", "-enable", "net",
-		"prog.cx", "-x", "1")
+		"-events", "conns", "prog.cx", "-x", "1")
 	if code != 0 || stderr != "" {
 		t.Fatalf("cx run: exit %d, stderr %q", code, stderr)
 	}
@@ -207,6 +210,7 @@ func TestCXAddAndRunSendTheirBodies(t *testing.T) {
 	}
 	if runReq.File != "prog.cx" || runReq.Memory != 64<<20 ||
 		!slices.Equal(runReq.Enable, []string{"net"}) ||
+		!slices.Equal(runReq.Events, []string{"conns"}) ||
 		!slices.Equal(runReq.Args, []string{"-x", "1"}) {
 		t.Errorf("cx run sent %+v", runReq)
 	}

@@ -376,10 +376,12 @@ command keeps the name it had.
     tuntap cx list [-json]
     tuntap cx files [-json]   the .cx files an instance can run
     tuntap cx add [-autostart] [-restart never|on-failure|always]
-                      [-memory <size>] [-enable <libraries>] <name> <file.cx> [args]
+                      [-memory <size>] [-enable <libraries>] [-events <kinds>]
+                      <name> <file.cx> [args]
     tuntap cx remove <name>
     tuntap cx start | stop | restart <name>
-    tuntap cx run [-memory <size>] [-enable <libraries>] <file.cx> [args]
+    tuntap cx run [-memory <size>] [-enable <libraries>] [-events <kinds>]
+                      <file.cx> [args]
     tuntap cx logs [-lines N] [-json] <name>
 
 `tuntap help` prints all of this, and a word that is not a command says
@@ -545,7 +547,7 @@ has the rights of that user and nothing more (S5-17).
 ### config.json
 
     {
-      "version": 5,
+      "version": 6,
       "address": "10.10.0.2",
       "routes": [
         "10.10.0.0/24"
@@ -575,11 +577,12 @@ has the rights of that user and nothing more (S5-17).
       }
     }
 
-The file is written with empty lists as `[]`. A file of version 1, 2, 3
-or 4 is read with what is missing as empty or off (default "deny" for
+The file is written with empty lists as `[]`. A file of version 1 to 5
+is read with what is missing as empty or off (default "deny" for
 version 1, no CX instances for versions 1 and 2, no `dns` and the kill
-switch off for versions 1 to 3, one address for versions 1 to 4) and is
-written as version 5 the next time the server saves it.
+switch off for versions 1 to 3, one address for versions 1 to 4, no
+`events` in a CX instance for versions 3 to 5) and is written as
+version 6 the next time the server saves it.
 
 address
   The address of this machine in the tunnel. Every machine needs
@@ -659,8 +662,10 @@ cx
   `tuntap cx run` count against the same limit). Each entry has
   `name`, `file` (relative to `C:\Program Files\tuntap\cx`), `args`,
   `autostart`, `restart` (`never`, `on-failure` or `always`), `memory`
-  (bytes, 64 MiB to 1 TiB, default 256 MiB), and `enable` (CX system
-  libraries or `lib.Operation` names). `tuntap cx add` and
+  (bytes, 64 MiB to 1 TiB, default 256 MiB), `enable` (CX system
+  libraries or `lib.Operation` names), and `events` (what the program
+  is told of the tunnel: `tunnel`, `peers`, `conns`; none when left
+  out). `tuntap cx add` and
   `cx remove` update `config.json`; hand edits apply at the next start
   of the server.
 
@@ -1117,6 +1122,30 @@ it shows the connection with `deny`. A program that listens needs no
 rule of its own in Windows Firewall for what comes through the tunnel:
 the rule `tuntap tunnel` lets in what the filter passed. For another
 network of the machine it needs one, as every program does.
+
+**A program that is told what happens to the tunnel.** With `-events`
+an instance names what its program is told of, and the server writes a
+line for each event on the standard input of the program. A CX program
+reads a line with `os.InputLineRead`. The example prints what it reads:
+
+    tuntap cx add -events tunnel,peers,conns watch examples/events.cx
+    tuntap cx start watch
+    tuntap cx logs watch
+
+| Kind | The lines |
+| --- | --- |
+| `tunnel` | `event tunnel up`, `event tunnel down` |
+| `peers` | `event peer online <address>`, `event peer offline <address>`, with the address of the peer in the tunnel |
+| `conns` | `event conn open <verdict> <direction> <protocol> <source> <source port> <destination> <destination port>`, and the same with `close` |
+
+The first lines after a start say how things are: the tunnel, and each
+peer that is online. After that a line comes for each change, up to a
+second after the fact. A connection is what `tuntap conns` shows: a
+line names addresses and ports, and never what was in a packet. A port
+is 0 where the protocol has none. The server does not wait for a
+program: one that reads too slowly loses lines, and reads `event lost
+<n>` where they are missing. A stop is the end of the input, which
+`os.InputLineRead` gives as -1.
 
 The other uses of CX with the tunnel are in
 `docs/design/CX-and-the-tunnel.md`.

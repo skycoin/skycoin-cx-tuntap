@@ -19,10 +19,12 @@
 //	cx list [-json]       list the CX instances and their state
 //	cx files [-json]      list the .cx files that an instance can run
 //	cx add [-autostart] [-restart <policy>] [-memory <size>]
-//	                 [-enable <libraries>] <name> <file.cx> [arguments]
+//	                 [-enable <libraries>] [-events <kinds>]
+//	                 <name> <file.cx> [arguments]
 //	cx start | stop | restart <name>
 //	cx logs [-lines N] [-json] <name>
-//	cx run [-memory <size>] [-enable <libraries>] <file.cx> [arguments]
+//	cx run [-memory <size>] [-enable <libraries>] [-events <kinds>]
+//	                 <file.cx> [arguments]
 //	cx remove <name>
 //	version               print the version
 //	service start         start the service, when it does not run
@@ -1081,18 +1083,23 @@ func Usage(w io.Writer) {
   cx files [-json]      list the .cx files that an instance can run: the
                         files in the folder of the CX programs
   cx add [-autostart] [-restart never|on-failure|always]
-         [-memory <size>] [-enable <libraries>] <name> <file.cx> [arguments]
+         [-memory <size>] [-enable <libraries>] [-events <kinds>]
+         <name> <file.cx> [arguments]
                         register a CX program as an instance, and save it
                         in config.json. The file is in the folder of the
                         CX programs. What comes after it is the program's.
-                        It starts with "cx start", or with the server
+                        It starts with "cx start", or with the server.
+                        With -events the program is told of the tunnel,
+                        as lines on its standard input: tunnel, peers
+                        and conns, as "-events tunnel,peers"
   cx start <name>       start the process of an instance
   cx stop <name>        ask the process to end, and end it after five
                         seconds
   cx restart <name>     stop the instance and start it again
   cx logs [-lines N] [-json] <name>
                         show the last lines the program printed
-  cx run [-memory <size>] [-enable <libraries>] <file.cx> [arguments]
+  cx run [-memory <size>] [-enable <libraries>] [-events <kinds>]
+         <file.cx> [arguments]
                         start a CX program once. It is not saved in
                         config.json, and it is named after its file
   cx remove <name>      take an instance out of config.json. Its log

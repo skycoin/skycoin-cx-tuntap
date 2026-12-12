@@ -236,6 +236,9 @@ type Engine struct {
 	// askEvery is how often the firewall is asked (askTheFirewall); the
 	// tests make it short.
 	askEvery time.Duration
+	// tellEvery is how often the engine looks for what the CX programs
+	// are told of (cxevents.go); the tests make it short.
+	tellEvery time.Duration
 	// public is the public key of this machine. Zero when the private
 	// key could not be read.
 	public  key.Key
@@ -318,6 +321,7 @@ func New(opts Options) (*Engine, error) {
 		permanent:    device.Permanent,
 		restartAfter: minUpBeforeRestart,
 		askEvery:     askTheFirewall,
+		tellEvery:    tellEvery,
 		cx:           cx,
 	}, nil
 }
@@ -340,6 +344,11 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 	// on (S6-12). The goroutine ends with ctx, and Run waits for it.
 	e.watchers.Add(1)
 	go e.watchLock(ctx)
+	// What the CX programs are told of the tunnel is looked at from time
+	// to time, outside the packet path (rule C2). The goroutine ends with
+	// ctx too.
+	e.watchers.Add(1)
+	go e.watchEvents(ctx)
 
 	e.opMu.Lock()
 	loaded, loadErr := e.opts.Store.Load()

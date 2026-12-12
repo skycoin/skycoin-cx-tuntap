@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -83,7 +84,7 @@ func TestSaveWritesWhatAnAdministratorCanReadAndEdit(t *testing.T) {
 	}
 	text := readFile(t, filepath.Join(s.Dir(), ConfigFile))
 	want := `{
-  "version": 5,
+  "version": ` + strconv.Itoa(ConfigVersion) + `,
   "address": "10.10.0.2",
   "routes": [
     "10.10.0.0/24"
@@ -364,7 +365,8 @@ func sameInstances(a, b []CXInstance) bool {
 		x, y := a[i], b[i]
 		if x.Name != y.Name || x.File != y.File || x.Autostart != y.Autostart ||
 			x.Restart != y.Restart || x.Memory != y.Memory ||
-			!slices.Equal(x.Args, y.Args) || !slices.Equal(x.Enable, y.Enable) {
+			!slices.Equal(x.Args, y.Args) || !slices.Equal(x.Enable, y.Enable) ||
+			!slices.Equal(x.Events, y.Events) {
 			return false
 		}
 	}
@@ -404,7 +406,7 @@ func TestSetFilterChangesOnlyTheLists(t *testing.T) {
 	}
 	// The file is now of the version of this program, and it keeps the lists.
 	text := readFile(t, filepath.Join(s.Dir(), ConfigFile))
-	for _, want := range []string{`"version": 5,`, `"address": "10.10.0.99"`,
+	for _, want := range []string{`"version": ` + strconv.Itoa(ConfigVersion) + `,`, `"address": "10.10.0.99"`,
 		`"filter": {`, `"default": "deny",`, `"allow": [`, `"10.10.0.1/32"`, `"deny": []`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("config.json has no %s:\n%s", want, text)

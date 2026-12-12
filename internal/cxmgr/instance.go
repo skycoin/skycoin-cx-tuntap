@@ -92,6 +92,11 @@ type process struct {
 	inputOnce sync.Once
 	inputErr  error
 	log       io.WriteCloser
+	// input is what the process is still to be told on its standard
+	// input (events.go); nil for an instance that is told nothing. first
+	// says that it was told how things are, which it is told once.
+	input *input
+	first bool
 	// stop says that the process was asked to end: no restart follows.
 	stop bool
 	// done is closed when how the process ended is recorded.
@@ -229,7 +234,15 @@ func (m *Manager) launch(inst *instance) (*process, error) {
 		}
 		return nil, errors.Join(fmt.Errorf("starting cx: %w", err))
 	}
-	return &process{tree: tree, stdin: writer, log: log, done: make(chan struct{})}, nil
+	proc := &process{tree: tree, stdin: writer, log: log, done: make(chan struct{})}
+	if len(inst.def.Events) > 0 {
+		// One goroutine writes what the process is told. It ends with the
+		// process, and Close waits for it (rule C3).
+		proc.input = newInput()
+		m.runners.Add(1)
+		go m.tell(proc)
+	}
+	return proc, nil
 }
 
 // cxArguments is how cx is given the instance: where a program finds what
@@ -422,6 +435,9 @@ func (m *Manager) ended(inst *instance, proc *process, exit Exit) (
 			m.log.Printf("cx %s: after the process ended, closing %s: %v",
 				name, c.what, err)
 		}
+	}
+	if proc.input != nil {
+		proc.input.end() // the goroutine that writes to the process ends
 	}
 	inst.proc, inst.pid, inst.endedAt = nil, 0, time.Now()
 	if proc.stop {

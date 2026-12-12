@@ -134,6 +134,58 @@ the queue is full, the event is dropped and counted, and the next line
 that fits is `event lost <n>`. No copy of a packet is ever sent: an
 event names addresses and ports, as `conns` does, and no content.
 
+**As built (2026-12-12).** `events` is a field of an instance
+(`config.json` version 6), `-events tunnel,peers,conns` of `cx add` and
+`cx run` sets it, and `cx list` shows it. The lines are made in
+`internal/engine/cxevents.go` and given to the processes by
+`internal/cxmgr/events.go`. Three things are more exact than what is
+said above:
+
+- The goroutine of the engine is there from the start of the server to
+  its end. Each second it asks the manager which kinds a running process
+  is told of. While there is none, it looks at nothing, and it forgets
+  what it saw.
+- A process reads how things are at the first look after its start, so
+  up to a second after it. Only the kinds that were asked for are looked
+  at: the handshakes are not read for a program that names `tunnel`
+  alone.
+- The close of a connection is told also when the connection was there
+  before the program started, so a program can read a `close` without
+  the `open`. Two entries of the table that read the same, as two types
+  of ICMP between two addresses, are one connection for a program. When
+  the tunnel goes down the table goes with it, and each connection is
+  told as closed.
+
+**What was shown (2026-12-12).**
+
+- The tests of the manager run real processes that read a real pipe
+  (`internal/cxmgr/events_test.go`): a process reads the lines of its
+  kinds and no other; one that names no kind has no queue; a program
+  that never reads keeps nobody waiting, 200,000 lines to it take less
+  than a second, and its stop is a stop like every other; one that reads
+  late reads `event lost <n>` exactly where lines are missing. The tests
+  of the engine hold the lines against the adapter, the handshakes and
+  the connection table (`internal/engine/cxevents_test.go`).
+- With the real cx (`internal/svc/cxevents_test.go`), on the Mac and on
+  the hub as SYSTEM, where the process is `LOCAL SERVICE` with the token
+  of S4-01: `events.cx` reads each line as it comes, and the end of the
+  input at the stop. A program that never reads was stopped in the five
+  seconds of every stop: on Windows the goroutine that writes to it
+  waits in its write, and the close of the pipe ends that.
+- On the pair, under the service: `watch` on the hub read `event tunnel
+  up` and `event peer online 10.10.0.2` at its start; after a ping from
+  the client `event conn open allow in icmp 10.10.0.2 0 10.10.0.1 0` and
+  the same `out`; after `tuntap down` on the hub `event tunnel down`,
+  `event peer offline 10.10.0.2` and a `close` for each connection;
+  after `up` again `event tunnel up` and, when the client was back,
+  `event peer online 10.10.0.2`. A run on the client with `-events
+  tunnel` read `up`, `down`, `up` and nothing else. At the stop each
+  program printed that its input ended.
+
+Not waited for on the pair: a peer that goes offline because its
+handshake is three minutes old. It is the rule of `status`, and a test
+holds it.
+
 ## 5. Use 4: control
 
 **The setting.** An instance has `control`, a list of what it may ask.
