@@ -339,3 +339,26 @@ func luidOf(dev tun.Device) (winipcfg.LUID, error) {
 	}
 	return winipcfg.LUID(native.LUID()), nil
 }
+
+// routes6 is the routes of IPv6 of the machine, as Windows has them, each
+// with whether its interface is up.
+func routes6() ([]route6, error) {
+	table, err := winipcfg.GetIPForwardTable2(windows.AF_INET6)
+	if err != nil {
+		return nil, fmt.Errorf("reading the routes of the machine: %w", err)
+	}
+	up := map[winipcfg.LUID]bool{}
+	routes := make([]route6, 0, len(table))
+	for i := range table {
+		luid := table[i].InterfaceLUID
+		isUp, asked := up[luid]
+		if !asked {
+			iface, err := luid.Interface()
+			isUp = err == nil && iface.OperStatus == winipcfg.IfOperStatusUp
+			up[luid] = isUp
+		}
+		routes = append(routes, route6{to: table[i].DestinationPrefix.Prefix(),
+			loopback: table[i].Loopback, up: isUp})
+	}
+	return routes, nil
+}

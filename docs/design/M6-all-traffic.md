@@ -406,6 +406,12 @@ R6, to keep this relay and to add ping (R6-04).
   once in 30 seconds; a network of the tunnel is not one of them, and
   the hub's own address there is not reached by this way, as before
   (`near6`; `TestAHubWithoutAWayToTheIPv6InternetCarriesToItsOwnNetwork`).
+  The same holds, since the same day, for a network that the machine has
+  a route to that is not the route to everything, behind a router of its
+  network: the routes are read from the table of Windows
+  (`netcfg.Routes6`), and given to the forwarder by the engine
+  (`TestAHubWithoutAWayCarriesToANetworkBehindARouter`). On macOS and
+  Linux they are not read yet (M7, M9).
 - Limits: 4096 flows, 128 connections being made at once, a dial that
   ends after 20 seconds, a UDP flow that is idle for 2 minutes is dropped.
   A connection of TCP holds its place until it ends (before S6 only while
@@ -1024,7 +1030,8 @@ page of the router over IPv6, where each failed before; the internet
 over IPv6 is answered "no route" as before, and a page asked with no
 family comes over IPv4 in 0.6 s. A ping of IPv6 does not cross a hub. A
 network that the hub reaches through a router without being in it, and
-without a default route, is not covered.
+without a default route, is not covered. (It is, since later the same
+day: below.)
 
 **Two decisions of the owner (the same day).** The block where Windows
 forwards is kept: while the lock is on, a client forwards nothing for
@@ -1041,3 +1048,13 @@ internet, and then dropped what it does not send on. `conns` of the hub
 showed the pings of IPv6 of a client as allowed, and they went nowhere.
 The forwarder looks first now: only TCP, UDP and an echo request of IPv4
 are asked of the lists (section 7), and the rest is in no entry.
+
+**A hub carries IPv6 to a network behind a router (the same day).** The
+forwarder takes as near also the networks that the machine has a route
+to, other than the route to everything (section 7). Tried on the pair
+with a route on the hub, by its router, to a network where nothing
+answers: without the route the client was answered "no route"; with it
+the connection of the client was made and the hub dialed, for the 20
+seconds of a dial. That a packet comes to a machine behind a router is
+not shown: the pair has none. In the same run the table of the hub had
+no entry of ICMPv6 for the pings of IPv6 of the client.

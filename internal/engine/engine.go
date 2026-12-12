@@ -116,6 +116,10 @@ type Options struct {
 	// Find finds where the endpoint of the hub is, before the routes of a
 	// full tunnel are set (M6). nil is wg.FindEndpoint.
 	Find Finder
+	// Routes6 gives the networks of IPv6 that the machine has a route to:
+	// a hub carries its clients there without a way to the IPv6 internet
+	// (package forward). nil is netcfg.Routes6.
+	Routes6 func() ([]netip.Prefix, error)
 	// Logger is where the engine logs. nil is log.Default().
 	Logger *log.Logger
 	// AdapterName is the name of the adapter. "" is device.Name.
@@ -276,6 +280,9 @@ func New(opts Options) (*Engine, error) {
 	}
 	if opts.Find == nil {
 		opts.Find = wg.FindEndpoint
+	}
+	if opts.Routes6 == nil {
+		opts.Routes6 = netcfg.Routes6
 	}
 	if opts.Logger == nil {
 		opts.Logger = log.Default()
@@ -965,7 +972,7 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 		// for another machine of the tunnel, and does not go on (S6-01).
 		fwd, err = forward.New(flt, forward.Options{
 			Local: cfg.Addresses(), Tunnel: cfg.Routes, MTU: uint32(cfg.MTU),
-			Logf: e.log.Printf})
+			Routes: e.opts.Routes6, Logf: e.log.Printf})
 		if err != nil {
 			err = fmt.Errorf("making the way to the internet for the "+
 				"clients: %w", err)

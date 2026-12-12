@@ -29,6 +29,12 @@ var (
 	// elsewhere6 is in a network of the same kind that the machine is
 	// not in.
 	elsewhere6 = netip.MustParseAddr("fd12:3456:789a:2::50")
+	// behind6 is a network behind a router of lan6, which the machine has
+	// a route to, with far6 a machine of it; alone6 is one machine behind
+	// a router, which the machine has a route of one address to.
+	behind6 = netip.MustParsePrefix("fd12:3456:789a:7::/64")
+	far6    = netip.MustParseAddr("fd12:3456:789a:7::50")
+	alone6  = netip.MustParseAddr("fd12:3456:789a:9::9")
 )
 
 // asInterfaces is the networks as the interfaces of such a machine give
@@ -53,12 +59,19 @@ func asInterfaces() []netip.Prefix {
 // only a network of IPv6 with more than one address, outside the tunnel,
 // is near.
 func TestTheNetworksThatAHubReachesByItself(t *testing.T) {
-	got := networks6(asInterfaces(), tunnel)
+	got := networks6(asInterfaces(), tunnel, false)
 	if want := []netip.Prefix{lan6}; !slices.Equal(got, want) {
 		t.Fatalf("the networks that are near are %v; want %v", got, want)
 	}
-	if got := networks6(nil, tunnel); len(got) != 0 {
+	if got := networks6(nil, tunnel, false); len(got) != 0 {
 		t.Errorf("of no networks %v are near; want none", got)
+	}
+	// Of the routes of the machine one may be for one address: another
+	// machine, behind a router. The rest is left out as before.
+	routes := append(asInterfaces(), behind6, netip.PrefixFrom(alone6, 128), netip.MustParsePrefix("::/0"))
+	want := []netip.Prefix{lan6, netip.MustParsePrefix("fd12:3456:789a:1::77/128"), behind6, netip.PrefixFrom(alone6, 128)}
+	if got := networks6(routes, tunnel, true); !slices.Equal(got, want) {
+		t.Fatalf("the networks that the routes make near are %v; want %v", got, want)
 	}
 }
 
@@ -82,7 +95,7 @@ func TestTheNetworksOfThisMachineAreThoseOfItsAddresses(t *testing.T) {
 			t.Errorf("no address of this machine (%v) is in its network %v", own, n)
 		}
 	}
-	t.Logf("the networks of this machine: %v; near for a hub: %v", nets, networks6(nets, tunnel))
+	t.Logf("the networks of this machine: %v; near for a hub: %v", nets, networks6(nets, tunnel, false))
 }
 
 // TestAHubWithoutAWayToTheIPv6InternetCarriesToItsOwnNetwork: the hub has
@@ -253,5 +266,80 @@ func TestWithoutItsNetworksKnownAHubWithoutAWayCarriesNoIPv6(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("the log %q does not say that the networks of the machine are not known", r.logged())
+	}
+}
+
+// TestAHubWithoutAWayCarriesToANetworkBehindARouter: the hub has no way to
+// the IPv6 internet, and its machine has a route to a network of IPv6
+// that it is not in, behind a router of its network, and a route of one
+// address to one machine more. What a client sends there goes on. The
+// rest is answered "no route": the routes are no way to everything.
+func TestAHubWithoutAWayCarriesToANetworkBehindARouter(t *testing.T) {
+	r := makeRigLocal(t, nil, []netip.Addr{hub, hub6})
+	r.d.opts.Way6 = func() error { return errors.New("A socket operation was attempted to an unreachable network") }
+	r.d.opts.Networks = func() ([]netip.Prefix, error) { return asInterfaces(), nil }
+	r.d.opts.Routes = func() ([]netip.Prefix, error) {
+		// As the table of the machine has them: the networks that it is in
+		// are there too, and so is the tunnel.
+		return append(asInterfaces(), behind6, netip.PrefixFrom(alone6, 128)), nil
+	}
+	sent := func(text string) bool {
+		deadline := time.Now().Add(5 * time.Second)
+		for r.sentUDP(text) == 0 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		return r.sentUDP(text) == 1
+	}
+	r.from(udp6Seg(client6, far6, 53001, 53, []byte("behind?")))
+	if !sent("behind?") {
+		t.Fatalf("a datagram for %s, in a network that the machine has a route to, was not sent on", far6)
+	}
+	r.from(udp6Seg(client6, alone6, 53002, 53, []byte("alone?")))
+	if !sent("alone?") {
+		t.Fatalf("a datagram for %s, which the machine has a route of one address to, was not sent on", alone6)
+	}
+	r.from(udp6Seg(client6, router6, 53003, 53, []byte("near?")))
+	if !sent("near?") {
+		t.Fatalf("a datagram for %s, in the network of the machine, was not sent on", router6)
+	}
+	for _, far := range []netip.Addr{elsewhere6, dns6} {
+		r.from(udp6Seg(client6, far, 53004, 53, []byte("far?")))
+		if from, _, _, right, ok := noRoute(readRaw(t, r.d)); !ok || !right || from != hub6 {
+			t.Fatalf("a datagram for %s, which the machine has no route to, was not answered \"no route\"", far)
+		}
+	}
+	if n := r.sentUDP("far?"); n != 0 {
+		t.Errorf("a datagram for where the machine has no route was sent on %d times; want not", n)
+	}
+	// A machine of the tunnel is not near by a route either (S6-01).
+	r.from(udp6Seg(client6, other6, 53005, 53, []byte("to another client")))
+	time.Sleep(200 * time.Millisecond)
+	if n := r.sentUDP("to another client"); n != 0 {
+		t.Errorf("a datagram for another machine of the tunnel was sent on %d times; want not", n)
+	}
+}
+
+// TestWithoutItsRoutesKnownAHubCarriesToTheNetworksItIsIn: when the routes
+// of the machine cannot be read, the networks that it is in are near all
+// the same, what is behind a router is not, and the log says why.
+func TestWithoutItsRoutesKnownAHubCarriesToTheNetworksItIsIn(t *testing.T) {
+	r := makeRigLocal(t, nil, []netip.Addr{hub, hub6})
+	r.d.opts.Way6 = func() error { return errors.New("no route to host") }
+	r.d.opts.Networks = func() ([]netip.Prefix, error) { return asInterfaces(), nil }
+	r.d.opts.Routes = func() ([]netip.Prefix, error) { return nil, errors.New("the table is not read") }
+	r.from(udp6Seg(client6, far6, 53001, 53, []byte("behind?")))
+	if from, _, _, right, ok := noRoute(readRaw(t, r.d)); !ok || !right || from != hub6 {
+		t.Fatalf("with the routes not known, a datagram for %s was not answered \"no route\"", far6)
+	}
+	r.from(udp6Seg(client6, router6, 53002, 53, []byte("near?")))
+	if !r.udp.waitWrote() {
+		t.Fatalf("with the routes not known, a datagram for %s, in the network of the machine, was not sent on", router6)
+	}
+	found := false
+	for _, line := range r.logged() {
+		found = found || strings.Contains(line, "the routes of this machine are not known")
+	}
+	if !found {
+		t.Errorf("the log %q does not say that the routes of the machine are not known", r.logged())
 	}
 }

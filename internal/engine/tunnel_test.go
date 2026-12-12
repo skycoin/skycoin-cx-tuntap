@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -975,6 +976,83 @@ func TestAHubGivesItsClientsTheWayToTheInternet(t *testing.T) {
 	if err := te.e.Down(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestTheForwarderOfAHubAsksTheRoutesOfTheMachine: the forwarder of a hub
+// is given the routes of IPv6 of the machine as the engine has them
+// (Options.Routes6), and asks for them when it looks at where a packet of
+// a client goes: a hub carries its clients to a network behind a router
+// without a way to the IPv6 internet (package forward).
+func TestTheForwarderOfAHubAsksTheRoutesOfTheMachine(t *testing.T) {
+	client := netip.MustParseAddr("10.10.0.2")
+	cfg := hubConfig(false, state.Peer{PublicKey: aKey(0x33), Address: client})
+	cfg.Filter.Default = state.DefaultAllow
+	te := newTestEngine(t, cfg)
+	var asked atomic.Int32
+	te.e.opts.Routes6 = func() ([]netip.Prefix, error) {
+		asked.Add(1)
+		return nil, nil
+	}
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	tr := te.lastTransport()
+	tr.mu.Lock()
+	fwd, ok := tr.dev.(*forward.Device)
+	tr.mu.Unlock()
+	if !ok {
+		t.Fatal("the transport of a hub did not get the forwarder")
+	}
+	// The start of a connection of the client to an address of the
+	// internet: the forwarder looks at the addresses, the networks and the
+	// routes of the machine before it answers. Nothing is dialed for it:
+	// the connection is not made.
+	if _, err := fwd.Write([][]byte{synOf(client, netip.MustParseAddr("203.0.113.5"))}, 0); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for asked.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if asked.Load() == 0 {
+		t.Fatal("the forwarder of the hub did not ask for the routes of the machine")
+	}
+	if err := te.e.Down(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// synOf is the first segment of a connection of TCP from src to port 80
+// of dst, in IPv4, with its checksums.
+func synOf(src, dst netip.Addr) []byte {
+	sum := func(parts ...[]byte) uint16 {
+		var total uint32
+		for _, part := range parts {
+			for i := 0; i+1 < len(part); i += 2 {
+				total += uint32(part[i])<<8 | uint32(part[i+1])
+			}
+		}
+		for total>>16 != 0 {
+			total = total&0xffff + total>>16
+		}
+		return ^uint16(total)
+	}
+	from, to := src.As4(), dst.As4()
+	b := make([]byte, 40)
+	b[0], b[3], b[8], b[9] = 0x45, 40, 64, 6
+	copy(b[12:16], from[:])
+	copy(b[16:20], to[:])
+	check := sum(b[:20])
+	b[10], b[11] = byte(check>>8), byte(check)
+	segment := b[20:]
+	segment[0], segment[1] = 0x9c, 0x40 // from port 40000
+	segment[3] = 80
+	segment[7] = 1                        // the first number of the client
+	segment[12], segment[13] = 5<<4, 0x02 // no options; SYN
+	segment[14], segment[15] = 0xff, 0xff // the window
+	check = sum(from[:], to[:], []byte{0, 6, 0, 20}, segment)
+	segment[16], segment[17] = byte(check>>8), byte(check)
+	return b
 }
 
 // TestAClientsTransportGetsTheLists: as before.

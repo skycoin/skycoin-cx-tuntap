@@ -1127,6 +1127,14 @@ Windows: one program, and all system traffic
            does not send on (a ping of IPv6, and the rest that is
            neither TCP, UDP nor a ping of IPv4) is not asked of
            the lists, and is not in "conns" as allowed.
+           And a hub without a way to the IPv6 internet carries
+           IPv6 to a network that its machine has a route to,
+           behind a router: the routes are read from the table of
+           Windows. Both tried on the pair: no entry of ICMPv6 for
+           the pings of the client; with a route to a network
+           where nothing answers, the hub dialed, where it said
+           "unreachable" without the route. Both machines are as
+           they were.
 
 macOS
 
