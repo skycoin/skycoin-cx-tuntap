@@ -1229,7 +1229,7 @@
           ${hint('address', `Inside ${esc(s.routes.join(', '))}. A machine with two addresses gives both, with a comma.`)}
           <label class="lab" for="pe-${uid}">Where it is reached${hub ? ', if known' : ''}</label>
           <input class="field sign" id="pe-${uid}" data-in="v.endpoint" data-fk="f-endpoint" value="${esc(v.endpoint)}" placeholder="203.0.113.7:51820" spellcheck="false" aria-invalid="${!!c.endpoint}" aria-describedby="h-endpoint-${uid}">
-          ${hint('endpoint', hub ? 'A hub leaves this empty: its clients reach it.' : 'The public address and the UDP port of the hub.')}
+          ${hint('endpoint', hub ? 'A hub leaves this empty: its clients reach it.' : `The public address and the ${s.transport === 'ssh' ? 'TCP' : 'UDP'} port of the hub.`)}
         </div>
         <div class="sh-foot">${cli(cmd)}<div class="sh-btns"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="submit" ${c.ok ? '' : 'disabled'}>Add peer</button></div></div>`);
     }
@@ -1295,13 +1295,18 @@
     function sheetMachine() {
       const s = st();
       const k = app.ui.keyB64 ? base64(s.public_key) : s.public_key;
-      const port = s.udp_port ? (s.role === 'hub' ? String(s.udp_port) : `${s.udp_port}, chosen by the system`) : 'none while down';
+      // WireGuard has a UDP port, on every machine. The transport on SSH
+      // has a TCP port, and only where it listens: on a hub.
+      const ssh = s.transport === 'ssh';
+      let port = s.udp_port ? (s.role === 'hub' ? String(s.udp_port) : `${s.udp_port}, chosen by the system`) : 'none while down';
+      if (ssh) port = s.tcp_port ? String(s.tcp_port) : s.role === 'hub' ? 'none while down' : 'none: a client dials its hub';
       return sheetWrap(`${sheetHead('This machine', s.role === 'hub' ? 'The hub of the tunnel.' : 'A client of the tunnel.')}
         <div class="sh-body"><dl class="facts">
           <dt>Address</dt><dd class="sign">${esc(s.address || '—')}</dd>
           <dt>Network</dt><dd class="sign">${esc(s.routes.join(', ') || '—')}</dd>
           <dt>Adapter</dt><dd>${esc(s.adapter)}, MTU ${s.mtu || '—'}</dd>
-          <dt>UDP port</dt><dd>${esc(port)}</dd>
+          ${ssh ? '<dt>Tunnel</dt><dd>over SSH (TCP)</dd>' : ''}
+          <dt>${ssh ? 'TCP' : 'UDP'} port</dt><dd>${esc(port)}</dd>
           <dt>Public key</dt><dd class="with-btn"><code>${esc(k)}</code><button class="iconbtn" data-act="copy" data-arg="${esc(k)}" data-id="your public key" aria-label="Copy your public key" title="Copy">${icon('copy', 14)}</button></dd>
           <dt>Version</dt><dd>${esc(s.version)}</dd>
         </dl>

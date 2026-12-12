@@ -139,6 +139,76 @@ func TestComErrorSaysWhatItIs(t *testing.T) {
 //	set TUNTAP_SERVICE_TEST=1
 //	go test -run "TestFirewallRule|TestTunnelFirewallRule" -v ./internal/svc
 //
+// TestFirewallRuleOfAHubOnSSH: a hub whose transport is the one on SSH
+// listens on a TCP port, and its rule is for that. A hub has one rule: the
+// one for TCP goes in the place of the one for UDP, and the other way
+// round.
+func TestFirewallRuleOfAHubOnSSH(t *testing.T) {
+	if os.Getenv("TUNTAP_SERVICE_TEST") == "" {
+		t.Skip("it runs only when TUNTAP_SERVICE_TEST is set: it changes the firewall of this machine")
+	}
+	if !state.IsAdmin() {
+		t.Skip("this test needs administrator rights")
+	}
+	f := Firewall{}
+	if err := f.RemoveRule(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.RemoveRule(); err != nil {
+			t.Errorf("taking the rule away after the test: %v", err)
+		}
+	})
+	before := countOfRules(t)
+	if err := f.AllowHubTCP(51820); err != nil {
+		t.Fatalf("making the rule: %v", err)
+	}
+	props, found := theRule(t)
+	if !found || !props.isTCPRuleFor(51820) || props.isRuleFor(51820) {
+		t.Fatalf("the rule is %+v (found: %v), want the rule of the TCP port 51820", props, found)
+	}
+	t.Logf("RESULT SSH: the firewall has the rule %q: %+v", Name, props)
+	if out := netshSays(t, Name); out != "" {
+		t.Logf("netsh says:\n%s", out)
+	}
+	// The transport is changed to WireGuard: the rule is for UDP, and
+	// there is one. And back.
+	if err := f.AllowHub(51820); err != nil {
+		t.Fatal(err)
+	}
+	if props, found = theRule(t); !found || !props.isRuleFor(51820) {
+		t.Errorf("after AllowHub the rule is %+v (found: %v), want the one of the UDP port", props, found)
+	}
+	if err := f.AllowHubTCP(51821); err != nil {
+		t.Fatal(err)
+	}
+	if props, found = theRule(t); !found || !props.isTCPRuleFor(51821) {
+		t.Errorf("after AllowHubTCP the rule is %+v (found: %v), want the one of the TCP port 51821", props, found)
+	}
+	if got := countOfRules(t); got != before+1 {
+		t.Errorf("there are %d rules, want %d: one, and not two", got, before+1)
+	}
+	if err := f.AllowHubTCP(0); err == nil {
+		t.Error("a rule for the port 0 was made")
+	}
+	// What install does for the config it finds.
+	cfg := state.DefaultConfig()
+	cfg.Role, cfg.Port, cfg.Transport = state.RoleHub, 51822, state.TransportSSH
+	if err := firewallFor(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if props, found = theRule(t); !found || !props.isTCPRuleFor(51822) {
+		t.Errorf("for a hub on SSH the rule is %+v (found: %v), want the one of the TCP port 51822", props, found)
+	}
+	cfg.Transport = state.TransportWireGuard
+	if err := firewallFor(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if props, found = theRule(t); !found || !props.isRuleFor(51822) {
+		t.Errorf("for a hub on WireGuard the rule is %+v (found: %v), want the one of the UDP port 51822", props, found)
+	}
+}
+
 // TestFirewallRule makes the rule, and takes it away. The rule is on: one
 // that is off lets no client in, and netsh says whether it is. Made again
 // for the same port, the rule stays as it is. Made for another port, there
@@ -475,6 +545,14 @@ type ruleProps struct {
 // and lets nothing through it.
 func (r ruleProps) isRuleFor(port uint16) bool {
 	return r.enabled && r.protocol == udp && r.direction == ruleInbound &&
+		r.action == ruleAllow && r.profiles == everyProfile &&
+		r.ports == strconv.Itoa(int(port))
+}
+
+// isTCPRuleFor says whether the rule is the one of a hub whose transport
+// is the one on SSH: as isRuleFor, for TCP.
+func (r ruleProps) isTCPRuleFor(port uint16) bool {
+	return r.enabled && r.protocol == tcp && r.direction == ruleInbound &&
 		r.action == ruleAllow && r.profiles == everyProfile &&
 		r.ports == strconv.Itoa(int(port))
 }

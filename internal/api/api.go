@@ -138,8 +138,17 @@ type Status struct {
 	PublicKey string `json:"public_key"`
 	// UDPPort is the UDP port the transport listens on: for a hub the
 	// one config.json names, for a client one that the system chose. 0
-	// while the adapter is down.
+	// while the adapter is down, and with the transport on SSH, which
+	// has no UDP port.
 	UDPPort int `json:"udp_port"`
+	// Transport is how the packets go between this machine and its
+	// peers: "wireguard" or "ssh". "" when config.json could not be
+	// read.
+	Transport string `json:"transport"`
+	// TCPPort is the TCP port the transport on SSH listens on: the one
+	// of a hub. It is left out when there is none: with WireGuard, for a
+	// client (which only dials its hub), and while the adapter is down.
+	TCPPort int `json:"tcp_port,omitempty"`
 	// Peers are the peers of this machine, each with what the transport
 	// knows of it.
 	Peers []PeerStatus `json:"peers"`

@@ -19,14 +19,19 @@ type Options struct {
 	Stay bool
 	// Hub is where the transport of this machine reaches the hub: the
 	// address and the port it was given, as numbers. The program itself
-	// is let through for that one connection, as UDP, and for nothing
-	// else. So it must be an address and never a name: a name would be
-	// looked up by the DNS service of the system, which the lock stops.
+	// is let through for that one connection, as UDP (or as TCP, see
+	// TCP), and for nothing else. So it must be an address and never a
+	// name: a name would be looked up by the DNS service of the system,
+	// which the lock stops.
 	//
 	// A lock always has a hub. Only a client is locked, and the
 	// connection to the hub is what brings the tunnel back when the lock
 	// is on without one.
 	Hub netip.AddrPort
+	// TCP says that the transport reaches the hub over TCP, as the one
+	// on SSH does: then the program is let through to the hub as TCP,
+	// and not as UDP. It is one or the other, never both.
+	TCP bool
 }
 
 // State is what the firewall has of the lock, read from it (S6-12).
@@ -55,7 +60,8 @@ var ErrUnsupported = errors.New("the network lock is not supported on this syste
 // The zero value is ready.
 //
 // Enable puts the rules on: nothing leaves the machine but loopback
-// traffic, what goes out on the tunnel, the program's own UDP to the hub,
+// traffic, what goes out on the tunnel, the program's own UDP to the hub
+// (its TCP, with the transport on SSH),
 // and what a network needs to work (DHCP, and the neighbour discovery of
 // IPv6). It is asked for when the tunnel is up and all traffic goes
 // through it.

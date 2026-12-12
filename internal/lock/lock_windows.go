@@ -1099,9 +1099,15 @@ func makeRules(o Options) ([]*wf.Rule, error) {
 	// to the hub, at the address and the port the transport was given.
 	// Not for anything else it might send, and in both ways: the hub's
 	// answers come back to it. And it is this user's program (S6-10).
+	// With the transport on SSH the connection is one of TCP, and then
+	// the rule is for TCP and not for UDP.
 	hub, hubPort := o.Hub.Addr().Unmap(), o.Hub.Port()
+	toHub := udp
+	if o.TCP {
+		toHub = &wf.Match{Field: wf.FieldIPProtocol, Op: wf.MatchTypeEqual, Value: wf.IPProtoTCP}
+	}
 	permit(true, hubRule, weightOurs, hub.Is4(), !hub.Is4(), true, true,
-		[]*wf.Match{address(wf.FieldALEAppID, appID), ours}, udp,
+		[]*wf.Match{address(wf.FieldALEAppID, appID), ours}, toHub,
 		address(wf.FieldIPRemoteAddress, hub), port(wf.FieldIPRemotePort, int(hubPort)))
 	// With no tunnel (0) there is nothing to let through: the tunnel is
 	// not up, and the lock is on because it should be (kill switch). A

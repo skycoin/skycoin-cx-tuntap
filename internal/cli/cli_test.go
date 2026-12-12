@@ -535,6 +535,44 @@ Version:  1.2.3
 	}
 }
 
+// TestAMachineOnSSHIsShownWithItsTransport: with the transport on SSH the
+// status says so, and the port is the TCP port of a hub. A client listens
+// nowhere and has none. No line of a UDP port: there is none.
+func TestAMachineOnSSHIsShownWithItsTransport(t *testing.T) {
+	for _, c := range []struct {
+		role string
+		port int
+		want string
+	}{
+		{"hub", 51820, "Tunnel:   over SSH (TCP)\nTCP port: 51820\n"},
+		{"client", 0, "Tunnel:   over SSH (TCP)\nTCP port: (none)\n"},
+	} {
+		startCLI(t, &fakeServer{status: api.Status{
+			Version: "1.2.3", State: api.StateUp, Adapter: "tuntap",
+			Role: c.role, Address: "10.10.0.1", Routes: []string{"10.10.0.0/24"},
+			MTU: 1420, PublicKey: ownKey, Transport: "ssh", TCPPort: c.port,
+		}})
+		stdout, stderr, code := runCLI(t, "status")
+		if code != 0 || stderr != "" {
+			t.Fatalf("%s: exit code %d, stderr %q", c.role, code, stderr)
+		}
+		if !strings.Contains(stdout, "Key:      "+ownKey+"\n"+c.want+"Peers:    (none)\n") {
+			t.Errorf("%s: the CLI printed:\n%s\nwant, after the key and before the peers:\n%s", c.role, stdout, c.want)
+		}
+		if strings.Contains(stdout, "UDP port") {
+			t.Errorf("%s: the status of a machine on SSH names a UDP port:\n%s", c.role, stdout)
+		}
+	}
+	// With WireGuard nothing of it is said: the status is as it was.
+	startCLI(t, &fakeServer{status: api.Status{
+		Version: "1.2.3", State: api.StateUp, Role: "hub", Transport: "wireguard", UDPPort: 51820,
+	}})
+	stdout, _, _ := runCLI(t, "status")
+	if !strings.Contains(stdout, "UDP port: 51820\n") || strings.Contains(stdout, "TCP") || strings.Contains(stdout, "SSH") {
+		t.Errorf("the status of a hub on WireGuard:\n%s", stdout)
+	}
+}
+
 func TestAgo(t *testing.T) {
 	now := time.Now().UTC()
 	at := func(ago time.Duration) string {

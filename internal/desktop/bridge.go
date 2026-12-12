@@ -657,9 +657,13 @@ type status struct {
 	Role      string   `json:"role"`
 	PublicKey string   `json:"public_key"`
 	UDPPort   int      `json:"udp_port"`
-	Peers     []peer   `json:"peers"`
-	Filter    filter   `json:"filter"`
-	Warning   string   `json:"warning"`
+	// Transport is "wireguard" or "ssh", and TCPPort the port that the
+	// transport on SSH listens on, on a hub.
+	Transport string `json:"transport"`
+	TCPPort   int    `json:"tcp_port"`
+	Peers     []peer `json:"peers"`
+	Filter    filter `json:"filter"`
+	Warning   string `json:"warning"`
 	// What full-tunnel mode adds (M6).
 	FullTunnel bool     `json:"full_tunnel"`
 	KillSwitch bool     `json:"kill_switch"`
@@ -809,6 +813,7 @@ func statusOf(st api.Status) *status {
 		Address: st.Address, MTU: st.MTU, Error: st.Error, Role: st.Role,
 		Address6: st.Address6, Address4: st.Address4,
 		PublicKey: st.PublicKey, UDPPort: st.UDPPort, Warning: st.Warning,
+		Transport: st.Transport, TCPPort: st.TCPPort,
 		Peers: []peer{}, Filter: filter{Default: st.Filter.Default},
 	}
 	out.FullTunnel, out.KillSwitch, out.Lock = st.FullTunnel, st.KillSwitch, st.Lock

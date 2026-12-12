@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skycoin/tuntap/internal/api"
 	"github.com/skycoin/tuntap/internal/cxmgr"
 )
 
@@ -465,6 +467,43 @@ func TestThePageNamesAProgramAsTheServiceDoes(t *testing.T) {
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("app.js does not say %q", want)
+		}
+	}
+}
+
+// TestTheWindowSaysTheTransportOnSSH: with the transport on SSH the sheet
+// of this machine says so and names a TCP port, which only a hub has; the
+// form of a peer asks for the TCP port of the hub. With WireGuard both
+// say what they said before. The bridge gives the page both fields.
+func TestTheWindowSaysTheTransportOnSSH(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+	for _, want := range []string{
+		"const ssh = s.transport === 'ssh';",
+		"if (ssh) port = s.tcp_port ? String(s.tcp_port) : s.role === 'hub' ? 'none while down' : 'none: a client dials its hub';",
+		"${ssh ? '<dt>Tunnel</dt><dd>over SSH (TCP)</dd>' : ''}",
+		"<dt>${ssh ? 'TCP' : 'UDP'} port</dt><dd>${esc(port)}</dd>",
+		"`The public address and the ${s.transport === 'ssh' ? 'TCP' : 'UDP'} port of the hub.`",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("app.js has no %q", want)
+		}
+	}
+	got := statusOf(api.Status{Role: "hub", Transport: "ssh", TCPPort: 51820})
+	if got.Transport != "ssh" || got.TCPPort != 51820 || got.UDPPort != 0 {
+		t.Errorf("the page is given the transport %q, the TCP port %d and the UDP port %d; want ssh, 51820, 0",
+			got.Transport, got.TCPPort, got.UDPPort)
+	}
+	data, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"transport":"ssh"`, `"tcp_port":51820`, `"udp_port":0`} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("the status that the page gets has no %s: %s", want, data)
 		}
 	}
 }

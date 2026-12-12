@@ -24,6 +24,7 @@ import (
 	"github.com/skycoin/tuntap/internal/netcfg"
 	"github.com/skycoin/tuntap/internal/state"
 	"github.com/skycoin/tuntap/internal/transport"
+	"github.com/skycoin/tuntap/internal/transport/ssh"
 	"github.com/skycoin/tuntap/internal/transport/wg"
 	"github.com/skycoin/tuntap/internal/version"
 )
@@ -69,13 +70,14 @@ type NetworkConfigurer interface {
 }
 
 // TransportMaker makes the transport of the adapter. It gets the private
-// key of this machine and the UDP port the transport listens on: 0 unless
-// this machine is a hub. It is called for every "up": a transport is used
-// once (package transport).
+// key of this machine and the port the transport listens on (a UDP port
+// for WireGuard, a TCP port for SSH): 0 unless this machine is a hub. It
+// is called for every "up": a transport is used once (package transport).
 type TransportMaker func(private key.Private, port uint16) (transport.Transport, error)
 
 // HubFirewall keeps the rules of tuntap right in the firewall of the
-// machine. The rule of a hub: the UDP port of a hub is open, and a machine
+// machine. The rule of a hub: the port of a hub is open, as UDP, or as TCP
+// when the transport is the one on SSH (AllowHubTCP), and a machine
 // that is not a hub has no such rule. The engine asks at every start (a
 // machine that is not a hub takes the rule away then) and after the adapter
 // came up (a hub makes the rule, a client takes it away). And the rule of
@@ -86,6 +88,10 @@ type TransportMaker func(private key.Private, port uint16) (transport.Transport,
 // no rule.
 type HubFirewall interface {
 	AllowHub(port uint16) error
+	// AllowHubTCP makes the rule of a hub for a TCP port, in the place of
+	// the one for a UDP port: a hub has one rule, for the port of its
+	// transport.
+	AllowHubTCP(port uint16) error
 	RemoveRule() error
 	// AllowTunnel makes the rule that lets what arrives on the adapter come
 	// in. What arrives there has passed the filter.
@@ -106,6 +112,10 @@ type Options struct {
 	// Transport makes the transport of the adapter. nil is the WireGuard
 	// transport (package wg), which logs to Logger.
 	Transport TransportMaker
+	// SSH makes the transport of the adapter when config.json says that
+	// the transport is "ssh". nil is the transport on SSH (package ssh),
+	// which logs to Logger.
+	SSH TransportMaker
 	// Firewall keeps the rule of a hub's UDP port right (open for a hub,
 	// and taken away when this machine is a client), and makes the rule of
 	// the tunnel when the adapter came up. nil is none.
@@ -302,6 +312,13 @@ func New(opts Options) (*Engine, error) {
 		logger := opts.Logger
 		opts.Transport = func(private key.Private, port uint16) (transport.Transport, error) {
 			return wg.New(wg.Options{PrivateKey: private, Port: port,
+				Logf: logger.Printf})
+		}
+	}
+	if opts.SSH == nil {
+		logger := opts.Logger
+		opts.SSH = func(private key.Private, port uint16) (transport.Transport, error) {
+			return ssh.New(ssh.Options{PrivateKey: private, Port: port,
 				Logf: logger.Printf})
 		}
 	}
@@ -647,6 +664,7 @@ func (e *Engine) Status() api.Status {
 		Filter:     filterStatus(cfg.Filter),
 		MTU:        cfg.MTU,
 		Role:       string(cfg.Role),
+		Transport:  transportName(cfg),
 		Warning:    e.warning,
 		FullTunnel: cfg.FullTunnel(),
 		KillSwitch: cfg.KillSwitch,
@@ -688,7 +706,11 @@ func (e *Engine) Status() api.Status {
 	// whether or not the engine took the rest down yet. The status says so
 	// from the first moment.
 	live := tr.Status()
-	st.UDPPort = int(live.Port)
+	if cfg.OverSSH() {
+		st.TCPPort = int(live.Port)
+	} else {
+		st.UDPPort = int(live.Port)
+	}
 	st.Peers = peerStatuses(cfg, live.Peers, time.Now())
 	if stopped(tr) {
 		if live.Err != nil {
@@ -829,10 +851,11 @@ func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 			e.adapter, applied.Address, applied.Routes, applied.MTU)
 	}
 	if applied.Role != cfg.Role || applied.Port != cfg.Port ||
+		applied.OverSSH() != cfg.OverSSH() ||
 		!slices.Equal(applied.Peers, cfg.Peers) {
 		e.log.Printf("up: the adapter %q is up already with the peers, the "+
-			"role and the port it was given. config.json has others now; "+
-			"\"down\" and \"up\" apply them", e.adapter)
+			"role, the port and the transport it was given. config.json has "+
+			"others now; \"down\" and \"up\" apply them", e.adapter)
 	}
 	if applied.Filter.Default != cfg.Filter.Default ||
 		!slices.Equal(applied.Filter.Allow, cfg.Filter.Allow) ||
@@ -922,7 +945,12 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 	e.mu.Lock()
 	e.public = private.Public()
 	e.mu.Unlock()
-	tr, err := e.opts.Transport(private, portOf(cfg))
+	// The transport is the one that config.json names: WireGuard, or SSH.
+	maker := e.opts.Transport
+	if cfg.OverSSH() {
+		maker = e.opts.SSH
+	}
+	tr, err := maker(private, portOf(cfg))
 	// From here on the transport has the only copy of the key, and it
 	// clears that when it closes.
 	private.Clear()
@@ -1246,18 +1274,22 @@ func (e *Engine) tunnelRuleAway() error {
 	return nil
 }
 
-// hubRule makes the firewall say what cfg needs for a hub: the UDP port of
-// a hub open, and no rule of ours when this machine is not a hub. The caller
-// has opMu.
+// hubRule makes the firewall say what cfg needs for a hub: the port of a
+// hub open, as UDP or, with the transport on SSH, as TCP, and no rule of
+// ours when this machine is not a hub. The caller has opMu.
 func (e *Engine) hubRule(cfg state.Config) error {
 	if e.opts.Firewall == nil {
 		return nil
 	}
 	if cfg.Role == state.RoleHub {
 		port := uint16(cfg.Port)
-		if err := e.opts.Firewall.AllowHub(port); err != nil {
-			return fmt.Errorf("the firewall rule for the UDP port %d of the hub "+
-				"could not be made: %w", port, err)
+		allow, kind := e.opts.Firewall.AllowHub, "UDP"
+		if cfg.OverSSH() {
+			allow, kind = e.opts.Firewall.AllowHubTCP, "TCP"
+		}
+		if err := allow(port); err != nil {
+			return fmt.Errorf("the firewall rule for the %s port %d of the hub "+
+				"could not be made: %w", kind, port, err)
 		}
 		return nil
 	}
@@ -1387,6 +1419,19 @@ func stopped(tr transport.Transport) bool {
 // sameNetwork says whether two configs give the adapter the same
 // addresses, routes and MTU. The routes are normalized when they are read
 // (sorted and without doubles), so they compare as slices.
+// transportName is the transport of a config as "status" names it. A
+// config that names none has WireGuard, and one that could not be read
+// has none, as it has no role.
+func transportName(cfg state.Config) string {
+	switch {
+	case cfg.OverSSH():
+		return string(state.TransportSSH)
+	case cfg.Role == "":
+		return ""
+	}
+	return string(state.TransportWireGuard)
+}
+
 func sameNetwork(a, b state.Config) bool {
 	return a.Address == b.Address && a.SecondAddress == b.SecondAddress &&
 		a.MTU == b.MTU && slices.Equal(a.Routes, b.Routes)

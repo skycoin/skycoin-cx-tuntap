@@ -3,6 +3,7 @@ package state
 import (
 	"errors"
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -175,5 +176,69 @@ func TestTheDNSServersAreWrittenOnceAndInOrder(t *testing.T) {
 	want := []string{"10.20.0.53", "10.20.0.54"}
 	if len(got.DNS) != len(want) || got.DNS[0].String() != want[0] || got.DNS[1].String() != want[1] {
 		t.Errorf("the DNS servers are %v; want %v", got.DNS, want)
+	}
+}
+
+// TestTheTransportOfTheTunnel: "transport" came with version 9. A file of
+// an older version has WireGuard, which is all that such a version had,
+// and the file is written with the transport named. Only the two that
+// there are can be named.
+func TestTheTransportOfTheTunnel(t *testing.T) {
+	old, err := ParseConfig([]byte(`{"version": 8, "address": "10.10.0.2", "routes": ["10.10.0.0/24"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Transport != TransportWireGuard || old.OverSSH() || old.Version != ConfigVersion || ConfigVersion < 9 {
+		t.Errorf("a file of version 8 is read with the transport %q and as version %d; want %q, and version %d, which is 9 or later",
+			old.Transport, old.Version, TransportWireGuard, ConfigVersion)
+	}
+	if DefaultConfig().Transport != TransportWireGuard {
+		t.Errorf("a new installation has the transport %q", DefaultConfig().Transport)
+	}
+	for text, want := range map[string]Transport{
+		`"transport": "ssh",`:       TransportSSH,
+		`"transport": "wireguard",`: TransportWireGuard,
+		``:                          TransportWireGuard,
+	} {
+		c, err := ParseConfig([]byte(`{"version": 9, ` + text + ` "address": "10.10.0.2", "routes": ["10.10.0.0/24"]}`))
+		if err != nil {
+			t.Errorf("a file with %s is refused: %v", text, err)
+			continue
+		}
+		if c.Transport != want || c.OverSSH() != (want == TransportSSH) {
+			t.Errorf("a file with %s has the transport %q; want %q", text, c.Transport, want)
+		}
+	}
+	for _, bad := range []string{`"SSH"`, `"tcp"`, `"openvpn"`, `""`, `7`} {
+		_, err := ParseConfig([]byte(`{"version": 9, "transport": ` + bad + `, "address": "10.10.0.2", "routes": ["10.10.0.0/24"]}`))
+		if bad == `""` {
+			// Named as nothing, it is the one of a file that names none.
+			if err != nil {
+				t.Errorf(`"transport": "" is refused: %v`, err)
+			}
+			continue
+		}
+		if !errors.Is(err, ErrInvalid) {
+			t.Errorf(`"transport": %s gave %v; want that it is not known`, bad, err)
+		}
+	}
+	// A config that is made in the program, and names none, is saved with
+	// the name of the one it has.
+	s := testStore(t)
+	c := DefaultConfig()
+	c.Transport = ""
+	if err := s.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	if text := readFile(t, filepath.Join(s.Dir(), ConfigFile)); !strings.Contains(text, `"transport": "wireguard"`) {
+		t.Errorf("the file does not name its transport:\n%s", text)
+	}
+	c.Transport = TransportSSH
+	if err := s.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Load()
+	if err != nil || !got.OverSSH() {
+		t.Errorf("a config with the transport on SSH is read back as %q, %v", got.Transport, err)
 	}
 }

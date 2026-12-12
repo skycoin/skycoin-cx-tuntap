@@ -279,7 +279,10 @@ func (e *Engine) lockOn(cfg state.Config, dev tun.Device, hub netip.AddrPort) er
 	if dev != nil {
 		id = netcfg.TunnelID(dev)
 	}
-	on, err := e.opts.Lock.Enable(lock.Options{Tunnel: id, Stay: cfg.KillSwitch, Hub: hub})
+	// With the transport on SSH the program reaches the hub over TCP,
+	// and that is what the lock lets through.
+	on, err := e.opts.Lock.Enable(lock.Options{Tunnel: id, Stay: cfg.KillSwitch, Hub: hub,
+		TCP: cfg.OverSSH()})
 	said := ""
 	if err != nil {
 		said = "the network lock is not on: " + err.Error()

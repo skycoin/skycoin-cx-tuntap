@@ -77,6 +77,7 @@ const (
 // What the rule says, as icftypes.h of the Windows SDK numbers it.
 const (
 	udp         = 17  // NET_FW_IP_PROTOCOL_UDP
+	tcp         = 6   // NET_FW_IP_PROTOCOL_TCP
 	anyProtocol = 256 // NET_FW_IP_PROTOCOL_ANY: every protocol
 	ruleInbound = 1   // NET_FW_RULE_DIR_IN
 	ruleAllow   = 1   // NET_FW_ACTION_ALLOW
@@ -95,13 +96,21 @@ const tunnelRuleName = Name + " tunnel"
 // AllowHub makes the rule that lets UDP packets to port in. Every rule
 // with the name goes before it (see ensureRule), so there is one, and it is
 // this one. It needs administrator rights.
-func (Firewall) AllowHub(port uint16) error {
+func (Firewall) AllowHub(port uint16) error { return allowHub(port, false) }
+
+// AllowHubTCP makes the rule of a hub for a TCP port: the one of a hub
+// whose transport is the one on SSH. It has the name of the rule for a UDP
+// port and goes in its place, so a hub has one rule, for the port and the
+// protocol it listens on. It needs administrator rights.
+func (Firewall) AllowHubTCP(port uint16) error { return allowHub(port, true) }
+
+func allowHub(port uint16, overTCP bool) error {
 	if port == 0 {
-		return errors.New("a hub listens on a UDP port, and this one is 0")
+		return errors.New("a hub listens on a port, and this one is 0")
 	}
 	return withCOM(func() error {
 		return withRules(func(rules *comObject) error {
-			return ensureRule(rules, hubRule(port))
+			return ensureRule(rules, hubRule(port, overTCP))
 		})
 	})
 }
@@ -153,7 +162,7 @@ func firewallFor(cfg state.Config) error {
 	if cfg.Role != state.RoleHub {
 		return Firewall{}.RemoveRule()
 	}
-	return Firewall{}.AllowHub(uint16(cfg.Port))
+	return allowHub(uint16(cfg.Port), cfg.OverSSH())
 }
 
 // withRules gives the rules of the firewall to fn, and lets the object go
@@ -179,13 +188,22 @@ type fwRule struct {
 	make func() (*comObject, error)
 }
 
-// hubRule is the rule that lets UDP packets to port in.
-func hubRule(port uint16) fwRule {
+// hubRule is the rule that lets UDP packets to port in, or, with overTCP,
+// the connections of TCP to it.
+func hubRule(port uint16, overTCP bool) fwRule {
 	return fwRule{
 		name:    Name,
-		forWhat: fmt.Sprintf("for the UDP port %d", port),
-		make:    func() (*comObject, error) { return newRule(port) },
+		forWhat: fmt.Sprintf("for the %s port %d", protocolName(overTCP), port),
+		make:    func() (*comObject, error) { return newRule(port, overTCP) },
 	}
+}
+
+// protocolName is the protocol of the rule of a hub, as the errors say it.
+func protocolName(overTCP bool) string {
+	if overTCP {
+		return "TCP"
+	}
+	return "UDP"
 }
 
 // tunnelRule is the rule that lets what arrives on the adapter come in.
@@ -322,14 +340,19 @@ func (r *comObject) setInterfaces(adapter string) error {
 	return r.call(ruleSetInterfaces, variantArgs(v)...)
 }
 
-// newRule is a rule that lets UDP packets to port in, in every profile,
-// named as the service. It is not in the firewall until it is added.
-func newRule(port uint16) (*comObject, error) {
+// newRule is a rule that lets UDP packets to port in (with overTCP, the
+// connections of TCP to it), in every profile, named as the service. It is
+// not in the firewall until it is added.
+func newRule(port uint16, overTCP bool) (*comObject, error) {
+	protocol := uintptr(udp)
+	if overTCP {
+		protocol = tcp
+	}
 	return newRuleNamed(Name,
-		"tuntap: the UDP port of the hub, where the clients reach it",
+		"tuntap: the "+protocolName(overTCP)+" port of the hub, where the clients reach it",
 		"the protocol and the ports",
 		func(rule *comObject) error {
-			if err := rule.call(ruleSetProtocol, udp); err != nil {
+			if err := rule.call(ruleSetProtocol, protocol); err != nil {
 				return err
 			}
 			return rule.set(ruleSetPorts, strconv.Itoa(int(port)))

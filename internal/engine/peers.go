@@ -341,8 +341,9 @@ func peerStatus(p state.Peer, live transport.PeerStatus, now time.Time) api.Peer
 	return st
 }
 
-// portOf is the UDP port the transport of this machine listens on: the
-// one of a hub in config.json, and none for a client.
+// portOf is the port the transport of this machine listens on (a UDP
+// port for WireGuard, a TCP port for SSH): the one of a hub in
+// config.json, and none for a client.
 func portOf(cfg state.Config) uint16 {
 	if cfg.Role == state.RoleHub {
 		return uint16(cfg.Port)

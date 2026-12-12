@@ -695,7 +695,18 @@ func printStatus(w io.Writer, st api.Status) {
 	}
 	fmt.Fprintf(w, "MTU:      %s\n", text(mtu))
 	fmt.Fprintf(w, "Key:      %s\n", text(st.PublicKey))
-	fmt.Fprintf(w, "UDP port: %s\n", text(port))
+	if st.Transport == "ssh" {
+		// The transport on SSH has a TCP port, and only where it
+		// listens: on a hub. A client dials its hub.
+		tcp := ""
+		if st.TCPPort != 0 {
+			tcp = fmt.Sprint(st.TCPPort)
+		}
+		fmt.Fprint(w, "Tunnel:   over SSH (TCP)\n")
+		fmt.Fprintf(w, "TCP port: %s\n", text(tcp))
+	} else {
+		fmt.Fprintf(w, "UDP port: %s\n", text(port))
+	}
 	if len(st.Peers) == 0 {
 		fmt.Fprint(w, "Peers:    (none)\n")
 	} else {

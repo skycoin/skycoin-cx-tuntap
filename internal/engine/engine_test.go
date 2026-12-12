@@ -399,6 +399,7 @@ func (tr *fakeTransport) lastSet() []transport.Peer {
 type fakeFirewall struct {
 	mu        sync.Mutex
 	ports     []uint16
+	tcpPorts  []uint16 // the ports of AllowHubTCP
 	removals  int
 	err       error // what AllowHub gives
 	removeErr error // what RemoveRule gives
@@ -415,6 +416,13 @@ func (f *fakeFirewall) AllowHub(port uint16) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ports = append(f.ports, port)
+	return f.err
+}
+
+func (f *fakeFirewall) AllowHubTCP(port uint16) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tcpPorts = append(f.tcpPorts, port)
 	return f.err
 }
 

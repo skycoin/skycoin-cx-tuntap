@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -416,7 +417,7 @@ func TestSetPeersRefusesWhatCannotBeUsedAndKeepsTheFile(t *testing.T) {
 	// Nor does a peer that is not well formed, when the file cannot be
 	// read.
 	s2 := testStore(t)
-	if err := os.WriteFile(filepath.Join(s2.Dir(), ConfigFile), []byte(`{"version": 9}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(s2.Dir(), ConfigFile), []byte(`{"version": `+strconv.Itoa(ConfigVersion+1)+`}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := s2.SetPeers(nil); err == nil {

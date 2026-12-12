@@ -389,7 +389,7 @@ func TestStatusJSONIsWhatTheDocumentSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{"version":"1.2.3","state":"up","busy":false,"adapter":"tuntap","address":"10.10.0.2","routes":["10.10.0.0/24"],"mtu":1420,"error":"",` +
-		`"role":"client","public_key":"` + ownKey + `","udp_port":0,` +
+		`"role":"client","public_key":"` + ownKey + `","udp_port":0,"transport":"",` +
 		`"peers":[{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"192.0.2.1:51820","last_handshake":"2026-12-07T10:00:00Z","tx_bytes":1000,"rx_bytes":2500,"online":false}],` +
 		`"filter":{"default":"deny","allow":["10.10.0.0/24"],"deny":["10.20.0.1/32","fd00::/8"]},` +
 		`"warning":"",` +

@@ -18,7 +18,7 @@ import (
 // brings a file of the old version to the new one (playbook, section 5.5).
 // That step is in ParseConfig: it reads every version from
 // firstConfigVersion on.
-const ConfigVersion = 8
+const ConfigVersion = 9
 
 // firstConfigVersion is the oldest version of config.json that this
 // program reads. Version 1 is that of M1 and M2: it has no lists, so a
@@ -36,7 +36,10 @@ const ConfigVersion = 8
 // older version is read with none, so it may ask nothing. Version 8 adds
 // "remote" to a CX instance, the peers that may start and stop it from
 // their machine, and "remote_port" to "cx", the port they ask at: an
-// instance of an older version is open to nobody.
+// instance of an older version is open to nobody. Version 9 adds
+// "transport", how the packets go between the machines: a file of an
+// older version is read as "wireguard", which is all that such a version
+// had.
 const firstConfigVersion = 1
 
 // The values of a new installation. The address plan of the tunnel is not in
@@ -68,9 +71,24 @@ const (
 	RoleHub Role = "hub"
 )
 
-// DefaultPort is the UDP port a hub listens on when config.json names
-// none. It is the port that WireGuard uses by convention.
+// DefaultPort is the port a hub listens on when config.json names none:
+// a UDP port with WireGuard, a TCP port with SSH. It is the port that
+// WireGuard uses by convention.
 const DefaultPort = 51820
+
+// Transport is how the packets of the tunnel go between this machine and
+// its peers (package transport). The machines of a tunnel all have the
+// same one: a hub hears its clients on one port, in one way.
+type Transport string
+
+const (
+	// TransportWireGuard is WireGuard, over UDP. A new installation has
+	// it, and so has a file that names none.
+	TransportWireGuard Transport = "wireguard"
+	// TransportSSH is SSH, over TCP: for a network that lets no UDP
+	// pass. It is slower (docs/design/SSH-transport.md).
+	TransportSSH Transport = "ssh"
+)
 
 // ErrInvalid marks an error that says what is wrong with config.json.
 var ErrInvalid = errors.New("invalid config")
@@ -174,8 +192,13 @@ type Config struct {
 	Up            bool           `json:"up"`
 	// Role is the role of this machine: "client" or "hub".
 	Role Role `json:"role"`
-	// Port is the UDP port a hub listens on. A client does not use it.
+	// Port is the port a hub listens on: a UDP port with WireGuard, a
+	// TCP port with SSH. A client does not use it.
 	Port int `json:"port"`
+	// Transport is how the packets go between the machines: "wireguard"
+	// or "ssh". Changed by hand in the file, on every machine of the
+	// tunnel; it applies at the next "up", like the address.
+	Transport Transport `json:"transport"`
 	// Peers are the other machines of the tunnel, by their public keys.
 	// The CLI changes them. An edit by hand is used at the next "up",
 	// or at the next change of a peer (docs/BUILD.md).
@@ -209,16 +232,21 @@ func (c Config) Addresses() []netip.Addr {
 // DefaultConfig is the config of a new installation.
 func DefaultConfig() Config {
 	return Config{
-		Version: ConfigVersion,
-		Address: netip.MustParseAddr(DefaultAddress),
-		Routes:  []netip.Prefix{netip.MustParsePrefix(DefaultRoute)},
-		MTU:     DefaultMTU,
-		Up:      true,
-		Role:    RoleClient,
-		Port:    DefaultPort,
-		Filter:  DefaultFilter(),
+		Version:   ConfigVersion,
+		Address:   netip.MustParseAddr(DefaultAddress),
+		Routes:    []netip.Prefix{netip.MustParsePrefix(DefaultRoute)},
+		MTU:       DefaultMTU,
+		Up:        true,
+		Role:      RoleClient,
+		Port:      DefaultPort,
+		Transport: TransportWireGuard,
+		Filter:    DefaultFilter(),
 	}
 }
+
+// OverSSH says whether the transport of the tunnel is the one on SSH. A
+// config that names none has WireGuard.
+func (c Config) OverSSH() bool { return c.Transport == TransportSSH }
 
 // invalid returns an error with the reason, for ErrInvalid.
 func invalid(format string, args ...any) error {
@@ -272,6 +300,12 @@ func (c Config) Validate() error {
 	}
 	if c.Port < minPort || c.Port > maxPort {
 		return invalid("port %d is outside %d to %d", c.Port, minPort, maxPort)
+	}
+	switch c.Transport {
+	case "", TransportWireGuard, TransportSSH:
+	default:
+		return invalid("transport %q is not known: it is %q or %q", c.Transport,
+			TransportWireGuard, TransportSSH)
 	}
 	if err := c.ValidatePeers(c.Peers); err != nil {
 		return invalidErr(err)
@@ -452,6 +486,9 @@ func decodeStrict(data []byte, v any) error {
 // The instances keep their order: it is the order in which those with
 // autostart are started.
 func (c *Config) normalize() {
+	if c.Transport == "" {
+		c.Transport = TransportWireGuard // the file always says which
+	}
 	var routes []netip.Prefix
 	for _, route := range c.Routes {
 		route = route.Masked()

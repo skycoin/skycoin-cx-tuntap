@@ -156,6 +156,68 @@ func TestWhatIsPermittedIsAskedAtBothPlaces(t *testing.T) {
 	}
 }
 
+// TestTheWayToTheHubIsOfOneProtocol: the program is let through to the hub
+// as UDP, which WireGuard uses, or as TCP, which the transport on SSH
+// uses, and never as both. Nothing else of the rules changes with it.
+func TestTheWayToTheHubIsOfOneProtocol(t *testing.T) {
+	protocolOf := func(r *wf.Rule) (wf.IPProto, bool) {
+		for _, c := range r.Conditions {
+			if c.Field == wf.FieldIPProtocol {
+				p, is := c.Value.(wf.IPProto)
+				return p, is
+			}
+		}
+		return 0, false
+	}
+	names := func(rules []*wf.Rule) []string {
+		var out []string
+		for _, r := range rules {
+			if !strings.Contains(r.Name, hubRule) {
+				out = append(out, r.Layer.String()+" "+r.Name)
+			}
+		}
+		return out
+	}
+	var rest [][]string
+	for _, c := range []struct {
+		tcp  bool
+		want wf.IPProto
+	}{{false, wf.IPProtoUDP}, {true, wf.IPProtoTCP}} {
+		for _, stay := range []bool{false, true} {
+			rules, err := makeRules(Options{Tunnel: 7, Hub: hub, Stay: stay, TCP: c.tcp})
+			if err != nil {
+				t.Fatal(err)
+			}
+			toHub := 0
+			for _, r := range rules {
+				if !strings.Contains(r.Name, hubRule) {
+					continue
+				}
+				toHub++
+				if got, is := protocolOf(r); !is || got != c.want {
+					t.Errorf("TCP %v, stay %v: %q is for the protocol %v (%v); want %v",
+						c.tcp, stay, r.Name, got, is, c.want)
+				}
+				if r.Action != wf.ActionPermit {
+					t.Errorf("%q is not a permit", r.Name)
+				}
+			}
+			if want := map[bool]int{false: 4, true: 6}[stay]; toHub != want {
+				t.Errorf("TCP %v, stay %v: %d rules are the way to the hub; want %d", c.tcp, stay, toHub, want)
+			}
+			if got := hubOf(rules); got != hub {
+				t.Errorf("TCP %v, stay %v: the hub is read from the rules as %v; want %v", c.tcp, stay, got, hub)
+			}
+			if !stay {
+				rest = append(rest, names(rules))
+			}
+		}
+	}
+	if !slices.Equal(rest[0], rest[1]) {
+		t.Errorf("the rules that are not the way to the hub differ with the protocol:\n%v\n%v", rest[0], rest[1])
+	}
+}
+
 // sameFamily and wayOf tell a family and a way of a layer.
 func sameFamily(a, b wf.LayerID) bool {
 	a4 := strings.Contains(a.String(), "V4")

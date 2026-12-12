@@ -93,6 +93,7 @@ func TestSaveWritesWhatAnAdministratorCanReadAndEdit(t *testing.T) {
   "up": true,
   "role": "client",
   "port": 51820,
+  "transport": "wireguard",
   "peers": [],
   "filter": {
     "default": "deny",
