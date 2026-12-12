@@ -574,3 +574,21 @@ Added with the remote start (2026-12-12):
   instance is open to: `control` has no word for it.
 - The answer is proved as the request is. A refusal is not, so a
   program at the port can make the asker read "refused", and no more.
+
+## 9. The two machines after the runs (2026-12-12)
+
+The runs of sections 3 to 6 were made on the Windows pair (the hub
+192.168.1.138 and the client 192.168.1.141), with the build of each
+commit installed as the service. Before the first run the three folders
+of tuntap on each machine were copied, and their files (SHA-256 and
+size), their rights, the services, the tasks, the PATH, the networks,
+the adapters and the routes were written down.
+
+After the last run each machine was put back from the copy, and
+compared with what was written down: on each, 11 of 11 files and 13 of
+13 rights are the same, the PATH and the networks too, the service
+`tuntap` and its adapter are gone, no rule of tuntap is in the firewall
+of Windows, and nothing listens at the port 51821. The folder of the
+runs (`C:\ProgramData\tuntap-s6b`) and its four tasks on the hub are
+removed. No run of this note locked the client: its tunnel was a split
+one with the kill switch off, so no dead man's switch was armed.

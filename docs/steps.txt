@@ -528,6 +528,11 @@ CX manager
                only, and after a restart of the hub's service, each
                did what it says; the hub started a program of the
                client the same way.
+               After the four uses and the remote start both machines
+               were put back from the copies made before them, and
+               are as they were: 11 of 11 files and 13 of 13 rights
+               the same on each, no service, no adapter, no task and
+               no folder of the runs (the design note, section 9).
   [x] R4   Tech and code review of M4.
            2026-12-08: the review is in docs/reviews/R4.md, by Codex:
            pass after fixes. R4-01 (medium; S4-02) is fixed in
