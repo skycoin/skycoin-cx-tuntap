@@ -636,14 +636,14 @@ it wants, commit all things too").
 
 | Finding | Made | As the record proposed? | Test |
 | --- | --- | --- | --- |
-| SSH-01 | Both halves. (2) A first line with the hint of no peer ends the connection there: the hub sends nothing, makes no key exchange and no host key for the moment. (1) While a handshake is made, the library reads the connection through a gate (`internal/transport/ssh/gate.go`) that hands it at most 12 packets after the key exchange; the queue of the library holds 16, so its reader never waits there and ends with the connection. The gate also ends a packet longer than any of a handshake | (2) yes. **(1) in another way**: the record proposed to hand on a packet only when the hub has answered the one before; the gate counts instead, which needs no knowledge of what the library has written. **It has a price**: the gate must see where a packet ends, so the cipher is AES-256-GCM alone, and ChaCha20-Poly1305, which encrypts the length, is not offered any more. **The report to the authors of the library was not sent**: it is a message to people outside the project, and the owner's to send | `TestAFailedHandshakeLeavesNothingBehind`, the test of the appendix. Its machine sends the hint of a peer now (20 peers, one try each), or it would not come past its first line. With the gate taken out by hand for one run it failed as in the appendix, "20 of 20"; with the gate: 0. `TestTheGateHandsOnFewPacketsAfterTheKeys`, `FuzzGate` |
-| SSH-02 | The host key is of one connection, and only the machine with the private key of the hub can make it. The client sends a fresh public key of X25519 in its hint; the host key is made of X25519(fresh key, key of the hub) and of the secret of the pair. Who has the private key of a client has neither the fresh private key nor the key of the hub | **No, and this is the thing to read.** The record proposed a host key of the hub of its own, in the config of every client. That is plain SSH and needs no new reading; it needs a second key carried to every client by hand, and `config.json` would have something for SSH. What was made keeps "a peer is its public key". It is made of X25519, HKDF-SHA256 and Ed25519 of Go's library and of nothing else, but how they are put together is new, and ours. The owner can still choose the fix of the record | `TestAStolenClientKeyIsNotTheHub`: the thief with the private key of the client is not taken for the hub, no packet of the client comes to him, and the log of the client says "the machine there showed a host key that is not the peer's". The same machine with the private key of the hub is taken: the test can fail. `TestTheHostKeyOfAConnectionIsOfTheMachineThatListens`, and vectors |
+| SSH-01 | Both halves. (2) A first line with the hint of no peer ends the connection there: the hub sends nothing, makes no key exchange and no host key for the moment. (1) While a handshake is made, the library reads the connection through a gate (`internal/transport/ssh/gate.go`) that hands it at most 12 packets after the key exchange; the queue of the library holds 16, so its reader never waits there and ends with the connection. The gate also ends a packet longer than any of a handshake | (2) yes. **(1) in another way**: the record proposed to hand on a packet only when the hub has answered the one before; the gate counts instead, which needs no knowledge of what the library has written. **It has a price**: the gate must see where a packet ends, so the cipher is AES-256-GCM alone, and ChaCha20-Poly1305, which encrypts the length, is not offered any more. **The report to the authors of the library was not sent**: it is a message to people outside the project, and the owner's to send (later the same day the owner asked for it, after the push; "three decisions of the owner", below) | `TestAFailedHandshakeLeavesNothingBehind`, the test of the appendix. Its machine sends the hint of a peer now (20 peers, one try each), or it would not come past its first line. With the gate taken out by hand for one run it failed as in the appendix, "20 of 20"; with the gate: 0. `TestTheGateHandsOnFewPacketsAfterTheKeys`, `FuzzGate` |
+| SSH-02 | The host key is of one connection, and only the machine with the private key of the hub can make it. The client sends a fresh public key of X25519 in its hint; the host key is made of X25519(fresh key, key of the hub) and of the secret of the pair. Who has the private key of a client has neither the fresh private key nor the key of the hub | **No, and this is the thing to read.** The record proposed a host key of the hub of its own, in the config of every client. That is plain SSH and needs no new reading; it needs a second key carried to every client by hand, and `config.json` would have something for SSH. What was made keeps "a peer is its public key". It is made of X25519, HKDF-SHA256 and Ed25519 of Go's library and of nothing else, but how they are put together is new, and ours. The owner can still choose the fix of the record (later the same day the owner chose: this one stays; "three decisions of the owner", below) | `TestAStolenClientKeyIsNotTheHub`: the thief with the private key of the client is not taken for the hub, no packet of the client comes to him, and the log of the client says "the machine there showed a host key that is not the peer's". The same machine with the private key of the hub is taken: the test can fail. `TestTheHostKeyOfAConnectionIsOfTheMachineThatListens`, and vectors |
 | SSH-03 | The failed handshakes with the hint of one peer from one network are counted: after 10 in a minute, one more is closed at its first line, with no key exchange. A handshake counts from its beginning. The log has one line a minute for a peer and a network, and 20 lines a minute of failed handshakes in all. The count is kept for 1,024 peers and networks, and the rest share one | Nearly. There is no decoy key any more (SSH-01), so "closed" stands where the record says "the decoy key". As with the proposal, a machine on the network of a client that sends its recorded hint again and again keeps that client out while it does. More than proposed: the 20 lines in all, because a machine with a recorded hint and many networks to come from would have had a line for each network | `TestAHintThatIsSentAgainGetsFewKeyExchangesAndOneLine`: 100 tries, 10 key exchanges, one line. `TestTheNumberOfFailedHandshakesIsHeldAlsoWhenManyBeginAtOnce`, `TestTheRecordsOfFailedHandshakesAreHeldToANumber` |
 | SSH-04 | Gone with the fix of SSH-02: the host key is another one in every connection | Yes | `TestTheHostKeyOfAConnectionIsOfTheMachineThatListens` (two connections of one pair, two host keys). No capture was made again |
 | SSH-05 | A short text of this program for each kind of failure; at most 200 bytes of an error of no kind, with nothing in it that is not plain to read. The log of the client is held so too. `state.Log` cuts a line of the server at `MaxLogLine` (4,096 bytes) and says how long it was | Yes. The record says "refuse to write"; the line is cut, so that what it began with is still read | `TestAStrangerMakesTheLogSayOneShortLine`, `TestTheLogSaysAShortTextOfThisProgram`, `TestALineOfTheServerIsNotLongerThanALine` |
 | SSH-06 | The places are counted by network: /32 of IPv4, /64 of IPv6 | Yes | `TestThePlacesAreCountedByNetwork` |
 | SSH-07 | `SO_EXCLUSIVEADDRUSE` on the listener, through `net.ListenConfig` | Yes. **The test is not the one of the record**: it ran in a test program on the client of the pair, with one account. Not tried: a program of another account, and the installed hub | `TestThePortOfTheListenerIsItsOwn` (Windows). On that Windows 10 a second socket with `SO_REUSEADDR` was refused without the option too, so the run does not tell the two apart |
-| SSH-08 | **Nothing.** | **Not made.** The owner has said that the project builds with the ZIP of the repository and Go 1.27.4, with no network. A `go.mod` that asks for 1.27.5 does not build there. It is the owner's to decide | none |
+| SSH-08 | Go 1.27.5. The `toolchain` line of `go.mod` is `go1.27.5`; the project builds and passes its tests and checks on it, with the network off | Yes (later the same day: the owner installed Go 1.27.5. This row said "Not made", that the project was held to 1.27.4; it is not any more) | `go run ./tools/check` and the whole suite on Go 1.27.5 |
 | SSH-09 | The design note has the list that the port offers (section 12.1), read from the port by a test. One thing more than asked: the offer names one MAC, where the library sent all it has, with HMAC-SHA1 among them. No MAC is ever used with AES-GCM | Yes, and that one thing more | `TestThePortOffersWhatTheDesignNoteSays` |
 | SSH-10 | The transport says that a connection has ended (`transport.PeerStatus.Ended`), and the engine says "not online" then, whenever the peer was last heard | Yes | `TestAPeerWhoseConnectionEndedIsNotOnline` (`internal/engine`), `TestStatusSaysAtOnceThatAConnectionEnded` |
 | SSH-11 | The line in the design note (section 12.5) | Yes | none |
@@ -692,9 +692,10 @@ What a reader should ask of it, as the author sees it:
 
 ### What ran
 
-On the build machine (macOS), 2026-12-13: every test of the project at
-1 and 2 processors; the packages that were changed under the race
-detector; `go run ./tools/check`. `FuzzGate` is new, for the gate, and
+On the build machine (macOS), 2026-12-13, with Go 1.27.5 (SSH-08): every
+test of the project at 1 and 2 processors; the packages that were
+changed under the race detector; `go run ./tools/check`. `FuzzGate` is
+new, for the gate, and
 `FuzzReadHint` was changed for the new hint. The four fuzz tests of the package ran on 2026-12-13
 and found nothing: `FuzzGate` 12 minutes (45.7 million inputs),
 `FuzzReadHint` 6 minutes (26.5 million), `FuzzEnds` and `FuzzWhole` 3
@@ -729,13 +730,12 @@ early; the test waits now.
    (section 12.1 of the design note); in A5-2 `ssh-keyscan` gets no key
    at all, because the hub answers nothing; in A5-8 the log of the
    client says "the connection ended" where it said "host key mismatch".
-3. **SSH-08**, Go 1.27.5: the owner's decision.
-4. **The report to the authors of the library** (SSH-01, the first
-   half): not sent.
-5. **The hub and its clients need the same build** from here on, for the
+3. **The report to the authors of the library** (SSH-01, the first
+   half): not sent yet (the decisions of the owner, below).
+4. **The hub and its clients need the same build** from here on, for the
    tunnel over SSH and for `cx remote`: an old and a new machine do not
    connect over SSH. Over WireGuard they do.
-6. AES-256-GCM is the one cipher. On a processor without instructions
+5. AES-256-GCM is the one cipher. On a processor without instructions
    for AES it is slow, and Go's code for such a processor is not written
    to take the same time for every key. New keys are made after 1 GiB
    each way, as P7 saw it: the transport names the number now, because
@@ -743,3 +743,35 @@ early; the test waits now.
    cipher that is shown by a test with a small number
    (`TestTheTunnelLivesThroughNewKeys`), and 3 GB each way on the pair
    (A5-9) were not sent again.
+
+### Later the same day: three decisions of the owner (2026-12-13)
+
+In writing, after the list above was read:
+
+1. **SSH-02: the host key stays as it was made** ("keep your
+   host-key"). The fix of the record, a key of the hub in the config of
+   every client, is not made. A second reader for the making is still
+   open (1, above).
+2. **SSH-08: Go 1.27.5.** The owner installed it and asked that
+   everything be tested on it. The `toolchain` line of `go.mod` is
+   `go1.27.5`. On it, with the network off: `go run ./tools/check`,
+   every test at 1 and 2 processors, and every package under the race
+   detector. All pass. govulncheck v1.11.0, built with Go 1.27.5, with
+   the database that the review had (2026-12-11 21:51 UTC), on the
+   source for windows/amd64 (also with the tag `production`),
+   windows/arm64, windows/386, darwin/arm64, darwin/amd64 and
+   linux/amd64: the exit code is 0 each time, with no vulnerability in
+   code that the program calls and none in a package that it imports.
+   The four of SSH-08 are gone from the standard library. Two of the
+   four numbers, GO-2026-7052 and GO-2026-7051, are still named for a
+   module that is required, `golang.org/x/net` v0.63.0 (fixed in
+   v0.64.0): they are in packages of it that the program does not
+   import, and `vendor/` was not changed for them. Not run again on Go
+   1.27.5: the fuzz tests, and the test programs on the client of the
+   pair, which were built with Go 1.27.4 before this. The documents
+   that say which Go to install say 1.27.5; what a record says of a run
+   of an earlier day with Go 1.27.4 is left as it is.
+3. **The report to the authors of the library is not sent yet.** The
+   owner has asked that it be sent after this work is pushed, with a
+   fix proposed to the library. As this is written, nothing was sent to
+   anybody.

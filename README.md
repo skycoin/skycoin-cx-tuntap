@@ -10,7 +10,7 @@ hub lets it.
 
 It is one program, `tuntap`: the service, the command line and a window
 in the tray. It is written in Go without cgo. To build it you download
-the repository as a ZIP file and install Go 1.27.4. Nothing else is
+the repository as a ZIP file and install Go 1.27.5. Nothing else is
 needed, and from then on no internet connection.
 
 > **State: before the first release (version 0.0.0).** Windows works
@@ -80,7 +80,7 @@ needed, and from then on no internet connection.
   line and the window talk to it over a local socket that only
   administrators can open, and the private key never leaves the service.
 - **A build without the network.** Every dependency is in the
-  repository. The ZIP file of the repository and Go 1.27.4 are all that
+  repository. The ZIP file of the repository and Go 1.27.5 are all that
   a build needs: no Git, no make, no C compiler, and nothing is
   downloaded. Any target is built on any system.
 
@@ -136,7 +136,7 @@ what to do in each, in [`docs/USING.md`](docs/USING.md).
 
 You need two Windows machines, the rights of an administrator on both,
 and a UDP port of the hub (51820) that the clients can reach. To build
-you need [Go](https://go.dev/dl/) 1.27.4, which is the version of the
+you need [Go](https://go.dev/dl/) 1.27.5, which is the version of the
 `toolchain` line in [`go.mod`](go.mod), on Windows, macOS or Linux.
 The build needs no internet connection.
 
@@ -365,13 +365,15 @@ This is work that is planned, most of it for the release (M10).
   two medium findings: a machine that is no peer could leave memory in a
   hub with every failed handshake, and a stolen key of a client let the
   thief be the hub of that client, which WireGuard does not. **Both are
-  fixed (2026-12-13), with the low ones**, and the tests are in the
-  tree. Three things are open. The fix of the second is a new making of
-  the host key, which is ours and which no reviewer has read; the record
-  proposed another one, a key of the hub in the config of every client,
-  and the owner can still choose it. The record asks for Go 1.27.5, and
-  the project is held to Go 1.27.4. And the program with the fixes was
-  not run again on two machines. Its code review is still to come. The
+  fixed (2026-12-13), with the low ones and SSH-08**, and the tests are
+  in the tree. Two things are open. The fix of the second is a new making
+  of the host key, which is ours and which no reviewer has read; the
+  record proposed another one, a key of the hub in the config of every
+  client, and the owner chose on 2026-12-13 to keep the one that was
+  made. And the program with the fixes was not run again on two
+  machines. Its code review is still to come. SSH-08, which asked for Go
+  1.27.5, is done: the `toolchain` line of `go.mod` is `go1.27.5`, and
+  the project is built and tested on it. The
   design is in
   [`docs/design/SSH-transport.md`](docs/design/SSH-transport.md), and
   its section 12 says what the fixes changed. The transport was not run
@@ -440,7 +442,7 @@ with how to report a problem comes with the release.
 
 ## Build and check
 
-You need the repository, as its ZIP file or as a clone, and Go 1.27.4,
+You need the repository, as its ZIP file or as a clone, and Go 1.27.5,
 exactly the version of the `toolchain` line in `go.mod`. Nothing else:
 no Git, no make, no C compiler, and no internet connection.
 

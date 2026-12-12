@@ -371,10 +371,10 @@ program that asks the server"; the design note, sections 5 and 9).
 
 ### What ran
 
-On the build machine (macOS), 2026-12-13: every test of the project at
-1 and 2 processors, the packages that were changed under the race
-detector, and `go run ./tools/check`, which also builds and vets for
-Windows.
+On the build machine (macOS), 2026-12-13, with Go 1.27.5: every test of
+the project at 1 and 2 processors, the packages that were changed under
+the race detector, and `go run ./tools/check`, which also builds and
+vets for Windows.
 
 On the client of the pair (Windows 10), 2026-12-13, with test programs
 built on the Mac for Windows, at 1 and 2 processors: the packages of

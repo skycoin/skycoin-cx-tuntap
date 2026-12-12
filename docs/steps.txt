@@ -1460,11 +1460,16 @@ Hardening and release
            SSH-03, 10 failed handshakes a minute with the hint of
            one peer from one network, and 20 lines a minute in the
            log of all of them. SSH-05, -06, -07, -09, -10, -11 as
-           proposed. Not made: SSH-08, Go 1.27.5, because the project
-           is held to Go 1.27.4 without a network: the owner decides.
-           Not sent: the report of the fault of the library to its
-           authors. The lines of the checklist are in the playbook,
-           8.2.
+           proposed. SSH-08: later the same day the owner installed
+           Go 1.27.5, go.mod names it in the toolchain line, and the
+           whole project builds and passes on it with the network
+           off, so the four faults of the standard library are out of
+           the build. Not sent yet: the report of the fault of the
+           library to its authors; the owner has asked for it after
+           this work is pushed. And the owner chose to keep the host
+           key as it was made (SSH-02), not the key of the hub in
+           the config of every client. The lines of the checklist
+           are in the playbook, 8.2.
            The hub and its clients need the same build from here on,
            for the tunnel over SSH and for cx remote: the keys are
            made in another way.

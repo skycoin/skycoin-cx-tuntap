@@ -39,7 +39,7 @@ names its section there.
   can go over SSH, on a TCP port. See
   [The tunnel over SSH](BUILD.md#the-tunnel-over-ssh) after this
   tutorial.)
-- To build: Go 1.27.4, on Windows, macOS or Linux. Nothing else, and
+- To build: Go 1.27.5, on Windows, macOS or Linux. Nothing else, and
   no internet connection.
 
 The tutorial uses these addresses. Take your own where they differ.
@@ -60,7 +60,7 @@ administrator: right-click "Command Prompt" or "PowerShell" and choose
 
 ## 1. Build the program
 
-On any machine with [Go](https://go.dev/dl/) 1.27.4. It must be
+On any machine with [Go](https://go.dev/dl/) 1.27.5. It must be
 exactly this version, the one of the `toolchain` line in `go.mod`; the
 build says so when it is another one.
 

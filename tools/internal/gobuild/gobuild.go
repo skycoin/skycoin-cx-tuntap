@@ -118,7 +118,7 @@ func Stderr(err error) string {
 	return ""
 }
 
-// Version returns the version of the go command, for example "go1.27.4".
+// Version returns the version of the go command, for example "go1.27.5".
 func Version(goBin string) (string, error) {
 	out, err := Output(goBin, "", "env", "GOVERSION")
 	if err != nil {
@@ -126,13 +126,13 @@ func Version(goBin string) (string, error) {
 	}
 	v := strings.TrimSpace(string(out))
 	if !strings.HasPrefix(v, "go") {
-		return "", fmt.Errorf("go env GOVERSION gave %q, not a version like \"go1.27.4\"", v)
+		return "", fmt.Errorf("go env GOVERSION gave %q, not a version like \"go1.27.5\"", v)
 	}
 	return v, nil
 }
 
 // WantVersion returns the Go version fixed in goMod, for example
-// "go1.27.4". Rule B1 fixes it in the "toolchain" line, so there must be
+// "go1.27.5". Rule B1 fixes it in the "toolchain" line, so there must be
 // one.
 func WantVersion(goMod []byte) (string, error) {
 	var toolchain string
@@ -148,7 +148,7 @@ func WantVersion(goMod []byte) (string, error) {
 		return "", errors.New("go.mod has no \"toolchain\" line. Rule B1 fixes the Go version there")
 	}
 	if !strings.HasPrefix(toolchain, "go") {
-		return "", fmt.Errorf("the \"toolchain\" line of go.mod is %q, not a version like \"go1.27.4\"", toolchain)
+		return "", fmt.Errorf("the \"toolchain\" line of go.mod is %q, not a version like \"go1.27.5\"", toolchain)
 	}
 	return toolchain, nil
 }

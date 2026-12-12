@@ -468,6 +468,10 @@ keys of section 4 did, but **how they are put together is ours, and
 nobody but the author has read it**. The owner can still choose the
 other fix.
 
+*(2026-12-13, later: the owner chose. The host key stays as it is made
+here, and the key of the hub in the config of every client is not made.
+That nobody but the author has read it is still so.)*
+
 **The hint** is now the fresh public key and its MAC:
 
     SSH-2.0-tuntap 5c1e…(64 hex digits, the fresh key)…77b0…(32 hex digits)
@@ -599,18 +603,20 @@ pair. Under the lock nothing leaves the card meanwhile. `status` says
 "not online" in those seconds now (12.4). The renewal that Windows makes
 by itself at half of the lease was not tried.
 
+*(2026-12-13, later: SSH-08 is done. The owner installed Go 1.27.5, the
+`toolchain` line of `go.mod` is `go1.27.5`, and the whole project builds
+and passes its tests and checks on it, with the network off. The four
+faults of the standard library are no longer in the build. So it is off
+the list below.)*
+
 ### 12.6 What is open
 
-- **Go 1.27.5 (SSH-08).** The record asks for it, for four known faults
-  of the standard library that are not reached from outside the machine.
-  The owner has said that the project builds with Go 1.27.4 and no
-  network; a `go.mod` that asks for 1.27.5 would not build there. So
-  nothing was changed, and it is the owner's to decide.
 - **The report to the authors of the library.** The fault behind SSH-01
   is in `golang.org/x/crypto/ssh` (a reader that cannot end when the
   handshake has ended). The record asks that it be reported with its
-  test. That is a message to people outside the project, and it is not
-  sent.
+  test. It is not sent as this is written (2026-12-13): the owner has
+  asked that it be sent after this work is pushed. The gate of 12.2
+  keeps the fault away from this program whatever the library does.
 - **A second reader** for 12.1 and for `gate.go`.
 - **A run on the pair** of the program with these changes. The tests
   that need Windows ran on the client (below). The program itself, as
@@ -624,9 +630,10 @@ by itself at half of the lease was not tried.
 
 ### 12.7 What ran (2026-12-13)
 
-On the build machine: every test of the project, at 1 and 2 processors,
-and the changed packages under the race detector; `go run ./tools/check`
-passes. The tests that the record names are in the tree:
+On the build machine, with Go 1.27.5: every test of the project, at 1
+and 2 processors, and the changed packages under the race detector;
+`go run ./tools/check` passes. The tests that the record names are in
+the tree:
 
 | Finding | Test |
 |---------|------|
