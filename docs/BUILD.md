@@ -1511,6 +1511,26 @@ files, 18 MB, no `.git`).
   sandbox let through only what stays on the machine, because some
   tests talk over the loopback address.
 
+2026-12-13: run again on macOS with Go 1.27.5 (`go version` says
+`go1.27.5 darwin/arm64`), after the `toolchain` line of `go.mod` was
+changed to it, on the ZIP of commit `e838a2c` (made with `git archive`:
+3558 files, 19 MB, no `.git`).
+
+- The builds, as on 2026-12-12: the network denied by the sandbox
+  (`curl` in it could not resolve a name), a `PATH` with the folder of
+  Go alone, and each of the seven targets from an empty build cache.
+  All seven were built, and the module cache held no file after.
+- `go run ./tools/check` ended with "all checks passed": 22 packages
+  with tests, none failed, and no file in the module cache. The sandbox
+  let through only what stays on the machine.
+- The first run of the check, on the ZIP of `888a8a4`, failed in one
+  test, `TestOnlyUDPCrossesInFragments` of `internal/forward`. It was a
+  fault of that test and not of the ZIP or of the new Go: outside the
+  sandbox it failed too, 4 times in 120. The server of the test let a
+  connection go, and the garbage collector closed it when it chose.
+  `e838a2c` is the fix; after it, 0 of 400.
+- Not run this time: the program for the machine itself.
+
 Not run: a build on Windows itself from the ZIP. The CI runs
 `tools/check` on Windows from a clone, and its builds on Ubuntu.
 

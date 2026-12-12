@@ -1484,6 +1484,16 @@ Hardening and release
            fixes as the installed service on the pair, so no check by
            hand of the records was made again, and the window was
            not seen.
+           On Go 1.27.5, the same day: tools/check, every test at 1
+           and 2 processors, every package under the race detector;
+           govulncheck built with it, for six targets and the
+           production build: nothing that the program calls. And the
+           owner's rule, on the ZIP of e838a2c with the network
+           denied and only Go on the PATH: every target built, and
+           tools/check passed (BUILD.md, "From the ZIP file, without
+           Git"). That proof found a test of S6 that failed about
+           once in twenty runs, TestOnlyUDPCrossesInFragments: a
+           fault of the test, fixed in e838a2c.
   [ ] R10  Tech and code review of M10. Every "done when" list from
            M1 to M9 is run again on the release build.
            Also on the Windows test machines, from R1 and S1: an
