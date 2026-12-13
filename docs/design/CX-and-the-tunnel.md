@@ -36,6 +36,12 @@ the five. A CX program that decides who may pass does it with 3 and 4
 together: it is told of a connection, and it changes the lists. The
 filter does the work, and the change holds from the next packets on.
 
+> 2026-12-14, M-Fixing, part 3: only the first packet of a connection
+> waits for a CX program, and for a bounded time
+> (docs/design/M-Fixing.md, sections 4 and 9). What is above was true
+> when it was written, and is the rule for the events and the control
+> still.
+
 Rule C2 stays as it is: `internal/cxmgr` and the packet path
 (`internal/device`, `internal/filter`, `internal/transport`) import
 nothing from each other, and the test of the rule is not changed.

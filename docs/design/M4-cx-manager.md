@@ -23,6 +23,11 @@ the packet path (`internal/device`, `internal/filter`,
 C2, enforced by `internal/cxmgr/rule_test.go`). A CX program gets no
 packet and no event from the tunnel in M4.
 
+> 2026-12-14, M-Fixing, part 3: only the first packet of a connection
+> waits for a CX program, and for a bounded time. The manager carries
+> the question and the answer, and no packet
+> (docs/design/M-Fixing.md, sections 4 and 9).
+
 The engine owns the manager. Instances with `autostart` start after
 `config.json` is read, before the API answers. On shutdown they stop
 after the API closes and before the adapter goes away. A fault of the

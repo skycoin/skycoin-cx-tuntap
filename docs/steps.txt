@@ -1439,6 +1439,85 @@ The adapter ends in a program, and CX decides
            config.json and the key of the client; the log, the process
            and the UDP port differ, as after any start), and the folder
            of the runs is gone from both.
+           2026-12-14, part 3 only ("a CX program decides"): made, run
+           on the client and committed on the branch m-fixing. Nothing
+           is ticked; parts 4 and 5 are open. The word "decide" of the
+           control of an instance, and "cx.ask_ms" (config.json version
+           13; a file of version 12 or older is read as it is). The
+           order deny, allow, the instance, the default; the lines "ask
+           <number> out <protocol> <source> <source port> <destination>
+           <destination port>" and "@tuntap answer <number>
+           accept|block"; the limits of 4.5; "conns" says who decided.
+           Ran, on the machine of the build: tools/check (all checks);
+           the tests at -cpu 1,2 (all); the changed packages (filter,
+           forward, cxmgr, engine, state) under the race detector; the
+           fuzz of the line of an answer (three minutes, 416,465
+           inputs, nothing found). Section 12, item 3 of the note: a
+           program in CX that reads a question and writes an answer
+           answered 16,212-16,930 questions a second on the Mac
+           (0.06 ms one, round trip) and 1,357-1,401 a second on the
+           client of the pair (0.7-0.9 ms one); pipelined, 27,192-28,139
+           and 1,710-1,731 a second. The time limit of 2 s and the queue
+           of 64 hold.
+           Ran, on the client (WINDOWS-10-VIRT, 192.168.1.141 today —
+           the pair was back in another network again) with the program
+           of part 3 as the service, the build from
+           out/windows_amd64: the tests of Windows at -test.cpu=1,2,
+           one package after another (15 packages pass; the failures
+           are the ones of the source tree there — the test of rule C2
+           twice, the version of cx twice, tools-build and gobuild —
+           and one of the CX manager that passes when the package runs
+           alone, for Defender was scanning the fresh binaries; the
+           runs one package at a time after Defender settles, as M6
+           section 9 says). Under capture with the lock (routes
+           0.0.0.0/0 and 10.10.0.0/24, the kill switch on) and an
+           instance that decides by the port (examples/decide.cx, which
+           the build ships): a page of https://example.com loaded (200,
+           4.7 s, and 0.8 s warm); a ping of 1.1.1.1 answered; a
+           connection on port 25 was not made ("could not connect",
+           the two addresses of the name, about 2 s each); "conns"
+           names the program for what it decided (the word of the
+           instance) and the allow list for what it let by; the deny
+           list stands over the accept of the program (with "deny add
+           0.0.0.0/0 tcp 80", http://neverssl.com timed out and
+           https://example.com was 200); a pinned rule of the allow
+           list (104.20.23.154 tcp 443) decided its connection, and the
+           program was not asked. 26 questions were asked in the run,
+           0 were not answered in time, the queue was never full. The
+           throughput with the program at full CPU: the spinner was put
+           in the place of the decider ("cx run -control decide
+           examples/spin-loop.cx"; the start of a second decider next
+           to the first was refused: "the instance decide decides
+           already", section 4.3, seen on the pair), the connection of
+           the test allowed by a rule of the lists, the hub as the
+           other end over a route of one address: 198.5 Mbit/s with the
+           program at full CPU, 204.4 Mbit/s with no program that
+           decides, 376.65 Mbit/s direct without the adapter, and 201.1
+           and 156.6 Mbit/s with the decider idle. A connection that
+           needed the program while it spun (a name to resolve) got the
+           default at the limit, and curl gave up at its own wait.
+           What did not run: the page in a browser (Edge) under
+           capture. The run was armed twice and failed twice of its own
+           scheduling: the task of the console hung on Edge (as SYSTEM,
+           Edge runs nothing), and the task of the user ran without
+           elevation, so it could not switch the capture on. While the
+           second was tried, the client was left with the capture
+           config and the lock on, and the unlock did not succeed from
+           here: the console keyboard does not type reliably (the
+           layout of the machine is not US, and it reads the scancodes
+           otherwise), the boot race for the window before the lock was
+           lost repeatedly, and the guest control of VirtualBox answers
+           "the guest additions are not ready". The machine is safe
+           (the lock keeps everything in; that is its work), and it
+           needs hands at its console: "tuntap kill-switch off", and
+           the config and the program of before are in
+           C:\ProgramData\tuntap-demo\mfix3-backup on the machine (the
+           outputs of every run are in C:\Users\windows10\mfix3\out,
+           and in out/mfix3 here). The hub was cleaned of everything of
+           the run (the task of the throughput tool, the rule of the
+           firewall, the files) and verified by hash: the program
+           folder and the state folder are as they were, and the
+           service runs as it did.
   [ ] R-Fixing
            Tech and code review of M-Fixing.
   [ ] S-Fixing

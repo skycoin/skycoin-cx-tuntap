@@ -264,10 +264,25 @@ is open, at once. The allow list and the default are not asked for
 every packet any more: they are asked once, with the connection. A
 packet that belongs to no connection that the stack took goes nowhere.
 
+The deny list is asked of every packet, in both directions, where it was
+asked before: in the read and in the write of the filter. The allow list
+and the default are asked once, where the stack takes the connection, by
+the function that the engine gives the stack (section 9): there the
+order of 4.2 is done. What no rule of the deny list names reaches the
+stack, because with a stack behind the adapter the filter drops a packet
+only when it cannot be parsed or when the deny list names it; the stack
+asks about it.
+
 When the lists change, every open connection is asked of them again. One
 that the deny list names now is closed. One that the allow list had
 accepted, and that no rule names any more, is closed too. One that a
-program accepted stays, unless the deny list names it.
+program accepted stays, unless the deny list names it; the same holds
+for one that the default accepted. The connections are not kept by the
+stack: the engine keeps them, with what was answered and by whom, and
+with the closing of the connection that the question carries. After the
+new rules are in the filter, the engine walks that table and closes what
+is to be closed. The stack says when a connection ended, and the engine
+takes it out of the table.
 
 ### 4.2 The order
 
@@ -321,6 +336,10 @@ The answer is a line on its output:
   answered with `error answer <number> <why>` or
   `refused answer <number> <why>`: no question of that number waits,
   the instance has not the word, or the place is one that is refused.
+  An answer for a number that no question waits for is counted, and the
+  count is said in the log of the server at most once a second; the
+  program gets its error line at most once a second, so that answers for
+  numbers it was never asked fill neither its queue nor the log.
 - The questions have a queue of their own to the input, of 64 lines.
   The answers to commands go first, then the questions, then the
   events. When the queue is full, a new connection gets the default at
@@ -334,10 +353,15 @@ The answer is a line on its output:
   passes over the repeats of a connection that is being made. At most
   128 wait: the limit of connections being made.
 - UDP: the handler runs where the stack takes packets in, and must not
-  wait there. The flow is noted as waiting, and its first datagrams are
-  kept, 8 at the most; what comes beyond is dropped. At most 64 flows
-  wait.
-- A ping: the first request is kept. At most 16 wait.
+  wait there. The first datagram is in the request of the forwarder of
+  UDP; `CreateEndpoint` puts it in the receive queue of the endpoint of
+  the flow, and the datagrams that come while the question waits land in
+  the same queue. The flow keeps at most 8 of them itself; what comes
+  beyond is dropped; the queue of the endpoint, of 32 KiB, holds what
+  waits behind them. At most 64 flows wait.
+- A ping: the first request is kept. The question is asked from a
+  goroutine of the relay, so that the read of the adapter does not wait.
+  At most 16 wait.
 - The time limit is `cx.ask_ms` in `config.json`: 2000 when it is not
   given, and from 100 to 10000. After it the connection gets the
   default. The log of the server says at most once a second how many
@@ -361,7 +385,18 @@ be asked again about an address changes the lists, when it has the word
 
 `conns` shows one entry for a connection: what was decided, and by whom
 (the allow list, the deny list, the default, or the name of the
-instance), and for `forward` and `process` where it went.
+instance), and for `forward` and `process` where it went. The stack says
+what was decided where it takes the connection, and the filter keeps one
+entry for the connection and counts the packets of both directions into
+it. The entry is there from the decision on: the first packet of the
+connection crossed before it, and is not counted; a packet that belongs
+to no connection that the stack took is counted nowhere; a later
+fragment has no port, and is counted nowhere. The entry stays as the
+entry of every connection of the table does: it goes when nothing was
+seen of the connection for the timeout of the table. So a connection
+that was blocked is in the table for a while, and `conns` says who
+closed it, and the kind `conns` of the events says `close` when its
+entry went, as it said it before part 3.
 
 ### 4.7 The connections of the program that decides
 
@@ -534,7 +569,8 @@ that is there stays where it is.
 | 10 | part 1 | `"transport": "none"`, which a new installation had. A file of version 9 or older that named no `transport` was read as `wireguard` (section 2.1). With `none`, a route that is not to everything has the address of the machine (section 2.2) |
 | 11 | part 2 | a rule of the lists with a protocol and a port |
 | 12 | part 6 | the fields of section 7 are gone. A file of version 11 or older is read: what it says of the tunnel is left out, its lists and its CX instances are kept, and `Config.LeftOut` says what was left out, for the log (2.1) |
-| 13 | parts 3 and 4 | the words `decide`, `forward`, `process` and `ports` of an instance, and `cx.ask_ms` |
+| 13 | part 3 | the word `decide` of the control of an instance, and `cx.ask_ms`. A file of version 12 or older is read as it is: it has neither, and an instance without the word decides nothing, and the time limit is 2 s |
+| 14 | part 4 | the words `forward`, `process` and `ports` of an instance |
 
 ## 9. Rule C2
 
@@ -553,7 +589,16 @@ What changes is one sentence of the design of M4 and of
 ## 10. What is not made
 
 - A CX program that sees every packet, or that gets the packet itself:
-  questions 1 and 4.
+  questions 1 and 4. What such a mode would take, so that it is not
+  invented again: it would hook in the read of the filter, where every
+  packet of the machine passes (`filter.Device.passOut`), and ask its
+  question there, with the lines of section 4.4, one question and one
+  answer per packet. The read of the filter is the way of the packets:
+  every packet would wait up to the time limit, and the machine with it.
+  A page in a browser crosses in some hundreds of packets; whatever
+  number of questions a second a program answers (section 12, item 3),
+  it is a fraction of that. What is not dropped for the wait is held in
+  memory per packet, with no connection to bound it. This is not built.
 - TAP: question 2.
 - What comes to the machine from outside: question 5. It does not pass
   the adapter. The firewall of Windows can open and close a port for it
@@ -568,6 +613,15 @@ What changes is one sentence of the design of M4 and of
 ## 11. Open with the boss
 
 The numbers are those of the playbook. Question 3 is answered.
+
+Decided by the owner on 2026-12-14, the boss not having answered; the
+work does not wait for him, and the questions stay open with him:
+
+- 1 and 4: a CX program is asked once for a connection, and it gets the
+  connection, not the packet. That is the reading this note is written
+  on; nothing changes.
+- 2: TUN only, no TAP.
+- 5: what comes to the machine from outside is not in M-Fixing.
 
 | Question | If the answer is not the reading of this note |
 | --- | --- |
@@ -1033,6 +1087,80 @@ that are gated (`TestTheLockOnThisMachine`,
 `TestTheBoundSocketsLeaveByTheCard`, `TestAddressOfAnotherAdapter`): they
 ran in part 1 (12.1) and were not run again.
 
+### 12.4 What the runs on the pair showed of part 3 (2026-12-14)
+
+**Item 3, the number.** A program in CX that reads a question and writes
+an answer (`ask <number> …` in, `@tuntap answer <number> accept` out), the
+real cx of the repository (0.9.0-alpha2):
+
+| Machine | Round trip | Pipelined |
+| --- | ---: | ---: |
+| the Mac of the build (arm64) | 16,212–16,930 a second (0.06 ms one) | 27,192–28,139 a second |
+| the client (two processors, in VirtualBox) | 1,357–1,401 a second (0.7–0.9 ms one) | 1,710–1,731 a second |
+
+The round trip is one question asked and its answer read; the pipelined
+number is 20,000 questions written one after another. The time limit of
+2 s is some thousands of round trips; the queue of 64 empties in tens of
+milliseconds. **They are not wrong.**
+
+**The decision under capture with the lock.** On the client, with the
+program of part 3 as the service, `routes` of `0.0.0.0/0` and
+`10.10.0.0/24`, the kill switch on (the lock on), and an instance that
+decides by the port (`examples/decide.cx`, shipped with the build: a
+ping, 53, 80 and 443 accepted, the rest blocked):
+
+- A page of `https://example.com` loaded (200, in 4.7 s; again, warm, in
+  0.8 s). A ping of 1.1.1.1 was answered. A connection on port 25 was
+  not made: `curl` read "could not connect" (both addresses of the name,
+  about 2 s each; the table shows the SYN repeats and the reset).
+- `conns` says who decided: the connections of the page stand there as
+  `decide`, the one that the allow list had as `allow`.
+- The deny list stands over the accept of the program: with `deny add
+  0.0.0.0/0 tcp 80`, `http://neverssl.com` timed out (the list drops,
+  and nothing answers) and `https://example.com` was 200.
+- The allow list without a question: a pinned rule
+  (`104.20.23.154 tcp 443`) decided the connection, and the program was
+  not asked (26 questions were asked in the run, and none of them was
+  the pinned connection).
+- The questions and the answers: 26 asked in the run, 0 not answered in
+  time, the queue never full.
+
+**The throughput with the program at full CPU** (the connection of the
+test allowed by a rule of the lists, the hub as the other end over a
+route of one address, ten seconds, writes of 16 KiB; the tool is a small
+program of the run, and is not committed):
+
+| Test | Mbit/s |
+| --- | ---: |
+| direct, no adapter | 376.65 |
+| through the adapter, the decider at full CPU | 198.51 |
+| through the adapter, no program that decides | 204.42 |
+| through the adapter, the decider idle | 201.07, 156.57 |
+
+The full CPU of the program costs about 3 % of the throughput of a
+connection that is made. (The first start of the spinner next to the
+decider was refused: "the instance `decide` decides already" — section
+4.3, seen on the pair.)
+
+**A connection that needs the program while it spins**: the name of the
+page was not resolved — the flow of DNS got the default at the limit,
+and `curl` gave up at its own wait.
+
+**What did not run**: the page in a **browser** under capture. The run
+was armed twice and failed twice of its own scheduling: the task of the
+console hung on Edge (as SYSTEM Edge runs nothing), and the task of the
+user ran without elevation, so it could not switch the capture on.
+While the second was tried, the client was left with the capture config
+and the lock on, and the unlock did not succeed from here: the console
+keyboard does not type reliably (the layout of the machine is not US and
+reads the scancodes otherwise), the boot race for the window before the
+lock was lost repeatedly, and the guest control of VirtualBox answers
+"the guest additions are not ready". The machine is safe (the lock keeps
+everything in; that is its work), and it needs hands at its console:
+`tuntap kill-switch off`, and the config and the program of before are in
+`C:\ProgramData\tuntap-demo\mfix3-backup` on the machine (the outputs of
+every run are in `C:\Users\windows10\mfix3\out`, and in `out/` here).
+
 ## 13. For the security review
 
 - A CX program is code from others, and it is asked about every new
@@ -1271,6 +1399,96 @@ with it. What the code said otherwise, or what part 6 lacked:
   the API and the CLI, those of `key`, `peer`, `cx remote`, `cx open`
   and `cx close`. Two benchmarks of the path of a packet between two
   machines went with the path.
+
+
+
+Before part 3 was coded, sections 4, 8, 9, 10 and 11 were read against
+the code, and 12 with it (items 3 and 4). What the code said otherwise,
+or what part 3 lacked:
+
+- 4.1: the filter asks the deny list, the allow list and the default of
+  every packet today: `filter.Device.passes` asks `ruleSet.verdict` of
+  every packet it reads and of every one it writes, and the verdict asks
+  both lists and the default. With part 3 the filter asks the deny list
+  alone of every packet, in both directions, and passes what it does not
+  name to the stack. The allow list and the default are asked of the
+  connection, where the stack takes it, by the function the engine gives
+  the stack (`Decide`, section 9); the order of 4.2 is done there. So
+  the first packet of a connection that no rule names reaches the stack,
+  because with a stack behind the adapter the filter drops only what it
+  cannot parse and what the deny list names.
+- 4.1: the stack keeps no list of who accepted a connection. The engine
+  keeps it: it notes every connection it answered, with the answer, by
+  whom, and the closing of the connection that the question carries.
+  When the lists change, after the new rules are in the filter, the
+  engine walks that table and closes what 4.1 closes. The stack says
+  when a connection ended, and the engine takes it out.
+- 4.6: the connection table is a table of packets today: an entry for
+  every direction and every verdict that a packet got (`filter.table`
+  keys an entry with the verdict and the direction in it). Part 3 wants
+  one entry for a connection. The engine tells the filter what was
+  decided, and by whom, where the stack takes the connection; the filter
+  keeps one entry and counts the packets of both directions into it. The
+  entry is there from the decision on: the first packet crossed before
+  it, and is not counted. A packet that belongs to no connection that
+  the stack took is counted nowhere, as before; a later fragment has no
+  port, and is counted nowhere, where the table of packets counted it.
+  The entry stays as the entry of every connection of the table does: it
+  goes when nothing was seen of the connection for the timeout of the
+  table. So a connection that was blocked is in the table for a while,
+  and `conns` says who closed it, and the kind `conns` of the events
+  says `close` when its entry went, as it did before part 3. The verdict
+  of the entry is who decided: the allow list, the deny list, the
+  default, or the name of the instance; what happens to the packets is
+  said with it. An instance is never named `allow`, `deny` or `default`,
+  so that `conns` says whom it names. The kind `conns` of the events
+  keeps its fields and their order; the word of the verdict is the one
+  that says who decided.
+- 4.5: the handler of TCP runs in a goroutine of its own for each new
+  connection already, and the repeats of a SYN of a connection that is
+  being made are passed over, as the note says: the forwarder of TCP
+  keeps the connections that are being made in a table, and answers a
+  SYN beyond the 128th with nothing. The wait costs a place of the 128,
+  and nothing else. The handler of UDP runs where the stack takes
+  packets in: the forwarder of UDP calls the handler in the read, and
+  nothing may wait there, as the note says. The first datagram is in the
+  request of the forwarder; `CreateEndpoint` puts it in the receive
+  queue of the endpoint, and the datagrams that come while the question
+  waits land in the same queue; the flow keeps at most 8 itself, and the
+  queue of the endpoint, of 32 KiB, holds what waits behind them. A ping
+  is taken in the read too (`echoRequest`, from `toInternet`), so its
+  question is asked from a goroutine of the relay: the read waits for
+  nothing.
+- 4.4: the answers of a program are taken out of its output before the
+  words of control are looked at, and do not go through the ten of a
+  second: they are answers, and not commands. The questions have a queue
+  of their own to the input, of 64 lines, and it is read between the
+  answers to commands and the events, as the note says. What does not
+  fit there is not counted as lost events: that counter is the one of
+  the events. An answer for a number that no question waits for is
+  counted and said in the log at most once a second, and the program
+  gets its error line at most once a second, so that answers for numbers
+  it was never asked fill neither its queue nor the log (the bound was
+  added to 4.4). When the process that decides ends, the questions that
+  wait get their answer nothing at once, and the connections get the
+  default.
+- 4.3: the manager refuses the second instance that decides where every
+  process is started: in `launch`, which a start by hand takes, a run
+  takes, the autostart of the server takes, and the start again after an
+  exit takes. The instance stays stopped, and says the reason.
+- 9: as it is written, and nothing more to change. `internal/forward`
+  imports the filter alone, and the manager imports the standard library
+  alone; the test of the rule has had `internal/forward` in its list of
+  the packet path since part 1. The engine carries the question: it asks
+  the lists of the filter, and then the manager, which writes the
+  question in the queue and waits for the line of the answer.
+- 8: the table of the versions said version 13 with the four words of
+  parts 3 and 4. Part 3 is version 13 with the word `decide` and
+  `cx.ask_ms`; the words `forward`, `process` and `ports` come with
+  part 4, as version 14.
+- 4.3, a name: an instance that decides is never named `allow`, `deny`
+  or `default`, so that what `conns` says of who decided cannot be read
+  two ways.
 
 Part 6 was run on the pair the same day (12.3). What the runs said:
 

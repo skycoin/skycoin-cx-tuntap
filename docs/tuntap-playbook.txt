@@ -1041,6 +1041,13 @@ above):
      system (the Windows Filtering Platform, as the lock of M6 uses
      it), and not the adapter.
 
+  Decided by the owner on 2026-12-14, the boss not having answered;
+  the work does not wait for him, and the questions stay open with
+  him: 1 and 4, a CX program is asked once for a connection, and it
+  gets the connection, not the packet; 2, TUN only, no TAP; 5, what
+  comes to the machine from outside is not in M-Fixing. The design
+  note, docs/design/M-Fixing.md, section 11, says the same.
+
 Read first: Tailscale wgengine/netstack (connections that come out
 of the adapter and end in the program), net/netns (a socket bound to
 the interface of the way out) and net/tstun/wrap.go. Ours:
