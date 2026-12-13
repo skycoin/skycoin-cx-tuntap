@@ -1327,6 +1327,40 @@ The adapter ends in a program, and CX decides
            hand). Both machines are as they were, by hash (the logs and
            the UDP port of the client's program differ, as after any
            start); the virtual machine stays on.
+           2026-12-13, part 2 (a rule of the lists with a protocol and
+           a port): made, run on the pair and committed on the branch
+           m-fixing (e11394d, and the documents after it). Nothing is
+           ticked; parts 3 to 6 are open. Ran, on the client with
+           "none" and capture, four runs under the lock: "deny add
+           0.0.0.0/0 tcp 80" (379 ms, and 308 and 198 later, with no
+           restart): plain HTTP loads no more in curl, in .NET and in
+           Edge, and HTTPS does; the rule is still there after a restart
+           of the service, and HTTP loads again when it is taken away;
+           the page of the hub, over plain HTTP only, in Edge with its
+           own settings: loaded before the rule, not with it, loaded
+           again without it; a row of ports (8080-8090) and "icmp", with
+           curl and ping; "udp 53", with the cache of names of Windows
+           emptied; the word "lists" of a CX program with a rule of
+           three words; a file of version 10 read as it is and written
+           as version 11 (it held no rule); the tests of Windows on the
+           client (1882 pass; 2 fail for want of the source tree there,
+           as in part 1); the fuzz of the text of a rule for ten minutes
+           (91 million inputs, no crash). Found and left: the stack
+           carries no fragment of IPv6 (older than part 2; a test says
+           it); Edge goes to HTTPS by itself when plain HTTP is dropped;
+           a route of one address in "routes" of config.json is the
+           network of the adapter, to which nothing is sent on (one of
+           the four runs showed nothing by it; the route made in Windows
+           after "up" went), which "capture" of part 5 has to know; and
+           a test of part 1 fails about once in 300 runs ("status" says
+           down without its reason while the adapter is taken away).
+           All of it: docs/design/M-Fixing.md, 12.2 and 14.
+           What did not run: a rule with a port over a tunnel; the
+           window; a hub of this build; a datagram in fragments on the
+           pair; TCP over IPv6; the browser only without a window. Both
+           machines are as they were, by hash (the log and the UDP port
+           of the client's program differ, as after any start; Edge had
+           left files in Temp of the client, taken away).
   [ ] R-Fixing
            Tech and code review of M-Fixing.
   [ ] S-Fixing

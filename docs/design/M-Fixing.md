@@ -4,9 +4,10 @@
 - Status: written before the code, as the playbook asks, and not
   reviewed yet. Nothing of it was run.
 - 2026-12-13, before part 1: sections 1, 2, 8, 9, 12 and 13 were read
-  against the code by one who did not write the note. What that changed
-  is in section 14, and only that was changed. Sections 3 to 7 were not
-  read against the code: they are for the parts after.
+  against the code by one who did not write the note, and before part 2
+  section 3. What that changed is in section 14, and only that was
+  changed. Sections 4 to 7 were not read against the code: they are for
+  the parts after.
 - It follows the playbook, "M-Fixing". What the boss wrote, how it is
   read (F1 to F5), the six parts and the "done when" list are there, and
   are not said again here. This note says how each part is made.
@@ -659,6 +660,120 @@ last column is the same pair with iperf (M6, section 9):
   before the card: lost in the stack (section 14). The rest is lost at
   the receiver, which gets the datagrams in runs.
 
+### 12.2 What the runs on the pair showed of part 2 (2026-12-13)
+
+On the client, the program of part 2 as a service, with `none`, the
+routes of the capture (`0.0.0.0/0` and `10.10.0.0/24`) and the lock on.
+Four runs, each started by a task after the dead man's switch was armed;
+it fired in none. The hub served a page over plain HTTP in the third and
+in the fourth. Before the runs config.json was written as a file of
+version 10 with no rule, and `up` wrote it as version 11.
+
+**`deny add 0.0.0.0/0 tcp 80` (13:59 and 14:14).**
+
+- Before the rule, plain HTTP and HTTPS load: with `curl`
+  (`http://example.com/`, `http://neverssl.com/` and `http://1.1.1.1/` in
+  0.2 to 0.5 seconds; `https://www.wikipedia.org/`, 122 kB, in 0.9), with
+  .NET (`Invoke-WebRequest`), and in Edge.
+- The command returned after 379 ms (308 in the second run), and the
+  process of the server was the same. A request of `curl`, begun 141 ms
+  after its return, got no connection in the second it waited; the next,
+  1.3 seconds after, neither. **In a second, with no restart.**
+- With the rule nothing of plain HTTP loads: `curl` to
+  `http://example.com/`, `http://neverssl.com/`, `http://1.1.1.1/` and
+  `http://172.66.147.243/` (by address), on both tries; .NET says "The
+  operation has timed out" after 5.2 seconds. HTTPS loads to the same
+  machines: `https://example.com/` in 0.4 seconds, Wikipedia in 0.7.
+  `ping 1.1.1.1` is answered three of three: it is not tcp.
+- `conns` has 25 lines `deny out tcp 10.10.0.2:<port> <address>:80`, of
+  `curl`, of .NET and of Edge: the first packet of a connection is
+  dropped, and nothing answers it.
+- Edge, with its own settings, shows `http://example.com` (12 seconds).
+  `conns` says why. Its packets to port 80 are dropped (`deny out tcp
+  10.10.0.2:52217 104.20.23.154:80`, one packet), and next to them is
+  `allow out tcp 10.10.0.2:52237 104.20.23.154:443`, 16 packets. **The
+  browser goes to HTTPS by itself when plain HTTP is dropped.** Told not
+  to, with
+  `--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable`,
+  it loaded the page in 26 seconds before the rule; with the rule it
+  loaded nothing, and `https://example.com` in 11.
+- `deny add ::/0 tcp 80` is a second rule. `allow add 0.0.0.0/0 tcp 80`
+  changes nothing: plain HTTP stays blocked. **Deny wins.**
+- The service stopped and started: another process (7580 for 1248), and
+  `status`, `deny list` and `allow list` say the same lists. config.json
+  is of version 11, with `"0.0.0.0/0 tcp 80"` and `"::/0 tcp 80"`. Plain
+  HTTP is still blocked. **Still there after a restart.**
+- Both taken away: `curl` loads `http://example.com/` again, begun as
+  soon as the command returned and loaded in 289 ms.
+
+**A page over plain HTTP only (14:40).** A site with plain HTTP alone
+was needed, and the internet gave none that was steady:
+`http://neverssl.com/` did not load in Edge with no rule (section 14). So
+the hub served one page over plain HTTP, on ports 80 and 8079 to 8091,
+and the client reached it through the adapter by a route of one address
+made after `up`, as in the throughput of 12.1.
+
+- Before the rule: `curl` loads it in 0.2 seconds, `ping` to the hub
+  three of three in 4 ms, and Edge, with its own settings, loads it (207
+  characters) in 27 seconds. The server of the hub has the three
+  requests.
+- `deny add 0.0.0.0/0 tcp 80` returned after 198 ms, and a request begun
+  76 ms later got no connection. `curl` loads nothing, on both tries.
+  Edge, with its own settings, loads nothing in 37 seconds: neither the
+  page nor the page of an error. `https://example.com` loads. `conns` has
+  8 lines denied to `192.168.71.164:80`, with 1 to 5 packets each. The
+  server of the hub got no request in that minute and a half.
+- `deny remove`: `curl` loads it again, begun at once and loaded in
+  232 ms; Edge loads it in 23 seconds. **Plain HTTP is stopped for the
+  browser too, on a site that has nothing else, and it comes back when
+  the rule is taken away.**
+
+**A row of ports, and `icmp` (14:43).**
+
+- `deny add 192.168.71.164/32 tcp 8080-8090`: the page on 8080, on 8085
+  and on 8090 does not load, and on 8079, on 8091 and on 80 it loads (0.1
+  to 0.2 seconds). `conns` has a line denied for each of the three.
+  Taken away, 8085 and 8090 load.
+- `deny add 0.0.0.0/0 icmp`: `ping` to the hub and to 1.1.1.1 lose three
+  of three, and `conns` has the two lines `deny out icmp echo request`.
+  HTTPS and the page of the hub load. Taken away, `ping` to the hub is
+  answered three of three in 1 ms.
+
+**A port of UDP (14:01 and 14:18).** `deny add 0.0.0.0/0 udp 53`: the
+first time `https://example.com` still loaded, because Windows had the
+name in its cache. With the cache emptied, and `www.iana.org` looked up
+for the first time: the name is looked up and the page loads in 1.1
+seconds before the rule; with the rule `nslookup` says "DNS request timed
+out" five times, `https://www.iana.org/` loads nothing, and `conns` has 7
+lines denied to 1.1.1.1:53 and to 8.8.8.8:53. `https://104.20.23.154/`,
+by address, reaches port 443 (curl 35: the certificate is for another
+name). Taken away, the name is looked up and the page loads.
+
+**The words of CX (14:01).** `cx run -control lists examples/control.cx
+deny add 0.0.0.0/0 tcp 8080`: the program asks in three words, the
+answer is "ok", the list has the rule, and the program ends with 0. The
+same with `udp 6881-6999`, and with `deny remove`. `deny add 10.0.0.0/8
+443` is refused with the error that says what a rule is, and the program
+ends with 1. With `-control status` instead of `lists`, the word `deny`
+is refused.
+
+**What the third run said (14:32).** It was the run of the page of the
+hub, with the hub in `routes` of config.json (`192.168.71.164/32`).
+Windows sent the address of the hub into the adapter, and nothing went
+on: there was no rule, and `curl`, `ping` and Edge to the hub all
+failed; the server of the hub got no request. **A route of `routes` that
+is not to everything is the network of the adapter** (2.4, section 14).
+The fourth run made the route in Windows after `up`, and it went.
+
+**What was not shown.** A rule with a port over a tunnel: the pair ran
+`none` alone. The window. A hub of this build, with `status` by address
+alone next to `conns`. A datagram in fragments, of IPv4 or of IPv6: no
+program of the runs sent one; a test of package `forward` says what the
+stack does with it. A connection of TCP over IPv6. A file of version 10
+with a rule in it: the file of version 10 of the runs had no rule, and
+the tests of package `state` are what show that its rules are read as
+they are.
+
 ## 13. For the security review
 
 - A CX program is code from others, and it is asked about every new
@@ -746,4 +861,106 @@ runs said, the same day:
   under the lists: seen with the name service of NetBIOS of Windows
   (12.1). It is what the permit without an address means (section 13).
 
-What the runs on the pair showed is in 12.1.
+Before part 2 was coded, section 3 was read against the code, and 8
+with it. What the code said otherwise, or what part 2 lacked:
+
+- 3: a rule is one thing everywhere in the code, a network, and stays
+  one thing: a network, a protocol and a row of ports, with one text.
+  The text is what config.json, the API, the CLI and the words of CX
+  carry, so only the text grows. Version 11 says that a file may hold
+  the new text. A file of version 10 or older is read as it is.
+- 3: the filter judges every packet, and it reads the protocol and the
+  ports of each one already. So a rule with a port is asked of the port
+  at the other end, as the address is: of the port a packet goes to
+  when it leaves the machine, and of the port it comes from when it
+  comes back. Both directions of a connection get one verdict, and a
+  rule that changes applies to the next packet, also of a connection
+  that is open. What a decision by connection adds is part 3.
+- 3: `icmp` is the ICMP of IPv4 in a rule of a network of IPv4, and
+  ICMPv6 in a rule of a network of IPv6. The code has two protocols
+  there, and the connection table says "icmpv6"; a rule says `icmp` for
+  both.
+- 3, a later fragment. The filter knows its protocol, and that it has
+  no port. So a rule with a protocol and no port names it, and a rule
+  with a port names it never, not to deny it either: a later fragment
+  gets what the rules without a port and the default say.
+  - With `none` the last bullet of section 3 holds, and it is the stack
+    that holds it, not the filter. The stack takes no fragment of TCP.
+    A fragment of UDP it joins to the other fragments of its datagram
+    (by source, destination, identification and protocol), and the
+    datagram goes to its flow only when it is whole. Only the first
+    fragment has the port, and the lists judged it by it. A later
+    fragment that the lists let by completes nothing: the stack keeps it
+    and drops it when its time is over. (Of IPv6: below, after the code.)
+  - With a tunnel, until part 6, every packet goes on by itself. A later
+    fragment that a rule without a port or the default lets by crosses
+    the tunnel, with the first fragment of its datagram denied by its
+    port. At the other end it completes nothing.
+  - The allow list has the other side of it. A rule with a port does not
+    carry a later fragment either: with the default deny, a datagram of
+    UDP that comes in fragments to an address whose rule has a port is
+    lost, with `none` and with a tunnel. A flow that needs such datagrams
+    is allowed by a rule without a port. That is the cost of judging each
+    packet. Part 3 asks the allow list and the default once, with the
+    connection, and takes the cost away for `none`.
+- 3, with `none`: the stack is asked of a packet before the lists (part
+  1). A rule with a protocol lets through only what the stack carries:
+  TCP, UDP and an echo request of IPv4.
+- 3, a hub: `Forwarded` asks the lists of both ends of a packet, and now
+  of the client's end as of the other end: by its address, its protocol
+  and its port. What the lists make of a client by its address alone, in
+  `status` and in the window, was said by the whole deny list. Of an
+  address alone only a rule without a protocol can say something, so
+  only those are asked there. A rule with a protocol or a port says
+  something of a packet, and `conns` shows that.
+- 3: the CLI and the words of CX take a rule as one argument or as
+  three, as the playbook writes it: "10.0.0.0/8 tcp 443". The command
+  line of the window gives its words to the CLI.
+- The window reads a rule as an address or a network. A rule with a
+  protocol or a port is shown as it is kept, and is copied, moved and
+  taken out like any rule. Its sheet that adds a rule refuses one, and
+  the check of an address does not see one: that is part 5. Part 2
+  changes one sentence of the page, which said that ports and protocols
+  are not matched.
+
+Part 2 was coded after that, and run on the pair. What the coding and
+the runs said, the same day:
+
+- 3, IPv6: the stack carries no fragment of IPv6, the first one neither.
+  It reads the next header of the fixed header, and a fragment header
+  there is neither TCP nor UDP (`isTCPOrUDP`, package `forward`). So
+  what was said above of a later fragment, and of the cost to the allow
+  list, is of IPv4 alone. Older than part 2, and not changed.
+- 3: a connection that a rule with a port denies is denied as one that a
+  rule with an address denies: its first packet is dropped, and nothing
+  answers. Each program waits for its own limit: `curl` for the second
+  it is given, .NET for five, Edge for half a minute, and it shows
+  nothing. No "unreachable" is sent, as before.
+- 3, a browser: when its packets to port 80 are dropped, Edge goes to
+  HTTPS by itself for a site that has HTTPS, and the page is shown. "A
+  rule stops plain HTTP" says that, and no more. On a site over plain
+  HTTP alone the page is not shown (12.2).
+- 3, what a rule may be, as the code checks it. The port is 1 to 65535,
+  and the first of a row is not after its last. `tcp`, `udp` and `icmp`
+  are the words of a protocol, and `icmp` has no port. Every error says
+  the rule and what is wrong in it. A row of one port is that port:
+  `tcp 443-443` is `tcp 443`, and a list cannot have a rule twice. A
+  rule has 80 characters at most.
+- 2.4, seen in a run: a route of `routes` that is not to everything is
+  the network of the adapter, and nothing to it is sent on (12.2). For
+  `capture` in part 5 the route of the local network is made in Windows
+  after `up`, as the fourth run did, and is not a route of `routes`.
+- A site to try a rule on: none over plain HTTP alone was steady from
+  the pair. `http://neverssl.com/` loaded in `curl` (in 0.3 seconds; in
+  part 1 once not in 20), and never in Edge under capture, with a rule
+  and without one. The page of the hub is what a run can count on.
+- 2.1, found by the check at the end of part 2, and left: when the
+  stack stops by itself, the transport is gone before the reason is
+  kept (`takeDown` comes before `setResult` in `stoppedByItself`), and
+  for that moment `status` says down with no error. A program would
+  have to ask in that moment to see it. The test of it does, and fails
+  about once in 300 runs (7 of 2000):
+  `TestTheAdapterThatCanBeReadNoMoreIsTakenDownWithTheStack`. The
+  reason can be kept first, or the test can wait for it.
+
+What the runs on the pair showed is in 12.1, and of part 2 in 12.2.
