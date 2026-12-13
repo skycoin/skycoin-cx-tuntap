@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -501,6 +502,11 @@ func TestAnInstanceNamesTheEventsItIsToldOf(t *testing.T) {
 // may ask, reads its input, so it gets a moment to end by itself before
 // the signal: a CX program cannot catch one. The moment is part of the
 // time of the stop. Every other program is asked at once, as before.
+//
+// How long the whole stop took is not looked at: it has the close of the
+// log of the instance in it, a file, and on a runner of Windows that
+// close once took longer than the stop gives a process
+// (TestAProcessThatEndedIsNotKilledWhileItsLogIsClosed).
 func TestAProgramThatReadsItsInputGetsAMomentBeforeItIsAsked(t *testing.T) {
 	const stop = 2 * time.Second // so the moment is the 500 ms of a server
 	tm := newTestManagerWith(t, stop, testRestartMin, testRestartMax, testRestartRan)
@@ -520,7 +526,6 @@ func TestAProgramThatReadsItsInputGetsAMomentBeforeItIsAsked(t *testing.T) {
 		if _, err := tm.m.Stop(name); err != nil {
 			t.Fatal(err)
 		}
-		took := time.Since(before)
 		tree := trees[name]
 		tree.mu.Lock()
 		waited := tree.askedAt.Sub(before)
@@ -531,9 +536,9 @@ func TestAProgramThatReadsItsInputGetsAMomentBeforeItIsAsked(t *testing.T) {
 				tree.asked(), tree.killed())
 		case name == "plain" && waited >= inputGrace/2:
 			t.Errorf("a program that reads no input was asked after %v, want at once", waited)
-		case name != "plain" && (waited < inputGrace || took >= stop):
-			t.Errorf("%s was asked after %v and the stop took %v; want asked after the %v "+
-				"of the moment, within the %v of a stop", name, waited, took, inputGrace, stop)
+		case name != "plain" && (waited < inputGrace || waited >= stop):
+			t.Errorf("%s was asked after %v; want asked after the %v of the moment, "+
+				"within the %v of a stop", name, waited, inputGrace, stop)
 		}
 	}
 
@@ -555,5 +560,63 @@ func TestAProgramThatReadsItsInputGetsAMomentBeforeItIsAsked(t *testing.T) {
 	}
 	if st := tm.status("ends"); st.State != StateStopped {
 		t.Errorf("after the stop the instance is %+v", st)
+	}
+}
+
+// TestAProcessThatEndedIsNotKilledWhileItsLogIsClosed: the time of a stop
+// is the time of the process. When the process has ended and the close of
+// its log is slow, the stop waits for the close and kills nothing.
+//
+// It was otherwise: the stop waited for the record of the end, which is
+// made after the log is closed. On a runner of Windows the close of a log
+// took longer than the stop gives a process, and a process that had ended
+// when it was asked was killed.
+func TestAProcessThatEndedIsNotKilledWhileItsLogIsClosed(t *testing.T) {
+	const stop = 300 * time.Millisecond
+	tm := newTestManagerWith(t, stop, testRestartMin, testRestartMax, testRestartRan)
+	held := make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
+	defer release() // or the close of the manager waits for the log for good
+	tm.files.holdLogs(held)
+	tm.add(tm.instance("plain", "plain.cx"))
+	tm.start("plain")
+	tree := tm.sys.last()
+	tree.setPolite() // it ends when it is asked
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := tm.m.Stop("plain")
+		done <- err
+	}()
+	for deadline := time.Now().Add(5 * time.Second); tree.asked() == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the process was not asked to end")
+		}
+	}
+	// The process has ended, and its log is being closed for longer than
+	// a stop gives a process.
+	select {
+	case err := <-done:
+		t.Fatalf("the stop returned while the log was being closed: %v", err)
+	case <-time.After(3 * stop):
+	}
+	if got := tree.killed(); got != 0 {
+		t.Errorf("a process that had ended was killed %d times while its log was "+
+			"being closed", got)
+	}
+
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if tree.asked() != 1 || tree.killed() != 0 {
+		t.Errorf("the process was asked %d times and killed %d times, want asked once",
+			tree.asked(), tree.killed())
+	}
+	if st := tm.status("plain"); st.State != StateStopped {
+		t.Errorf("after the stop the instance is %+v", st)
+	}
+	if got := tm.files.closedLogs("plain"); got != 1 {
+		t.Errorf("%d logs of the instance are closed after the stop, want 1", got)
 	}
 }
