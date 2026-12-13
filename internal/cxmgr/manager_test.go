@@ -44,12 +44,24 @@ type testFiles struct {
 	// whenLogOpens is called when the manager opens a log: after it took
 	// the program of the instance, and before it starts cx.
 	whenLogOpens func()
+	// held is given to every log that is opened: the close of such a log
+	// waits until held is closed (holdLogs).
+	held <-chan struct{}
+}
+
+// holdLogs makes the close of every log that is opened from now on wait
+// until held is closed: a close that is slow, as under a virus scanner.
+func (f *testFiles) holdLogs(held <-chan struct{}) {
+	f.mu.Lock()
+	f.held = held
+	f.mu.Unlock()
 }
 
 // testLog is the log of an instance as the manager got it. It says whether
 // the manager closed it.
 type testLog struct {
 	f      *os.File
+	held   <-chan struct{} // the close waits for it; nil is no wait
 	mu     sync.Mutex
 	closed bool
 }
@@ -61,6 +73,9 @@ func (l *testLog) Write(p []byte) (int, error) {
 }
 
 func (l *testLog) Close() error {
+	if l.held != nil {
+		<-l.held
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed {
@@ -91,7 +106,7 @@ func (f *testFiles) OpenLog(name string) (io.WriteCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	opened := &testLog{f: file}
+	opened := &testLog{f: file, held: f.held}
 	f.logs[name] = append(f.logs[name], opened)
 	return opened, nil
 }

@@ -100,8 +100,30 @@ type process struct {
 	first bool
 	// stop says that the process was asked to end: no restart follows.
 	stop bool
-	// done is closed when how the process ended is recorded.
+	// gone is closed when the process has ended, before the manager
+	// closes what it opened for it. done is closed after that, when how
+	// the process ended is recorded.
+	gone chan struct{}
 	done chan struct{}
+}
+
+// goneWithin says whether the process ended within d.
+func (p *process) goneWithin(d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-p.gone:
+		return true
+	case <-timer.C:
+	}
+	// A process that ended in the moment in which the time was over has
+	// ended: a select that has both takes one of them by chance.
+	select {
+	case <-p.gone:
+		return true
+	default:
+		return false
+	}
 }
 
 // closeInput closes the end of the pipe that the process reads from. It is
@@ -250,7 +272,7 @@ func (m *Manager) launch(inst *instance) (*process, error) {
 		return nil, errors.Join(fmt.Errorf("starting cx: %w", err))
 	}
 	proc := &process{tree: tree, stdin: writer, log: log, input: in,
-		done: make(chan struct{})}
+		gone: make(chan struct{}), done: make(chan struct{})}
 	if in != nil {
 		// One goroutine writes what the process is told. It ends with the
 		// process, and Close waits for it (rule C3).
@@ -401,7 +423,11 @@ func (m *Manager) takeAway(inst *instance) error {
 func (m *Manager) lookAfter(inst *instance, proc *process, gen uint64) {
 	defer m.runners.Done()
 	for {
-		wait, wake, again := m.ended(inst, proc, proc.tree.Wait())
+		exit := proc.tree.Wait()
+		// A stop that waits is told at once that the process is gone,
+		// before anything is closed for it (endProcess).
+		close(proc.gone)
+		wait, wake, again := m.ended(inst, proc, exit)
 		if !again {
 			return
 		}
@@ -533,6 +559,11 @@ func (m *Manager) cancelRestart(inst *instance) {
 // It returns when how the process ended is recorded (proc.done), or with
 // an error when the process could not be ended: it runs on then, and the
 // runner that looks after it ends when it does.
+//
+// The times are those of the process (proc.gone). What follows its end is
+// the manager's own work, with the log of the instance to close, and has
+// no time set: a close that is slow, as under a virus scanner, is not a
+// process that does not end, and nothing is killed for it.
 func (m *Manager) endProcess(proc *process) error {
 	var errs []error
 	// The input goes first: a program that reads it sees that there is
@@ -550,32 +581,29 @@ func (m *Manager) endProcess(proc *process) error {
 	if proc.input != nil {
 		grace := min(inputGrace, m.stopTimeout/4)
 		left -= grace
-		select {
-		case <-proc.done:
+		if proc.goneWithin(grace) {
+			<-proc.done
 			return errors.Join(errs...)
-		case <-time.After(grace):
 		}
 	}
 	if err := proc.tree.Ask(); err != nil {
 		errs = append(errs, fmt.Errorf("asking the process to end: %w", err))
 	}
-	select {
-	case <-proc.done:
+	if proc.goneWithin(left) {
+		<-proc.done
 		return errors.Join(errs...)
-	case <-time.After(left):
 	}
 	// Its time is over.
 	if err := proc.tree.Kill(); err != nil {
 		return errors.Join(append(errs,
 			fmt.Errorf("ending the process after %v: %w", m.stopTimeout, err))...)
 	}
-	select {
-	case <-proc.done:
+	if proc.goneWithin(m.stopTimeout) {
+		<-proc.done
 		return errors.Join(errs...)
-	case <-time.After(m.stopTimeout):
-		// Killed, and it did not end. Nothing more can be done from
-		// here; the error says it.
-		return errors.Join(append(errs, fmt.Errorf("the process did not end "+
-			"in %v after it was killed", m.stopTimeout))...)
 	}
+	// Killed, and it did not end. Nothing more can be done from here; the
+	// error says it.
+	return errors.Join(append(errs, fmt.Errorf("the process did not end "+
+		"in %v after it was killed", m.stopTimeout))...)
 }
