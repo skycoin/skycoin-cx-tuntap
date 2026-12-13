@@ -232,7 +232,7 @@ func (d *Device) rememberEcho(client netip.Addr, id uint16, dst netip.Addr) (uin
 		r.flows[ours].at = time.Now()
 		return ours, true
 	}
-	if len(r.flows) >= maxEchoFlows || r.ofClient[client] >= maxEchoOfClient {
+	if len(r.flows) >= maxEchoFlows || !d.local && r.ofClient[client] >= maxEchoOfClient {
 		return 0, false
 	}
 	for range echoIDLast - echoIDFirst + 1 {

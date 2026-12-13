@@ -1,6 +1,9 @@
 package state
 
-import "net/netip"
+import (
+	"net/netip"
+	"slices"
+)
 
 // What full-tunnel mode adds to the tunnel (M6, part 2): a route to
 // everything, the DNS servers of the adapter, and the kill switch.
@@ -66,6 +69,49 @@ func (c Config) Servers() []netip.Addr {
 		}
 	}
 	return servers
+}
+
+// validateAdapterNetworks reports what cannot be used with "transport":
+// "none" (M-Fixing, section 2.2).
+//
+// The stack sends nothing on into the network of the adapter, which is
+// what the routes of the file have next to the route to everything
+// (AdapterNetworks). Under capture that route to everything brings every
+// other address of the adapter's network to the stack too, and sent on it
+// would go out by the card, to wherever that network is there. So under
+// capture the file has to name that network, and it has the address of
+// the machine. Without capture nothing comes to the adapter that a route
+// of the file does not name.
+//
+// A DNS server in the network of the adapter is asked, and nothing
+// answers there before part 4: such a file is refused, captured or not.
+func (c Config) validateAdapterNetworks() error {
+	if !c.NoTransport() {
+		return nil
+	}
+	nets := c.AdapterNetworks()
+	if c.FullTunnel() {
+		for _, address := range c.Addresses() {
+			if !slices.ContainsFunc(nets, func(n netip.Prefix) bool { return n.Contains(address) }) {
+				// For the error: the network such an address usually has.
+				bits := 64
+				if address.Is4() {
+					bits = 24
+				}
+				return invalid(`"routes" has the route to everything and no network of the adapter. With `+
+					`"transport": "none" one route that is not to everything has the address %s of this `+
+					`machine, next to the route to everything, as ["0.0.0.0/0", %q]: nothing is sent `+
+					`on into that network`, address, netip.PrefixFrom(address, bits).Masked())
+			}
+		}
+	}
+	for _, server := range c.DNS {
+		if slices.ContainsFunc(nets, func(n netip.Prefix) bool { return n.Contains(server) }) {
+			return invalid("dns %s is in the network of the adapter, where nothing answers it with "+
+				`"transport": "none". Name a DNS server outside %v`, server, nets)
+		}
+	}
+	return nil
 }
 
 // validateDNS reports what cannot be used as a DNS server of the tunnel.

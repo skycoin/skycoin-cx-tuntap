@@ -50,6 +50,10 @@ func (e *Engine) AddPeer(ctx context.Context, peer api.PeerConfig) error {
 	if err != nil {
 		return err
 	}
+	if err := noTunnel(cfg); err != nil {
+		e.log.Printf("peer add: %v", err)
+		return err
+	}
 	peers := append(slices.Clone(cfg.Peers), p)
 	if err := e.checkNewPeer(cfg, cfg.Peers, peers); err != nil {
 		e.log.Printf("peer add: %v", err)
@@ -86,6 +90,10 @@ func (e *Engine) RemovePeer(ctx context.Context, publicKey string) error {
 
 	cfg, err := e.opts.Store.Load()
 	if err != nil {
+		return err
+	}
+	if err := noTunnel(cfg); err != nil {
+		e.log.Printf("peer remove: %v", err)
 		return err
 	}
 	var peers []state.Peer

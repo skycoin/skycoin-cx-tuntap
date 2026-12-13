@@ -694,17 +694,24 @@ func printStatus(w io.Writer, st api.Status) {
 		mtu = fmt.Sprint(st.MTU)
 	}
 	fmt.Fprintf(w, "MTU:      %s\n", text(mtu))
-	fmt.Fprintf(w, "Key:      %s\n", text(st.PublicKey))
-	if st.Transport == "ssh" {
+	switch {
+	case st.Transport == "none":
+		// The adapter of this machine ends in the program (M-Fixing, part
+		// 1): there is no tunnel between machines, and so no key and no
+		// port.
+		fmt.Fprint(w, "Tunnel:   none (the adapter ends in this program)\n")
+	case st.Transport == "ssh":
 		// The transport on SSH has a TCP port, and only where it
 		// listens: on a hub. A client dials its hub.
+		fmt.Fprintf(w, "Key:      %s\n", text(st.PublicKey))
 		tcp := ""
 		if st.TCPPort != 0 {
 			tcp = fmt.Sprint(st.TCPPort)
 		}
 		fmt.Fprint(w, "Tunnel:   over SSH (TCP)\n")
 		fmt.Fprintf(w, "TCP port: %s\n", text(tcp))
-	} else {
+	default:
+		fmt.Fprintf(w, "Key:      %s\n", text(st.PublicKey))
 		fmt.Fprintf(w, "UDP port: %s\n", text(port))
 	}
 	if len(st.Peers) == 0 {
@@ -1012,7 +1019,12 @@ func printKey(w io.Writer, what answer, base64 bool) error {
 	st := what.(api.Status)
 	if st.PublicKey == "" {
 		why := "the server has no public key"
-		if st.Error != "" {
+		if st.Transport == "none" {
+			// The adapter of this machine ends in the program (M-Fixing,
+			// part 1): no key is read, and none is made.
+			why = "this machine has no key: config.json says \"transport\": \"none\", " +
+				"and there is no tunnel between machines"
+		} else if st.Error != "" {
 			why += ". The server says: " + st.Error
 		}
 		return errors.New(why)

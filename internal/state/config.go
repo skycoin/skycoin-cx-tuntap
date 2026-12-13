@@ -18,7 +18,7 @@ import (
 // brings a file of the old version to the new one (playbook, section 5.5).
 // That step is in ParseConfig: it reads every version from
 // firstConfigVersion on.
-const ConfigVersion = 9
+const ConfigVersion = 10
 
 // firstConfigVersion is the oldest version of config.json that this
 // program reads. Version 1 is that of M1 and M2: it has no lists, so a
@@ -39,8 +39,16 @@ const ConfigVersion = 9
 // instance of an older version is open to nobody. Version 9 adds
 // "transport", how the packets go between the machines: a file of an
 // older version is read as "wireguard", which is all that such a version
-// had.
+// had. Version 10 (M-Fixing, part 1) adds the third value of "transport",
+// "none": nothing is behind the adapter but the program, which a new
+// installation has. So a file of version 9 or older that names no
+// transport is read as "wireguard" and not with the value of a new
+// installation (the step is in ParseConfig).
 const firstConfigVersion = 1
+
+// firstNoneVersion is the first version whose file may say that there is
+// no transport. A file that is older and names none has WireGuard.
+const firstNoneVersion = 10
 
 // The values of a new installation. The address plan of the tunnel is not in
 // the proposal or the playbook, so these are a starting point: every machine
@@ -88,6 +96,12 @@ const (
 	// TransportSSH is SSH, over TCP: for a network that lets no UDP
 	// pass. It is slower (docs/design/SSH-transport.md).
 	TransportSSH Transport = "ssh"
+	// TransportNone is no transport: nothing is behind the adapter but
+	// the program, which takes each connection that the machine makes
+	// and sends it on itself (M-Fixing, part 1; docs/design/M-Fixing.md,
+	// section 2.1). There is no tunnel between machines, no peer and no
+	// key. A new installation has it.
+	TransportNone Transport = "none"
 )
 
 // ErrInvalid marks an error that says what is wrong with config.json.
@@ -196,8 +210,9 @@ type Config struct {
 	// TCP port with SSH. A client does not use it.
 	Port int `json:"port"`
 	// Transport is how the packets go between the machines: "wireguard"
-	// or "ssh". Changed by hand in the file, on every machine of the
-	// tunnel; it applies at the next "up", like the address.
+	// or "ssh"; or "none", when the adapter ends in this program and
+	// there is no tunnel. Changed by hand in the file; it applies at the
+	// next "up", like the address.
 	Transport Transport `json:"transport"`
 	// Peers are the other machines of the tunnel, by their public keys.
 	// The CLI changes them. An edit by hand is used at the next "up",
@@ -239,7 +254,7 @@ func DefaultConfig() Config {
 		Up:        true,
 		Role:      RoleClient,
 		Port:      DefaultPort,
-		Transport: TransportWireGuard,
+		Transport: TransportNone,
 		Filter:    DefaultFilter(),
 	}
 }
@@ -247,6 +262,30 @@ func DefaultConfig() Config {
 // OverSSH says whether the transport of the tunnel is the one on SSH. A
 // config that names none has WireGuard.
 func (c Config) OverSSH() bool { return c.Transport == TransportSSH }
+
+// NoTransport says whether nothing is behind the adapter but the program
+// ("transport": "none"): there is no tunnel between machines, and the
+// role, the port and the peers of the file are not used. A config that
+// could not be read names none of the three, and has a tunnel.
+func (c Config) NoTransport() bool { return c.Transport == TransportNone }
+
+// AdapterNetworks are the networks that are not sent on to when the
+// adapter ends in the program: the network of the adapter, as the routes
+// of the file have it next to the route to everything. With a transport
+// between machines they are not asked for (a hub has them as its routes,
+// and sends a client nowhere in them: package forward, Options.Tunnel).
+//
+// They are asked of Validate with NoTransport: one has the address of the
+// machine, and one its second address.
+func (c Config) AdapterNetworks() []netip.Prefix {
+	var nets []netip.Prefix
+	for _, route := range c.Routes {
+		if route.IsValid() && route.Bits() != 0 {
+			nets = append(nets, route.Masked())
+		}
+	}
+	return nets
+}
 
 // invalid returns an error with the reason, for ErrInvalid.
 func invalid(format string, args ...any) error {
@@ -272,7 +311,9 @@ func (c Config) Validate() error {
 		}
 		route = route.Masked()
 		switch {
-		case route.Bits() == 0 && c.Role == RoleHub:
+		case route.Bits() == 0 && c.Role == RoleHub && !c.NoTransport():
+			// The role is not asked with "none": the route to
+			// everything is how the machine is captured.
 			return invalid("route %s is a default route, which makes every "+
 				"other machine send all its traffic through the tunnel. A "+
 				"hub is where that traffic ends: it would send its own "+
@@ -291,6 +332,9 @@ func (c Config) Validate() error {
 	if err := c.validateDNS(); err != nil {
 		return err
 	}
+	if err := c.validateAdapterNetworks(); err != nil {
+		return err
+	}
 	if c.MTU < minMTU || c.MTU > MaxMTU {
 		return invalid("mtu %d is outside %d to %d", c.MTU, minMTU, MaxMTU)
 	}
@@ -302,10 +346,10 @@ func (c Config) Validate() error {
 		return invalid("port %d is outside %d to %d", c.Port, minPort, maxPort)
 	}
 	switch c.Transport {
-	case "", TransportWireGuard, TransportSSH:
+	case "", TransportWireGuard, TransportSSH, TransportNone:
 	default:
-		return invalid("transport %q is not known: it is %q or %q", c.Transport,
-			TransportWireGuard, TransportSSH)
+		return invalid("transport %q is not known: it is %q, %q or %q", c.Transport,
+			TransportWireGuard, TransportSSH, TransportNone)
 	}
 	if err := c.ValidatePeers(c.Peers); err != nil {
 		return invalidErr(err)
@@ -450,6 +494,11 @@ func ParseConfig(data []byte) (Config, error) {
 			ConfigVersion)
 	}
 	c := DefaultConfig()
+	if *head.Version < firstNoneVersion {
+		// The step from an older version: a file that names no transport
+		// has WireGuard, and not the value of a new installation.
+		c.Transport = TransportWireGuard
+	}
 	if err := decodeStrict(data, &c); err != nil {
 		return Config{}, invalid("%v", err)
 	}

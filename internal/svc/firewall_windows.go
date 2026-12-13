@@ -159,7 +159,9 @@ func (Firewall) RemoveRules() error {
 // down: the one of a hub, or none. The rule of the tunnel is made when the
 // adapter comes up.
 func firewallFor(cfg state.Config) error {
-	if cfg.Role != state.RoleHub {
+	// With no transport the role of the file is not asked of anything
+	// (M-Fixing, section 2.1): no port is opened.
+	if cfg.Role != state.RoleHub || cfg.NoTransport() {
 		return Firewall{}.RemoveRule()
 	}
 	return allowHub(uint16(cfg.Port), cfg.OverSSH())

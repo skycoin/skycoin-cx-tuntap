@@ -188,8 +188,9 @@ func (e *Engine) SetKillSwitch(ctx context.Context, on bool) error {
 	}
 	// The lock lets the program through for its connection to the hub,
 	// so the hub is found first, while the machine still looks names up
-	// as it always did: nothing is changed while it is looked for.
-	if dev == nil && on && shouldUp && !pin.valid() {
+	// as it always did: nothing is changed while it is looked for. With
+	// no transport there is no hub to find.
+	if dev == nil && on && shouldUp && !pin.valid() && !cfg.NoTransport() {
 		var err error
 		if pin, _, err = e.wayTo(ctx, cfg, on); err != nil {
 			return fmt.Errorf("%w: the kill switch is not changed", err)
@@ -280,9 +281,11 @@ func (e *Engine) lockOn(cfg state.Config, dev tun.Device, hub netip.AddrPort) er
 		id = netcfg.TunnelID(dev)
 	}
 	// With the transport on SSH the program reaches the hub over TCP,
-	// and that is what the lock lets through.
+	// and that is what the lock lets through. With no transport there is
+	// no hub: the lock lets the program through to everything, and its
+	// permit has no address (M-Fixing, section 2.5).
 	on, err := e.opts.Lock.Enable(lock.Options{Tunnel: id, Stay: cfg.KillSwitch, Hub: hub,
-		TCP: cfg.OverSSH()})
+		TCP: cfg.OverSSH(), NoHub: cfg.NoTransport()})
 	said := ""
 	if err != nil {
 		said = "the network lock is not on: " + err.Error()
@@ -480,7 +483,7 @@ func (e *Engine) lockAgain() bool {
 	if !on {
 		return true // a change that ran put it off on purpose
 	}
-	if !pin.at.IsValid() {
+	if !pin.at.IsValid() && !cfg.NoTransport() {
 		e.log.Printf("the firewall has the network lock off while it should be " +
 			"on, and the hub is not known to put it on again: \"tuntap down\" and " +
 			"\"tuntap up\" do")

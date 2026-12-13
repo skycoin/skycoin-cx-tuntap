@@ -292,12 +292,25 @@ func reset(dev tun.Device, cfg Config) error {
 		named("taking the addresses off",
 			luid.FlushIPAddresses(windows.AF_UNSPEC)),
 		named("taking the DNS servers of IPv4 off",
-			luid.FlushDNS(windows.AF_INET)),
+			flushDNS(luid, windows.AF_INET)),
 		named("taking the DNS servers of IPv6 off",
-			luid.FlushDNS(windows.AF_INET6)),
+			flushDNS(luid, windows.AF_INET6)),
 		named("taking the routes off that kept the hub outside the tunnel",
 			takeKept()),
 	)
+}
+
+// flushDNS takes the DNS servers of a family off the adapter. An adapter
+// that never had any has nothing to take off, and Windows says "not
+// found": that is no failure, as in setDNS. (Found on the test pair on
+// 2026-12-13: the first "down" of an adapter without DNS servers answered
+// that error.)
+func flushDNS(luid winipcfg.LUID, family winipcfg.AddressFamily) error {
+	err := luid.FlushDNS(family)
+	if isGone(err) {
+		return nil
+	}
+	return err
 }
 
 // flushRoutes takes every route of the interface off.

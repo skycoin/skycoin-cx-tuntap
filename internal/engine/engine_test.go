@@ -23,6 +23,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 
 	"github.com/skycoin/tuntap/internal/api"
+	"github.com/skycoin/tuntap/internal/forward"
 	"github.com/skycoin/tuntap/internal/key"
 	"github.com/skycoin/tuntap/internal/netcfg"
 	"github.com/skycoin/tuntap/internal/state"
@@ -576,6 +577,20 @@ type testEngine struct {
 	wire        bool
 	openAdapter func(name string, mtu int) (tun.Device, error)
 	tuns        []*tuntest.ChannelTUN
+
+	// stacks is what the engine gave the stack behind the adapter, for
+	// each time it was made: the ID of the adapter and the options
+	// (none_test.go). sockets changes the options first; stackErr makes
+	// the next one fail.
+	stacks   []stackAsk
+	sockets  func(*forward.Options)
+	stackErr error
+}
+
+// stackAsk is what the engine asked for the stack behind the adapter.
+type stackAsk struct {
+	tunnel  uint64
+	options forward.Options
 }
 
 // errPermanent is what Open gives when the test says so. e.permanent
@@ -617,6 +632,7 @@ func newTestEngineCX(t testing.TB, cfg state.Config, cx CXOptions) *testEngine {
 		Open:      te.openByName,
 		Network:   te.net,
 		Transport: te.makeTransport,
+		None:      te.makeStack,
 		Logger:    log.New(te.log, "", 0),
 		CX:        cx,
 	})
@@ -644,6 +660,24 @@ func (te *testEngine) makeTransport(private key.Private, port uint16) (
 			}})
 	}
 	return te.transport(private, port)
+}
+
+// makeStack is what the engine calls for the stack behind the adapter of a
+// machine with no transport: the transport of none.go, with the sockets of
+// the system and those the test gives.
+func (te *testEngine) makeStack(tunnel uint64, o forward.Options) (transport.Transport, error) {
+	te.mu.Lock()
+	te.stacks = append(te.stacks, stackAsk{tunnel, o})
+	sockets, err := te.sockets, te.stackErr
+	te.stackErr = nil
+	te.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if sockets != nil {
+		sockets(&o)
+	}
+	return newNone(o), nil
 }
 
 // newWireEngine is an engine with the real transport of package wg. Its
@@ -741,8 +775,18 @@ func (te *testEngine) count() (opens, devs int) {
 }
 
 func downConfig() state.Config {
-	c := state.DefaultConfig()
+	c := tunnelConfig()
 	c.Up = false
+	return c
+}
+
+// tunnelConfig is the config of a machine of a tunnel between machines, as
+// a new installation had it before version 10: over WireGuard. Since
+// M-Fixing (part 1) a new installation has no transport: none_test.go has
+// the tests of that.
+func tunnelConfig() state.Config {
+	c := state.DefaultConfig()
+	c.Transport = state.TransportWireGuard
 	return c
 }
 
@@ -969,7 +1013,7 @@ func TestUpKeepsTheSettingWhenItSaidUpAlready(t *testing.T) {
 	// After a boot: config.json says "up", and Windows does not let the
 	// adapter through. The setting must stay "up", so that the next
 	// start tries again.
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, tunnelConfig())
 	te.fail = 1 << 30
 	if err := te.e.Up(context.Background()); err == nil {
 		t.Fatal("up worked although the adapter cannot be made")
@@ -1120,7 +1164,7 @@ func TestDownErrorsAreNotDropped(t *testing.T) {
 func TestDownEndsAnUpThatWaitsForWindows(t *testing.T) {
 	// After a boot, an "up" can wait for minutes. "down" must not wait
 	// that long.
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, tunnelConfig())
 	te.fail = 1 << 30
 	te.e.apiRetry = retryPolicy{budget: time.Hour, min: time.Hour, max: time.Hour}
 	upDone := make(chan error, 1)
@@ -1182,7 +1226,7 @@ func TestUpAndDownAtOnceKeepOneAdapter(t *testing.T) {
 }
 
 func TestRunBringsTheAdapterUpAsConfigSays(t *testing.T) {
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, tunnelConfig())
 	client := runEngine(t, te)
 
 	waitFor(t, "the adapter", func() bool { return te.e.Status().State == api.StateUp })
@@ -1197,7 +1241,7 @@ func TestRunBringsTheAdapterUpAsConfigSays(t *testing.T) {
 // adapter came up (R2-05). It says now when the tunnel began to work, also
 // when the start had to try again, as after a boot.
 func TestTheLogSaysWhenTheAdapterIsUpAfterTheStart(t *testing.T) {
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, tunnelConfig())
 	te.fail = 2
 	runEngine(t, te)
 
@@ -1232,7 +1276,7 @@ func TestRunKeepsTheAdapterDownAsConfigSays(t *testing.T) {
 }
 
 func TestRunKeepsTheAdapterWhenTheConfigCannotBeUsed(t *testing.T) {
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, tunnelConfig())
 	te.store.loadErr = errors.New("config.json: invalid config: it has version 3")
 	runEngine(t, te)
 
@@ -1467,7 +1511,7 @@ func statusOf(t *testing.T, c *api.Client) api.Status {
 func TestRunTakesTheAdapterAwayWhenTheServerStops(t *testing.T) {
 	// The setting in config.json stays "up": after a reboot the adapter
 	// is back.
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, tunnelConfig())
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -1505,7 +1549,7 @@ func TestRunTakesTheAdapterAwayWhenTheServerStops(t *testing.T) {
 }
 
 func TestRunReturnsWhenTheListenerFails(t *testing.T) {
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, tunnelConfig())
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -1560,7 +1604,7 @@ func TestAPIThroughTheEngine(t *testing.T) {
 }
 
 func TestAPIAnswersWhileAnUpWaitsForWindows(t *testing.T) {
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, tunnelConfig())
 	te.fail = 1 << 30
 	te.e.startRetry = retryPolicy{budget: time.Hour, min: time.Hour, max: time.Hour}
 	client := runEngine(t, te)
@@ -1664,14 +1708,14 @@ func TestUpWhileTheAdapterIsUpKeepsWhatTheAdapterHas(t *testing.T) {
 }
 
 func TestSameNetwork(t *testing.T) {
-	a := state.DefaultConfig()
-	other := state.DefaultConfig()
+	a := tunnelConfig()
+	other := tunnelConfig()
 	other.Address = netip.MustParseAddr("10.10.0.3")
-	routes := state.DefaultConfig()
+	routes := tunnelConfig()
 	routes.Routes = []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16")}
-	mtu := state.DefaultConfig()
+	mtu := tunnelConfig()
 	mtu.MTU++
-	setting := state.DefaultConfig()
+	setting := tunnelConfig()
 	setting.Up = !setting.Up
 	tests := []struct {
 		name string
@@ -1695,7 +1739,7 @@ func TestSameNetwork(t *testing.T) {
 func TestDownEndsTheUpOfTheStart(t *testing.T) {
 	// After a boot the start of the server can wait for minutes for
 	// Windows. "down" through the API ends that wait.
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, tunnelConfig())
 	te.fail = 1 << 30
 	te.e.startRetry = retryPolicy{budget: time.Hour, min: time.Hour, max: time.Hour}
 	client := runEngine(t, te)
@@ -1725,7 +1769,7 @@ func TestRunEndsAtOnceWhileTheStartWaitsForWindows(t *testing.T) {
 	// The server stops while the start still waits for Windows. Run
 	// must not wait for the budget of the start, and the setting in
 	// config.json must stay as it was.
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, tunnelConfig())
 	te.fail = 1 << 30
 	te.e.startRetry = retryPolicy{budget: time.Hour, min: time.Hour, max: time.Hour}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -1775,7 +1819,7 @@ func TestRunWaitsForTheCallThatMakesTheAdapter(t *testing.T) {
 		{name: "the address is not set, the context ended", addressEndsWithContext: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			te := newTestEngine(t, state.DefaultConfig())
+			te := newTestEngine(t, tunnelConfig())
 			te.block = make(chan struct{})
 			te.net.waits = tt.addressEndsWithContext
 			ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -1880,7 +1924,7 @@ func hexOf(k key.Key) string { return hex.EncodeToString(k[:]) }
 // clientConfig is a client at 10.10.0.2 whose one peer is the hub, which
 // it reaches at 192.0.2.1:51820.
 func clientConfig(up bool) state.Config {
-	c := state.DefaultConfig()
+	c := tunnelConfig()
 	c.Up = up
 	c.Peers = []state.Peer{{PublicKey: hubKey,
 		Address:  netip.MustParseAddr(hubAddress),
@@ -1890,7 +1934,7 @@ func clientConfig(up bool) state.Config {
 
 // hubConfig is a hub at 10.10.0.1 that listens on 51820, with peers.
 func hubConfig(up bool, peers ...state.Peer) state.Config {
-	c := state.DefaultConfig()
+	c := tunnelConfig()
 	c.Up, c.Role, c.Port = up, state.RoleHub, hubPort
 	c.Address = netip.MustParseAddr(hubAddress)
 	c.Peers = peers
@@ -2487,7 +2531,7 @@ func TestTheStatusSaysDownAtOnceWhenTheTransportStopped(t *testing.T) {
 // that moment.
 func TestRunReturnsAfterATransportStoppedByItself(t *testing.T) {
 	for i := 0; i < 10; i++ {
-		te := newTestEngine(t, state.DefaultConfig())
+		te := newTestEngine(t, tunnelConfig())
 		te.e.restartAfter = 0
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -2530,7 +2574,7 @@ func TestRunReturnsAfterATransportStoppedByItself(t *testing.T) {
 // must leave that adapter alone. A second one over it left the first
 // behind, with nobody to close it, and Run never returned (rule C3).
 func TestRunLeavesTheAdapterThatCameUpBeforeTheServer(t *testing.T) {
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, tunnelConfig())
 	if err := te.e.Up(context.Background()); err != nil {
 		t.Fatal(err)
 	}

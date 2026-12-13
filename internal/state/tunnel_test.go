@@ -13,7 +13,7 @@ import (
 // the adapter and the kill switch.
 
 func fullTunnel() Config {
-	c := DefaultConfig()
+	c := tunnelConfig()
 	c.Routes = []netip.Prefix{
 		netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}
 	// A route of a family needs an address of that family (R6-02): a
@@ -82,7 +82,7 @@ func TestTheServersOfAFullTunnel(t *testing.T) {
 }
 
 func TestADNSServerIsReachedThroughTheTunnel(t *testing.T) {
-	c := DefaultConfig() // the route is 10.10.0.0/24
+	c := tunnelConfig() // the route is 10.10.0.0/24
 	c.DNS = []netip.Addr{netip.MustParseAddr("10.10.0.53")}
 	if err := c.Validate(); err != nil {
 		t.Fatalf("a DNS server in the tunnel is refused: %v", err)
@@ -181,7 +181,7 @@ func TestTheDNSServersAreWrittenOnceAndInOrder(t *testing.T) {
 
 // TestTheTransportOfTheTunnel: "transport" came with version 9. A file of
 // an older version has WireGuard, which is all that such a version had,
-// and the file is written with the transport named. Only the two that
+// and the file is written with the transport named. Only the ones that
 // there are can be named.
 func TestTheTransportOfTheTunnel(t *testing.T) {
 	old, err := ParseConfig([]byte(`{"version": 8, "address": "10.10.0.2", "routes": ["10.10.0.0/24"]}`))
@@ -192,8 +192,10 @@ func TestTheTransportOfTheTunnel(t *testing.T) {
 		t.Errorf("a file of version 8 is read with the transport %q and as version %d; want %q, and version %d, which is 9 or later",
 			old.Transport, old.Version, TransportWireGuard, ConfigVersion)
 	}
-	if DefaultConfig().Transport != TransportWireGuard {
-		t.Errorf("a new installation has the transport %q", DefaultConfig().Transport)
+	// Since version 10 (M-Fixing, part 1) a new installation has no
+	// transport: TestANewInstallationHasNoTransport.
+	if DefaultConfig().Transport != TransportNone {
+		t.Errorf("a new installation has the transport %q; want %q", DefaultConfig().Transport, TransportNone)
 	}
 	for text, want := range map[string]Transport{
 		`"transport": "ssh",`:       TransportSSH,

@@ -635,6 +635,44 @@ func TestKeyPrintsThePublicKeyOfThisMachine(t *testing.T) {
 	}
 }
 
+// TestAMachineWithoutTransportIsShownWithNone: the adapter of the machine
+// ends in the program (M-Fixing, part 1). The status says so where a
+// tunnel names its key and its port, and names neither.
+func TestAMachineWithoutTransportIsShownWithNone(t *testing.T) {
+	startCLI(t, &fakeServer{status: api.Status{
+		Version: "1.2.3", State: api.StateUp, Adapter: "tuntap",
+		Role: "client", Address: "10.10.0.2", Routes: []string{"10.10.0.0/24"},
+		MTU: 1420, Transport: "none",
+	}})
+	stdout, stderr, code := runCLI(t, "status")
+	if code != 0 || stderr != "" {
+		t.Fatalf("status: exit code %d, stderr %q", code, stderr)
+	}
+	want := "MTU:      1420\nTunnel:   none (the adapter ends in this program)\nPeers:    (none)\n"
+	if !strings.Contains(stdout, want) {
+		t.Errorf("the CLI printed:\n%s\nwant, after the MTU and before the peers:\n%s", stdout, want)
+	}
+	for _, not := range []string{"Key:", "UDP port", "TCP port"} {
+		if strings.Contains(stdout, not) {
+			t.Errorf("the status of a machine without transport names %q:\n%s", not, stdout)
+		}
+	}
+}
+
+// TestKeyWithoutATunnel: "key" says that there is none, and why.
+func TestKeyWithoutATunnel(t *testing.T) {
+	startCLI(t, &fakeServer{status: api.Status{State: api.StateUp, Transport: "none"}})
+	_, stderr, code := runCLI(t, "key")
+	if code != 1 {
+		t.Fatalf("exit code %d, want 1", code)
+	}
+	want := "tuntap: this machine has no key: config.json says \"transport\": \"none\", " +
+		"and there is no tunnel between machines\n"
+	if stderr != want {
+		t.Errorf("stderr is %q, want %q", stderr, want)
+	}
+}
+
 // TestKeyWhenTheServerHasNone: the CLI says so, and why.
 func TestKeyWhenTheServerHasNone(t *testing.T) {
 	startCLI(t, &fakeServer{status: api.Status{

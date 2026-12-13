@@ -5,6 +5,11 @@
 // own name, as a translation of addresses does, and gives the answers
 // back to the client.
 //
+// Since M-Fixing (part 1) the stack has a second use: behind the adapter
+// of the machine itself, with no tunnel and no hub (Local, local.go). Then
+// what a program of the machine sends into the adapter ends in it, and
+// what it sends on leaves by the network card of the machine.
+//
 // It is done in the process of the server, with a network stack in
 // userspace (gVisor): Windows 10 has no translation of addresses for it,
 // and the way is the same on every system.
@@ -99,9 +104,11 @@ type Options struct {
 	// Dial dials the internet for a client. The default is the dialer of
 	// the system.
 	Dial func(ctx context.Context, network string, addr netip.AddrPort) (net.Conn, error)
-	// ListenPacket opens the socket of a UDP flow. The default is the
-	// one of the system.
-	ListenPacket func(network string, addr *net.UDPAddr) (net.PacketConn, error)
+	// ListenPacket opens the socket of a UDP flow to dst. The default is
+	// the one of the system. Behind the adapter of the machine itself the
+	// engine gives one that binds the socket to the card (M-Fixing,
+	// section 2.3): then dst says which.
+	ListenPacket func(network string, addr *net.UDPAddr, dst netip.Addr) (net.PacketConn, error)
 	// ListenEcho opens the socket of ICMP that the pings of clients go
 	// out on (R6-04): "ip4:icmp", raw. The default is the one of the
 	// system, which on Windows wants administrator rights. Where it
@@ -137,8 +144,10 @@ type Options struct {
 
 // The limits of the device.
 const (
-	// queueSize is how many packets wait in each way. What comes beyond
-	// is dropped: TCP asks again, and UDP loses a packet.
+	// queueSize is how many packets wait in each way. For a tunnel what
+	// comes beyond is dropped: TCP asks again, and UDP loses a packet.
+	// Behind the adapter of the machine itself nothing is dropped there:
+	// the sender waits (give).
 	queueSize = 256
 	// maxInFlight is how many connections of TCP are being made at once,
 	// for all the clients together, and maxMaking how many for one
@@ -226,12 +235,18 @@ var ErrClosed = errors.New("the adapter is closed")
 // reads from it what is to go to them: what the hub itself sends into the
 // tunnel, and what the internet answers.
 type Device struct {
-	lists  Lists
-	opts   Options
+	lists Lists
+	opts  Options
+	// local says that the stack stands behind the adapter of the machine
+	// itself, and not on a hub (Local): the packets come from the machine,
+	// through the read of the lists, and go back through their write.
+	local  bool
 	ctx    context.Context
 	cancel context.CancelFunc
 
 	// toPeers is what waits for WireGuard: the answers of the internet.
+	// Behind the adapter of the machine itself (Local) it is what waits
+	// for write: the same answers, for the adapter.
 	// fromTUN is what the adapter gave, read by pump: WireGuard waits in
 	// one read, so someone has to read the adapter for it while answers
 	// come from elsewhere.
@@ -289,6 +304,19 @@ type Device struct {
 // New makes the device over the adapter, with the lists of the filter. It
 // starts reading the adapter: Close ends that (rule C3).
 func New(lists Lists, o Options) (*Device, error) {
+	d, err := newDevice(lists, o, false)
+	if err != nil {
+		return nil, err
+	}
+	d.workers.Add(1)
+	go d.pump()
+	return d, nil
+}
+
+// newDevice makes the stack over the adapter, with the lists of the
+// filter, for a hub (local false) or for the machine itself (Local). It
+// starts nothing: New and NewLocal start what is theirs.
+func newDevice(lists Lists, o Options, local bool) (*Device, error) {
 	if lists == nil {
 		return nil, errors.New("the forwarder needs the adapter and its lists")
 	}
@@ -302,7 +330,7 @@ func New(lists Lists, o Options) (*Device, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &Device{
-		lists: lists, opts: o, ctx: ctx, cancel: cancel,
+		lists: lists, opts: o, local: local, ctx: ctx, cancel: cancel,
 		toPeers: make(chan []byte, queueSize), fromTUN: make(chan []byte, queueSize),
 		pumpDone: make(chan struct{}), lost: make(chan struct{}),
 		upstreams: map[io.Closer]struct{}{},
@@ -312,7 +340,7 @@ func New(lists Lists, o Options) (*Device, error) {
 		d.opts.Dial = dialOfTheSystem
 	}
 	if d.opts.ListenPacket == nil {
-		d.opts.ListenPacket = func(network string, addr *net.UDPAddr) (net.PacketConn, error) {
+		d.opts.ListenPacket = func(network string, addr *net.UDPAddr, _ netip.Addr) (net.PacketConn, error) {
 			return net.ListenUDP(network, addr)
 		}
 	}
@@ -389,9 +417,6 @@ func New(lists Lists, o Options) (*Device, error) {
 	d.st.SetTransportProtocolHandler(tcp.ProtocolNumber, tcpForwarder.HandlePacket)
 	udpForwarder := udp.NewForwarder(d.st, d.acceptUDP)
 	d.st.SetTransportProtocolHandler(udp.ProtocolNumber, udpForwarder.HandlePacket)
-
-	d.workers.Add(1)
-	go d.pump()
 	return d, nil
 }
 
@@ -429,7 +454,9 @@ func (e *linkEndpoint) WritePackets(pkts stack.PacketBufferList) (int, tcpip.Err
 }
 
 // pump reads the adapter, through the lists, for WireGuard: what the hub
-// itself sends into the tunnel. It ends when the adapter does.
+// itself sends into the tunnel. It ends when the adapter does. Behind the
+// adapter of the machine itself (Local) what the lists passed goes to the
+// stack at once.
 func (d *Device) pump() {
 	defer d.workers.Done()
 	defer close(d.pumpDone)
@@ -442,6 +469,12 @@ func (d *Device) pump() {
 		n, err := d.lists.Read(bufs, sizes, 0)
 		for i := 0; i < n && i < len(bufs); i++ {
 			if sizes[i] <= 0 || sizes[i] > len(bufs[i]) {
+				continue
+			}
+			if d.local {
+				// The lists said what they say of it in the read, and
+				// counted it: they are not asked again (toInternet).
+				d.toInternet(bufs[i][:sizes[i]])
 				continue
 			}
 			packet := slices.Clone(bufs[i][:sizes[i]])
@@ -457,9 +490,23 @@ func (d *Device) pump() {
 		if err != nil {
 			if d.ctx.Err() == nil {
 				d.fail(err)
+				if d.local {
+					d.lostAdapter()
+				}
 			}
 			return
 		}
+	}
+}
+
+// lostAdapter closes the adapter behind the stack of the machine itself,
+// which can be read no more. As the owner sees it, the stack is what a
+// transport is, and a transport that stops by itself takes the adapter
+// with it (package transport): the owner finds it gone, and not dying.
+// Close, which the owner asks for next, ends the rest.
+func (d *Device) lostAdapter() {
+	if err := d.lists.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+		d.opts.Logf("forward: closing the adapter, which can be read no more: %v", err)
 	}
 }
 
@@ -644,7 +691,10 @@ func (d *Device) toInternet(packet []byte) {
 	if ping && !isEchoRequest(packet) || !ping && !isTCPOrUDP(protocol, packet) {
 		return
 	}
-	if !d.lists.Forwarded(packet, filter.Out) {
+	// Behind the adapter of the machine itself the lists were asked in the
+	// read of the filter (pump), and they counted the packet: asked again
+	// here it would be counted twice.
+	if !d.local && !d.lists.Forwarded(packet, filter.Out) {
 		return
 	}
 	if ping {
@@ -660,17 +710,37 @@ func (d *Device) toInternet(packet []byte) {
 }
 
 // toPeer gives a packet of the stack to WireGuard, for the client, when
-// the lists let it come from where it comes from.
+// the lists let it come from where it comes from. Behind the adapter of
+// the machine itself (Local) the lists are asked in the write to the
+// adapter (write), and the packet only goes to its queue.
 func (d *Device) toPeer(packet []byte) {
-	if !d.lists.Forwarded(packet, filter.In) {
+	if !d.local && !d.lists.Forwarded(packet, filter.In) {
 		return
 	}
 	d.give(packet)
 }
 
-// give hands a packet to WireGuard, for the client.
+// give hands a packet to WireGuard, for the client. Behind the adapter of
+// the machine itself it hands it to write, for the adapter.
+//
+// For a tunnel the queue takes what a burst holds and no more: what does
+// not fit is lost, and TCP asks again. Behind the adapter of the machine
+// itself the queue is the machine's own link, and a packet lost in it is
+// lost between the machine and its program: TCP of the stack asked again,
+// one segment at a time and after a timer that doubled each time. Found on
+// the test pair on 2026-12-13: with four downloads at once, one to two of
+// them stood still for half a minute. So there what does not fit waits
+// for room, and the sender of the stack waits with it: the stack is held
+// back by what the adapter takes, as a driver is.
 func (d *Device) give(packet []byte) {
 	packet = slices.Clone(packet) // the stack lets go of it when this returns
+	if d.local {
+		select {
+		case d.toPeers <- packet:
+		case <-d.ctx.Done():
+		}
+		return
+	}
 	select {
 	case d.toPeers <- packet:
 	case <-d.ctx.Done():
@@ -691,6 +761,9 @@ func addrPort(a tcpip.Address, port uint16) (netip.AddrPort, bool) {
 
 // enter counts a connection or a flow for its client, and says whether
 // there is room: for all the clients together, and for that one (S6-07).
+// Behind the adapter of the machine itself there is one source, the
+// machine, and the limit for one client would be a limit of the machine:
+// a machine with a browser would stand still. So it is not asked there.
 // leave gives the place back.
 func (d *Device) enter(client netip.Addr) bool {
 	if d.flows.Add(1) > maxFlows {
@@ -699,7 +772,7 @@ func (d *Device) enter(client netip.Addr) bool {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.ofClient[client] >= maxOfClient {
+	if !d.local && d.ofClient[client] >= maxOfClient {
 		d.flows.Add(-1)
 		return false
 	}
@@ -716,11 +789,12 @@ func (d *Device) leave(client netip.Addr) {
 
 // beginHandshake counts a connection that is being made for its client,
 // and says whether this one may be made: one client makes at most
-// maxMaking at once. endHandshake gives the place back.
+// maxMaking at once. Behind the adapter of the machine itself it is not
+// asked (see enter). endHandshake gives the place back.
 func (d *Device) beginHandshake(client netip.Addr) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.making[client] >= maxMaking {
+	if !d.local && d.making[client] >= maxMaking {
 		return false
 	}
 	d.making[client]++
@@ -1417,7 +1491,7 @@ func (d *Device) relayUDP(client net.PacketConn, src, dst netip.AddrPort) {
 	// the client: a client would say which port of the hub is taken, and
 	// could take one that a service of the hub needs, or read what the
 	// internet sends to it (S6-16).
-	backend, err := d.opts.ListenPacket(network("udp", dst.Addr()), family)
+	backend, err := d.opts.ListenPacket(network("udp", dst.Addr()), family, dst.Addr())
 	if err != nil {
 		d.limitedLog("forward: no socket for the UDP flow from %s to %s: %v", src, dst, err)
 		return
@@ -1543,6 +1617,13 @@ func (d *Device) Close() error {
 			c.Close()
 		}
 		d.closeEcho() // ends the one that reads the socket of the pings
+		// Behind the adapter of the machine itself the channel of lost is
+		// the one of the transport, and a transport closes it when it is
+		// closed (package transport, Done). fail keeps the error of the
+		// adapter when there is one.
+		if d.local {
+			d.fail(ErrClosed)
+		}
 		d.closeErr = d.lists.Close()
 	})
 	d.workers.Wait()

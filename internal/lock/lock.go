@@ -24,7 +24,7 @@ type Options struct {
 	// name: a name would be looked up by the DNS service of the system,
 	// which the lock stops.
 	//
-	// A lock always has a hub. Only a client is locked, and the
+	// A lock has a hub, or NoHub: only a client is locked, and the
 	// connection to the hub is what brings the tunnel back when the lock
 	// is on without one.
 	Hub netip.AddrPort
@@ -32,6 +32,18 @@ type Options struct {
 	// on SSH does: then the program is let through to the hub as TCP,
 	// and not as UDP. It is one or the other, never both.
 	TCP bool
+	// NoHub says that there is no tunnel between machines (M-Fixing,
+	// part 1: config.json says "transport": "none"). Then Hub is not
+	// needed and not asked. The program itself sends on for the machine
+	// by the network card, from sockets that are bound to it: it is let
+	// through for TCP and UDP, and for the ping of IPv4, to every
+	// address, on every interface but the tunnel (package netcfg, Bound).
+	//
+	// The permit names no address, so it has no twin for the start of
+	// Windows: where the packets go by, a rule names no program, and a
+	// twin would let any program through until the filtering engine
+	// started (S6-14).
+	NoHub bool
 }
 
 // State is what the firewall has of the lock, read from it (S6-12).

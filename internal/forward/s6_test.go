@@ -204,7 +204,7 @@ func TestTheTwoWaysOfAUDPFlowDoNotShareABuffer(t *testing.T) {
 	r := makeRig(t, nil)
 	slow := &slowUDP{fakeUDP: fakeUDP{given: make(chan reply, 4), closed: make(chan struct{})},
 		writing: make(chan struct{}), readIn: make(chan struct{})}
-	r.d.opts.ListenPacket = func(string, *net.UDPAddr) (net.PacketConn, error) { return slow, nil }
+	r.d.opts.ListenPacket = func(string, *net.UDPAddr, netip.Addr) (net.PacketConn, error) { return slow, nil }
 	r.from(udpSeg(client, dns, 40001, 53, []byte("what the client asks")))
 	select {
 	case <-slow.writing:

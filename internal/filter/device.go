@@ -28,7 +28,45 @@ type Device struct {
 	// there in one step, so a packet is matched against one whole rule set,
 	// and never against half of a change.
 	rules atomic.Pointer[ruleSet]
-	table *table
+	// carrier is what stands behind the adapter when it is not a tunnel
+	// (see Carrier). nil then: a tunnel takes every packet that passed.
+	carrier atomic.Pointer[carrierBox]
+	table   *table
+}
+
+// Carrier is what stands behind the adapter of a machine that has no tunnel
+// to other machines: the stack of the program itself (M-Fixing, part 1,
+// package forward). A tunnel takes every packet that the lists passed. The
+// stack sends only some on: TCP, UDP and a ping of IPv4. So the filter asks
+// the carrier first, and the table of the connections ("conns") has only
+// what crosses, as it has on a hub (package forward, toInternet).
+type Carrier interface {
+	// Carried says whether the stack sends a packet that leaves the machine
+	// on, or answers it itself. One that it does not carry is dropped
+	// before the lists say anything of it: as one that is not IP, it is in
+	// no table, for nothing crosses.
+	Carried(packet []byte) bool
+	// Own says whether a packet that comes back to the adapter is the
+	// stack's own answer, and not one from anywhere. The lists say of it
+	// what they say of every answer, and it is in no table: it is no
+	// connection from anywhere.
+	Own(packet []byte) bool
+}
+
+// carrierBox keeps a Carrier as one that may be nil.
+type carrierBox struct{ carrier Carrier }
+
+// Carry makes c say of a packet whether the stack behind the adapter takes
+// it (see Carrier). nil says that a tunnel is behind the adapter, as
+// before. It is asked once, before the adapter is read.
+func (d *Device) Carry(c Carrier) { d.carrier.Store(&carrierBox{c}) }
+
+// carried says what stands behind the adapter, or nil for a tunnel.
+func (d *Device) carried() Carrier {
+	if box := d.carrier.Load(); box != nil {
+		return box.carrier
+	}
+	return nil
 }
 
 // New returns the filter around dev, with rules. The rules are checked
@@ -93,7 +131,12 @@ func (d *Device) passOut(bufs [][]byte, sizes []int, offset, n int) int {
 			continue // what the adapter says is not in the buffer
 		}
 		packet := bufs[i][offset : offset+size]
-		if !d.passes(&p, packet, Out, set, now) {
+		// What the stack behind the adapter does not send on crosses
+		// nothing: the lists are not asked, as on a hub (Carrier).
+		if c := d.carried(); c != nil && !c.Carried(packet) {
+			continue
+		}
+		if !d.passes(&p, packet, Out, set, now, true) {
 			continue
 		}
 		if i != kept {
@@ -120,8 +163,19 @@ func (d *Device) Write(bufs [][]byte, offset int) (int, error) {
 	for i, buf := range bufs {
 		// The caller says where the packet starts in the buffer, and it
 		// ends with the buffer.
-		if offset < 0 || offset >= len(buf) ||
-			!d.passes(&p, buf[offset:], In, set, now) {
+		if offset < 0 || offset >= len(buf) {
+			if kept == nil {
+				kept = append(make([][]byte, 0, len(bufs)), bufs[:i]...)
+			}
+			continue
+		}
+		// The stack's own answer is judged like every answer, and is not
+		// counted (Carrier).
+		counted := true
+		if c := d.carried(); c != nil && c.Own(buf[offset:]) {
+			counted = false
+		}
+		if !d.passes(&p, buf[offset:], In, set, now, counted) {
 			if kept == nil {
 				kept = append(make([][]byte, 0, len(bufs)), bufs[:i]...)
 			}
@@ -175,9 +229,9 @@ func (d *Device) Forwarded(packet []byte, dir Direction) bool {
 
 // passes says whether a packet goes on, and counts it in the connection
 // table. dir says which way it goes, and so which address is the one at
-// the other end.
+// the other end. counted says whether it is one of a connection (Carrier).
 func (d *Device) passes(p *Packet, packet []byte, dir Direction,
-	set *ruleSet, now time.Time) bool {
+	set *ruleSet, now time.Time, counted bool) bool {
 	if err := p.Parse(packet); err != nil {
 		// Not IP, or a header that cannot be parsed: dropped, whatever the
 		// lists say. It is not in the table: nothing is known of it.
@@ -188,7 +242,9 @@ func (d *Device) passes(p *Packet, packet []byte, dir Direction,
 		remote = p.Src
 	}
 	verdict := set.verdict(remote)
-	d.table.add(p, dir, verdict, now)
+	if counted {
+		d.table.add(p, dir, verdict, now)
+	}
 	return verdict == Allow
 }
 

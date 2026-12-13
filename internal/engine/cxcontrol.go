@@ -11,7 +11,6 @@ import (
 
 	"github.com/skycoin/tuntap/internal/api"
 	"github.com/skycoin/tuntap/internal/cxmgr"
-	"github.com/skycoin/tuntap/internal/state"
 )
 
 // The control of the CX programs (docs/design/CX-and-the-tunnel.md,
@@ -196,7 +195,7 @@ func (e *Engine) control(c cxmgr.Command) string {
 // cannot be read makes it none: what is done on a hub alone is refused.
 func (e *Engine) isHub() bool {
 	cfg, err := e.opts.Store.Load()
-	return err == nil && cfg.Role == state.RoleHub
+	return err == nil && isHub(cfg)
 }
 
 // saidOf is what a program is told of a command that failed. What the

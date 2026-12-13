@@ -469,6 +469,9 @@ type rig struct {
 	lists *lists
 	d     *Device
 	udp   *fakeUDP
+	// l is the stack behind the adapter of the machine itself, where a
+	// test has it in place of the forwarder of a hub (local_test.go).
+	l *Local
 	// real is the filter of package filter around the adapter, where a
 	// test has it in place of lists (makeRigFiltered).
 	real   *filter.Device
@@ -528,9 +531,21 @@ func newRig(t *testing.T) *rig {
 func (r *rig) start(t *testing.T, lists Lists, dial func(netip.AddrPort) (net.Conn, error),
 	local []netip.Addr) {
 	t.Helper()
-	d, err := New(lists, Options{
-		Local:  local,
-		Tunnel: tunnel,
+	o := r.options(dial)
+	o.Local, o.Tunnel = local, tunnel
+	d, err := New(lists, o)
+	if err != nil {
+		t.Fatalf("making the forwarder: %v", err)
+	}
+	r.own(t, d)
+}
+
+// options is what a test gives the stack, on a hub or behind the adapter of
+// a machine (makeLocalRig): the sockets of a test, which write down what
+// they are asked, and dial for the internet. The addresses and the networks
+// are those of the test that calls.
+func (r *rig) options(dial func(netip.AddrPort) (net.Conn, error)) Options {
+	return Options{
 		ListenEcho: func(string, string) (net.PacketConn, error) {
 			r.opens++
 			if r.noEcho {
@@ -547,7 +562,7 @@ func (r *rig) start(t *testing.T, lists Lists, dial func(netip.AddrPort) (net.Co
 			}
 			return dial(addr)
 		},
-		ListenPacket: func(_ string, at *net.UDPAddr) (net.PacketConn, error) {
+		ListenPacket: func(_ string, at *net.UDPAddr, _ netip.Addr) (net.PacketConn, error) {
 			r.dialMu.Lock()
 			r.listens = append(r.listens, *at)
 			r.dialMu.Unlock()
@@ -565,10 +580,12 @@ func (r *rig) start(t *testing.T, lists Lists, dial func(netip.AddrPort) (net.Co
 			defer r.logMu.Unlock()
 			r.logs = append(r.logs, strings.TrimSpace(fmt.Sprintf(format, args...)))
 		},
-	})
-	if err != nil {
-		t.Fatalf("making the forwarder: %v", err)
 	}
+}
+
+// own keeps the stack d for the test and closes it with it.
+func (r *rig) own(t *testing.T, d *Device) {
+	t.Helper()
 	r.d = d
 	t.Cleanup(func() {
 		if err := d.Close(); err != nil {

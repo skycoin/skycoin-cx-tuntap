@@ -17,6 +17,9 @@ type forward struct {
 	next   netip.Addr
 	iface  uint64
 	metric uint32
+	// index is the number of the interface as a socket option names it
+	// on Windows (Bound): 0 where the system has none.
+	index uint32
 }
 
 // wayOutside is the route that carries addr when the tunnel has no route to

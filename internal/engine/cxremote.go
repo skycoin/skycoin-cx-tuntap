@@ -133,8 +133,8 @@ func (e *Engine) closeRemote(at netip.AddrPort, l *remoteListener) {
 // instance is open to a peer.
 func (e *Engine) remoteWanted() []netip.AddrPort {
 	dev, _, cfg, _ := e.parts()
-	if dev == nil {
-		return nil
+	if dev == nil || cfg.NoTransport() {
+		return nil // no tunnel between machines: no machine can ask (M-Fixing, section 2.1)
 	}
 	open := false
 	for _, st := range e.cx.List() {
@@ -208,6 +208,11 @@ func (e *Engine) cxAccess(what, name string,
 	}
 	e.cxMu.Lock()
 	defer e.cxMu.Unlock()
+	if cfg, err := e.opts.Store.Load(); err == nil {
+		if err := noTunnel(cfg); err != nil {
+			return failed(err) // no peer can ask: what the instance is says nothing
+		}
+	}
 	st, err := e.cx.Status(name)
 	if err != nil {
 		return failed(cxError(err))
@@ -222,6 +227,9 @@ func (e *Engine) cxAccess(what, name string,
 	}
 	cfg, err := e.opts.Store.Load()
 	if err != nil {
+		return failed(err)
+	}
+	if err := noTunnel(cfg); err != nil {
 		return failed(err)
 	}
 	before := cfg.CX.Instances
@@ -395,6 +403,9 @@ func (e *Engine) cxRemote(ctx context.Context, ask api.CXRemote) (api.CXRemoteAn
 	}
 
 	dev, _, cfg, _ := e.parts()
+	if err := noTunnel(cfg); err != nil {
+		return api.CXRemoteAnswer{}, err
+	}
 	asked, ok := peerKeyAt(cfg, to)
 	if !ok {
 		return api.CXRemoteAnswer{}, api.NotFound("no peer of this machine has the address %s. "+

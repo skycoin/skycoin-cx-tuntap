@@ -116,6 +116,11 @@ type Options struct {
 	// the transport is "ssh". nil is the transport on SSH (package ssh),
 	// which logs to Logger.
 	SSH TransportMaker
+	// None makes what stands behind the adapter when config.json says that
+	// there is no transport ("none", M-Fixing, part 1): the stack of the
+	// program itself (none.go). nil is that stack, with its sockets bound
+	// to the network card.
+	None StackMaker
 	// Firewall keeps the rule of a hub's UDP port right (open for a hub,
 	// and taken away when this machine is a client), and makes the rule of
 	// the tunnel when the adapter came up. nil is none.
@@ -322,6 +327,9 @@ func New(opts Options) (*Engine, error) {
 				Logf: logger.Printf})
 		}
 	}
+	if opts.None == nil {
+		opts.None = newStack
+	}
 	name := opts.AdapterName
 	if name == "" {
 		name = device.Name
@@ -391,8 +399,15 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 		loaded = state.Config{} // what Load gave with the error is not used
 	}
 	// The private key is made at the first start, and read at every start,
-	// so that "status" says the public key before any "up".
-	private, keyErr := e.opts.Store.Private()
+	// so that "status" says the public key before any "up". With no
+	// transport no key is read, and none is made (M-Fixing, section 2.1).
+	// Of a file that cannot be read it is not known whether it says none:
+	// the key is read as before then.
+	var private key.Private
+	var keyErr error
+	if loadErr != nil || !loaded.NoTransport() {
+		private, keyErr = e.opts.Store.Private()
+	}
 	e.mu.Lock()
 	e.cfg, e.lastErr = loaded, errors.Join(loadErr, keyErr)
 	e.unread = loadErr != nil || keyErr != nil
@@ -410,7 +425,7 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 	// goes too: it is for an adapter that is not there, and one that a
 	// server which died left is not left to match one that is made with
 	// the name (S4-12).
-	if loadErr != nil || loaded.Role != state.RoleHub || !loaded.Up {
+	if loadErr != nil || !isHub(loaded) || !loaded.Up {
 		e.firewallRule(loaded, loadErr != nil || !loaded.Up)
 	}
 
@@ -608,7 +623,12 @@ func (e *Engine) reread() {
 	if loadErr != nil {
 		loaded = state.Config{} // what Load gave with the error is not used
 	}
-	private, keyErr := e.opts.Store.Private()
+	// With no transport no key is read, as at the start.
+	var private key.Private
+	var keyErr error
+	if loadErr != nil || !loaded.NoTransport() {
+		private, keyErr = e.opts.Store.Private()
+	}
 	e.mu.Lock()
 	e.cfg, e.lastErr = loaded, errors.Join(loadErr, keyErr)
 	if keyErr == nil {
@@ -699,19 +719,26 @@ func (e *Engine) Status() api.Status {
 	// The adapter is down: the peers are those of config.json, and the
 	// transport says nothing of them.
 	if dev == nil || tr == nil {
-		st.Peers = peerStatuses(cfg, nil, time.Now())
+		if !cfg.NoTransport() {
+			st.Peers = peerStatuses(cfg, nil, time.Now())
+		}
 		return st
 	}
 	// When the transport stopped by itself, the adapter is gone with it,
 	// whether or not the engine took the rest down yet. The status says so
 	// from the first moment.
 	live := tr.Status()
-	if cfg.OverSSH() {
+	// With no transport there is no port and no peer: the role, the port
+	// and the peers of the file are not used (M-Fixing, section 2.1).
+	switch {
+	case cfg.OverSSH():
 		st.TCPPort = int(live.Port)
-	} else {
+	case !cfg.NoTransport():
 		st.UDPPort = int(live.Port)
 	}
-	st.Peers = peerStatuses(cfg, live.Peers, time.Now())
+	if !cfg.NoTransport() {
+		st.Peers = peerStatuses(cfg, live.Peers, time.Now())
+	}
 	if stopped(tr) {
 		if live.Err != nil {
 			st.Error = "the transport stopped by itself: " + live.Err.Error()
@@ -872,7 +899,7 @@ func (e *Engine) up(ctx context.Context, policy retryPolicy) (
 			e.adapter, applied.Address, applied.Routes, applied.MTU)
 	}
 	if applied.Role != cfg.Role || applied.Port != cfg.Port ||
-		applied.OverSSH() != cfg.OverSSH() ||
+		applied.Transport != cfg.Transport ||
 		!slices.Equal(applied.Peers, cfg.Peers) {
 		e.log.Printf("up: the adapter %q is up already with the peers, the "+
 			"role, the port and the transport it was given. config.json has "+
@@ -956,62 +983,47 @@ var errPrivateKey = errors.New("reading the private key")
 // runs, the adapter is gone again before the error is returned.
 func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 	tun.Device, *filter.Device, transport.Transport, error) {
-	private, err := e.opts.Store.Private()
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("%w: %w", errPrivateKey, err)
-	}
-	if err := ownKeyError(cfg, private.Public()); err != nil {
-		return nil, nil, nil, err
-	}
-	e.mu.Lock()
-	e.public = private.Public()
-	e.mu.Unlock()
-	// The transport is the one that config.json names: WireGuard, or SSH.
-	maker := e.opts.Transport
-	if cfg.OverSSH() {
-		maker = e.opts.SSH
-	}
-	tr, err := maker(private, portOf(cfg))
-	// From here on the transport has the only copy of the key, and it
-	// clears that when it closes.
-	private.Clear()
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("making the transport: %w", err)
+	// With no transport there is no key, and no transport is made before
+	// the adapter: the stack behind the adapter is made after it (below),
+	// as it is given the adapter.
+	var tr transport.Transport
+	if !cfg.NoTransport() {
+		var err error
+		if tr, err = e.makeTransport(cfg); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	pin, outside := pinned{}, []netip.Addr(nil)
 	if cfg.FullTunnel() {
-		// The way to the hub is found now, and kept outside the tunnel:
-		// after the routes, the name of the hub would be looked up through
-		// a tunnel that is not made yet.
-		var found error
-		if pin, outside, found = e.wayTo(ctx, cfg, cfg.KillSwitch); found != nil {
-			found = fmt.Errorf("%w: the tunnel cannot be made to the hub "+
-				"with a route to everything", found)
-			if cerr := tr.Close(); cerr != nil {
-				found = errors.Join(found,
-					fmt.Errorf("closing the transport after that: %w", cerr))
+		if !cfg.NoTransport() {
+			// The way to the hub is found now, and kept outside the tunnel:
+			// after the routes, the name of the hub would be looked up
+			// through a tunnel that is not made yet.
+			var found error
+			if pin, outside, found = e.wayTo(ctx, cfg, cfg.KillSwitch); found != nil {
+				found = fmt.Errorf("%w: the tunnel cannot be made to the hub "+
+					"with a route to everything", found)
+				return nil, nil, nil, errors.Join(found, tr.Close())
 			}
-			return nil, nil, nil, found
 		}
 		// The lock goes on before the adapter is made. Windows answers a
 		// new adapter with traffic of its own, and for a moment it went by
 		// the machine's own way to the internet (R6). There is no tunnel
 		// yet, so there is no rule for it: nothing goes through, but for
-		// the program's connection to the hub. The rules are made anew
-		// with the rule for the adapter before its routes.
+		// the program's connection to the hub, and with no transport for
+		// the program itself, to everything (M-Fixing, section 2.5). The
+		// rules are made anew with the rule for the adapter before its
+		// routes.
 		if err := e.lockOn(cfg, nil, pin.at); err != nil {
-			return nil, nil, nil, errors.Join(err, tr.Close(),
+			return nil, nil, nil, errors.Join(err, closeUnstarted(nil, tr),
 				e.releaseUnlessStaying(cfg))
 		}
 	}
 	dev, err := e.opts.Open(e.adapter, cfg.MTU)
 	if err != nil {
 		err = fmt.Errorf("making the adapter: %w", err)
-		if cerr := tr.Close(); cerr != nil {
-			err = errors.Join(err,
-				fmt.Errorf("closing the transport after that: %w", cerr))
-		}
-		return nil, nil, nil, errors.Join(err, e.releaseUnlessStaying(cfg))
+		return nil, nil, nil, errors.Join(err, closeUnstarted(nil, tr),
+			e.releaseUnlessStaying(cfg))
 	}
 	// The filter goes around the adapter, with the lists of cfg. From
 	// here on it is what the transport gets, and never the adapter itself:
@@ -1021,24 +1033,31 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 	flt, err := filter.New(dev, cfg.Filter.Rules())
 	if err != nil {
 		err = fmt.Errorf("making the filter: %w", err)
-		if cerr := dev.Close(); cerr != nil { // removes the adapter
-			err = errors.Join(err,
-				fmt.Errorf("closing the adapter after that: %w", cerr))
-		}
-		if terr := tr.Close(); terr != nil {
-			err = errors.Join(err,
-				fmt.Errorf("closing the transport after that: %w", terr))
-		}
-		return nil, nil, nil, errors.Join(err, e.releaseUnlessStaying(cfg))
+		return nil, nil, nil, errors.Join(err, closeUnstarted(dev, tr),
+			e.releaseUnlessStaying(cfg))
 	}
-	network, given := networkOf(cfg), transportPeers(cfg, cfg.Peers)
+	network, given := networkOf(cfg), []transport.Peer(nil)
+	if !cfg.NoTransport() {
+		given = transportPeers(cfg, cfg.Peers)
+	}
 	// The DNS servers of the adapter are those of the file, and in
 	// full-tunnel mode with none there, the defaults.
 	network.DNS = cfg.Servers()
 	var toWireGuard tun.Device = flt
 	var fwd *forward.Device
 	switch {
-	case cfg.Role == state.RoleHub:
+	case cfg.NoTransport():
+		// Nothing is behind the adapter but the program: its stack takes
+		// the place of the transport (none.go). The sockets of the stack
+		// are bound to the network card, and pass the routes of the
+		// adapter over when they look for the way out.
+		var err error
+		if tr, err = e.opts.None(netcfg.TunnelID(dev), e.stackOptions(cfg)); err != nil {
+			err = fmt.Errorf("making the stack behind the adapter: %w", err)
+			return nil, nil, nil, errors.Join(err, closeUnstarted(dev, nil),
+				e.releaseUnlessStaying(cfg))
+		}
+	case isHub(cfg):
 		// A hub gives its clients the way to the internet (M6): what is
 		// not for the hub itself, or for another machine of the tunnel,
 		// goes on from here. The device sits above the lists, which say
@@ -1052,15 +1071,7 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 		if err != nil {
 			err = fmt.Errorf("making the way to the internet for the "+
 				"clients: %w", err)
-			if cerr := dev.Close(); cerr != nil { // removes the adapter
-				err = errors.Join(err,
-					fmt.Errorf("closing the adapter after that: %w", cerr))
-			}
-			if terr := tr.Close(); terr != nil {
-				err = errors.Join(err,
-					fmt.Errorf("closing the transport after that: %w", terr))
-			}
-			return nil, nil, nil, err
+			return nil, nil, nil, errors.Join(err, closeUnstarted(dev, tr))
 		}
 		toWireGuard = fwd
 	case cfg.FullTunnel():
@@ -1111,13 +1122,58 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 }
 
 // closeUnstarted closes an adapter whose transport did not start, and
-// that transport.
+// that transport. Either may be nil: with no transport the adapter is
+// closed here alone.
 func closeUnstarted(dev tun.Device, tr transport.Transport) error {
-	err := dev.Close() // removes the adapter
-	if terr := tr.Close(); terr != nil {
-		err = errors.Join(err, fmt.Errorf("closing the transport after that: %w", terr))
+	var errs []error
+	if dev != nil {
+		errs = append(errs, dev.Close()) // removes the adapter
 	}
-	return err
+	if tr != nil {
+		if terr := tr.Close(); terr != nil {
+			errs = append(errs, fmt.Errorf("closing the transport after that: %w", terr))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// makeTransport reads the private key of this machine and makes the
+// transport that config.json names for cfg: WireGuard, or SSH. With no
+// transport it is not asked for: then no key is read.
+func (e *Engine) makeTransport(cfg state.Config) (transport.Transport, error) {
+	private, err := e.opts.Store.Private()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errPrivateKey, err)
+	}
+	if err := ownKeyError(cfg, private.Public()); err != nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	e.public = private.Public()
+	e.mu.Unlock()
+	maker := e.opts.Transport
+	if cfg.OverSSH() {
+		maker = e.opts.SSH
+	}
+	tr, err := maker(private, portOf(cfg))
+	// From here on the transport has the only copy of the key, and it
+	// clears that when it closes.
+	private.Clear()
+	if err != nil {
+		return nil, fmt.Errorf("making the transport: %w", err)
+	}
+	return tr, nil
+}
+
+// stackOptions is what the stack behind the adapter is given for cfg: the
+// addresses of the machine in the adapter, and as what is not sent on to
+// the network of the adapter, and not the routes of the file. Under
+// capture those have the route to everything, and nothing would go on
+// (M-Fixing, section 2.2).
+func (e *Engine) stackOptions(cfg state.Config) forward.Options {
+	return forward.Options{
+		Local: cfg.Addresses(), Tunnel: cfg.AdapterNetworks(), MTU: uint32(cfg.MTU),
+		Routes: e.opts.Routes6, Logf: e.log.Printf}
 }
 
 // releaseUnlessStaying takes the lock off after an "up" that failed, when
@@ -1260,10 +1316,17 @@ func (e *Engine) firewallRule(cfg state.Config, tunnelDown bool) {
 	if tunnelDown {
 		errs = append(errs, e.tunnelRuleAway())
 	}
-	if cfg.Role != state.RoleHub {
+	if !isHub(cfg) {
 		errs = append(errs, e.hubRule(cfg))
 	}
 	e.warnOf(errs...)
+}
+
+// isHub says whether cfg makes this machine a hub of a tunnel between
+// machines. With no transport the role of the file is not asked of
+// anything (M-Fixing, section 2.1): there is no hub, and no port is opened.
+func isHub(cfg state.Config) bool {
+	return cfg.Role == state.RoleHub && !cfg.NoTransport()
 }
 
 // tunnelRule makes the rule that lets what the filter passed come in on the
@@ -1302,7 +1365,7 @@ func (e *Engine) hubRule(cfg state.Config) error {
 	if e.opts.Firewall == nil {
 		return nil
 	}
-	if cfg.Role == state.RoleHub {
+	if isHub(cfg) {
 		port := uint16(cfg.Port)
 		allow, kind := e.opts.Firewall.AllowHub, "UDP"
 		if cfg.OverSSH() {
@@ -1441,14 +1504,16 @@ func stopped(tr transport.Transport) bool {
 // addresses, routes and MTU. The routes are normalized when they are read
 // (sorted and without doubles), so they compare as slices.
 // transportName is the transport of a config as "status" names it. A
-// config that names none has WireGuard, and one that could not be read
-// has none, as it has no role.
+// config that could not be read has none, as it has no role. One of an
+// older version, which names none in its file, has WireGuard.
 func transportName(cfg state.Config) string {
 	switch {
 	case cfg.OverSSH():
 		return string(state.TransportSSH)
 	case cfg.Role == "":
 		return ""
+	case cfg.NoTransport():
+		return string(state.TransportNone)
 	}
 	return string(state.TransportWireGuard)
 }

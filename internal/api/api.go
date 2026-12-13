@@ -129,21 +129,24 @@ type Status struct {
 	// server retries while Busy. It is "" when there is none.
 	Error string `json:"error"`
 	// Role is the role of this machine in the tunnel: "client" or "hub".
-	// "" when config.json could not be read.
+	// "" when config.json could not be read. With the transport "none"
+	// it is what the file says, and nothing is done with it.
 	Role string `json:"role"`
 	// PublicKey is the public key of this machine, as 64 hex characters.
 	// The hub needs it of a client, and a client of its hub. "" when the
-	// private key could not be read. The private key is nowhere in the
+	// private key could not be read, and with the transport "none": then
+	// no key is read, and none is made. The private key is nowhere in the
 	// API.
 	PublicKey string `json:"public_key"`
 	// UDPPort is the UDP port the transport listens on: for a hub the
 	// one config.json names, for a client one that the system chose. 0
-	// while the adapter is down, and with the transport on SSH, which
-	// has no UDP port.
+	// while the adapter is down, with the transport on SSH, which has no
+	// UDP port, and with the transport "none", which opens no port.
 	UDPPort int `json:"udp_port"`
 	// Transport is how the packets go between this machine and its
-	// peers: "wireguard" or "ssh". "" when config.json could not be
-	// read.
+	// peers: "wireguard" or "ssh". "none" when the adapter of this
+	// machine ends in the program and there is no tunnel between
+	// machines (M-Fixing). "" when config.json could not be read.
 	Transport string `json:"transport"`
 	// TCPPort is the TCP port the transport on SSH listens on: the one
 	// of a hub. It is left out when there is none: with WireGuard, for a
