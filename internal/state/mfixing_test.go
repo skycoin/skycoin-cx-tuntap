@@ -26,9 +26,10 @@ func tunnelConfig() Config {
 // adapter has its own network alone.
 func TestANewInstallationHasNoTransport(t *testing.T) {
 	c := DefaultConfig()
-	if !c.NoTransport() || c.Transport != TransportNone || c.Version != 10 {
-		t.Fatalf("the config of a new installation has the transport %q and version %d; want %q and 10",
-			c.Transport, c.Version, TransportNone)
+	if !c.NoTransport() || c.Transport != TransportNone || c.Version != ConfigVersion ||
+		ConfigVersion < 10 {
+		t.Fatalf("the config of a new installation has the transport %q and version %d; want %q and %d, which is 10 or later",
+			c.Transport, c.Version, TransportNone, ConfigVersion)
 	}
 	if err := c.Validate(); err != nil {
 		t.Fatalf("the config of a new installation is refused: %v", err)

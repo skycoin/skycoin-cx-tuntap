@@ -152,8 +152,9 @@ func (c *Client) RemoveRule(ctx context.Context, list List, rule string) (
 	if err != nil {
 		return Status{}, err
 	}
-	// A rule has a "/" in it when it is a network, so it is escaped as
-	// one piece of the path.
+	// A rule has a "/" in it when it is a network, and a space when it
+	// says a protocol and a port: both are escaped, so that it is one
+	// piece of the path.
 	return c.status(ctx, http.MethodDelete,
 		path+"/"+url.PathEscape(rule), nil)
 }

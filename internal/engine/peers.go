@@ -307,12 +307,14 @@ func useOf(rules filter.Rules, p state.Peer) []api.PeerUse {
 			continue
 		}
 		use := api.PeerUse{Address: addr.String(), Forwarded: true}
+		// By the address alone: only a rule without a protocol says
+		// something of it (filter.Rules.Why).
 		if rule, denied := rules.DeniedBy(addr); denied {
 			use.Forwarded, use.DeniedBy = false, rule.String()
 		}
-		verdict, by, rule := rules.Why(addr)
+		verdict, by, rule, named := rules.Why(addr)
 		use.Hub, use.By = verdict == filter.Allow, by
-		if rule.IsValid() {
+		if named {
 			use.Rule = rule.String()
 		}
 		out = append(out, use)

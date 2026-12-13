@@ -419,7 +419,7 @@ func TestSetFilterChangesOnlyTheLists(t *testing.T) {
 	// What cannot be used is refused, and the file stays as it was.
 	before := readFile(t, filepath.Join(s.Dir(), ConfigFile))
 	bad := Filter{Default: DefaultDeny,
-		Deny: []Rule{Rule(netip.MustParsePrefix("10.0.0.9/24"))}}
+		Deny: []Rule{{Net: netip.MustParsePrefix("10.0.0.9/24")}}}
 	if err := s.SetFilter(bad); !errors.Is(err, ErrInvalid) {
 		t.Errorf("SetFilter gave %v for a rule with bits after the network", err)
 	}

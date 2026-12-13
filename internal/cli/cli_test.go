@@ -436,9 +436,9 @@ func TestCommandsThatDoNotWork(t *testing.T) {
 		{[]string{"deny", "list", "-yaml"}, "flag provided but not defined"},
 		{[]string{"allow", "add"}, "allow add takes one rule"},
 		{[]string{"deny", "add"}, "deny add takes one rule"},
-		{[]string{"allow", "add", "10.10.0.1", "10.10.0.2"}, "allow add takes one rule"},
+		{[]string{"allow", "add", "10.0.0.0/8", "tcp", "443", "udp"}, "allow add takes one rule"},
 		{[]string{"allow", "remove"}, "allow remove takes one rule"},
-		{[]string{"deny", "remove", "10.10.0.1", "10.10.0.2"}, "deny remove takes one rule"},
+		{[]string{"deny", "remove", "0.0.0.0/0", "udp", "6881", "6999"}, "deny remove takes one rule"},
 		{[]string{"conns", "more"}, `conns takes no argument "more"`},
 		{[]string{"conns", "-yaml"}, "flag provided but not defined"},
 	}

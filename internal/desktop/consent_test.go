@@ -86,6 +86,8 @@ var theChanges = []struct {
 	{"cli", argvOf("service", "start"), "tuntap service start"},
 	{"cli", argvOf("sign-in", "on"), "tuntap sign-in on"},
 	{"cli", `{"line":"deny add  10.10.0.9"}`, "tuntap deny add 10.10.0.9"},
+	{"cli", argvOf("deny", "add", "0.0.0.0/0", "tcp", "80"), "tuntap deny add 0.0.0.0/0 tcp 80"},
+	{"cli", `{"line":"deny add 0.0.0.0/0 tcp 80"}`, "tuntap deny add 0.0.0.0/0 tcp 80"},
 	{"startService", `{}`, "start the service of tuntap"},
 	{"openConfig", `{}`, "open config.json in Notepad, with the rights of an administrator"},
 	{"setSignIn", `{"on":true}`, "open tuntap at sign-in, with the rights of an administrator"},
@@ -471,7 +473,7 @@ func TestWhatIsNoCommandIsNotAskedAbout(t *testing.T) {
 		{argvOf("peer"), "Usage"},
 		{argvOf("peer", "frobnicate"), "Usage"},
 		{argvOf("allow", "add"), "Usage"},
-		{argvOf("deny", "add", "10.10.0.9", "more"), "Usage"},
+		{argvOf("deny", "add", "10.0.0.0/8", "tcp", "443", "udp"), "Usage"}, // a rule is one to three words
 		{argvOf("up", "now"), `up takes no argument "now"`},
 		{argvOf("down", "-force"), `down takes no argument "-force"`},
 		{argvOf("kill-switch", "maybe"), "Usage"},

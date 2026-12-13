@@ -251,7 +251,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == AllowPath, r.URL.Path == DenyPath:
 		err = s.route(w, r, s.rules, http.MethodGet, http.MethodPost)
 	// A rule is a network, "10.10.0.0/24", so it has a "/" of its own in
-	// the path: everything after the path of the list is the rule.
+	// the path, and a space when it says a protocol and a port: both are
+	// escaped by the client. Everything after the path of the list is the
+	// rule, decoded.
 	case strings.HasPrefix(r.URL.Path, AllowPath+"/"),
 		strings.HasPrefix(r.URL.Path, DenyPath+"/"):
 		err = s.route(w, r, s.removeRule, http.MethodDelete)

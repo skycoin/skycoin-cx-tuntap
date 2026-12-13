@@ -985,7 +985,7 @@
           <p class="sec-p">An address in neither list gets the default.</p>
           <div class="row${hit === 'default' ? ' is-open' : ''}">${mark(f.default === 'allow' ? 'up' : 'deny')}<span class="r-main"><span class="r-title">${f.default === 'allow' ? 'Passes' : 'Dropped'}</span><span class="r-sub">The default, set in config.json</span></span><span></span><span></span></div>
         </section>
-        <p class="foot">The filter matches the address at the other end of each packet, in both directions. Ports and protocols are not matched. A change applies at once and is saved in config.json.</p>`;
+        <p class="foot">The filter matches the address at the other end of each packet, in both directions, and the protocol and the port when a rule gives them. A change applies at once and is saved in config.json.</p>`;
     }
 
     // Traffic

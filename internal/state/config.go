@@ -18,7 +18,7 @@ import (
 // brings a file of the old version to the new one (playbook, section 5.5).
 // That step is in ParseConfig: it reads every version from
 // firstConfigVersion on.
-const ConfigVersion = 10
+const ConfigVersion = 11
 
 // firstConfigVersion is the oldest version of config.json that this
 // program reads. Version 1 is that of M1 and M2: it has no lists, so a
@@ -43,7 +43,10 @@ const ConfigVersion = 10
 // "none": nothing is behind the adapter but the program, which a new
 // installation has. So a file of version 9 or older that names no
 // transport is read as "wireguard" and not with the value of a new
-// installation (the step is in ParseConfig).
+// installation (the step is in ParseConfig). Version 11 (M-Fixing, part 2)
+// lets a rule of the lists say a protocol and a port, "10.0.0.0/8 tcp 443":
+// a rule is its text, so a file of version 10 or older is read as it is,
+// and has no step.
 const firstConfigVersion = 1
 
 // firstNoneVersion is the first version whose file may say that there is
@@ -121,21 +124,23 @@ const (
 	DefaultAllow Default = "allow"
 )
 
-// Rule is one rule of a list, as config.json keeps it: a network.
+// Rule is one rule of a list, as config.json keeps it: its text.
 //
 // In the file it is written as an address alone, "10.10.0.1", which is a
-// rule for that one machine, or as a network, "10.10.0.0/24". The server
-// always writes it as the network it is, "10.10.0.1/32", so that the file
-// and "status" show one form.
-type Rule netip.Prefix
+// rule for that one machine, or as a network, "10.10.0.0/24"; and from
+// version 11 with a protocol and a port after it, "10.0.0.0/8 tcp 443"
+// (docs/design/M-Fixing.md, section 3). The server always writes it as
+// the network it is, "10.10.0.1/32", so that the file and "status" show
+// one form.
+type Rule filter.Rule
 
-// Prefix is the rule as the packet filter takes it (package filter).
-func (r Rule) Prefix() netip.Prefix { return netip.Prefix(r) }
+// Prefix is the network of the rule.
+func (r Rule) Prefix() netip.Prefix { return filter.Rule(r).Net }
 
 // String is the rule as the server writes it.
-func (r Rule) String() string { return netip.Prefix(r).String() }
+func (r Rule) String() string { return filter.Rule(r).String() }
 
-// MarshalText writes the rule as a network.
+// MarshalText writes the rule as its text.
 func (r Rule) MarshalText() ([]byte, error) {
 	if !r.Prefix().IsValid() {
 		return nil, errors.New("it is not a network")
@@ -146,11 +151,11 @@ func (r Rule) MarshalText() ([]byte, error) {
 // UnmarshalText reads a rule as an administrator writes it: what ParseRule
 // of package filter takes.
 func (r *Rule) UnmarshalText(text []byte) error {
-	prefix, err := filter.ParseRule(string(text))
+	rule, err := filter.ParseRule(string(text))
 	if err != nil {
 		return fmt.Errorf("%q: %w", text, err)
 	}
-	*r = Rule(prefix)
+	*r = Rule(rule)
 	return nil
 }
 
@@ -176,13 +181,13 @@ func (f Filter) Rules() filter.Rules {
 		def = filter.Allow
 	}
 	rules := filter.Rules{Default: def,
-		Allow: make([]netip.Prefix, 0, len(f.Allow)),
-		Deny:  make([]netip.Prefix, 0, len(f.Deny))}
+		Allow: make([]filter.Rule, 0, len(f.Allow)),
+		Deny:  make([]filter.Rule, 0, len(f.Deny))}
 	for _, r := range f.Allow {
-		rules.Allow = append(rules.Allow, r.Prefix())
+		rules.Allow = append(rules.Allow, filter.Rule(r))
 	}
 	for _, r := range f.Deny {
-		rules.Deny = append(rules.Deny, r.Prefix())
+		rules.Deny = append(rules.Deny, filter.Rule(r))
 	}
 	return rules
 }
@@ -587,7 +592,7 @@ func (c *Config) normalize() {
 
 // compareRules is the order of the filter for two rules.
 func compareRules(a, b Rule) int {
-	return filter.Compare(a.Prefix(), b.Prefix())
+	return filter.Compare(filter.Rule(a), filter.Rule(b))
 }
 
 // UnmarshalJSON reads config.json: with the second address of the machine

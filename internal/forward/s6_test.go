@@ -303,7 +303,7 @@ func (r *rig) sentUDP(text string) int {
 // it goes on, and the answer of the internet to a flow it had does not
 // reach it. Another client is forwarded as before.
 func TestADeniedClientIsForwardedNothing(t *testing.T) {
-	everything := []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}
+	everything := []filter.Rule{{Net: netip.MustParsePrefix("0.0.0.0/0")}}
 	r := makeRigFiltered(t, filter.Rules{Default: filter.Deny, Allow: everything})
 	packets := watch(r)
 	r.from(udpSeg(client, dns, 40001, 53, []byte("ask")))
@@ -313,7 +313,7 @@ func TestADeniedClientIsForwardedNothing(t *testing.T) {
 
 	// The hub denies the client.
 	denied := filter.Rules{Default: filter.Deny, Allow: everything,
-		Deny: []netip.Prefix{netip.PrefixFrom(client, 32)}}
+		Deny: []filter.Rule{{Net: netip.PrefixFrom(client, 32)}}}
 	if err := r.real.SetRules(denied); err != nil {
 		t.Fatal(err)
 	}

@@ -543,3 +543,20 @@ func TestTheNotesUnderAProgramSayWhatItMayAsk(t *testing.T) {
 		t.Errorf("the box knows %d words of the control; want 4", len(controlSays))
 	}
 }
+
+// TestThePageDoesNotSayThatPortsAreNotMatched: the page said under its
+// lists that ports and protocols are not matched. From M-Fixing, part 2 a
+// rule may say them, and the filter matches them: the sentence says so.
+func TestThePageDoesNotSayThatPortsAreNotMatched(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+	if strings.Contains(text, "Ports and protocols are not matched") {
+		t.Error("the page says that ports and protocols are not matched, and the filter matches them from M-Fixing, part 2")
+	}
+	if !strings.Contains(text, "and the protocol and the port when a rule gives them") {
+		t.Error("the page does not say that a rule may give a protocol and a port")
+	}
+}

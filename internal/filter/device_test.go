@@ -444,7 +444,7 @@ func TestSetRulesTakesEffectAtOnce(t *testing.T) {
 	}
 
 	// A change that cannot be used is refused, and the lists stay.
-	err := d.SetRules(Rules{Default: Allow, Deny: []netip.Prefix{netip.MustParsePrefix("10.10.0.9/24")}})
+	err := d.SetRules(Rules{Default: Allow, Deny: []Rule{{Net: netip.MustParsePrefix("10.10.0.9/24")}}})
 	if err == nil || !strings.Contains(err.Error(), "bits after the network") {
 		t.Fatalf("SetRules gave %v, want the error of the rule", err)
 	}

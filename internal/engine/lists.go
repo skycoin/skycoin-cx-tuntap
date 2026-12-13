@@ -226,7 +226,7 @@ func withRule(f state.Filter, list api.List, rule state.Rule, add bool) state.Fi
 		rules = slices.DeleteFunc(rules, func(r state.Rule) bool { return r == rule })
 	}
 	slices.SortFunc(rules, func(a, b state.Rule) int {
-		return filter.Compare(a.Prefix(), b.Prefix())
+		return filter.Compare(filter.Rule(a), filter.Rule(b))
 	})
 	*target = rules
 	return f

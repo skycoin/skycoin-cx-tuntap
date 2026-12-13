@@ -100,21 +100,27 @@ var controlCommands = []controlCommand{
 		do: func(e *Engine, _ context.Context, _ []string) (string, error) {
 			return counted(e.Rules(api.ListDeny)), nil
 		}},
-	{words: []string{"allow", "add"}, need: cxmgr.ControlLists, least: 1, most: 1, takes: "a rule",
+	// A rule is one to three words, as the playbook writes it:
+	// "10.0.0.0/8 tcp 443" (docs/design/M-Fixing.md, section 3).
+	{words: []string{"allow", "add"}, need: cxmgr.ControlLists, least: 1, most: 3,
+		takes: "a rule",
 		do: func(e *Engine, ctx context.Context, args []string) (string, error) {
-			return "", e.AddRule(ctx, api.ListAllow, args[0])
+			return "", e.AddRule(ctx, api.ListAllow, strings.Join(args, " "))
 		}},
-	{words: []string{"allow", "remove"}, need: cxmgr.ControlLists, least: 1, most: 1, takes: "a rule",
+	{words: []string{"allow", "remove"}, need: cxmgr.ControlLists, least: 1, most: 3,
+		takes: "a rule",
 		do: func(e *Engine, ctx context.Context, args []string) (string, error) {
-			return "", e.RemoveRule(ctx, api.ListAllow, args[0])
+			return "", e.RemoveRule(ctx, api.ListAllow, strings.Join(args, " "))
 		}},
-	{words: []string{"deny", "add"}, need: cxmgr.ControlLists, least: 1, most: 1, takes: "a rule",
+	{words: []string{"deny", "add"}, need: cxmgr.ControlLists, least: 1, most: 3,
+		takes: "a rule",
 		do: func(e *Engine, ctx context.Context, args []string) (string, error) {
-			return "", e.AddRule(ctx, api.ListDeny, args[0])
+			return "", e.AddRule(ctx, api.ListDeny, strings.Join(args, " "))
 		}},
-	{words: []string{"deny", "remove"}, need: cxmgr.ControlLists, least: 1, most: 1, takes: "a rule",
+	{words: []string{"deny", "remove"}, need: cxmgr.ControlLists, least: 1, most: 3,
+		takes: "a rule",
 		do: func(e *Engine, ctx context.Context, args []string) (string, error) {
-			return "", e.RemoveRule(ctx, api.ListDeny, args[0])
+			return "", e.RemoveRule(ctx, api.ListDeny, strings.Join(args, " "))
 		}},
 	{words: []string{"peer", "add"}, need: cxmgr.ControlPeers, least: 2, most: 3, hub: true,
 		takes: "a public key, an address, and an endpoint or none",

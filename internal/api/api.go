@@ -226,11 +226,16 @@ const OnlineFor = 3 * time.Minute
 // client whose address the deny list names is forwarded nothing. What a
 // client reaches of the hub itself is asked by the address of the
 // client, as of every peer.
+//
+// Both are asked by the address alone, so only a rule without a protocol
+// says something here (M-Fixing, part 2). A rule with a protocol or a port
+// says something of each packet, and "conns" shows that.
 type PeerUse struct {
 	// Address is the address of the client in the tunnel.
 	Address string `json:"address"`
 	// Forwarded says whether the hub forwards for the address: no rule of
-	// the deny list names it. DeniedBy is the rule that does.
+	// the deny list names it without a protocol. DeniedBy is the rule that
+	// does.
 	Forwarded bool   `json:"forwarded"`
 	DeniedBy  string `json:"denied_by,omitempty"`
 	// Hub says whether the address reaches the hub itself. By says what
@@ -248,14 +253,16 @@ type FilterStatus struct {
 	Default string `json:"default"`
 	// Allow and Deny are the rules of each list, each as it is kept: a
 	// network, so "10.10.0.1/32" for one machine and "10.10.0.0/24" for a
-	// range. Sorted.
+	// range, and from M-Fixing, part 2, with a protocol and a port when
+	// they are given: "10.0.0.0/8 tcp 443". Sorted.
 	Allow []string `json:"allow"`
 	Deny  []string `json:"deny"`
 }
 
 // RuleConfig is what "allow add" and "deny add" send: the rule as an
-// administrator writes it, "10.10.0.1" for one machine or "10.10.0.0/24"
-// for a range.
+// administrator writes it, "10.10.0.1" for one machine, "10.10.0.0/24"
+// for a range, and with a protocol and a port when they are wanted,
+// "10.0.0.0/8 tcp 443".
 type RuleConfig struct {
 	Rule string `json:"rule"`
 }

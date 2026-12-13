@@ -209,6 +209,9 @@ func (d *Device) Write(bufs [][]byte, offset int) (int, error) {
 // and not who may ask, so that a hub whose default is "deny" forwards as
 // it did for the clients it does not deny. The packet is counted once,
 // with the verdict it got.
+//
+// Each end is asked as the filter asks the other end of a packet (passes):
+// by its address, and for a rule with a port by the port of that end.
 func (d *Device) Forwarded(packet []byte, dir Direction) bool {
 	set, now := d.rules.Load(), time.Now()
 	var p Packet
@@ -216,11 +219,13 @@ func (d *Device) Forwarded(packet []byte, dir Direction) bool {
 		return false // not in the table: nothing is known of it (see passes)
 	}
 	remote, client := p.Dst, p.Src
+	remotePort, clientPort := p.DstPort, p.SrcPort
 	if dir == In {
 		remote, client = p.Src, p.Dst
+		remotePort, clientPort = p.SrcPort, p.DstPort
 	}
-	verdict := set.verdict(remote)
-	if set.denied(client) {
+	verdict := set.verdict(remote, &p, remotePort)
+	if set.denied(client, &p, clientPort) {
 		verdict = Deny
 	}
 	d.table.add(&p, dir, verdict, now)
@@ -228,8 +233,9 @@ func (d *Device) Forwarded(packet []byte, dir Direction) bool {
 }
 
 // passes says whether a packet goes on, and counts it in the connection
-// table. dir says which way it goes, and so which address is the one at
-// the other end. counted says whether it is one of a connection (Carrier).
+// table. dir says which way it goes, and so which address and which port
+// are the ones at the other end. counted says whether it is one of a
+// connection (Carrier).
 func (d *Device) passes(p *Packet, packet []byte, dir Direction,
 	set *ruleSet, now time.Time, counted bool) bool {
 	if err := p.Parse(packet); err != nil {
@@ -241,11 +247,23 @@ func (d *Device) passes(p *Packet, packet []byte, dir Direction,
 	if dir == In {
 		remote = p.Src
 	}
-	verdict := set.verdict(remote)
+	verdict := set.verdict(remote, p, endPort(p, dir))
 	if counted {
 		d.table.add(p, dir, verdict, now)
 	}
 	return verdict == Allow
+}
+
+// endPort is the port at the other end of a packet, as remote is its
+// address (passes): where a connection of the machine goes to when the
+// packet leaves, and where it comes from when it comes back. It is 0 for
+// a protocol without ports and for a fragment that is not the first one,
+// which a rule with a port does not name.
+func endPort(p *Packet, dir Direction) uint16 {
+	if dir == In {
+		return p.SrcPort
+	}
+	return p.DstPort
 }
 
 // Conns returns the connection table as it is now: one entry for each

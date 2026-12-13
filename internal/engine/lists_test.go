@@ -287,14 +287,20 @@ func TestWhatARuleRequestRefuses(t *testing.T) {
 	}{
 		{"a rule that is neither an address nor a network", api.ListAllow, "10.10.0.300",
 			http.StatusBadRequest, "neither an address nor a network"},
-		{"a rule with a port", api.ListDeny, "10.10.0.1:5201",
+		{"an address with a port after a colon, which is no rule", api.ListDeny, "10.10.0.1:5201",
 			http.StatusBadRequest, "neither an address nor a network"},
+		{"a port without a protocol", api.ListDeny, "10.0.0.0/8 443",
+			http.StatusBadRequest, `is a protocol, "tcp", "udp" or "icmp"`},
+		{"a port with icmp", api.ListDeny, "10.0.0.0/8 icmp 8",
+			http.StatusBadRequest, "icmp has no port"},
+		{"a row whose first port is after its last", api.ListDeny, "0.0.0.0/0 udp 6999-6881",
+			http.StatusBadRequest, "after its last one"},
 		{"a rule with bits after the network", api.ListDeny, "10.10.0.9/24",
 			http.StatusBadRequest, "has bits after the network"},
 		{"a rule in the IPv6 form of an IPv4 address", api.ListAllow, "::ffff:10.10.0.1",
 			http.StatusBadRequest, "write it as 10.10.0.1"},
 		{"a text that is far too long", api.ListAllow, strings.Repeat("1", 5000),
-			http.StatusBadRequest, "longer than any address"},
+			http.StatusBadRequest, "longer than any rule"},
 		{"a list that is not", api.List("block"), "10.10.0.1",
 			http.StatusBadRequest, `there is no list "block"`},
 	} {
@@ -569,7 +575,7 @@ func TestWhatDecidesThatARuleIsThereIsTheFilter(t *testing.T) {
 func TestUpRemovesTheAdapterWhenTheFilterCannotBeMade(t *testing.T) {
 	te := newTestEngine(t, downConfig())
 	cfg := downConfig()
-	cfg.Filter.Deny = []state.Rule{state.Rule(netip.MustParsePrefix("10.10.0.9/24"))}
+	cfg.Filter.Deny = []state.Rule{{Net: netip.MustParsePrefix("10.10.0.9/24")}}
 	te.store.mu.Lock()
 	te.store.cfg = cfg
 	te.store.mu.Unlock()

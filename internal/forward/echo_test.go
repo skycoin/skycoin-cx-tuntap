@@ -463,7 +463,7 @@ func TestWhatTheHubDoesNotSendOnIsNotAskedOfTheLists(t *testing.T) {
 // lists, as "conns" of a hub reads them: a ping of IPv6 of a client is in
 // no entry, and its datagram of IPv6 is in one, allowed and out.
 func TestTheTableOfTheHubShowsNoPingOfIPv6AsPassed(t *testing.T) {
-	everything := []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}
+	everything := []filter.Rule{{Net: netip.MustParsePrefix("0.0.0.0/0")}, {Net: netip.MustParsePrefix("::/0")}}
 	r := makeRigFiltered(t, filter.Rules{Default: filter.Deny, Allow: everything})
 	for i := 0; i < 4; i++ {
 		r.from(icmp6Packet(client6, dns6, 128, make([]byte, 32)))

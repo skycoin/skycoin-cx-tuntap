@@ -189,6 +189,10 @@ func TestRemoveRuleTakesTheRuleFromThePath(t *testing.T) {
 		{ListDeny, DenyPath + "/10.20.0.0%2F24", "10.20.0.0/24"},
 		{ListAllow, AllowPath + "/fd00::%2F8", "fd00::/8"},
 		{ListDeny, DenyPath + "/10.20.0.0/24", "10.20.0.0/24"},
+		// A rule with a protocol and a port has spaces, which the
+		// client escapes as %20 (M-Fixing, part 2).
+		{ListDeny, DenyPath + "/0.0.0.0%2F0%20tcp%2080", "0.0.0.0/0 tcp 80"},
+		{ListAllow, AllowPath + "/fd00::%2F64%20udp%206881-6999", "fd00::/64 udp 6881-6999"},
 	}
 	var want []askedRule
 	var calls []string
@@ -395,5 +399,30 @@ func TestTheClientRefusesANameThatIsNoList(t *testing.T) {
 	}
 	if calls := b.called(); len(calls) != 0 {
 		t.Errorf("the backend got %v", calls)
+	}
+}
+
+// TestARuleWithAProtocolAndAPortThroughTheAPI: the client sends the rule
+// as its text, and takes it away by a path in which its spaces are
+// escaped, as its "/" is (M-Fixing, part 2).
+func TestARuleWithAProtocolAndAPortThroughTheAPI(t *testing.T) {
+	b := &fakeBackend{status: upStatus}
+	c := clientServer(t, b)
+	ctx := context.Background()
+	for _, rule := range []string{"0.0.0.0/0 tcp 80", "fd00::/64 udp 6881-6999", "10.0.0.0/8 icmp"} {
+		if st, err := c.AddRule(ctx, ListDeny, rule); err != nil || !sameStatus(st, upStatus) {
+			t.Fatalf("deny add %q: %+v, %v", rule, st, err)
+		}
+		if st, err := c.RemoveRule(ctx, ListDeny, rule); err != nil || !sameStatus(st, upStatus) {
+			t.Fatalf("deny remove %q: %+v, %v", rule, st, err)
+		}
+	}
+	want := []askedRule{{ListDeny, "0.0.0.0/0 tcp 80"}, {ListDeny, "fd00::/64 udp 6881-6999"},
+		{ListDeny, "10.0.0.0/8 icmp"}}
+	if !slices.Equal(b.rulesAdded, want) {
+		t.Errorf("the backend was asked for %+v, want %+v", b.rulesAdded, want)
+	}
+	if !slices.Equal(b.rulesRemoved, want) {
+		t.Errorf("the backend was asked to remove %+v, want %+v", b.rulesRemoved, want)
 	}
 }

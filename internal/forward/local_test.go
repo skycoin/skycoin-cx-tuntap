@@ -619,3 +619,66 @@ func TestTheTableHasWhatCrossesOnce(t *testing.T) {
 		t.Errorf("the table has a message of ICMP that crosses nothing: %s", joined)
 	}
 }
+
+// TestTheStackJoinsTheFragmentsOfADatagram (docs/design/M-Fixing.md,
+// section 14): a datagram of UDP of IPv4 that comes in fragments is sent on
+// whole, and only when all of its fragments came. A later fragment alone,
+// without the first, completes nothing. The first alone carries the ports,
+// and the lists judge it by them; so nothing passes by the lack of a port
+// on a later fragment, which a rule with a port cannot name.
+//
+// Of IPv6 no fragment is carried at all: the stack takes IPv6 without an
+// extension header alone, and a fragment has one. Such a datagram goes
+// nowhere, from its first fragment on.
+func TestTheStackJoinsTheFragmentsOfADatagram(t *testing.T) {
+	r := makeLocalRig(t, nil)
+	whole := []byte("0123456789abcdefghijklmnopqrstuvwxyz")
+	// quietly waits, and says whether the internet got no more than want
+	// datagrams.
+	quietly := func(what string, want int) {
+		t.Helper()
+		time.Sleep(200 * time.Millisecond)
+		if sent, _ := r.udp.wrote(); len(sent) != want {
+			t.Fatalf("%s, the internet got %q; want %d datagrams", what, sent, want)
+		}
+	}
+
+	// A later fragment, alone: it is held, and nothing is sent on.
+	parts := fragmentsOf(udpSeg(machine, dns, 53001, 53, whole), 16)
+	if len(parts) < 3 {
+		t.Fatalf("the datagram is cut in %d fragments; want three at the least", len(parts))
+	}
+	for _, part := range parts[1:] {
+		if !r.d.Carried(part) {
+			t.Fatal("Carried says no of a later fragment of UDP of IPv4; want yes")
+		}
+	}
+	r.send(parts[2])
+	quietly("after a later fragment", 0)
+	r.send(parts[1])
+	quietly("after the second fragment", 0)
+	// The first, with the ports: the datagram is whole, and goes on whole.
+	r.send(parts[0])
+	if !r.udp.waitWrote() {
+		t.Fatal("the internet got nothing after the datagram was whole")
+	}
+	sent, at := r.udp.wrote()
+	if len(sent) != 1 || sent[0] != string(whole) || at[0] != netip.AddrPortFrom(dns, 53) {
+		t.Fatalf("the internet got %q to %v; want %q to %s:53, once and whole", sent, at, whole, dns)
+	}
+
+	// A datagram whose first fragment never comes: the rest completes
+	// nothing, and nothing is sent on.
+	never := fragmentsOf(udpSeg(machine, dns, 53002, 53, []byte("never whole")), 8)
+	for _, part := range never[1:] {
+		r.send(part)
+	}
+	quietly("after the later fragments of a datagram without its first", 1)
+
+	// Of IPv6: no fragment is carried, the first neither.
+	for i, part := range fragmentsOf(udp6Seg(client6, dns6, 53001, 53, whole), 16) {
+		if r.d.Carried(part) {
+			t.Errorf("Carried says yes of fragment %d of a datagram of UDP of IPv6; want no", i)
+		}
+	}
+}

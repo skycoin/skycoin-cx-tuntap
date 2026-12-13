@@ -126,6 +126,14 @@ func TestRuleAddSendsTheRule(t *testing.T) {
 			"POST " + api.DenyPath + ` {"rule":"10.20.0.0/24"}`},
 		{[]string{"deny", "add", "fd00::/8"},
 			"POST " + api.DenyPath + ` {"rule":"fd00::/8"}`},
+		// A rule with a protocol and a port is three words, as the
+		// playbook writes it, or one.
+		{[]string{"deny", "add", "10.20.0.0/24", "tcp"},
+			"POST " + api.DenyPath + ` {"rule":"10.20.0.0/24 tcp"}`},
+		{[]string{"deny", "add", "10.20.0.0/24", "udp", "6881-6999"},
+			"POST " + api.DenyPath + ` {"rule":"10.20.0.0/24 udp 6881-6999"}`},
+		{[]string{"deny", "add", "10.20.0.0/24 icmp"},
+			"POST " + api.DenyPath + ` {"rule":"10.20.0.0/24 icmp"}`},
 	} {
 		stdout, stderr, code := runCLI(t, tt.args...)
 		if code != 0 || stderr != "" ||
@@ -155,6 +163,12 @@ func TestRuleRemoveSendsTheRuleInThePath(t *testing.T) {
 			"DELETE " + api.DenyPath + "/10.20.0.0%2F24"},
 		{[]string{"deny", "remove", "fd00::/8"},
 			"DELETE " + api.DenyPath + "/fd00::%2F8"},
+		// The spaces of a rule with a protocol and a port are escaped
+		// too, so that it is one piece of the path.
+		{[]string{"deny", "remove", "0.0.0.0/0", "tcp", "80"},
+			"DELETE " + api.DenyPath + "/0.0.0.0%2F0%20tcp%2080"},
+		{[]string{"deny", "remove", "10.20.0.0/24 icmp"},
+			"DELETE " + api.DenyPath + "/10.20.0.0%2F24%20icmp"},
 	} {
 		stdout, stderr, code := runCLI(t, tt.args...)
 		if code != 0 || stderr != "" || !strings.Contains(stdout, "State:    up\n") {

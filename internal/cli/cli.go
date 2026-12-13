@@ -573,14 +573,18 @@ func listCommand(list api.List, args []string,
 		}
 		return call, asJSON, f.Args(), true
 	case "add", "remove":
-		if len(args) != 1 {
+		if len(args) == 0 || len(args) > 3 {
 			fmt.Fprintf(stderr, "%s: %s %s takes one rule: an address, "+
-				"\"10.10.0.1\", or a network, \"10.10.0.0/24\". Got %d "+
-				"arguments\n\n", name, list, sub, len(args))
+				"\"10.10.0.1\", or a network, \"10.10.0.0/24\", with a "+
+				"protocol and a port when they are wanted, "+
+				"\"10.0.0.0/8 tcp 443\". Got %d arguments\n\n", name, list,
+				sub, len(args))
 			usage(stderr)
 			return nil, false, nil, false
 		}
-		rule := args[0]
+		// A rule is one to three words, which a shell gives apart, as the
+		// playbook writes it: "10.0.0.0/8 tcp 443". Quoted, it is one.
+		rule := strings.Join(args, " ")
 		call = func(c *api.Client, ctx context.Context) (answer, error) {
 			if sub == "add" {
 				return c.AddRule(ctx, list, rule)
@@ -1129,12 +1133,16 @@ func Usage(w io.Writer) {
                         are online now
   allow add <rule>      let the traffic to an address or to a network
                         pass: "10.10.0.1" for one machine,
-                        "10.10.0.0/24" for a network. The rule is
-                        applied at once, and saved in config.json
+                        "10.10.0.0/24" for a network. With a protocol
+                        and a port, the rule is for that alone: "10.0.0.0/8
+                        tcp 443", or "0.0.0.0/0 udp 6881-6999" for a row
+                        of ports. The rule is applied at once, and saved
+                        in config.json
   allow remove <rule>   take a rule away
   deny list [-json]     list the rules that drop traffic. They win
                         over the allow list. On a hub as "allow list"
-  deny add <rule>       drop the traffic to an address or to a network
+  deny add <rule>       drop the traffic to an address or to a network,
+                        and with a protocol and a port that alone
   deny remove <rule>    take a rule away
   conns [-json]         show what passed and what was dropped: the
                         addresses, the ports, when it was seen
@@ -1199,7 +1207,10 @@ func Usage(w io.Writer) {
                         tunnel goes down by itself, until it is up again
 
 An address in neither list gets the default, which is "deny": nothing
-passes through the tunnel until "allow add" says what may.
+passes through the tunnel until "allow add" says what may. A rule may say
+a protocol, tcp, udp or icmp, and then a port, which is the one at the
+other end of a connection: "tuntap deny add 0.0.0.0/0 tcp 80" drops plain
+HTTP to every address. Deny wins over allow.
 
 Full-tunnel mode (M6) is a default route in "routes" in config.json, as
 0.0.0.0/0: then all traffic goes through the tunnel, the network lock stops
