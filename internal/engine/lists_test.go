@@ -1070,22 +1070,20 @@ func TestADeniedAddressIsNotReachedInEitherDirectionAndAnAllowedOneIs(t *testing
 		t.Fatalf("the machine got %+v; want the answer of %s:53", got, web)
 	}
 
-	// "conns" shows the attempt that was denied when it left, the one
-	// that was allowed, and the answer that arrived.
-	var denied, allowed, allowedIn int
+	// "conns" shows the connection that was made, with what was decided
+	// of it and by whom (M-Fixing, part 3, section 4.6). The attempt that
+	// was denied when it left was no connection: nothing was decided of
+	// it, and it is in no table. What was decided here was said by the
+	// allow list.
+	var connections int
 	for _, line := range connLines(te.e.Conns()) {
-		switch {
-		case strings.HasPrefix(line, "deny out udp"):
-			denied++
-		case strings.HasPrefix(line, "allow out udp"):
-			allowed++
-		case strings.HasPrefix(line, "allow in udp"):
-			allowedIn++
+		if strings.HasPrefix(line, "allow out udp 10.10.0.2 -> 203.0.113.5 40001 -> 53") {
+			connections++
 		}
 	}
-	if denied != 1 || allowed != 1 || allowedIn != 1 {
-		t.Errorf("the connections are %v; want one attempt that was denied when it left, "+
-			"one that was allowed, and the answer that arrived", connLines(te.e.Conns()))
+	if connections != 1 {
+		t.Errorf("the connections are %v; want the one connection that the "+
+			"allow list accepted", connLines(te.e.Conns()))
 	}
 
 	// A denied address cannot be reached, in either direction: a denied

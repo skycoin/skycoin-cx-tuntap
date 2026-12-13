@@ -45,15 +45,14 @@ func (d Direction) String() string {
 	return "out"
 }
 
-// Conn is one entry of the connection table (playbook, M3): one direction
-// of one connection, and what was seen of it.
+// Conn is one entry of the connection table (playbook, M3): one
+// connection, and what was seen of it.
 //
-// The other direction of a connection is an entry of its own, whatever
-// its addresses: a packet that leaves and one that arrives are never
-// counted together, even when they have the same addresses and ports
-// (R3-01). So every entry has one verdict, and a connection that was
-// allowed and then denied is two entries: one for the packets that
-// passed, and one for those that did not.
+// Before M-Fixing, part 3, an entry was one direction of one connection,
+// with the verdict that its packets got; now it is one connection, when
+// the filter decides by connection (DecideConnections), and both
+// directions of it are counted into it. What was decided is in Allow and
+// By.
 type Conn struct {
 	Verdict   Verdict
 	Direction Direction
@@ -64,8 +63,13 @@ type Conn struct {
 	SrcPort, DstPort uint16
 	// ICMPType and ICMPCode are the type and the code of ICMP and of
 	// ICMPv6. They are 0 for every other protocol.
-	ICMPType, ICMPCode  uint8
-	Fragment            bool
+	ICMPType, ICMPCode uint8
+	Fragment           bool
+	// By is who decided of the connection, when somebody did: the allow
+	// list, the deny list, the default, or the name of the instance that
+	// decides. "" when nobody did: the filter decided by packet, as
+	// before part 3.
+	By                  string
 	FirstSeen, LastSeen time.Time
 	Packets, Bytes      uint64
 }
@@ -90,10 +94,23 @@ func (c Conn) ICMPText() string {
 // connKey is what makes an entry: a connection in one direction, and the
 // verdict that its packets got. The direction is part of it, so that a
 // packet that leaves and one that arrives with the same addresses and
-// ports are two entries (R3-01).
+// ports are two entries (R3-01). It is the key of the table of packets,
+// which is what the filter keeps when nothing behind the adapter decides
+// by connection (DecideConnections).
 type connKey struct {
 	verdict            Verdict
 	in                 bool
+	proto              uint8
+	src, dst           netip.Addr
+	srcPort, dstPort   uint16
+	icmpType, icmpCode uint8
+}
+
+// connKey2 is a connection as the one who decides by connection names it:
+// what both ends are, and no direction and no verdict, for the entries of
+// the decisions (connLive). The entries of the two tables are in one list,
+// so that the sweep and the order of "conns" are as they were.
+type connKey2 struct {
 	proto              uint8
 	src, dst           netip.Addr
 	srcPort, dstPort   uint16
@@ -114,6 +131,10 @@ func (p *Packet) key(dir Direction, verdict Verdict) connKey {
 // is last.
 type connEntry struct {
 	key            connKey
+	live           connKey2 // what the connection is, when it was decided
+	decided        bool     // an entry of a decision (connLive), not of a packet
+	allow          bool     // what was decided: the packets pass, or not
+	by             string   // who decided: a list, the default, or an instance
 	in             bool
 	fragment       bool
 	first, last    time.Time
@@ -139,8 +160,12 @@ type table struct {
 	timeout    time.Duration
 	sweepEvery time.Duration
 
-	mu         sync.Mutex
-	entries    map[connKey]*connEntry
+	mu      sync.Mutex
+	entries map[connKey]*connEntry
+	// live is the entries of the connections that somebody decided
+	// (connLive). It is there only when the filter decides by connection
+	// (DecideConnections), and entries is not then.
+	live       map[connKey2]*connEntry
 	head, tail *connEntry // of the list of all entries; nil when there is none
 	swept      time.Time  // when the table was cleaned last
 }
@@ -192,16 +217,24 @@ func (t *table) add(p *Packet, dir Direction, verdict Verdict, now time.Time) {
 func (t *table) conns(now time.Time) []Conn {
 	t.mu.Lock()
 	t.sweepLocked(now)
-	out := make([]Conn, 0, len(t.entries))
+	out := make([]Conn, 0, len(t.entries)+len(t.live))
 	for e := t.head; e != nil; e = e.next {
-		out = append(out, Conn{
-			Verdict: e.key.verdict, Direction: directionOf(e.in),
-			Proto: e.key.proto, Src: e.key.src, Dst: e.key.dst,
+		conn := Conn{
+			Direction: directionOf(e.in),
+			Proto:     e.key.proto, Src: e.key.src, Dst: e.key.dst,
 			SrcPort: e.key.srcPort, DstPort: e.key.dstPort,
 			ICMPType: e.key.icmpType, ICMPCode: e.key.icmpCode,
 			Fragment: e.fragment, FirstSeen: e.first, LastSeen: e.last,
 			Packets: e.packets, Bytes: e.bytes,
-		})
+		}
+		if e.decided {
+			conn.Verdict = verdictOf(e.allow)
+			conn.By = e.by
+			conn.Direction = Out // the connection went out, as it was asked
+		} else {
+			conn.Verdict = e.key.verdict
+		}
+		out = append(out, conn)
 	}
 	t.mu.Unlock()
 	// Two goroutines give a packet its time before one of them comes
@@ -225,6 +258,14 @@ func directionOf(in bool) Direction {
 	return Out
 }
 
+// verdictOf is the verdict of what was decided: the packets pass, or not.
+func verdictOf(allow bool) Verdict {
+	if allow {
+		return Allow
+	}
+	return Deny
+}
+
 // sweepLocked takes the entries that expired out of the table, at most
 // once in sweepEvery. They are at the end of the list. The caller has the
 // mutex.
@@ -236,8 +277,91 @@ func (t *table) sweepLocked(now time.Time) {
 	for t.tail != nil && now.Sub(t.tail.last) >= t.timeout {
 		e := t.tail
 		t.unlink(e)
+		if e.decided {
+			delete(t.live, e.live)
+			continue
+		}
 		delete(t.entries, e.key)
 	}
+}
+
+// decided notes what was decided of a connection, and by whom: the entry
+// is made, or what an entry of the connection said is changed (a second
+// ping of the same ends, or a connection that the lists closed). The
+// packets of both directions are counted into the entry from here on.
+func (t *table) decided(k connKey2, allow bool, by string, now time.Time) {
+	if t.max <= 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.sweepLocked(now)
+	e, there := t.live[k]
+	if !there {
+		if t.live == nil {
+			t.live = make(map[connKey2]*connEntry)
+		}
+		if len(t.live) >= t.max {
+			// The table is full: the entry that was not seen for the
+			// longest makes room.
+			e = t.tail
+			if e.decided {
+				delete(t.live, e.live)
+			} else {
+				delete(t.entries, e.key)
+			}
+			t.unlink(e)
+		} else {
+			e = new(connEntry)
+		}
+		e.decided, e.live = true, k
+		e.in = false
+		e.fragment = false
+		e.first = now
+		e.packets, e.bytes = 0, 0
+		t.live[k] = e
+	} else {
+		t.unlink(e)
+	}
+	e.allow, e.by = allow, by
+	e.key = connKey{
+		proto: k.proto, src: k.src, dst: k.dst,
+		srcPort: k.srcPort, dstPort: k.dstPort,
+		icmpType: k.icmpType, icmpCode: k.icmpCode,
+	}
+	e.last = now
+	t.pushFront(e)
+}
+
+// counted counts a packet into the entry of its connection, when there is
+// one: the packet as it was read, in the way it went. A packet of the
+// other direction is counted into the same entry, by its other end. A
+// packet of no connection that was decided is counted nowhere.
+func (t *table) counted(p *Packet, dir Direction, now time.Time) {
+	first := connKey2{
+		proto: p.Proto, src: p.Src, dst: p.Dst,
+		srcPort: p.SrcPort, dstPort: p.DstPort,
+		icmpType: p.ICMPType, icmpCode: p.ICMPCode,
+	}
+	second := connKey2{
+		proto: p.Proto, src: p.Dst, dst: p.Src,
+		srcPort: p.DstPort, dstPort: p.SrcPort,
+		icmpType: p.ICMPType, icmpCode: p.ICMPCode,
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e, there := t.live[first]
+	if !there {
+		e, there = t.live[second]
+	}
+	if !there {
+		return
+	}
+	t.unlink(e)
+	e.last = now
+	e.packets++
+	e.bytes += uint64(p.Length)
+	t.pushFront(e)
 }
 
 // unlink takes e out of the list.

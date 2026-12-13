@@ -215,6 +215,17 @@ func (i Instance) Validate() error {
 	if err := checkWords(i.Control, controlWords); err != nil {
 		return fmt.Errorf("%shas the control %s", what, err)
 	}
+	// An instance that decides is never named what a decision says (part
+	// 3, section 4.6): "conns" says who decided, and the name of the
+	// instance would be read two ways.
+	if slices.Contains(i.Control, ControlDecide) {
+		switch i.Name {
+		case ByAllow, ByDeny, ByDefault:
+			return fmt.Errorf("%sis named %q, and decides. \"conns\" says who "+
+				"decided, and the name would be read two ways: the name of an "+
+				"instance that decides is not %q", what, i.Name, i.Name)
+		}
+	}
 	return nil
 }
 

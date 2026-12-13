@@ -111,6 +111,20 @@ type Options struct {
 	// reached without a way to the IPv6 internet too (near6). nil gives
 	// none, and the machine then reaches the networks it is in.
 	Routes func() ([]netip.Prefix, error)
+	// Decide is asked once about each connection that the stack takes,
+	// while its first packet waits (M-Fixing, part 3, sections 4.1 and
+	// 4.2): about a connection of TCP before the handshake is answered,
+	// about a flow of UDP in the goroutine of the flow, and about a ping
+	// from a goroutine of the relay. What it answers is done, and kept
+	// with the connection. The engine gives it; it carries the question
+	// to the CX manager, which asks the program that decides. nil: every
+	// connection is made, as before part 3.
+	Decide func(Question) Answer
+	// Ended says that the connection of the question ended, however it
+	// ended: made and gone, blocked, or closed by Cancel. It is said once
+	// for each question that Decide was asked. The engine takes the
+	// connection out of what it keeps then. nil: nothing is said.
+	Ended func(Question)
 	// TCPIdle is how long a connection of TCP lives without data in
 	// either way. The default is half an hour.
 	TCPIdle time.Duration
@@ -124,10 +138,19 @@ const (
 	// there: the sender waits for room (give).
 	queueSize = 256
 	// maxInFlight is how many connections of TCP are being made at once.
+	// It is also how many of them wait for an answer at once, for the
+	// connection that is being made is the one that waits (section 4.5).
 	maxInFlight = 128
 	// maxFlows is how many connections of TCP and flows of UDP are open
 	// at once.
 	maxFlows = 4096
+	// maxWaitingUDP is how many flows of UDP wait for an answer at once,
+	// and keptDatagrams how many datagrams of a flow are kept while it
+	// waits (section 4.5).
+	maxWaitingUDP = 64
+	keptDatagrams = 8
+	// maxWaitingEcho is how many pings wait for an answer at once.
+	maxWaitingEcho = 16
 	// dialTimeout is how long the stack tries to reach the internet for a
 	// connection.
 	dialTimeout = 20 * time.Second
@@ -230,6 +253,12 @@ type Local struct {
 
 	mu        sync.Mutex
 	upstreams map[io.Closer]struct{}
+	// ids numbers the connections that are asked about (Question.ID).
+	ids idOfConnection
+	// waitingUDP is how many flows of UDP wait for an answer now, and
+	// waitingEcho how many pings (section 4.5). Both are under mu.
+	waitingUDP  int
+	waitingEcho int
 	// own are the addresses of this machine outside the adapter, asked
 	// for at ownAt and last asked for at ownAskedAt; casts are the
 	// directed broadcasts of its networks, asked for with them.
@@ -1112,12 +1141,42 @@ func (l *Local) release(a netip.Addr) {
 	}
 }
 
+// sayEnded says the engine that the connection of the question ended.
+func (l *Local) sayEnded(q Question) {
+	if l.opts.Ended != nil {
+		l.opts.Ended(q)
+	}
+}
+
+// beginUDPWait takes a place of the flows of UDP that wait, and says
+// whether there was one. Without a place, the question is asked bounded:
+// from the lists and the default alone (Question.Bounded).
+func (l *Local) beginUDPWait() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.waitingUDP >= maxWaitingUDP {
+		return false
+	}
+	l.waitingUDP++
+	return true
+}
+
+// endUDPWait gives a place of the flows that wait back.
+func (l *Local) endUDPWait() {
+	l.mu.Lock()
+	l.waitingUDP--
+	l.mu.Unlock()
+}
+
 // acceptTCP is asked by the stack for every connection a program of the
-// machine tries to make (see tcp.Forwarder).
+// machine tries to make (see tcp.Forwarder), in a goroutine of its own for
+// each. The connection is asked about before the handshake is answered
+// (section 4.1): the repeats of its SYN are passed over while the answer
+// waits, and the answer is kept with the connection.
 func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 	id := r.ID()
 	dst, okDst := addrPort(id.LocalAddress, id.LocalPort)
-	_, okWho := addrPort(id.RemoteAddress, id.RemotePort)
+	src, okWho := addrPort(id.RemoteAddress, id.RemotePort)
 	if !okDst || !okWho {
 		r.Complete(true) // says no with a reset
 		return
@@ -1153,6 +1212,65 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 		r.Complete(true)
 		return
 	}
+	if l.opts.Decide == nil {
+		client := l.makeTCP(r, dst, nil)
+		if client == nil {
+			return
+		}
+		piped = true
+		l.workers.Add(1)
+		go func() {
+			defer l.workers.Done()
+			defer l.leave()
+			l.pipe(nil, client, dst)
+		}()
+		return
+	}
+	// The question (section 4.4). The place of the connections being made
+	// is the place of the wait: at most 128 of them wait, and a SYN
+	// beyond that is answered nothing, as it was.
+	closer := &tcpCloser{req: r}
+	q := Question{
+		ID: l.ids.new(), Proto: ProtoTCP,
+		Src: src.Addr(), SrcPort: src.Port(),
+		Dst: dst.Addr(), DstPort: dst.Port(),
+		Cancel: closer.Cancel,
+	}
+	answer := l.opts.Decide(q)
+	if !answer.Allow || closer.canceled() {
+		// Blocked, or the lists changed while the answer was on its way,
+		// and the connection was closed: it says no with a reset, so that
+		// the program of the machine reads "refused" at once (section
+		// 4.6).
+		closer.Cancel()
+		l.release(dst.Addr())
+		l.sayEnded(q)
+		return
+	}
+	client := l.makeTCP(r, dst, closer)
+	if client == nil {
+		l.sayEnded(q)
+		return
+	}
+	piped = true
+	l.workers.Add(1)
+	go func() {
+		defer l.workers.Done()
+		defer l.leave()
+		defer closer.gone()
+		defer l.sayEnded(q)
+		l.pipe(closer, client, dst)
+	}()
+}
+
+// makeTCP makes the client end of a connection of TCP that was allowed,
+// and answers the handshake. The socket is made for the address and keeps
+// it: the handshake and all that follow come to the socket, whether or not
+// the address is still the stack's. closer is what closes the connection
+// from outside, once it is made; nil is none. nil is the client when the
+// connection could not be made, and the request was completed then.
+func (l *Local) makeTCP(r *tcp.ForwarderRequest, dst netip.AddrPort,
+	closer *tcpCloser) *gonet.TCPConn {
 	var wq waiter.Queue
 	// This ends when the program has made the connection (three
 	// segments): the internet is dialed only for a connection that is
@@ -1163,23 +1281,25 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 	// still the stack's.
 	l.release(dst.Addr())
 	if err != nil {
-		r.Complete(true)
-		return
+		if closer == nil || !closer.canceled() {
+			r.Complete(true) // says no with a reset
+		}
+		return nil
 	}
 	r.Complete(false)
-	piped = true
-	l.workers.Add(1)
-	go func() {
-		defer l.workers.Done()
-		defer l.leave()
-		l.pipe(gonet.NewTCPConn(&wq, ep), dst)
-	}()
+	client := gonet.NewTCPConn(&wq, ep)
+	if closer != nil {
+		closer.made(client)
+	}
+	return client
 }
 
 // pipe joins the connection of the program (the client end) to one to
 // the internet, and ends when both sides do, or when nothing crosses it
-// for TCPIdle.
-func (l *Local) pipe(client *gonet.TCPConn, dst netip.AddrPort) {
+// for TCPIdle. closer is what closes the connection from outside, and
+// what is told of the end to the internet, so that a close from outside
+// closes both; nil is none.
+func (l *Local) pipe(closer *tcpCloser, client *gonet.TCPConn, dst netip.AddrPort) {
 	defer client.Close()
 	ctx, cancel := context.WithTimeout(l.ctx, dialTimeout)
 	upstream, err := l.opts.Dial(ctx, network("tcp", dst.Addr()), dst)
@@ -1190,6 +1310,9 @@ func (l *Local) pipe(client *gonet.TCPConn, dst netip.AddrPort) {
 			l.lose6(dst.Addr())
 		}
 		return
+	}
+	if closer != nil {
+		closer.dialing(upstream)
 	}
 	if !l.track(upstream) {
 		return
@@ -1253,9 +1376,19 @@ func (l *Local) closeRead(c net.Conn) {
 	}
 }
 
+// datagramOfFlow is a datagram of a flow of UDP that was read while the
+// question of the flow waited, and is kept for the flow.
+type datagramOfFlow struct {
+	data []byte
+	addr net.Addr
+}
+
 // acceptUDP is asked by the stack for the first packet of a program of the
-// machine to an address and port (see udp.Forwarder): a flow. It always
-// says that the packet was taken, so that the stack sends no ICMP.
+// machine to an address and port (see udp.Forwarder): a flow. It is asked
+// where the stack takes packets in, and says that the packet was taken
+// at once, whatever becomes of the flow: the question of the flow is
+// asked in the goroutine of the flow, and nothing waits here (section
+// 4.5).
 func (l *Local) acceptUDP(r *udp.ForwarderRequest) bool {
 	id := r.ID()
 	dst, okDst := addrPort(id.LocalAddress, id.LocalPort)
@@ -1283,20 +1416,64 @@ func (l *Local) acceptUDP(r *udp.ForwarderRequest) bool {
 		l.leave()
 		return true
 	}
+	client := gonet.NewUDPConn(&wq, ep)
 	l.workers.Add(1)
 	go func() {
 		defer l.workers.Done()
 		defer l.leave()
 		defer l.release(dst.Addr())
-		l.relayUDP(gonet.NewUDPConn(&wq, ep), src, dst)
+		l.relayUDP(client, src, dst)
 	}()
 	return true
 }
 
 // relayUDP carries a flow of UDP between the program and the internet,
-// until neither sends for a while.
-func (l *Local) relayUDP(client net.PacketConn, src, dst netip.AddrPort) {
+// until neither sends for a while. The question of the flow is asked
+// first, and the first datagrams of the flow are kept while the answer
+// waits: at most 8 of them, and what comes beyond is dropped; the queue
+// of the endpoint holds what waits behind them (section 4.5).
+func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 	defer client.Close()
+
+	// The reader of the flow, and what was decided of it. Until the
+	// answer is there, the reader keeps at most keptDatagrams of the
+	// datagrams in kept, and drops what comes beyond; after, it hands
+	// every one over, and waits when the relay is slower than the flow.
+	// It is nil for a stack that decides of nothing: the relay reads the
+	// client itself then, as it did before part 3.
+	var (
+		kept    chan datagramOfFlow
+		decided atomic.Bool
+		asked   Question
+	)
+	if l.opts.Decide != nil {
+		kept = make(chan datagramOfFlow, keptDatagrams)
+		l.workers.Add(1)
+		go func() {
+			defer l.workers.Done()
+			l.readFlow(client, kept, &decided)
+		}()
+
+		asked = Question{
+			ID: l.ids.new(), Proto: ProtoUDP,
+			Src: src.Addr(), SrcPort: src.Port(),
+			Dst: dst.Addr(), DstPort: dst.Port(),
+			Cancel: sync.OnceFunc(func() { client.Close() }),
+		}
+		// At most 64 flows wait (section 4.5). Without a place, the
+		// question is asked bounded, and is answered at once.
+		asked.Bounded = !l.beginUDPWait()
+		answer := l.opts.Decide(asked)
+		if !asked.Bounded {
+			l.endUDPWait()
+		}
+		if !answer.Allow {
+			l.sayEnded(asked)
+			return // the close of the client ends the reader
+		}
+		decided.Store(true)
+		defer l.sayEnded(asked)
+	}
 	family := &net.UDPAddr{IP: net.IPv4zero}
 	if dst.Addr().Is6() {
 		family = &net.UDPAddr{IP: net.IPv6zero}
@@ -1339,13 +1516,23 @@ func (l *Local) relayUDP(client net.PacketConn, src, dst netip.AddrPort) {
 			backend.SetDeadline(time.Now())
 			done <- struct{}{}
 		}()
-		fromClient := datagrams{conn: client, buf: make([]byte, udpLeast)}
-		for {
-			data, _, err := fromClient.read()
-			if err != nil {
-				return
+		if kept == nil {
+			fromClient := datagrams{conn: client, buf: make([]byte, udpLeast)}
+			for {
+				data, _, err := fromClient.read()
+				if err != nil {
+					return
+				}
+				if _, err := backend.WriteTo(data, to); err != nil {
+					return
+				}
+				extend()
 			}
-			if _, err := backend.WriteTo(data, to); err != nil {
+		}
+		// What was kept while the question waited goes on first, and what
+		// the reader hands over after it.
+		for dg := range kept {
+			if _, err := backend.WriteTo(dg.data, to); err != nil {
 				return
 			}
 			extend()
@@ -1379,6 +1566,37 @@ func (l *Local) relayUDP(client net.PacketConn, src, dst netip.AddrPort) {
 	}()
 	<-done
 	<-done
+}
+
+// readFlow reads what the program sends into a flow of UDP, and hands it
+// over in kept. Until decided is said, it keeps at most what kept takes,
+// and drops what comes beyond; after, it waits for room, as the relay is
+// the one that takes then. It ends when the endpoint does, and kept is
+// closed with it.
+func (l *Local) readFlow(client *gonet.UDPConn, kept chan datagramOfFlow,
+	decided *atomic.Bool) {
+	buf := make([]byte, udpMost)
+	for {
+		n, addr, err := client.ReadFrom(buf)
+		if err != nil {
+			close(kept)
+			return
+		}
+		// The buffer of the read is used again: the datagram is copied.
+		data := make([]byte, n)
+		copy(data, buf[:n])
+		dg := datagramOfFlow{data: data, addr: addr}
+		if decided.Load() {
+			kept <- dg
+			continue
+		}
+		select {
+		case kept <- dg:
+		default:
+			// What comes beyond the kept datagrams is dropped, while the
+			// question waits (section 4.5).
+		}
+	}
 }
 
 // datagrams reads one way of a flow of UDP. The buffer is small at first

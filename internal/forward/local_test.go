@@ -322,11 +322,11 @@ func TestTheLimitsForAllStay(t *testing.T) {
 		t.Errorf("a %dth flow is open for all together; want stopped there", maxFlows+1)
 	}
 	for id := 0; id < maxEchoFlows; id++ {
-		if _, ok := r.l.rememberEcho(machine, uint16(id), web); !ok {
+		if _, flow, _ := r.l.rememberEcho(machine, uint16(id), web); flow == nil {
 			t.Fatalf("ping %d for all together is refused; want room for %d", id+1, maxEchoFlows)
 		}
 	}
-	if _, ok := r.l.rememberEcho(machine, maxEchoFlows, web); ok {
+	if _, flow, _ := r.l.rememberEcho(machine, maxEchoFlows, web); flow != nil {
 		t.Errorf("a %dth ping is open for all together; want stopped there", maxEchoFlows+1)
 	}
 }

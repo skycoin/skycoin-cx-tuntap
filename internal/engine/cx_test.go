@@ -69,6 +69,44 @@ func standInCX(args []string) int {
 				fmt.Println("answer: " + lines.Text())
 			}
 			return 0
+		case filepath.Base(args[n]) == "one.cx" || filepath.Base(args[n]) == "two.cx":
+			// The instances of the tests of part 3 that only run.
+			time.Sleep(time.Hour)
+			return 0
+		case filepath.Base(args[n]) == "decide.cx":
+			// The instance that decides, for the tests of part 3. Its
+			// first argument says what it answers: "accept", "block",
+			// "deaf" (nothing, and it does not read), "slow" (accept,
+			// after a moment), "forward" (a place that is refused).
+			what := "accept"
+			for _, arg := range args[n+1:] {
+				if word := strings.TrimPrefix(arg, "++"); word != "" {
+					what = word
+				}
+			}
+			lines := bufio.NewScanner(os.Stdin)
+			for lines.Scan() {
+				line := lines.Text()
+				if !strings.HasPrefix(line, "ask ") {
+					continue
+				}
+				number, _, _ := strings.Cut(line[len("ask "):], " ")
+				switch what {
+				case "deaf":
+					// Nothing, and nothing any more: it does not read on.
+					time.Sleep(time.Hour)
+				case "slow":
+					time.Sleep(500 * time.Millisecond)
+					fmt.Printf("@tuntap answer %s accept\n", number)
+				case "block":
+					fmt.Printf("@tuntap answer %s block\n", number)
+				case "forward":
+					fmt.Printf("@tuntap answer %s forward 192.0.2.7 8443\n", number)
+				default:
+					fmt.Printf("@tuntap answer %s accept\n", number)
+				}
+			}
+			return 0
 		default:
 			return 0
 		}

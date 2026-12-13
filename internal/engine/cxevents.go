@@ -97,13 +97,19 @@ func (e *Engine) look(kinds []string) picture {
 	return now
 }
 
-// connWords is an entry of the connection table as an event says it: the
-// verdict, the direction, the protocol, and the two ends with their
-// ports. It is what "conns" shows, and no content of a packet. A port is
-// 0 where the protocol has none.
+// connWords is an entry of the connection table as an event says it: who
+// decided, the direction, the protocol, and the two ends with their ports.
+// It is what "conns" shows, and no content of a packet. A port is 0 where
+// the protocol has none. The fields and their order are what they were;
+// the word of the verdict says who decided (M-Fixing, section 4.6): the
+// allow list, the deny list, the default, or the name of the instance.
 func connWords(c filter.Conn) string {
+	verdict := c.Verdict.String()
+	if c.By != "" {
+		verdict = c.By
+	}
 	return strings.Join([]string{
-		c.Verdict.String(), c.Direction.String(), filter.ProtocolName(c.Proto),
+		verdict, c.Direction.String(), filter.ProtocolName(c.Proto),
 		c.Src.String(), strconv.Itoa(int(c.SrcPort)),
 		c.Dst.String(), strconv.Itoa(int(c.DstPort)),
 	}, " ")

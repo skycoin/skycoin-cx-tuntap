@@ -327,8 +327,10 @@ func TestAPacketOfTheMachineCrossesTheStackAndItsAnswerComesBack(t *testing.T) {
 		said = append(said, fmt.Sprintf("%s %s %s %s:%d->%s:%d x%d", c.Verdict, c.Direction,
 			c.Protocol, c.Src, c.SrcPort, c.Dst, c.DstPort, c.Packets))
 	}
-	for _, line := range []string{"allow out tcp 10.10.0.2:40000->203.0.113.5:80",
-		"allow in tcp 203.0.113.5:80->10.10.0.2:40000"} {
+	// One entry for the connection, with what was decided of it and by
+	// whom, and the packets of both ways counted into it (M-Fixing, part
+	// 3, section 4.6).
+	for _, line := range []string{"allow out tcp 10.10.0.2:40000->203.0.113.5:80 x6"} {
 		if !hasLine(said, line) {
 			t.Errorf("the table has no line %q: %v", line, said)
 		}

@@ -1,0 +1,116 @@
+package main
+
+import "sys/os"
+import "sys/string"
+
+var line [512]ui8
+
+// Decides of every connection that the lists do not name, by the port of
+// the end that it goes to, as
+//   tuntap cx add -control decide decide-by-port examples/decide.cx
+//
+// A question is a line on the input, "ask <number> out <protocol> <source>
+// <source port> <destination> <destination port>", and the answer is a line
+// on the output, "@tuntap answer <number> accept" or "@tuntap answer
+// <number> block". The first packet of the connection waits for the answer,
+// for at most the time limit, and the answer is kept with the connection:
+// the question is asked once (docs/design/M-Fixing.md, section 4).
+//
+// What is accepted: a ping, a name asked of a server of names (53), plain
+// HTTP (80) and HTTPS (443). What is blocked: everything else, and the
+// program of the machine that asked reads "refused" at once. An
+// administrator can say the same with the lists, and what a rule of the
+// lists says stands over what is answered here: the deny list first, then
+// the allow list, then this program (section 4.2).
+//
+// This program connects to nothing itself. One that does would be asked
+// about its own connections while it waits in its connect, and would get
+// nothing: the places that such a program connects to belong on the allow
+// list (section 4.7).
+func main() { global line
+	var length i32
+	var count i32
+	var i i32
+	var spaces i32
+	var space ui8
+	var proto []ui8
+	var port []ui8
+
+	space = 32UB
+	for count >= 0 {
+		length = os.InputLineRead(line)
+		if length < 0 {
+			printf("decided of %d connections\n", count)
+			os.Exit(0)
+		}
+		// The words of the question: the number after the first space, the
+		// protocol after the third, and the port at the other end after
+		// the seventh. A question has seven spaces, and the word after the
+		// space of the number n is the word n+1.
+		spaces = 0
+		proto = []ui8{}
+		port = []ui8{}
+		for i = 0; i < length; i++ {
+			if line[i] != space {
+				if spaces == 3 {
+					proto = append(proto, line[i])
+				}
+				if spaces == 7 {
+					port = append(port, line[i])
+				}
+				continue
+			}
+			spaces++
+			if spaces > 7 {
+				break
+			}
+		}
+		if spaces < 7 {
+			printf("@tuntap answer %s block\n", string.StringOfBytes(word(line, 1, space, length)))
+			continue
+		}
+		if accept(string.StringOfBytes(proto), string.StringOfBytes(port)) {
+			printf("@tuntap answer %s accept\n", string.StringOfBytes(word(line, 1, space, length)))
+		} else {
+			printf("@tuntap answer %s block\n", string.StringOfBytes(word(line, 1, space, length)))
+		}
+		count++
+	}
+}
+
+// word is the word of the question that is after the space of the number
+// n: word(question, 1, ...) is the second word, the number of the
+// question.
+func word(question [512]ui8, n i32, space ui8, length i32) []ui8 {
+	var i i32
+	var spaces i32
+	var out []ui8
+	spaces = 0
+	for i = 0; i < length; i++ {
+		if question[i] == space {
+			spaces++
+			if spaces > n {
+				return out
+			}
+			continue
+		}
+		if spaces == n {
+			out = append(out, question[i])
+		}
+	}
+	return out
+}
+
+// accept says what the example says of a protocol and a port at the other
+// end: a ping, 53, 80 and 443.
+func accept(proto str, port str) bool {
+	if string.EqualityByByteValue(proto, "icmp") {
+		return true
+	}
+	if string.EqualityByByteValue(port, "53") ||
+		string.EqualityByByteValue(port, "80") ||
+		string.EqualityByByteValue(port, "443") {
+		return true
+	}
+	return false
+}

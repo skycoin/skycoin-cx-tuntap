@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"net"
 	"net/netip"
+	"slices"
 	"time"
 
 	"gvisor.dev/gvisor/pkg/tcpip"
@@ -59,6 +60,22 @@ type echoFlow struct {
 	id     uint16     // the id its ping uses
 	dst    netip.Addr // what is pinged
 	at     time.Time  // when it last asked
+	// asking says that the question of the flow waits: the repeats of its
+	// request are dropped, and the request is not sent on yet (part 3,
+	// section 4.5). It is asked from a goroutine of the relay, so that
+	// the read of the adapter waits for nothing.
+	asking bool
+	// waiting says that the flow holds a place of the pings that wait.
+	waiting bool
+	// canceled says that the connection was closed by who decided: the
+	// requests and the answers of the flow are dropped from here on.
+	canceled bool
+	// ended says that the engine was told that the connection ended, so
+	// that it is said once.
+	ended bool
+	// q is the question of the flow. ID is 0 for a stack that decides of
+	// nothing.
+	q Question
 }
 
 // echoKey is a ping as the one who sent it knows it.
@@ -110,6 +127,13 @@ func isPortProtocol(protocol byte) bool {
 
 // echoRequest sends an echo request on, in the name of the machine. packet
 // is the whole packet that came from the adapter.
+//
+// The question of a new flow is asked here (part 3, section 4.1). A
+// bounded question is asked in this turn: it is answered from the lists
+// and the default alone, and answers at once. One that waits for a
+// program is asked from a goroutine of the relay, and the request is kept
+// until the answer is there; the repeats of the request are dropped while
+// it waits.
 func (l *Local) echoRequest(packet []byte) {
 	client, dst, id, seq, payload, ok := echoOf(packet, echoRequest)
 	if !ok || l.forbidden(dst) {
@@ -122,9 +146,55 @@ func (l *Local) echoRequest(packet []byte) {
 	if !ok {
 		return
 	}
-	ours, ok := l.rememberEcho(client, id, dst)
-	if !ok {
+	// The buffer of the adapter is used again: what the request carried is
+	// kept for the question and for the send.
+	kept := slices.Clone(payload)
+	ours, flow, fresh := l.rememberEcho(client, id, dst)
+	if flow == nil {
 		return // no room: this ping is dropped
+	}
+	if !fresh {
+		// The flow is decided already, or its question waits: a repeat is
+		// dropped while it does.
+		l.mu.Lock()
+		busy := flow.asking || flow.canceled
+		l.mu.Unlock()
+		if busy {
+			return
+		}
+		l.sendEcho(socket, flow, ours, seq, kept)
+		return
+	}
+	if l.opts.Decide == nil {
+		l.sendEcho(socket, flow, ours, seq, kept)
+		return
+	}
+	if flow.q.Bounded {
+		// Answered at once, in this turn (Question.Bounded): the lists and
+		// the default are asked, and no program.
+		answer := l.opts.Decide(flow.q)
+		l.echoDecided(flow, answer)
+		if answer.Allow {
+			l.sendEcho(socket, flow, ours, seq, kept)
+		}
+		return
+	}
+	q := flow.q
+	go func() {
+		answer := l.opts.Decide(q)
+		l.echoDecided(flow, answer)
+		if answer.Allow && !l.echoCanceled(flow) {
+			l.sendEcho(l.echoSocketIfOpen(), flow, ours, seq, kept)
+		}
+	}()
+}
+
+// sendEcho sends a request of a flow on, with the id the stack uses for
+// it. The flow must not be asking any more, and must not be canceled.
+func (l *Local) sendEcho(socket net.PacketConn, flow *echoFlow, ours uint16,
+	seq uint16, payload []byte) {
+	if socket == nil || l.echoCanceled(flow) {
+		return
 	}
 	message := make([]byte, 8+len(payload))
 	message[0] = echoRequest
@@ -132,9 +202,81 @@ func (l *Local) echoRequest(packet []byte) {
 	binary.BigEndian.PutUint16(message[6:8], seq)
 	copy(message[8:], payload)
 	binary.BigEndian.PutUint16(message[2:4], checksumOf(message))
-	if _, err := socket.WriteTo(message, &net.IPAddr{IP: net.IP(bytes4(dst))}); err != nil && !l.isClosed() {
+	if _, err := socket.WriteTo(message, &net.IPAddr{IP: net.IP(bytes4(flow.dst))}); err != nil && !l.isClosed() {
 		l.echoFailed(err)
 	}
+}
+
+// echoCanceled says whether the flow was closed by who decided.
+func (l *Local) echoCanceled(flow *echoFlow) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return flow.canceled
+}
+
+// echoDecided is what was decided of the flow, where the answer is there:
+// the repeats of its request go on from here, or nothing of it does.
+func (l *Local) echoDecided(flow *echoFlow, answer Answer) {
+	l.mu.Lock()
+	if flow.waiting {
+		flow.waiting = false
+		l.waitingEcho--
+	}
+	flow.asking = false
+	if flow.canceled {
+		// The connection was closed while the answer was on its way: what
+		// comes late says nothing.
+		answer.Allow = false
+	}
+	if !answer.Allow {
+		flow.canceled = true
+	}
+	l.mu.Unlock()
+	if !answer.Allow {
+		l.echoEnded(flow)
+	}
+}
+
+// echoEnded says the engine that the connection of the flow ended, once.
+func (l *Local) echoEnded(flow *echoFlow) {
+	l.mu.Lock()
+	said := flow.q.ID != 0 && !flow.ended
+	flow.ended = true
+	q := flow.q
+	l.mu.Unlock()
+	if said {
+		l.sayEnded(q)
+	}
+}
+
+// echoSocketIfOpen is the socket of the relay, when it is open. The
+// goroutine of a question uses it, for the socket may have been closed
+// while the answer waited.
+func (l *Local) echoSocketIfOpen() net.PacketConn {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.echo.socket
+}
+
+// cancelEcho closes the flow for who decided: its requests and its answers
+// are dropped from here on, and the engine is told that it ended.
+func (l *Local) cancelEcho(flow *echoFlow) {
+	l.mu.Lock()
+	if flow.canceled {
+		l.mu.Unlock()
+		return
+	}
+	flow.canceled = true
+	if flow.waiting {
+		flow.waiting = false
+		l.waitingEcho--
+	}
+	if flow.asking {
+		// The answer is still on its way; it says nothing then.
+		flow.asking = false
+	}
+	l.mu.Unlock()
+	l.echoEnded(flow)
 }
 
 // echoSocket is the socket of the relay, and opens it the first time it
@@ -212,25 +354,40 @@ func (l *Local) echoReply(data []byte, from net.Addr) {
 }
 
 // rememberEcho is the id the stack uses for a ping: the one it has
-// already, or a new one. false when there is no room for a ping.
-func (l *Local) rememberEcho(client netip.Addr, id uint16, dst netip.Addr) (uint16, bool) {
+// already, or a new one. flow is nil when there is no room for a ping, and
+// fresh says whether the flow is a new one, whose question is to be asked.
+// A new flow takes its question, and a place of the pings that wait when
+// there is one: without one, the question is asked bounded (Question.
+// Bounded), and is answered at once.
+func (l *Local) rememberEcho(client netip.Addr, id uint16, dst netip.Addr) (ours uint16, flow *echoFlow, fresh bool) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
+	var said []Question
 	r := &l.echo
 	if r.flows == nil {
 		r.flows = map[uint16]*echoFlow{}
 		r.ids = map[echoKey]uint16{}
 	}
-	if time.Since(r.swept) >= echoSweepEvery {
-		r.sweep()
+	for _, gone := range r.sweep() {
+		if q, said2 := l.takeEnded(gone); said2 {
+			said = append(said, q)
+		}
 	}
 	key := echoKey{client, id, dst}
 	if ours, ok := r.ids[key]; ok {
-		r.flows[ours].at = time.Now()
-		return ours, true
+		flow := r.flows[ours]
+		flow.at = time.Now()
+		l.mu.Unlock()
+		for _, q := range said {
+			l.sayEnded(q)
+		}
+		return ours, flow, false
 	}
 	if len(r.flows) >= maxEchoFlows {
-		return 0, false
+		l.mu.Unlock()
+		for _, q := range said {
+			l.sayEnded(q)
+		}
+		return 0, nil, false
 	}
 	for range echoIDLast - echoIDFirst + 1 {
 		// The ids go round, so that one that was just forgotten is not
@@ -241,36 +398,82 @@ func (l *Local) rememberEcho(client netip.Addr, id uint16, dst netip.Addr) (uint
 		ours := r.next
 		r.next++
 		if _, taken := r.flows[ours]; !taken {
-			r.flows[ours] = &echoFlow{client: client, id: id, dst: dst, at: time.Now()}
+			flow := &echoFlow{client: client, id: id, dst: dst, at: time.Now()}
+			if l.opts.Decide != nil {
+				flow.asking = true
+				flow.q = Question{
+					ID:    uint64(ours),
+					Proto: ProtoICMP,
+					Src:   client, SrcPort: 0,
+					Dst: dst, DstPort: 0,
+				}
+				// At most 16 pings wait (section 4.5). Without a place,
+				// the question is asked bounded, and is answered at once.
+				if l.waitingEcho < maxWaitingEcho {
+					l.waitingEcho++
+					flow.waiting = true
+				} else {
+					flow.q.Bounded = true
+				}
+				flow.q.Cancel = func() { l.cancelEcho(flow) }
+			}
+			r.flows[ours] = flow
 			r.ids[key] = ours
-			return ours, true
+			l.mu.Unlock()
+			for _, q := range said {
+				l.sayEnded(q)
+			}
+			return ours, flow, true
 		}
 	}
-	return 0, false
+	l.mu.Unlock()
+	for _, q := range said {
+		l.sayEnded(q)
+	}
+	return 0, nil, false
+}
+
+// takeEnded says that a flow that is forgotten ended, and gives its
+// question for the engine to be told. The second is false when the engine
+// is to be told nothing. The mutex is held.
+func (l *Local) takeEnded(flow *echoFlow) (Question, bool) {
+	said := flow.q.ID != 0 && !flow.ended
+	flow.ended = true
+	if flow.waiting {
+		flow.waiting = false
+		l.waitingEcho--
+	}
+	return flow.q, said
 }
 
 // pingOf is the ping that an answer with the id ours is for, when the
-// answer comes from where the ping went.
+// answer comes from where the ping went. A flow that was closed by who
+// decided, or whose request was not sent on yet, takes nothing.
 func (l *Local) pingOf(ours uint16, origin netip.Addr) (echoFlow, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	flow, ok := l.echo.flows[ours]
-	if !ok || flow.dst != origin {
+	if !ok || flow.dst != origin || flow.canceled || flow.asking {
 		return echoFlow{}, false
 	}
 	flow.at = time.Now()
 	return *flow, true
 }
 
-// sweep forgets the pings that are idle.
-func (r *echoRelay) sweep() {
+// sweep forgets the pings that are idle, and gives them back, so that the
+// one who holds the mutex says the engine of those that had a question.
+// The mutex is held.
+func (r *echoRelay) sweep() []*echoFlow {
 	r.swept = time.Now()
+	var gone []*echoFlow
 	for ours, flow := range r.flows {
 		if time.Since(flow.at) >= echoIdle {
 			delete(r.flows, ours)
 			delete(r.ids, echoKey{flow.client, flow.id, flow.dst})
+			gone = append(gone, flow)
 		}
 	}
+	return gone
 }
 
 // echoFailed says what went wrong with the socket, at most once in

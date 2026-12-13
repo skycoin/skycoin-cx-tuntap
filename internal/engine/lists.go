@@ -119,6 +119,11 @@ func (e *Engine) changeRule(ctx context.Context, list api.List, text string,
 	if live {
 		e.log.Printf("%s %s: the rule %s is %s in the filter and in config.json",
 			list, verb, rule, said)
+		// The open connections are asked of the lists again (M-Fixing,
+		// section 4.1): what the deny list names now is closed, and what
+		// the allow list had accepted, and that no rule names any more,
+		// is closed too.
+		e.reask()
 	} else {
 		e.log.Printf("%s %s: the rule %s is %s in config.json; the adapter is "+
 			"down, and the filter gets it at the next \"up\"", list, verb, rule, said)
@@ -152,6 +157,9 @@ func (e *Engine) Conns() []api.Conn {
 			DstPort:   c.DstPort,
 			Fragment:  c.Fragment,
 			ICMP:      c.ICMPText(),
+			// By is who decided (M-Fixing, section 4.6): the allow list,
+			// the deny list, the default, or the name of the instance.
+			By:        c.By,
 			FirstSeen: c.FirstSeen.UTC().Format(time.RFC3339),
 			LastSeen:  c.LastSeen.UTC().Format(time.RFC3339),
 			Packets:   c.Packets,

@@ -29,10 +29,14 @@ const (
 	ControlLists = "lists"
 	// ControlTunnel: the program may bring the tunnel up and down.
 	ControlTunnel = "tunnel"
+	// ControlDecide: the program decides of every connection that the
+	// lists do not name (M-Fixing, part 3, section 4.3). One instance
+	// that has it runs at a time.
+	ControlDecide = "decide"
 )
 
 // controlWords are the words, in the order in which they are said.
-var controlWords = []string{ControlStatus, ControlLists, ControlTunnel}
+var controlWords = []string{ControlStatus, ControlLists, ControlTunnel, ControlDecide}
 
 // The limits of the commands.
 const (
@@ -218,13 +222,16 @@ func short(answer string) string {
 // asks is the writer that the output of a process goes through when its
 // instance has a control. Every byte goes on to the log of the instance
 // as it is. Each whole line that begins with the prefix is a command
-// besides.
+// besides, or an answer of the one that decides (ask.go).
 //
 // One goroutine writes here: the one that copies the output of the
 // process.
 type asks struct {
 	log   io.Writer
 	asker *asker
+	// answers takes the answers of the program, for the instance that
+	// decides. It is never nil when asker is not.
+	answers *answering
 	// line is the line that is not whole yet, as far as it may be a
 	// command: no more than the prefix and the longest command.
 	line []byte
@@ -256,7 +263,9 @@ func (w *asks) Write(p []byte) (int, error) {
 }
 
 // whole is called at the end of a line: a line that began with the prefix
-// is given on as a command.
+// is a command, or an answer of the one that decides. An answer does not
+// go through the queue of the commands, which takes ten a second: it goes
+// to who waits for its number (section 4.4).
 func (w *asks) whole() {
 	line, skip, long := w.line, w.skip, w.long
 	w.line, w.skip, w.long = w.line[:0], false, false
@@ -264,5 +273,19 @@ func (w *asks) whole() {
 		return
 	}
 	command := strings.TrimSuffix(string(line[len(CommandPrefix):]), "\r")
-	w.asker.asked(command, long || len(command) > MaxCommand)
+	tooLong := long || len(command) > MaxCommand
+	if rest, is := strings.CutPrefix(command, answerWord); is {
+		// "answer <number> <place> ..." (section 4.4). A number that
+		// cannot be read is an answer for none.
+		word, rest2, _ := strings.Cut(rest, " ")
+		number, err := strconv.ParseUint(word, 10, 64)
+		if err != nil {
+			w.answers.unknown(time.Now(),
+				"error answer "+strconv.Quote(word)+" is no number")
+			return
+		}
+		w.answers.got(number, rest2, tooLong)
+		return
+	}
+	w.asker.asked(command, tooLong)
 }

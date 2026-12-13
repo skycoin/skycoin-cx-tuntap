@@ -17,7 +17,7 @@ import (
 // brings a file of the old version to the new one (playbook, section 5.5).
 // That step is in ParseConfig: it reads every version from
 // firstConfigVersion on.
-const ConfigVersion = 12
+const ConfigVersion = 13
 
 // firstConfigVersion is the oldest version of config.json that this
 // program reads. Version 1 is that of M1 and M2: it has no lists, so a
@@ -47,7 +47,11 @@ const ConfigVersion = 12
 // and so are "remote" of a CX instance and "remote_port" of "cx". A file
 // of version 11 or older is read: what it says of the tunnel is left out,
 // its lists and its CX instances are kept, and Config.LeftOut says what
-// was left out.
+// was left out. Version 13 (M-Fixing, part 3) adds the word "decide" of
+// the control of a CX instance, and "cx.ask_ms", the time limit of the
+// answer of a program that decides: a file of version 12 or older is read
+// as it is, for it has neither; an instance without the word decides
+// nothing, and the time limit is 2 s then.
 const firstConfigVersion = 1
 
 // firstNoTunnelVersion is the first version whose file says nothing of a
@@ -281,6 +285,9 @@ func (c Config) Validate() error {
 	}
 	if err := c.Filter.Rules().Check(); err != nil {
 		return invalidErr(err)
+	}
+	if err := c.CX.validate(); err != nil {
+		return err
 	}
 	if len(c.CX.Instances) > MaxCXInstances {
 		return invalid(`"cx" has %d instances, and at most %d are allowed`,
@@ -646,6 +653,10 @@ func (c *Config) normalize() {
 	slices.SortFunc(c.Filter.Allow, compareRules)
 	slices.SortFunc(c.Filter.Deny, compareRules)
 
+	// "cx.ask_ms" is written as it is given, and 2000 when it is not
+	// (M-Fixing, part 3, section 4.5).
+	c.CX = c.CX.filled()
+
 	dns := make([]netip.Addr, 0, len(c.DNS))
 	for _, server := range c.DNS {
 		server = server.WithZone("")
@@ -724,6 +735,12 @@ func (c Config) MarshalJSON() ([]byte, error) {
 	}
 	if len(out.Filter.Deny) == 0 {
 		out.Filter.Deny = []Rule{}
+	}
+	// The time limit is written as it is, and not at all when it is what
+	// a file without it says (M-Fixing, part 3, section 4.5): what an
+	// administrator reads is what he wrote.
+	if out.CX.AskMs == AskMsDefault {
+		out.CX.AskMs = 0
 	}
 	instances := make([]CXInstance, 0, len(out.CX.Instances))
 	for _, instance := range out.CX.Instances {

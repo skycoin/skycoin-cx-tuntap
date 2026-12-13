@@ -103,6 +103,12 @@ func (t *adapterStack) Start(dev tun.Device) error {
 		return errors.Join(err, dev.Close())
 	}
 	flt.Carry(l)
+	if t.o.Decide != nil {
+		// The connections are decided one by one (part 3): the filter asks
+		// the deny list alone of every packet, and keeps what was decided
+		// in its table.
+		flt.DecideConnections()
+	}
 	if err := l.Start(); err != nil {
 		return errors.Join(err, l.Close())
 	}

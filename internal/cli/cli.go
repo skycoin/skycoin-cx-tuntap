@@ -657,8 +657,15 @@ func printConns(w io.Writer, conns []api.Conn) error {
 	fmt.Fprintln(tw, "Verdict\tDir\tProtocol\tSource\tDestination\t"+
 		"First seen\tLast seen\tPackets\tBytes")
 	for _, c := range conns {
+		// What the column says is what happened to the connection: what a
+		// rule of the lists said of it, or who decided of it (M-Fixing,
+		// part 3, section 4.6).
+		verdict := c.Verdict
+		if c.By != "" {
+			verdict = c.By
+		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n",
-			c.Verdict, c.Direction, protocolOf(c),
+			verdict, c.Direction, protocolOf(c),
 			endPoint(c.Src, c.SrcPort), endPoint(c.Dst, c.DstPort),
 			ago(c.FirstSeen), ago(c.LastSeen), c.Packets, size(c.Bytes))
 	}

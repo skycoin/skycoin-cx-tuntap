@@ -3,6 +3,7 @@ package filter
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"sync/atomic"
 	"time"
@@ -19,6 +20,16 @@ import (
 // way back. A packet that is dropped is gone before the other side sees
 // it.
 //
+// The filter judges by packet, or by connection (DecideConnections). By
+// packet, every packet is asked of both lists and the default, and the
+// table has an entry for each direction and verdict. By connection, the
+// filter asks the deny list alone of every packet; what was decided of a
+// connection is told to it (Decided), the table has one entry for the
+// connection, and the packets of both directions are counted into it
+// (M-Fixing, part 3, sections 4.1 and 4.6). The connection of a packet
+// that was never decided is not in the table: a packet that belongs to no
+// connection that the stack took goes nowhere.
+//
 // A Device is safe for use from more than one goroutine.
 type Device struct {
 	dev    tun.Device
@@ -32,7 +43,31 @@ type Device struct {
 	// carrier is what stands behind the adapter (see Carrier). nil: then
 	// nothing is asked, and every packet that the lists passed crosses.
 	carrier atomic.Pointer[carrierBox]
-	table   *table
+	// byConnection says that what stands behind the adapter decides by
+	// connection (DecideConnections): the filter asks the deny list alone
+	// of every packet, and the table keeps what was decided.
+	byConnection atomic.Bool
+	table        *table
+}
+
+// Key is a connection as who decides names it: its protocol, and its two
+// ends as the question of it names them, the one of the machine first
+// (M-Fixing, part 3, section 4.4). The ports are 0 for a protocol that
+// has none.
+type Key struct {
+	Proto              uint8
+	Src, Dst           netip.Addr
+	SrcPort, DstPort   uint16
+	ICMPType, ICMPCode uint8
+}
+
+// key2 is the connection as the table keeps it.
+func (k Key) key2() connKey2 {
+	return connKey2{
+		proto: k.Proto, src: k.Src.Unmap(), dst: k.Dst.Unmap(),
+		srcPort: k.SrcPort, dstPort: k.DstPort,
+		icmpType: k.ICMPType, icmpCode: k.ICMPCode,
+	}
 }
 
 // Carrier is what stands behind the adapter: the stack of the program
@@ -60,6 +95,42 @@ type carrierBox struct{ carrier Carrier }
 // it (see Carrier). nil says that nothing is asked: the tests of the lists
 // alone do that. It is asked once, before the adapter is read.
 func (d *Device) Carry(c Carrier) { d.carrier.Store(&carrierBox{c}) }
+
+// DecideConnections makes the filter judge by connection, as part 3 of
+// M-Fixing has it: the deny list alone is asked of every packet, and what
+// is decided of a connection is told to the filter with Decided. It is
+// said once, before the adapter is read, and cannot be taken back: the
+// adapter of a program that decides is never judged by packet again.
+func (d *Device) DecideConnections() { d.byConnection.Store(true) }
+
+// Decided notes what was decided of the connection k: what happens to its
+// packets, and who decided. An entry is made for it, or what an entry of
+// the same connection said is changed. It is asked where the connection is
+// taken, and again when the lists changed and the decision stands.
+func (d *Device) Decided(k Key, allow bool, by string) {
+	d.table.decided(k.key2(), allow, by, time.Now())
+}
+
+// Verdicts says what the lists of the moment say of one end of a
+// connection: its address, its protocol and its port, as the question of
+// section 4.4 names them. denied says that the deny list names it, allowed
+// that the allow list does. What neither names gets the default, which the
+// one who decides knows.
+func (d *Device) Verdicts(dst netip.Addr, proto uint8, port uint16) (denied, allowed bool) {
+	set := d.rules.Load()
+	var p Packet
+	p.Proto, p.Dst, p.DstPort = proto, dst, port
+	remote := dst.Unmap()
+	return listed(set.deny, remote, &p, port), listed(set.allow, remote, &p, port)
+}
+
+// Default is the default of the lists of the moment: what a connection
+// that no rule names does. What a connection that is open does when the
+// default is changed by hand in the file is asked of it again at the next
+// "up", as the file says.
+func (d *Device) Default() Verdict {
+	return d.rules.Load().def
+}
 
 // carried says what stands behind the adapter, or nil when nothing does.
 func (d *Device) carried() Carrier {
@@ -198,6 +269,11 @@ func (d *Device) Write(bufs [][]byte, offset int) (int, error) {
 // table. dir says which way it goes, and so which address and which port
 // are the ones at the other end. counted says whether it is one of a
 // connection (Carrier).
+//
+// By connection (DecideConnections), the deny list alone is asked of the
+// packet, and the packet is counted into the entry of its connection, when
+// there is one: what was decided of the connection is in the table
+// already, and what was decided of no connection is counted nowhere.
 func (d *Device) passes(p *Packet, packet []byte, dir Direction,
 	set *ruleSet, now time.Time, counted bool) bool {
 	if err := p.Parse(packet); err != nil {
@@ -208,6 +284,13 @@ func (d *Device) passes(p *Packet, packet []byte, dir Direction,
 	remote := p.Dst
 	if dir == In {
 		remote = p.Src
+	}
+	if d.byConnection.Load() {
+		if listed(set.deny, remote, p, endPort(p, dir)) {
+			return false
+		}
+		d.table.counted(p, dir, now)
+		return true
 	}
 	verdict := set.verdict(remote, p, endPort(p, dir))
 	if counted {

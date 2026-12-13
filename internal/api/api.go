@@ -165,11 +165,17 @@ type RuleConfig struct {
 }
 
 // Conn is one entry of the connection table, as "conns" sends it (playbook,
-// M3). An entry is one direction of one connection, with the verdict that
-// its packets got.
+// M3). An entry is one connection, with what was decided of it and by whom
+// (M-Fixing, part 3); before that it was one direction of one connection,
+// with the verdict that its packets got.
 type Conn struct {
 	// Verdict is what the lists did with the packets: "allow" or "deny".
 	Verdict string `json:"verdict"`
+	// By is who decided of the connection, when somebody did: "allow",
+	// "deny", "default", or the name of the instance that decides. It is
+	// left out when the filter decided by packet, as before M-Fixing,
+	// part 3.
+	By string `json:"by,omitempty"`
 	// Direction is the way the packets went: "out" when they left the
 	// machine, "in" when they arrived.
 	Direction string `json:"direction"`

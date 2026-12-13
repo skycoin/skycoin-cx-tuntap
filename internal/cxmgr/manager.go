@@ -304,6 +304,29 @@ func (m *Manager) Start(name string) (Status, error) {
 	return m.start(inst)
 }
 
+// deciderRuns says whether another instance that decides runs, while the
+// one that is being started would decide too: one instance that decides
+// runs at a time (M-Fixing, part 3, section 4.3). Every way to start a
+// process comes through launch, which asks here: a start by hand, a run,
+// the autostart of the server, and the start again after an exit.
+func (m *Manager) deciderRuns(inst *instance) error {
+	if !slices.Contains(inst.def.Control, ControlDecide) {
+		return nil
+	}
+	for _, other := range m.instances {
+		if other == inst {
+			continue
+		}
+		if slices.Contains(other.def.Control, ControlDecide) &&
+			other.proc != nil && !other.proc.stop {
+			return fmt.Errorf("the instance %q decides already: "+
+				"one instance that decides runs at a time. Stop it first, "+
+				"with \"cx stop %q\"", other.def.Name, other.def.Name)
+		}
+	}
+	return nil
+}
+
 // Stop asks the process of the instance to end, waits for it up to
 // StopTimeout, and kills it then. The instance is "stopped" after it. An
 // instance that does not run only loses the restart that waited for it.

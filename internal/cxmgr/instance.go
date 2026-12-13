@@ -72,6 +72,15 @@ type instance struct {
 
 	// proc is the process while it runs or is stopped, and nil then.
 	proc *process
+	// pending are the questions that wait for their answer, by their
+	// number (ask.go). They are closed when the process ends: the
+	// connections get the default at once. nextAsk is the number that the
+	// next question takes. refusedQuestions counts what got the default
+	// for a full queue of questions, since saidRefusedAt.
+	pending          map[uint64]chan string
+	nextAsk          uint64
+	refusedQuestions int
+	saidRefusedAt    time.Time
 	// waiting says that the process ended by itself, and that its runner
 	// waits to start it again. wake is closed when that wait should end:
 	// a start by hand came, or a stop.
@@ -199,6 +208,9 @@ func (m *Manager) launch(inst *instance) (*process, error) {
 		return nil, errors.New("this server has no cx program to start an " +
 			"instance with: it was not told where cx is")
 	}
+	if err := m.deciderRuns(inst); err != nil {
+		return nil, err
+	}
 	if _, err := os.Stat(m.opts.Program); err != nil {
 		return nil, fmt.Errorf("the cx program is not next to the program of "+
 			"the server, where the build puts it: %w", err)
@@ -241,17 +253,21 @@ func (m *Manager) launch(inst *instance) (*process, error) {
 	}
 	// What the process is told, and what it may ask. A command is a line
 	// of its output, so the output goes through the one who reads them.
+	// An answer is a line of its output too, and goes through the one who
+	// gives it to who waits for it (ask.go).
 	var (
-		in     *input
-		asker  *asker
-		stdout io.Writer = log
+		in        *input
+		asker     *asker
+		answersOf *answering
+		stdout    io.Writer = log
 	)
 	if len(inst.def.Events) > 0 || len(inst.def.Control) > 0 {
 		in = newInput()
 	}
 	if len(inst.def.Control) > 0 {
 		asker = newAsker(inst.def.Name, inst.def.Control, in, m.log.Printf)
-		stdout = &asks{log: log, asker: asker}
+		answersOf = &answering{m: m, name: inst.def.Name, in: in, logf: m.log.Printf}
+		stdout = &asks{log: log, asker: asker, answers: answersOf}
 	}
 	tree, err := m.opts.System.Start(Run{
 		Name:    inst.def.Name,
@@ -485,6 +501,9 @@ func (m *Manager) ended(inst *instance, proc *process, exit Exit) (
 	if proc.input != nil {
 		proc.input.end() // the goroutines that work for its input end
 	}
+	// The questions that wait for the answer of the process get none: the
+	// connections get the default at once (section 4.4).
+	m.resolvePendingAnswers(inst)
 	inst.proc, inst.pid, inst.endedAt = nil, 0, time.Now()
 	if proc.stop {
 		inst.state = StateStopped

@@ -239,6 +239,21 @@ type Engine struct {
 	// cxMu has one change of the CX instances of config.json at a time,
 	// so that two of them do not lose what the other saved.
 	cxMu sync.Mutex
+
+	// What was decided of the connections that are open (decide.go, part
+	// 3): the question of each, what was answered and by whom, and how
+	// many open connections one connection of the table has (a ping of
+	// the same ends is several connections of the stack, and one of the
+	// table). decidedMu is its own: the stack asks while the packets are
+	// read, and the mutex of the engine is not taken for that.
+	decidedMu sync.Mutex
+	decided   map[uint64]*live
+	tuples    map[connKey]int
+	// What the log of the questions said last, and how many there were
+	// since (sections 4.4 and 4.5: at most once a second).
+	askLogMu  sync.Mutex
+	askCount  int
+	askSaidAt time.Time
 }
 
 // New returns the engine of opts.
@@ -935,11 +950,14 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 // addresses of the machine on the adapter, and as what is not sent on to
 // the network of the adapter, and not the routes of the file. Under
 // capture those have the route to everything, and nothing would go on
-// (M-Fixing, section 2.2).
+// (M-Fixing, section 2.2). Decide and Ended are the question of a
+// connection and its end (part 3, sections 4.1 and 4.6): the engine asks
+// the lists, and then the instance that decides.
 func (e *Engine) stackOptions(cfg state.Config) forward.Options {
 	return forward.Options{
 		Local: cfg.Addresses(), Adapter: cfg.AdapterNetworks(), MTU: uint32(cfg.MTU),
-		Routes: e.opts.Routes6, Logf: e.log.Printf}
+		Routes: e.opts.Routes6, Logf: e.log.Printf,
+		Decide: e.decide, Ended: e.forgot}
 }
 
 // releaseUnlessStaying takes the lock off after an "up" that failed, when
@@ -1009,6 +1027,12 @@ func (e *Engine) takeDown(leaving bool) error {
 	keep := locked && !leaving && cfg.KillSwitch
 	e.dev, e.flt, e.stack, e.warning = nil, nil, nil, ""
 	e.mu.Unlock()
+	// What was decided of the open connections is of an adapter that is
+	// not there any more: the connections went with the stack, and their
+	// entries of the table went with the filter (part 3).
+	e.decidedMu.Lock()
+	e.decided, e.tuples = nil, nil
+	e.decidedMu.Unlock()
 	if dev == nil {
 		if locked && !keep {
 			return e.release()
