@@ -1361,6 +1361,84 @@ The adapter ends in a program, and CX decides
            machines are as they were, by hash (the log and the UDP port
            of the client's program differ, as after any start; Edge had
            left files in Temp of the client, taken away).
+           2026-12-13 (and 2026-12-14 on the clock of the machine of
+           the build), part 6 (the tunnel between machines is taken
+           out; the owner put it before parts 3 to 5 on 2026-12-13):
+           made, run on the client and committed on the branch m-fixing
+           (caf77d9, the code and vendor/, and the documents after it).
+           The commit before it, 6cd3733, has the tag "with-tunnel".
+           Nothing is ticked; parts 3 to 5 are open.
+           What went: the packages internal/transport (wg and ssh),
+           internal/remote and internal/key; of internal/forward the
+           device between the lists and a transport; the commands "key",
+           "peer", "cx remote", "cx open" and "cx close"; the word
+           "peers" of control and the kind "peers" of the events; the
+           fields "role", "port", "transport" and "peers" of
+           config.json, "remote" of an instance and "cx.remote_port"
+           (version 12); the key of the machine is made no more. Of
+           vendor/ the package device of wireguard-go, with what only
+           it needed, and golang.org/x/crypto whole. Seventeen pictures
+           went: they showed the window as it was with the tunnel. One
+           stays, of a form that did not change.
+           What stayed and has "wireguard" in its name: tun,
+           ipc/namedpipe and winipcfg, as the playbook says, and conn
+           with rwcancel, which the playbook did not name: the package
+           tun imports them in its files for Linux. So "go list -deps
+           ./cmd/tuntap" names wireguard/conn for linux/amd64 and
+           linux/arm64, and for no other target; wireguard/device and
+           crypto/ssh for none.
+           Ran, on the machine of the build: tools/check (all checks
+           passed); the tests at -cpu 1,2 (1025 became 790); the proof
+           of the build from the ZIP of caf77d9 with the network denied
+           (BUILD.md, "Proof of the offline build").
+           Ran, on the client (WINDOWS-10-VIRT) with the program of
+           part 6; the hub was not touched: the tests of Windows (1399
+           pass, 38 skip; 5 fail, each twice: 2 want the source tree,
+           as in parts 1 and 2; 2 of ipc want that no server runs, and
+           pass with none; 1 was a fault of the test of the lock, fixed
+           there, and 70 pass since); "install" on a clean machine (the
+           service, the adapter at 10.10.0.2, config.json of version
+           12, no private.key, netstat with no listener and no socket);
+           "key", "peer list", "cx remote", "cx open" and "cx close"
+           refused; a file of version 8 with a peer (role, port and
+           peers are left out, the log says it once, the rule is kept,
+           and "down" writes version 12); a file of version 11 with a
+           rule of a port and a CX instance (the lists with protocol
+           and port are kept, and the instance with the words that
+           stay); a file of version 12 that names "role" is refused;
+           the echo pair of CX on one machine (the connection stays on
+           the machine: "conns" has no line); capture once under the
+           lock, from a task with the dead man's switch armed (pages in
+           curl over HTTPS, a name looked up, a ping to 1.1.1.1
+           answered, 20 connections in "conns"); a rule of a hub's port
+           made by hand, gone after a stop and a start of the service
+           and after "install".
+           Found in the coding and the runs: under a capture the
+           program has a socket of UDP for each flow of UDP of the
+           machine (bound to every address, with a port that the system
+           gives), and no listener; a ping to the gateway says nothing
+           of the lock, for that gateway answers none; the stack closed
+           the adapter twice when the adapter could be read no more
+           (fixed; older than part 6); the test of part 1 that failed
+           once in 300 runs is fixed (the reason is kept before the
+           adapter is taken away). All of it:
+           docs/design/M-Fixing.md, 12.3 and 14.
+           What did not run: the window (and no picture was taken: the
+           window as it is now, the check of an address, the form of a
+           rule, the log of a program, the menu, the command line of
+           the window and the terminal have none); the kill switch
+           under the lock; that nothing else leaves by the card under
+           the lock (the capture of the card of 12.1 was not made
+           again; of the lock part 6 took the permit to a hub out); a
+           browser; IPv6 under capture; a capture from another machine;
+           a download at speed and a capture longer than a minute (the
+           stack is that of part 1); the live tests that are gated.
+           The pair went down after the last run of 2026-12-13 and was
+           back in another network in the evening; the restore ran
+           there. Both machines are as they were, by hash (the program,
+           config.json and the key of the client; the log, the process
+           and the UDP port differ, as after any start), and the folder
+           of the runs is gone from both.
   [ ] R-Fixing
            Tech and code review of M-Fixing.
   [ ] S-Fixing

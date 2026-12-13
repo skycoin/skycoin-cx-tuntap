@@ -946,9 +946,10 @@ Work, in six parts, each a change of its own:
 
   Part 6. The tunnel between machines is taken out
   - Changed on 2026-12-13, after the second words of the boss, as
-    the owner reads them: the tunnel does not stay as an option. It
-    is the last part, so that the parts before it leave nothing that
-    uses the tunnel.
+    the owner reads them: the tunnel does not stay as an option.
+  - The order changed on 2026-12-13, by the owner: part 6 comes now,
+    before parts 3 to 5. It depends on no open answer of the boss,
+    and parts 3 to 5 use nothing of the tunnel.
   - What goes: the transports (internal/transport, WireGuard and
     SSH), the hub and the client, the peers and the key of the
     machine, the start of a CX program from another machine

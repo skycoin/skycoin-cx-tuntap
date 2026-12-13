@@ -1,5 +1,10 @@
 # M6, part 2 — All system traffic: design note
 
+> **2026-12-13.** The tunnel between machines was taken out of tuntap with
+> M-Fixing, part 6, and with it the hub that forwards for clients. The full
+> tunnel, the network lock and the kill switch stay. The note is kept as it
+> was written (docs/design/M-Fixing.md, section 7).
+
 - Date: 2026-12-10. Author: the M6 maintainer.
 - Status: **not reviewed by a second person before coding.** The playbook
   asks for that. The owner confirmed part 2 on 2026-12-10 and said to go on

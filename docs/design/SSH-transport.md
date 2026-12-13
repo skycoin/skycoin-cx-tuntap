@@ -1,5 +1,10 @@
 # The tunnel over SSH: the second transport
 
+> **2026-12-13.** The tunnel between machines was taken out of tuntap with
+> M-Fixing, part 6, and with it the transport over SSH that this note
+> describes. The note is kept as it was written (docs/design/M-Fixing.md,
+> section 7).
+
 Written 2026-12-12, with the code. Its security review was made on
 2026-12-12 and 13 (section 9).
 

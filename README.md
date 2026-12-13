@@ -1,12 +1,11 @@
 # tuntap
 
-tuntap is a private network between your own machines. One machine is
-the hub and the others are clients. Each client reaches the hub through
-an encrypted tunnel (WireGuard, or SSH where a network lets no UDP
-pass), and you say with an allow list and a
-deny list which addresses may pass. Next to the tunnel, tuntap runs CX
-programs: on the machine itself, or on the hub from a client when the
-hub lets it.
+tuntap captures the traffic of a machine: what its programs send comes
+into an adapter (TUN/TAP), and it ends in the program behind the
+adapter, on the same machine. It is not a VPN, and nothing goes to
+another machine. The allow and deny lists say of a connection, by
+address, by protocol and by port, whether tuntap passes it on or drops
+it. Next to the lists, tuntap runs CX programs.
 
 It is one program, `tuntap`: the service, the command line and a window
 in the tray. It is written in Go without cgo. To build it you download
@@ -35,53 +34,47 @@ needed, and from then on no internet connection.
 
 ## What it does
 
-- **A tunnel between machines.** The adapter `tuntap` carries packets
-  over WireGuard (`wireguard-go`, unchanged) on one UDP port. A hub
-  listens, and its clients connect to it. Each machine has a key pair
-  that the service makes at its first start, and a machine can have an
-  address of IPv4 and one of IPv6 in the tunnel.
-- **A second way through: SSH.** Where a network lets no UDP pass, the
-  same tunnel goes over an SSH connection, on one TCP port:
-  `"transport": "ssh"` in `config.json` of the hub and of its clients.
-  A machine is still known by its public key, and nothing else is set.
-  Everything else is the same. WireGuard stays the default and the one
-  to prefer: a tunnel over TCP stalls on a bad line, and this transport
-  is ours, and new. The hub and its clients need the same build of
-  tuntap for it.
-- **Allow and deny lists.** A filter sits around the adapter and decides
-  for every packet by the address of the other end. The deny list wins
-  over the allow list, and an address in neither gets the default, which
-  is "deny": a new installation passes nothing until an administrator
-  allows something. A change from the command line holds at once and is
-  saved. `tuntap conns` shows what passed and what was dropped.
-- **All traffic through the hub.** With a default route a client sends
-  everything through the tunnel. Names are looked up through it, a
-  network lock in the Windows Filtering Platform stops what would go
-  around it, and the hub sends what its lists let through to the
-  internet in its own name. The kill switch says what happens when the
-  tunnel goes down by itself: with it on, nothing leaves the machine.
+- **Capture.** The adapter `tuntap` takes what the programs of the
+  machine send. With the route to everything in `config.json`, all
+  traffic of the machine comes into the adapter, and tuntap sends what
+  the lists let through on by the network card, in the name of the
+  machine. An administrator writes those routes by hand today; a
+  command for it comes with a later part. With only the network of the
+  adapter in `routes`, nothing comes to tuntap but what is sent to
+  that network: that is for a test.
+- **Allow and deny lists.** A filter sits around the adapter and
+  decides for a connection by the address of the other end, and, when
+  a rule names them, by the protocol and the port. The deny list wins
+  over the allow list, and a connection in neither gets the default,
+  which is "deny": a new installation passes nothing until an
+  administrator allows something. A change from the command line holds
+  at once and is saved. `tuntap conns` shows what passed and what was
+  dropped.
+- **Full-tunnel mode and the kill switch.** A route to everything in
+  `routes` is full-tunnel mode: all traffic of the machine comes into
+  the adapter. A network lock in the Windows Filtering Platform stops
+  what would go around it, and lets the program itself through, to
+  send on by the card. The kill switch says what happens when the
+  adapter goes down by itself: with it on, nothing leaves the machine.
 - **CX programs.** The service runs programs of
   [CX](https://github.com/skycoin/skycoin-cx) as separate processes:
   start, stop, restart, logs, a start with the service, a restart after
   a failure, a limit of memory. No packet goes through a CX program. A
-  program can use the tunnel as every program of the machine does, can
-  be told what happens to the tunnel, and can change the lists when an
-  administrator gives it the word.
-- **A program of the hub, started from a client.** A machine can let its
-  peers start and stop a CX program of its own. Nobody may by default:
-  the administrator opens a program to some clients, or to all.
-- **A window in the tray.** It shows the tunnel, the peers, the lists,
-  the traffic and the CX programs, and it has every command of the
-  command line. It listens on no port.
-- **For administrators only.** The service owns the adapter. The command
-  line and the window talk to it over a local socket that only
-  administrators can open, and the private key never leaves the service.
+  program can use the network as every program of the machine does,
+  can be told what happens to the adapter, and can change the lists
+  when an administrator gives it the word.
+- **A window in the tray.** It shows the state of the adapter, the
+  lists, the traffic and the CX programs, and it has every command of
+  the command line. It listens on no port.
+- **For administrators only.** The service owns the adapter. The
+  command line and the window talk to it over a local socket that only
+  administrators can open.
 - **A build without the network.** Every dependency is in the
   repository. The ZIP file of the repository and Go 1.27.5 are all that
   a build needs: no Git, no make, no C compiler, and nothing is
   downloaded. Any target is built on any system.
 
-The design is modelled on Tailscale, with Eddie (the client of AirVPN)
+The design is modelled on Tailscale, with Eddie (the program of AirVPN)
 as the example for the adapter.
 
 ## Three ways to use it
@@ -92,50 +85,47 @@ they ask the same service.
 <table>
 <tr>
 <td width="50%" align="center" valign="top">
-<img src="docs/images/window-peers.png" width="330" alt="The window of tuntap on a hub: the tunnel is up, and the tab Peers shows one client and the card of this machine"><br>
-<b>1. The window.</b> In the tray, with buttons and forms: the tunnel, the peers, the lists, the traffic and the CX programs.
+<img src="docs/images/window-add-program.png" width="300" alt="A form of the window of tuntap: Add a CX program"><br>
+<b>1. The window.</b> In the tray, with buttons and forms: the state of the adapter, the lists, the traffic and the CX programs. The picture shows one of its forms.
 </td>
-<td width="50%" align="center" valign="top">
-<img src="docs/images/palette.png" width="330" alt="The command line of the window: the word allow is typed, and the list shows allow list, allow add and allow remove"><br>
+<td width="50%" align="center" valign="middle">
 <b>2. The command line of the window.</b> Press <code>Ctrl+K</code> and type a command inside the window. It lists every command and shows the answer.
 </td>
 </tr>
 <tr>
 <td colspan="2" align="center">
-<img src="docs/images/cli-help.png" width="720" alt="tuntap help in PowerShell: the usage, the commands of the service, and status, up, down, key, peer and allow with their options"><br>
-<b>3. The terminal.</b> <code>tuntap &lt;command&gt;</code> in a command prompt, in PowerShell, in a script or over SSH.
+<b>3. The terminal.</b> <code>tuntap &lt;command&gt;</code> in a command prompt, in PowerShell or in a script.
 </td>
 </tr>
 </table>
 
-The whole system can be controlled from the terminal alone: the service,
-the tunnel, the peers, the lists, the traffic and the CX programs. The
+The whole system can be controlled from the terminal alone: the
+service, the adapter, the lists, the traffic and the CX programs. The
 window does nothing that a command cannot do, and every form of the
 window shows the command that it runs.
 
-The pictures are of a hub with one client; the address of the client in
-the local network is covered. Each tab of the window, the command line
-of the window and the main commands of the terminal are shown, with
-what to do in each, in [`docs/USING.md`](docs/USING.md).
+Each tab of the window, the command line of the window and the main
+commands of the terminal are described, with what to do in each, in
+[`docs/USING.md`](docs/USING.md).
 
 ## Where it runs
 
 | System | State |
 |--------|-------|
-| Windows 10, 64-bit | Works. Everything in this file was run there, on two machines. |
-| Windows 11, 64-bit | Run as a hub: for the tunnel, and for all traffic of a client. The rest was run on Windows 10 only, and no run was made with Memory Integrity on. |
+| Windows 10, 64-bit | Works. Everything in this file was run there. |
+| Windows 11, 64-bit | Not run with the program as it is now, and no run was made with Memory Integrity on. |
 | Windows on ARM64, and 32-bit Windows | The program is built for them and was not run. The 32-bit build has the commands only: no window and no CX. |
 | macOS | Next (M7). The program is built and has every command, but there is no service and no adapter yet. |
-| Android | Planned (M8), as a client. |
-| Linux | Planned (M9), as a client and as a hub. Built today as on macOS. |
+| Android | Planned (M8). |
+| Linux | Planned (M9). Built today as on macOS. |
 
 ## Quick start on Windows
 
-You need two Windows machines, the rights of an administrator on both,
-and a UDP port of the hub (51820) that the clients can reach. To build
-you need [Go](https://go.dev/dl/) 1.27.5, which is the version of the
-`toolchain` line in [`go.mod`](go.mod), on Windows, macOS or Linux.
-The build needs no internet connection.
+You need one machine with Windows 10 or 11, 64-bit, and the rights of
+an administrator on it. To build you need [Go](https://go.dev/dl/)
+1.27.5, which is the version of the `toolchain` line in
+[`go.mod`](go.mod), on Windows, macOS or Linux. The build needs no
+internet connection.
 
 **1. Get the source and build.** Download the repository as a ZIP file
 (on GitHub: "Code", then "Download ZIP") and unpack it, or clone it with
@@ -147,44 +137,65 @@ Git. In its folder:
 The program is in `out/windows_amd64/`. In PowerShell the first line is
 another one: see [`docs/BUILD.md`](docs/BUILD.md#build-environment).
 
-**2. Install, on both machines.** Copy that folder to
-`C:\Program Files\tuntap`. Then, in a command prompt that runs as
-administrator:
+**2. Install.** Copy that folder to `C:\Program Files\tuntap`. Then, in
+a command prompt that runs as administrator:
 
     "C:\Program Files\tuntap\tuntap.exe" install
 
 This makes the service `tuntap` and starts it. From a new terminal the
-command is `tuntap`.
+command is `tuntap`. The adapter is up, with the address `10.10.0.2`
+and the network `10.10.0.0/24`; the program opens no port, and no key
+is made or asked for.
 
-**3. Make one machine the hub.** A new installation is a client with the
-address `10.10.0.2`. On the hub, open
+**3. See the state.**
+
+    tuntap status
+
+    State:    up
+    Adapter:  tuntap
+    Address:  10.10.0.2
+    Routes:   10.10.0.0/24
+    MTU:      1420
+    Filter:   default deny
+    Allow:    (none)
+    Deny:     (none)
+    Version:  0.0.0
+
+Nothing is passed on: the default of the lists is "deny", and both
+lists are empty.
+
+**4. Say what may pass.** A rule is an address or a network, and, when
+you name them, a protocol and a port:
+
+    tuntap allow add 10.10.0.0/24
+
+The rule holds at once and is saved in `config.json`. One that was
+shown on a machine: `tuntap deny add 0.0.0.0/0 tcp 80` stops plain
+HTTP for every program of the machine, and HTTPS goes on.
+
+**5. Capture the traffic of the machine.** Open
 `C:\ProgramData\tuntap\config.json` in an editor that runs as
-administrator, write `"role": "hub"` and `"address": "10.10.0.1"`, and
-apply it:
+administrator, and give `routes` the route to everything next to the
+network of the adapter, and `dns` a server outside that network:
+
+    "routes": [
+      "0.0.0.0/0",
+      "10.10.0.0/24"
+    ],
+    "dns": ["1.1.1.1"],
+
+Apply it:
 
     tuntap down
     tuntap up
 
-**4. Make them know each other.** `tuntap key` prints the public key of
-a machine.
+Now everything that the machine sends comes into the adapter, and what
+the lists let through leaves by the network card. With the default
+"deny" and no rule, nothing leaves the machine until you allow it.
 
-    tuntap peer add <public key of the client> 10.10.0.2                    on the hub
-    tuntap peer add <public key of the hub> 10.10.0.1 203.0.113.7:51820     on the client
-
-`203.0.113.7` stands for the address at which the client reaches the
-hub.
-
-**5. Say what may pass,** on both machines. Nothing does until then.
-
-    tuntap allow add 10.10.0.0/24
-
-**6. Try it.**
-
-    tuntap status
-    ping 10.10.0.1
-
-The whole way, with every step explained and with what to do when a step
-fails, is in the tutorial: [`docs/TUTORIAL.md`](docs/TUTORIAL.md).
+The whole way, with every step explained and with what to do when a
+step fails, is in the tutorial:
+[`docs/TUTORIAL.md`](docs/TUTORIAL.md).
 
 ## Using it
 
@@ -193,14 +204,12 @@ Every command needs the rights of an administrator.
 
 | Command | What it does |
 |---------|--------------|
-| `tuntap status` | The tunnel, the peers with their last handshake, the lists |
+| `tuntap status [-json]` | The state of the adapter, the routes, the lists |
 | `tuntap up`, `tuntap down` | Bring the adapter up, take it down |
-| `tuntap key` | The public key of this machine |
-| `tuntap peer list`, `peer add`, `peer remove` | The other machines of the tunnel |
 | `tuntap allow list`, `allow add`, `allow remove` | What may pass |
 | `tuntap deny list`, `deny add`, `deny remove` | What may not; it wins over the allow list |
-| `tuntap conns` | What passed and what was dropped |
-| `tuntap kill-switch [on\|off]` | The kill switch of a full tunnel |
+| `tuntap conns [-json]` | What passed and what was dropped |
+| `tuntap kill-switch [on\|off]` | The kill switch of full-tunnel mode |
 | `tuntap cx ...` | The CX programs: see below |
 | `tuntap sign-in [on\|off]` | Whether the window opens at sign-in |
 | `tuntap install`, `tuntap uninstall` | The service |
@@ -211,16 +220,16 @@ black window. In cmd the answer is on the screen, and the prompt does
 not wait for it. In PowerShell write `tuntap status | Out-Host`, which
 waits.
 
-The window, its command line and the terminal are shown in pictures in
+The window, its command line and the terminal are described in
 [`docs/USING.md`](docs/USING.md). Every command with its options,
-`config.json` field by field, full tunnel and kill switch, and what
-each error means, is in the manual:
+`config.json` field by field, full-tunnel mode and the kill switch, and
+what each error means, is in the manual:
 [`docs/BUILD.md`](docs/BUILD.md#running-on-windows).
 
 ## CX programs
 
 The `.cx` files are in `C:\Program Files\tuntap\cx`, where only
-administrators can write. The build puts a few examples there.
+administrators can write. The build puts five examples there.
 
     tuntap cx files                             the programs that can be run
     tuntap cx run examples/hello.cx             run one once
@@ -236,38 +245,19 @@ switched on for one instance, by an administrator:
 
 | Option of `cx add` | What the program gets |
 |--------------------|-----------------------|
-| `-enable net` | Sockets. What it sends to an address of the tunnel goes through the tunnel, and the lists decide. |
-| `-events tunnel,peers,conns` | A line on its input when the tunnel goes up or down, a peer comes or goes, a connection is first seen or gone. |
-| `-control status,lists,peers,tunnel` | It may ask the server for what the words say, as `@tuntap deny add 10.10.0.9`. On a client in a full tunnel, do not give `tunnel` or `peers` yet: see Security. |
-| `-remote 10.10.0.2` or `-remote any` | These peers, or every peer (also one that is added later), may start and stop it from their machine. |
-
-**From a client, on the hub.** On the hub the administrator says who
-may:
-
-    tuntap cx open worker 10.10.0.2     this client
-    tuntap cx open worker any           every client
-    tuntap cx close worker              nobody again
-
-On the client:
-
-    tuntap cx remote 10.10.0.1 list
-    tuntap cx remote 10.10.0.1 start worker
-    tuntap cx remote 10.10.0.1 logs worker
-    tuntap cx remote 10.10.0.1 stop worker
-
-A client sends no file and no argument: it starts what the
-administrator of the hub saved. The request goes through the tunnel and
-has a proof made with the keys of the two machines.
+| `-enable net` | Sockets. What it sends goes into the adapter, as the traffic of every program does, and the lists decide. |
+| `-events tunnel,conns` | A line on its input when the adapter goes up or down, and when a connection is first seen or is gone. |
+| `-control status,lists,tunnel` | It may ask the server for what the words say, as `@tuntap deny add 10.10.0.9`. |
 
 ## Documents
 
 | Document | What is in it |
 |----------|---------------|
-| [`docs/TUTORIAL.md`](docs/TUTORIAL.md) | Two Windows machines, step by step: install, connect, the lists, all traffic, CX programs, a program of the hub from a client |
-| [`docs/USING.md`](docs/USING.md) | The three ways to use tuntap, in pictures: the window tab by tab, the command line of the window, and the main commands of the terminal; and how to switch the tunnel to SSH |
-| [`docs/BUILD.md`](docs/BUILD.md) | The manual: build, install, every command, `config.json`, what is where on the machine, full tunnel, CX, the window, and what to do when something fails |
+| [`docs/TUTORIAL.md`](docs/TUTORIAL.md) | One Windows machine, step by step: build, install, the lists, capture, the window, the kill switch, CX programs |
+| [`docs/USING.md`](docs/USING.md) | The three ways to use tuntap: the window tab by tab, the command line of the window, and the main commands of the terminal |
+| [`docs/BUILD.md`](docs/BUILD.md) | The manual: build, install, every command, `config.json`, what is where on the machine, full-tunnel mode, CX, the window, and what to do when something fails |
 | [`docs/README.md`](docs/README.md) | The list of all documents, with the part of the manual for each task |
-| [`docs/design/`](docs/design) | The design notes: lists, CX manager, CX and the tunnel, the window, one program, all traffic, the tunnel over SSH |
+| [`docs/design/`](docs/design) | The design notes: the lists, the CX manager, the window, one program, all traffic, and the next step |
 | [`docs/HISTORY.md`](docs/HISTORY.md) | What was built, milestone by milestone |
 | [`docs/steps.txt`](docs/steps.txt) | Every step of the plan, with what was run for it |
 | [`docs/tuntap-design-proposal.txt`](docs/tuntap-design-proposal.txt), [`docs/tuntap-playbook.txt`](docs/tuntap-playbook.txt) | The design, and the plan with the rules of the project |
@@ -277,35 +267,21 @@ has a proof made with the keys of the two machines.
 These are limits of the program as it is. Some are meant, and some wait
 for a decision; none is on the list of work below.
 
-- **WSL, Docker and virtual machines on a client are not supported
-  yet.** This is about a client that sends all its traffic through the
-  tunnel. While its network lock is on, Windows forwards nothing for a
-  virtual machine, a WSL or a container behind it (the Default Switch
-  of Hyper-V, WSL in NAT mode, Docker, the sharing of a connection). A
-  virtual machine that is bridged goes by the network with its own
-  address, around the tunnel: the lock has no rule at the link layer.
-- **A client does not reach another client.** The hub carries traffic
-  between a client and itself, and from a client to the internet and to
-  the network of the hub, and not between two of its clients.
-- **The hub must be reached directly.** There is no relay, and nothing
-  finds a way through a router by itself: the UDP port of the hub (its
-  TCP port, with the tunnel over SSH) must be open to the clients, also
-  in a router or a firewall in front of it. Keys and addresses are given
-  by hand, with `peer add`.
-- **The transport is chosen by hand, and for the whole tunnel.**
-  `"transport"` in `config.json` says WireGuard or SSH, the hub and all
-  its clients must say the same, and a machine does not change to the
-  other by itself when one does not get through.
-- **The lists know addresses only.** A rule is for every port and every
-  protocol.
-- **IPv6 to the internet needs a hub that has it.** Where the hub has
-  none, the programs of a client take IPv4 by themselves. A ping of IPv6
-  does not cross a hub.
-- **A hub is not in a full tunnel itself.** It cannot have a default
-  route.
+- **WSL, Docker and virtual machines are not supported yet under
+  capture.** While the network lock is on, Windows forwards nothing for
+  a virtual machine, a WSL or a container behind the machine (the
+  Default Switch of Hyper-V, WSL in NAT mode, Docker, the sharing of a
+  connection). A virtual machine that is bridged goes by the network
+  with its own address, around the adapter: the lock has no rule at
+  the link layer.
+- **Only TCP, UDP and a ping of IPv4 pass through.** tuntap ends a
+  connection and makes another: a ping of IPv6, and every other
+  protocol, comes to no answer. Where the machine has no way to the
+  IPv6 internet, what a program sends there is answered "no route",
+  and it takes the address of IPv4 of a site at once.
 - **Some settings are changed in `config.json`,** with an editor: the
-  role, the address, the routes and the DNS servers. They hold after
-  `tuntap down` and `tuntap up`.
+  address, the routes and the DNS servers. They hold after `tuntap
+  down` and `tuntap up`.
 - **Everything needs an administrator,** the window too.
 - **No console.** cmd and PowerShell do not wait for a command: the
   prompt is back before the answer. `tuntap status | Out-Host` waits in
@@ -314,10 +290,7 @@ for a decision; none is on the list of work below.
   for all users. Windows 10 and Windows 11 have it.
 - **CX has no graphics.** The `cx.exe` that is shipped is the core of CX
   without its graphics libraries.
-- **A program is started only on a peer.** A client asks its hub and a
-  hub its clients, for an instance that was saved there. A client cannot
-  ask another client, and no `.cx` file is sent.
-- **A wrong setting of a full tunnel can cut a machine off from the
+- **A wrong setting of full-tunnel mode can cut a machine off from the
   network.** At its own keyboard, `tuntap kill-switch off` and `tuntap
   down` give the network back.
 
@@ -329,29 +302,18 @@ This is work that is planned, most of it for the release (M10).
   install` does the rest.
 - **Signed programs.** `tuntap.exe` and `cx.exe` are not signed yet;
   `wintun.dll` is the official one, signed by WireGuard LLC.
-- **Stronger storage of the private key** (DPAPI). Today it is a file
-  that only SYSTEM and administrators can read.
 - **An upgrade test:** install the build before, upgrade, and the state
   is kept. A `config.json` of every older version is read today.
-- **Runs that were not made:** Windows 11 with Memory Integrity on, a
-  current Windows 11 for the later parts, ARM64, and the internet over
-  IPv6 through a hub that has it.
-- **The newest CX parts on two machines, once more.** Events, control
-  and the start from another machine were built and run on two machines
-  on 2026-12-12. On 2026-12-13 two things were changed in them: the
-  `down` of a program leaves the network lock on while the kill switch
-  is on, and a program changes the peers of a hub alone. The tests for
-  both are in the tree. The changed program was not run on two machines
-  as the installed service, and not with more than one client.
-- **The tunnel over SSH on two machines, once more.** It was built and
-  run on two machines on 2026-12-12 (split tunnel, full tunnel with the
-  kill switch). On 2026-12-13 its handshake was changed: a machine that
-  is no peer gets no answer, and only the hub can show the host key
-  that a client takes. The tests are in the tree, and the design is in
-  [`docs/design/SSH-transport.md`](docs/design/SSH-transport.md),
-  section 12. The changed program was not run again on two machines.
-  The transport was not run over the internet, on a line that loses
-  packets, or with more than one client.
+- **The parts 3 to 5 of M-Fixing.** A CX program will decide about each
+  new connection while its first packet waits: accept, block, forward,
+  or process it. A CX program will handle a connection: it will be the
+  end of one, forward it to another address and port, or open a port.
+  Then `tuntap capture on|off` will turn capture on and off, `tuntap
+  conns` will say who decided for a connection, and `examples/cx` will
+  have programs that show all of it. The design is in
+  [`docs/design/M-Fixing.md`](docs/design/M-Fixing.md).
+- **Runs that were not made:** Windows 11 with Memory Integrity on,
+  ARM64, and the internet over IPv6.
 - **A user guide, an admin guide, `SECURITY.md`,** and one file with all
   licence notices.
 - **The licence, a version number and a tagged release.**
@@ -361,15 +323,15 @@ This is work that is planned, most of it for the release (M10).
 Work goes in milestones. Each ends with a code review and a security
 review, and is closed only when both pass. M0 to M6 are closed: the
 repository and its offline build, Windows with the adapter and the
-service, the tunnel, the lists, the CX manager, the window, the one
-program and all traffic.
+service, the lists, the CX manager, the window, the one program and all
+traffic.
 
 | Milestone | What comes with it |
 |-----------|--------------------|
-| M7, macOS | Everything of Windows on a Mac: the `utun` adapter, a launchd service, routes and DNS, a network lock with pf, the hub with forwarding and NAT, CX under an account of low rights. Intel and Apple Silicon. A Windows machine and a Mac in one tunnel. |
-| M8, Android | An app that is a client: the VPN service of Android, screens for the state, the lists and the connections, the key in the Android Keystore, all traffic with "Always-on VPN". CX is not part of it. |
-| M9, Linux | Everything of Windows on Linux: `/dev/net/tun`, a systemd service, netlink, a network lock with nftables, CX under an account of low rights. A Linux hub that serves Windows, macOS and Android clients in a full tunnel. |
-| M10, hardening and release | The open findings of all reviews, stronger key storage (DPAPI, Keychain), installers for every system, signing, the upgrade test, the guides, and the first tagged release. |
+| M7, macOS | Everything of Windows on a Mac: the `utun` adapter, a launchd service, routes and DNS, a network lock with pf, CX under an account of low rights. Intel and Apple Silicon. |
+| M8, Android | An app that captures the traffic of the machine: the VPN service of Android, screens for the state, the lists and the connections, all traffic with "Always-on VPN". CX is not part of it. |
+| M9, Linux | Everything of Windows on Linux: `/dev/net/tun`, a systemd service, netlink, a network lock with nftables, CX under an account of low rights. |
+| M10, hardening and release | The open findings of all reviews, installers for every system, signing, the upgrade test, the guides, and the first tagged release. |
 
 The plan is in
 [`docs/tuntap-playbook.txt`](docs/tuntap-playbook.txt), and the state of
@@ -381,26 +343,15 @@ every step in [`docs/steps.txt`](docs/steps.txt).
   the window reach it over a named pipe that only administrators can
   open.
 - Only SYSTEM and administrators can read the state folder, with
-  `config.json` and the private key. The service refuses to start on a
-  folder that another account made. The private key is in no log and in
-  no answer.
+  `config.json` and the log. The service refuses to start on a folder
+  that another account made.
 - The default of the lists is "deny". Windows Firewall lets in on the
   adapter only what the filter passed.
 - A CX program is code from others. It runs outside the path of the
-  packets, under an account of low rights, and gets the network, events,
-  control or a start from another machine only when an administrator
-  gives it to that instance. What a program asks never takes the
-  network lock off while the kill switch is on, and never changes the
-  hub of a client. The window says what an instance may ask before it
-  is started.
-- A hub opens one UDP port; with the tunnel over SSH it is one TCP
-  port, and no UDP port. A machine that lets a peer start a CX
-  program opens one TCP port, on its address in the tunnel only, and
-  only while a program is open to somebody.
-- The tunnel over SSH takes a connection only from a machine that has
-  the private key of a peer, and gives no shell and no forwarding. A
-  machine that is no peer gets no answer from the port. A client takes
-  as its hub only the machine that has the private key of the hub.
+  packets, under an account of low rights, and gets the network, events
+  or control only when an administrator gives it to that instance. What
+  a program asks never takes the network lock off while the kill switch
+  is on. The window says what an instance may ask before it is started.
 
 A `SECURITY.md` with how to report a problem comes with the release.
 
@@ -425,8 +376,8 @@ the checks, and how to add a dependency or a file from others are in
 ## Repository layout
 
     cmd/            the one program, tuntap
-    internal/       engine, device, filter, transport, key, netcfg, lock, forward,
-                    api, ipc, cxmgr, remote, state, svc, cli, desktop, program
+    internal/       engine, device, filter, forward, netcfg, lock, api, ipc,
+                    cxmgr, state, svc, cli, desktop, program
     examples/cx/    example programs of CX; the build ships them
     new-app-ui/     the design of the window, with a page of samples
     tools/          build and check, written in Go
@@ -442,13 +393,12 @@ operating-system code only in the platform packages.
 
 The licence of the project is not decided yet (playbook, section 10).
 Until it is, no code is taken from other projects. The programs use
-the `wireguard-go` library of WireGuard (MIT) and the `x/sys` and
-`x/crypto` libraries of the Go authors (BSD-3); the tunnel over SSH
-uses the SSH package of `x/crypto`. The window uses
+the `wireguard-go` library of WireGuard (MIT) and the `x/sys` library
+of the Go authors (BSD-3). The window uses
 Wails v3 (MIT), which brings `coder/websocket` (ISC),
 `go-ole` (MIT), `purego` (Apache-2.0), `godbus` (BSD-2-Clause) and
 `golang.org/x/term` (BSD-3-Clause) into `vendor/`. The programs ship
 the official `wintun.dll` (WireGuard LLC) and `cx.exe`
 (`skycoin/skycoin-cx` `v0.9.0-alpha2`) with their licence texts. The
-network lock uses `github.com/tailscale/wf` (BSD-3) and the hub's
-forwarding uses `gvisor.dev/gvisor` (Apache-2.0).
+network lock uses `github.com/tailscale/wf` (BSD-3) and the stack
+behind the adapter uses `gvisor.dev/gvisor` (Apache-2.0).

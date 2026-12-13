@@ -8,6 +8,11 @@
   section 3. What that changed is in section 14, and only that was
   changed. Sections 4 to 7 were not read against the code: they are for
   the parts after.
+- 2026-12-13, part 6, before parts 3 to 5: the tunnel between machines is
+  taken out (section 7). Sections 7 and 8 were read against the code
+  before it was coded; section 14 says what that changed and what the
+  runs said (12.3). Where the note says "today", it is the day it was
+  written, with the tunnel.
 - It follows the playbook, "M-Fixing". What the boss wrote, how it is
   read (F1 to F5), the six parts and the "done when" list are there, and
   are not said again here. This note says how each part is made.
@@ -18,7 +23,7 @@
 
 ## 1. The way of a packet
 
-Today:
+Before M-Fixing:
 
     programs -> routes -> adapter <-> lists <-> WireGuard or SSH <-> another machine
 
@@ -46,9 +51,14 @@ section 11 is about this.
 
 ## 2. Part 1: the adapter ends in the program
 
-### 2.1 Until part 6: `"transport": "none"`
+### 2.1 Until part 6: `"transport": "none"` (as it was between parts 1 and 6)
 
-`config.json` has `"transport"`, with `wireguard` or `ssh`. It gets a
+Changed on 2026-12-13, with part 6: the field is gone, and there is one
+way only (section 7). What follows says what held from part 1 to part 6,
+and what the engine kept: the stack behind the adapter in the place of a
+transport, no key, and no port.
+
+`config.json` had `"transport"`, with `wireguard` or `ssh`. It got a
 third value, `none`: nothing is behind the adapter but the program. A
 new installation has it. A file that says `wireguard` or `ssh` runs as
 before until part 6, so that every part leaves a program that works and
@@ -424,7 +434,7 @@ names, and the port 0.
 - `tuntap cx list` says of an instance that it decides, and which ports
   it has open.
 - The events are as they are. The kind `tunnel` keeps its name: it is
-  the adapter that goes up and down. The kind `peers` goes with part 6.
+  the adapter that goes up and down. The kind `peers` went with part 6.
 - The window has no tab of the peers. The tab of the traffic shows who
   decided, and the notes under a program show the new words, as they
   show the words of control today.
@@ -434,6 +444,12 @@ names, and the port 0.
 - The documents say what tuntap is (playbook, part 5).
 
 ## 7. Part 6: what is taken out
+
+Changed on 2026-12-13, by the owner: part 6 comes before parts 3 to 5.
+It depends on no open answer of the boss (section 11), and parts 3 to 5
+use nothing of the tunnel. It was the last part, so that the parts
+before it would leave nothing that uses the tunnel. That is true of
+parts 1 and 2, which are coded.
 
 - Packages: `internal/transport` with `wg` and `ssh`, `internal/remote`,
   `internal/key`, and of `internal/forward` the device between the
@@ -445,25 +461,80 @@ names, and the port 0.
   and these are left out.
 - `private.key` is not made any more. A file that is there is left
   where it is.
-- From `vendor/`: the packages `device` and `conn` of wireguard-go, and
-  the package `ssh` of `golang.org/x/crypto`, with what only they
-  needed.
-- Kept, as the playbook says: the packages `tun` and `ipc/namedpipe` of
-  wireguard-go and `winipcfg`. None of them has the WireGuard protocol
+- From `vendor/`: the package `device` of wireguard-go with what only it
+  needed (`ipc/uapi_*`, `ratelimiter`, `replay`, `tai64n`), and the
+  package `ssh` of `golang.org/x/crypto`. Of that module nothing is
+  imported any more, so the whole of it left `vendor/`, `go.mod` and
+  `go.sum`.
+- **The package `conn` of wireguard-go stays**, against the list of the
+  playbook: the package `tun`, which stays, imports it in its files for
+  Linux (`tun_linux.go`, `offload_linux.go`: `IdealBatchSize`), with
+  `rwcancel`. So `go list -deps ./cmd/tuntap` names `wireguard/conn` for
+  the targets of Linux, and for no other. It was not taken out: what
+  stays uses it.
+- Kept, as the playbook says: the packages `tun` (with `tun/tuntest`, a
+  helper of tests), `ipc/namedpipe`, `conn` and `rwcancel` of
+  wireguard-go, and `winipcfg`. None of them has the WireGuard protocol
   in it.
-- The commit before part 6 gets a tag.
+- The commit before part 6, `6cd3733`, has the tag `with-tunnel`, so
+  that the tunnel can be found again.
+- What the coding decided, where section 7 left a choice:
+  - `internal/forward` has one type, `Local`: the stack behind the
+    adapter. The device that a transport read, the limits for one
+    client, and `Forwarded` of the filter are gone. What was
+    `Options.Tunnel` of the stack is `Options.Adapter`: the network of
+    the adapter.
+  - The engine has an interface of its own for what stands behind the
+    adapter (`Stack`, `stack.go`), where the interface of a transport
+    was. It is started at "up", watched, and closed at "down", and it is
+    the one that closes the adapter.
+  - The rule of a hub's port, which a program of before made, is taken
+    away at install and at every start of the server, as it was taken
+    away on a machine that was no hub: no port stays open with nothing
+    behind it. Uninstall takes every rule of tuntap away, as before.
+  - Of the lock, the permit to the hub and the hub in `State` are gone.
+    What stays is the permit of the program to every address (section
+    2.5).
+  - Of `internal/netcfg`, what kept a hub outside a full tunnel
+    (`Config.Outside`) and the check of the UDP port are gone. The
+    choice of the network card for the sockets of the stack stays.
+  - The events keep the kinds `tunnel` and `conns`, and the control the
+    words `status`, `lists` and `tunnel`. The control `status` answers
+    the state and the address.
+  - The test of rule C2 names `internal/forward` in the place of
+    `internal/transport`.
 
 ## 8. config.json
 
 Each part that changes the file is a new version, with its step from
 the one before (playbook, section 5.5).
 
+Version 12, of part 6 (coded 2026-12-13). What a file of version 11 or
+older says of the tunnel is left out before the file is read strictly:
+`role`, `port`, `transport` and `peers`; `remote_port` of `cx`; `remote`
+of an instance; and `peers` in the events and in the control of an
+instance. Nothing of it is checked, as a peer that is not one is not.
+The rest is read as strictly as before: a field that is not known is
+refused. `Config.LeftOut` says what was left out, in words and without
+what a peer was (`role ("hub")`, `peers (2)`, `"remote" of 1 CX
+instance`), and the server says it once in its log: at its start, and
+when a file that could not be read can be. The file is written as
+version 12 at the next save. A file of version 12 that names one of the
+fields is refused, as one that is not known.
+
+A file of an older version that the program cannot use as it is, is
+refused with the reason, as every file is. Two were the files of M6: one
+with the hub as its DNS server, which is an address in the network of
+the adapter now; and one with the route to everything alone, without the
+network of the adapter. `private.key` is neither made nor read; a file
+that is there stays where it is.
+
 | Version | With | What is new |
 | --- | --- | --- |
-| 10 | part 1 | `"transport": "none"`, which a new installation has. A file of version 9 or older that names no `transport` is read as `wireguard` (section 2.1). With `none`, a route that is not to everything has the address of the machine (section 2.2) |
+| 10 | part 1 | `"transport": "none"`, which a new installation had. A file of version 9 or older that named no `transport` was read as `wireguard` (section 2.1). With `none`, a route that is not to everything has the address of the machine (section 2.2) |
 | 11 | part 2 | a rule of the lists with a protocol and a port |
-| 12 | parts 3 and 4 | the words `decide`, `forward`, `process` and `ports` of an instance, and `cx.ask_ms` |
-| 13 | part 6 | the fields of section 7 are gone |
+| 12 | part 6 | the fields of section 7 are gone. A file of version 11 or older is read: what it says of the tunnel is left out, its lists and its CX instances are kept, and `Config.LeftOut` says what was left out, for the log (2.1) |
+| 13 | parts 3 and 4 | the words `decide`, `forward`, `process` and `ports` of an instance, and `cx.ask_ms` |
 
 ## 9. Rule C2
 
@@ -505,7 +576,7 @@ The numbers are those of the playbook. Question 3 is answered.
 | 4. The packet, or the connection? | Section 5.1 changes, and section 1: the stack would not end the connection |
 | 5. What comes from outside too? | A part is added, with rules of the firewall (section 10). Nothing here is undone |
 
-Parts 1 and 2 are the same whatever the answers are.
+Parts 1, 2 and 6 are the same whatever the answers are.
 
 ## 12. To be shown first
 
@@ -774,6 +845,194 @@ with a rule in it: the file of version 10 of the runs had no rule, and
 the tests of package `state` are what show that its rules are read as
 they are.
 
+### 12.3 What the runs on the pair showed of part 6 (2026-12-13)
+
+On the client alone (WINDOWS-10-VIRT, 192.168.71.165): the hub was not
+touched, and it runs the program of before still. The program of part 6,
+built from the working tree before its commit: SHA-256 `2e27af81…`,
+28,091,904 bytes (the program of before: `38072ab4…`, 29,407,232). The
+program of before was taken away with `uninstall`, and its state folder
+was renamed to `tuntap.before6`, not copied: the key of the machine
+stayed in it, and nothing read it. At the end the program of before was
+put back with its state folder, and both machines were compared with
+what was written down before. The hours are those of the clock of the
+machines.
+
+**The tests of Windows (18:33).** The 16 test programs of the packages
+that have tests for Windows, each with `-test.cpu=1,2`, in the folder of
+the run: 1399 pass, 38 skip, and 5 tests fail, each twice.
+
+- Two want the source tree, as in parts 1 and 2:
+  `TestRuleC2PacketPathAndCXManagerImportNothingFromEachOther` (it reads
+  `internal/`) and `TestTheCXOfTheRepositoryIsTheVersionTheTestsName`
+  (`third_party/cx`).
+- Two of `ipc` want that no tuntap server runs (`TestDialWithoutServer`,
+  `TestListenAndDial`), and the service of before ran. Run again while
+  no server ran, between the two installs: 16 pass, none fails.
+- One was a fault of the test, found only here:
+  `TestTheRulesAreThereAtTheStartOfWindows` (package `lock`) wanted a
+  twin at the start of Windows for every rule that needs no tunnel. The
+  permit of the program needs none and has none (2.5), by design. The
+  test is told so now, and the 16 of `lock` pass again on the machine
+  (70 pass, 10 skip, none fails), with the test program built again.
+  That test file is the only one of the code that changed after the
+  program and the other test programs were built.
+
+**`install` on a clean machine (18:37).** With no state folder, the
+program of part 6 installed: the service `tuntap` (automatic,
+LocalSystem), the adapter up at `10.10.0.2` with `10.10.0.0/24` alone,
+`config.json` of version 12 (222 bytes), `tuntap.log`, and nothing else
+in the folder: no `private.key`. **netstat: no listener of TCP and no
+socket of UDP of the program** (the program of before had UDP
+59991). One rule in the firewall: "tuntap tunnel". `status` says `State:
+up`, `Adapter: tuntap`, `Address: 10.10.0.2`, `Routes: 10.10.0.0/24`,
+`MTU: 1420`, `Filter: default deny`, `Allow: (none)`, `Deny: (none)`,
+`Version: 0.0.0`; `-json` has no role, no key, no port and no peers.
+`key` says `tuntap: "key" is not a command`, and `peer list` the same of
+"peer"; `cx remote 10.10.0.1 list`, `cx open x any` and `cx close x` say
+`"remote"`, `"open"` and `"close"` are no command of "cx"`. Each ends
+with the code 2.
+
+**A file of version 8, with a peer (18:43).** The file of the machine
+itself, as it was, with `role`, `port`, `peers` (one peer, with its key
+and its endpoint) and the rule `10.10.0.0/24`. At the start the log says
+once:
+
+    config.json is of a version with the tunnel between machines, which
+    the program no longer has. What the file says of it was left out:
+    role ("client"), port (51820), peers (1)
+
+`transport` is not said, for the file does not name it: the log says what
+the file said (section 14). The adapter came up at `10.10.0.2` with
+`10.10.0.0/24`; the list has the
+rule; `cx list` has none; netstat shows no port. **The rule is kept, and
+no key is in the log.** `down` wrote the file as version 12, without the
+four fields and with `"up": false`. `up` brought the adapter up again,
+and the log says what was left out once in all, not again.
+
+**A file of version 11 (18:44).** The last version with the tunnel, with
+a rule of a port (part 2): `role`, `port`, `transport: "wireguard"`,
+`peers`, `cx.remote_port`, and a CX instance with `"peers"` in its
+events and in its control and with `"remote": ["any"]`. The log says
+once: `role ("client"), port (51820), transport ("wireguard"), peers
+(1), "remote_port" of "cx" (51821), "remote" of 1 CX instance, "peers"
+in the events of 1 CX instance, "peers" in the control of 1 CX instance`.
+The lists are as the file says them, with the protocol and the port:
+allow `0.0.0.0/0 udp 53` and `10.20.0.0/16 tcp 443`, deny `0.0.0.0/0 tcp
+80` and `10.30.0.5/32`. `cx list` has the instance `hello`, with `events
+tunnel` and `control status`. `down` wrote version 12: the lists as they
+were, and the instance with `events: ["tunnel"]` and `control:
+["status"]`. **Kept: the lists and the CX instances, with the words that
+stay.** A file of version 12 that names `"role"` is refused: `tuntap:
+config.json: invalid config: json: unknown field "role"`, and `status`
+says the same as its error.
+
+**The echo pair on one machine (18:46).** The examples work together on
+one machine: `cx add -enable net echo-server examples/echo-server.cx
+10.10.0.2 7007`, `cx start echo-server`, and `cx run -enable net
+examples/echo-client.cx 10.10.0.2 7007`. The server says `listening on
+10.10.0.2 port 7007`; the client says `connected to 10.10.0.2 port 7007`
+and `got back: hello through the tunnel`, and ends with the code 0; the
+server says `a connection came in`, `sent back 24 bytes`, `a connection
+was closed`. The connection stays on the machine: `conns` has no line
+of it, and the lists are not asked of it. They were the default deny,
+with no rule, and the connection went through all the same.
+
+**`capture` once (18:47 to 18:48).** config.json of version 12 with the
+routes of the capture (`0.0.0.0/0` and `10.10.0.0/24`), DNS `1.1.1.1`,
+the default allow and no rule. The run was a task of Windows, as SYSTEM,
+with the dead man's switch armed for 18:53: it did not fire, and the two
+tasks were deleted.
+
+- `up`: `Full tunnel: on`, `Lock: on`, `DNS: 1.1.1.1`. The adapter has
+  `0.0.0.0/0`.
+- With `curl`: `https://example.com/` loads (200, 577 bytes, in 0.57
+  seconds) and `https://www.wikipedia.org/` (122 kB, in 0.79). The name
+  is looked up (`172.66.147.243`), and `ping 1.1.1.1` is answered in 22
+  to 23 ms.
+- netstat, under the capture: **no listener of TCP**, and two sockets of
+  UDP, bound to every address with a port that the system gave. Each is
+  the socket that the stack makes for a flow of UDP of a program of the
+  machine (here the two names looked up before): it sends on by the card
+  (2.3), and keeps only what comes back from the address of the flow. A
+  flow ends after two minutes without a packet (half a minute for the
+  name service), and `down` ends the stack with its sockets. With the
+  adapter up and nothing captured, the program had no socket at all.
+- `conns` has 20 connections, all allowed by the default: the ping and
+  its reply, the name service (`udp 10.10.0.2:<port> 1.1.1.1:53`), and
+  TCP to port 443 (`185.15.59.224`, `104.20.23.154`,
+  `98.66.133.185`).
+- A ping to the gateway by its address lost two of two under the capture,
+  and two of two after `down`, with the lock off. That gateway answers no
+  ping, and neither does the one of the network the pair is in now. So
+  the ping said nothing of the lock: a bad check, written here so that no
+  run counts on it. In this run `status` says `Lock: on`, and the pages
+  loaded through the sockets of the stack.
+- `down`: `Lock: off`, the adapter is gone, and config.json has `"up":
+  false`.
+
+**The rule of a hub's port (18:51).** A rule named "tuntap" for UDP 51820,
+inbound, was made by hand, as a program of before made it on a hub. The
+service stopped and started: the rule is gone. It was made again, and
+`install` ran over the service: gone again. No rule named tuntap is left.
+The rule goes at that start too, where the adapter stays down, as
+config.json says (section 14).
+
+**The pair went down (18:53).** After that run the machines stopped
+answering, and stayed so for hours. The client was left on the program of
+part 6, with the state folder of before under the name `tuntap.before6`.
+In the evening the pair was back, in another network (`192.168.1.141` and
+`192.168.1.138`); the host keys are those that were written down for the
+old addresses. At its start there the service of part 6 said `the network
+lock is off` and `the adapter is down, as config.json says`. The network
+of the client was whole, with that program installed and its adapter
+down: a page loaded, and the default route was by the card.
+
+**The restore (20:14 to 20:15).** With the program of part 6,
+`uninstall`: the service and the adapter are gone, and no rule is in the
+firewall. The state folder of part 6 is removed, and
+`C:\ProgramData\tuntap.before6` has its name back: `config.json` is 472
+bytes with the hash it had (`F1360F40B40B…`), and `private.key` is 65
+bytes with its date of 12-07 (not read). The program of before
+(`38072ab4…`) is put back, and its `install`: the service runs, the
+adapter is up at `10.10.0.2` with `10.10.0.0/24`, the socket of UDP of
+WireGuard is there (port 58670), and one rule is in the firewall
+("tuntap tunnel"). Its `status`: the tunnel is up, the machine is a
+client, and the peer `10.10.0.1` (`192.168.1.138:51820`) shook hands two
+minutes before. **Online.**
+
+**Compared with what was written down before (17:16).** On the client,
+the same as before: the folder of the program, file for file (name,
+size, date, hash); `config.json`; `private.key` (name, size and date);
+the folder `cx`; one rule in the firewall; no task. What differs is what
+a start changes: the process and its start time, the log (the lines of
+the day), the index of the adapter (3 for 24) and the port of UDP of
+WireGuard; and the network the pair is in now (`192.168.1.141`, the
+gateway `192.168.1.1`, and addresses and routes of IPv6 on the card).
+The hub was not touched by the runs. Its folders are as before, and it
+was started again in the new network: at that start the adapter was not
+made the first time ("Cannot create a file when that file already
+exists") and was made the second. The folder of the runs,
+`C:\tuntap-mfix`, was removed on both machines (20:20), and nothing of
+the runs is left there: no process, no task, no file in Temp. The PATH
+of the client names `C:\Program Files\tuntap` once.
+
+**What was not shown.** The window of this build: no window was opened
+on the pair, so the tab without "Peers" and the sheet "This machine…"
+with the row of the kill switch are shown by the tests of the package
+`desktop` alone. The kill switch with the lock on the machine. That
+nothing else leaves by the card under the lock, as the capture of the
+card showed in 12.1: not done again, and of the lock part 6 took the
+permit to the hub out. A page in a browser. IPv6 under the capture: the
+network of the pair has addresses of IPv6 now, and nothing was run with
+them. A capture from another machine: the hub was not touched. A download
+at speed, and a capture longer than a minute (12.1): the stack is that of
+part 1, and part 6 changed in it only that the adapter is closed once
+and that `write` no longer ends on a packet that is nil. The live tests
+that are gated (`TestTheLockOnThisMachine`,
+`TestTheBoundSocketsLeaveByTheCard`, `TestAddressOfAnotherAdapter`): they
+ran in part 1 (12.1) and were not run again.
+
 ## 13. For the security review
 
 - A CX program is code from others, and it is asked about every new
@@ -892,10 +1151,10 @@ with it. What the code said otherwise, or what part 2 lacked:
     fragment has the port, and the lists judged it by it. A later
     fragment that the lists let by completes nothing: the stack keeps it
     and drops it when its time is over. (Of IPv6: below, after the code.)
-  - With a tunnel, until part 6, every packet goes on by itself. A later
-    fragment that a rule without a port or the default lets by crosses
-    the tunnel, with the first fragment of its datagram denied by its
-    port. At the other end it completes nothing.
+  - With a tunnel, until part 6 took it out, every packet went on by
+    itself: a later fragment that a rule without a port or the default
+    let by crossed the tunnel, with the first fragment of its datagram
+    denied by its port. At the other end it completed nothing.
   - The allow list has the other side of it. A rule with a port does not
     carry a later fragment either: with the default deny, a datagram of
     UDP that comes in fragments to an address whose rule has a port is
@@ -963,4 +1222,71 @@ the runs said, the same day:
   `TestTheAdapterThatCanBeReadNoMoreIsTakenDownWithTheStack`. The
   reason can be kept first, or the test can wait for it.
 
-What the runs on the pair showed is in 12.1, and of part 2 in 12.2.
+Before part 6 was coded, section 7 was read against the code, and 8
+with it. What the code said otherwise, or what part 6 lacked:
+
+- 7: the package `conn` of wireguard-go stays in `vendor/`, against the
+  list of the playbook. The package `tun`, which stays, imports it in its
+  files for Linux (`tun_linux.go`, `offload_linux.go`:
+  `IdealBatchSize`), with `rwcancel`. Of wireguard-go what went is
+  `device`, and what only it needed: `ipc/uapi_*`, `ratelimiter`,
+  `replay` and `tai64n`. Of `golang.org/x/crypto` nothing is imported
+  any more, so the whole module left `vendor/`, `go.mod` and `go.sum`,
+  and not `ssh` alone.
+- 7: the tests of the filter took two constants from `wireguard/device`
+  (the room that a transport leaves in front of a packet). They have
+  their own numbers now, and nothing of ours imports `device`.
+- 7: the button of the kill switch was at the end of the tab of the
+  peers, in "This machine". The tab went, and the kill switch stays
+  (M6). The sheet "This machine…" has the row and its button now, with
+  the servers of DNS, under full-tunnel mode alone.
+- 7: a rule of a hub's port, which a program of before made, is taken
+  away at install, and at every start of the server: also at one where
+  the adapter comes up. The first cut took it away at a start where the
+  adapter stays down only, and on a machine that was a hub it stayed
+  until the next start of that kind (found when the tests of the engine
+  were carried over).
+- 8: `LeftOut` says what a file said of the tunnel in words and in
+  counts, as `role ("hub")`, `port (51820)`, `peers (2)` and `"remote"
+  of 1 CX instance`, and never what a peer was (C5). The log says it
+  once, at the start of the server, and once more when a file that could
+  not be read at the start can be. A status, an "up" and a "down" do
+  not say it again.
+- 7, older than part 6: the stack closed the adapter twice when the
+  adapter could be read no more, once when it stopped by itself and once
+  in `Close`. The adapters of the system take the second; the adapters
+  of the tests did not. It closes it once now, and `Close` gives what
+  that gave.
+- 2.1: the test that failed about once in 300 runs is fixed. The reason
+  is kept before the adapter is taken away, so `status` never says down
+  with no error in that moment.
+- 7, the tests: 1025 became 790. Of the packages that went, all. Of the
+  engine 156 became 131: those of a key, a peer, a port of a hub, a
+  transport, a start from another machine and two machines over
+  WireGuard went, the others say "stack" where they said "transport" and
+  "adapter" where they said "tunnel". One is new, of the log and an old
+  file. Of the filter and of `forward` the tests of a hub and of a
+  client went. Of the lock, those of the exception for a hub. Of
+  `netcfg`, those of the UDP port. Of the window, those of the peers. Of
+  the API and the CLI, those of `key`, `peer`, `cx remote`, `cx open`
+  and `cx close`. Two benchmarks of the path of a packet between two
+  machines went with the path.
+
+Part 6 was run on the pair the same day (12.3). What the runs said:
+
+- 7: "netstat shows no port of tuntap" is true of what listens, always,
+  and of the sockets of the program when nothing is captured: it had
+  none, with the adapter up. Under a capture it has a socket of UDP for
+  each flow of UDP of the machine, bound to every address with a port
+  that the system gave (S6-16: never the port of the program). The stack
+  has been made so since part 1.
+- 8: the log says what the file said, and not what the program of before
+  read into it. A file of version 8 that names no `transport` makes the
+  log say `role`, `port` and `peers`, and not `transport`, although 2.1
+  says that the program of before read `wireguard` there.
+- 7: the test of the lock for the start of Windows wanted a twin for
+  every rule that needs no tunnel. The permit of the program has none by
+  design (2.5). The test is corrected; the rules were right.
+
+What the runs on the pair showed is in 12.1, of part 2 in 12.2, and of
+part 6 in 12.3.

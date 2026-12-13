@@ -1,5 +1,9 @@
 # CX and the tunnel: design note
 
+> **2026-12-13.** The tunnel between machines was taken out of tuntap with
+> M-Fixing, part 6, and with it the parts of this note that needed it. The
+> note is kept as it was written (docs/design/M-Fixing.md, section 7).
+
 - Date: 2026-12-12. Author: the M6 maintainer.
 - Status: written before the code, at the owner's request of the same
   day ("start implementing 1 to 4 and remote. One by one."). The boss has
