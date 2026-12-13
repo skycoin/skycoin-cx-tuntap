@@ -475,8 +475,8 @@ func FuzzParseRule(f *testing.F) {
 		if v := set.verdict(netip.MustParseAddr("10.10.0.1"), &p, port); v != Allow && v != Deny {
 			t.Fatalf("the verdict of a packet is %v", v)
 		}
-		if v, _, _, _ := (Rules{Deny: []Rule{r}}).Why(netip.MustParseAddr("fd00::1")); v != Deny && v != Allow {
-			t.Fatalf("Why says %v", v)
+		if v := compile(Rules{Deny: []Rule{r}}).verdict(netip.MustParseAddr("fd00::1"), &Packet{}, 0); v != Deny && v != Allow {
+			t.Fatalf("the verdict of a packet of IPv6 is %v", v)
 		}
 	})
 }

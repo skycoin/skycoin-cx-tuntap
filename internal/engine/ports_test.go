@@ -17,9 +17,9 @@ import (
 // A rule with a protocol and a port through the engine (playbook,
 // M-Fixing, part 2; docs/design/M-Fixing.md, section 3).
 
-// tcpToHub is a segment of TCP from the machine, port 51000, to a port of
-// the hub.
-func tcpToHub(port uint16) []byte {
+// tcpToAllowed is a segment of TCP from the machine, port 51000, to a port
+// of the allowed address.
+func tcpToAllowed(port uint16) []byte {
 	packet := make([]byte, 52) // IPv4 header, TCP header, 12 bytes
 	packet[0] = 4<<4 | 5
 	packet[2], packet[3] = 0, 52
@@ -45,7 +45,7 @@ func TestARuleWithAPortIsAddedAndRemovedThroughTheEngine(t *testing.T) {
 	dev := te.lastDev()
 	dev.packets = make(chan []byte, 4)
 	flt := filterOf(t, te)
-	to443, to80 := tcpToHub(443), tcpToHub(80)
+	to443, to80 := tcpToAllowed(443), tcpToAllowed(80)
 	passes := func(want bool, packet []byte, what string) {
 		t.Helper()
 		dev.packets <- packet
@@ -67,7 +67,7 @@ func TestARuleWithAPortIsAddedAndRemovedThroughTheEngine(t *testing.T) {
 	if err := te.e.AddRule(ctx, api.ListDeny, "10.10.0.0/24 tcp 443"); err != nil {
 		t.Fatalf("deny add gave %v", err)
 	}
-	passes(false, to443, "after the port of the hub was denied: deny wins")
+	passes(false, to443, "after the port was denied: deny wins")
 
 	want := api.FilterStatus{Default: "deny", Allow: []string{"0.0.0.0/0 tcp 443"},
 		Deny: []string{"10.10.0.0/24 tcp 443"}}
@@ -131,7 +131,7 @@ func TestARuleWithAPortIsAddedAndRemovedThroughTheEngine(t *testing.T) {
 // words or in one. It is asked about as any change of the lists, and
 // comes back in a list as it is kept.
 func TestTheWordsOfControlTakeARuleOfThreeWords(t *testing.T) {
-	te := newTestEngine(t, hubConfig(false))
+	te := newTestEngine(t, downConfig())
 	tell := func(text, want string) {
 		t.Helper()
 		if got := ask(te, text, allWords...); got != want {

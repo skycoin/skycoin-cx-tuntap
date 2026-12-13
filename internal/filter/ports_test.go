@@ -164,22 +164,22 @@ func TestARuleWithAPortNamesThePortAtTheOtherEnd(t *testing.T) {
 	d, inner := newFilter(t, 5, Rules{Allow: rules("10.10.0.1 tcp 443", "10.10.0.1 udp")})
 	defer d.Close()
 
-	to443 := ip4(client, hub, protoTCP, tcp(50000, 443))
-	to80 := ip4(client, hub, protoTCP, tcp(50000, 80))
-	to443UDP := ip4(client, hub, protoUDP, udp(50000, 443, 0))
+	to443 := ip4(here, there, protoTCP, tcp(50000, 443))
+	to80 := ip4(here, there, protoTCP, tcp(50000, 80))
+	to443UDP := ip4(here, there, protoUDP, udp(50000, 443, 0))
 	// The port of the machine is 80, the one that is not allowed at the
 	// other end: it is not asked.
-	fromPort80 := ip4(client, hub, protoTCP, tcp(80, 443))
-	toOther := ip4(client, otherMachine, protoTCP, tcp(50000, 443))
+	fromPort80 := ip4(here, there, protoTCP, tcp(80, 443))
+	toOther := ip4(here, otherMachine, protoTCP, tcp(50000, 443))
 	inner.give(to443, to80, to443UDP, fromPort80, toOther)
 	if got := readOnce(t, d, 5); !samePackets(got, [][]byte{to443, to443UDP, fromPort80}) {
 		t.Errorf("of five packets leaving, three passed and %v did", said(got))
 	}
 
-	from443 := ip4(hub, client, protoTCP, tcp(443, 50000))
-	from80 := ip4(hub, client, protoTCP, tcp(80, 50000))
+	from443 := ip4(there, here, protoTCP, tcp(443, 50000))
+	from80 := ip4(there, here, protoTCP, tcp(80, 50000))
 	// The port of the machine is 443: it is not asked.
-	toPort443 := ip4(hub, client, protoTCP, tcp(80, 443))
+	toPort443 := ip4(there, here, protoTCP, tcp(80, 443))
 	writeOnce(t, d, from443, from80, toPort443)
 	if got := inner.wrote(); !samePackets(got, [][]byte{from443}) {
 		t.Errorf("of three packets arriving, one passed and the adapter got %v", said(got))
@@ -209,15 +209,15 @@ func TestADeniedPortIsDeniedInBothDirectionsOfAConnection(t *testing.T) {
 	d, inner := newFilter(t, 4, Rules{Allow: rules("10.10.0.0/24"), Deny: rules("10.10.0.0/24 tcp 80")})
 	defer d.Close()
 
-	to80 := ip4(client, hub, protoTCP, tcp(50000, 80))
-	to443 := ip4(client, hub, protoTCP, tcp(50000, 443))
-	to80UDP := ip4(client, hub, protoUDP, udp(50000, 80, 0)) // the rule says tcp
+	to80 := ip4(here, there, protoTCP, tcp(50000, 80))
+	to443 := ip4(here, there, protoTCP, tcp(50000, 443))
+	to80UDP := ip4(here, there, protoUDP, udp(50000, 80, 0)) // the rule says tcp
 	inner.give(to80, to443, to80UDP)
 	if got := readOnce(t, d, 3); !samePackets(got, [][]byte{to443, to80UDP}) {
 		t.Errorf("a connection to port 80 began: %v left", said(got))
 	}
-	from80 := ip4(hub, client, protoTCP, tcp(80, 50000))
-	from443 := ip4(hub, client, protoTCP, tcp(443, 50000))
+	from80 := ip4(there, here, protoTCP, tcp(80, 50000))
+	from443 := ip4(there, here, protoTCP, tcp(443, 50000))
 	writeOnce(t, d, from80, from443)
 	if got := inner.wrote(); !samePackets(got, [][]byte{from443}) {
 		t.Errorf("the adapter got %v, want only the answer from port 443", said(got))
@@ -245,8 +245,8 @@ func TestALaterFragmentHasNoPort(t *testing.T) {
 	const web = "203.0.113.5"
 	// A datagram of UDP in two fragments. The first carries the header,
 	// and says that the datagram goes to port 6881.
-	first := fragment4(client, web, protoUDP, concat(udp(50000, 6881, 0), make([]byte, 1472)), 0, true)
-	later := fragment4(client, web, protoUDP, make([]byte, 100), 1480, false)
+	first := fragment4(here, web, protoUDP, concat(udp(50000, 6881, 0), make([]byte, 1472)), 0, true)
+	later := fragment4(here, web, protoUDP, make([]byte, 100), 1480, false)
 	var p Packet
 	if err := p.Parse(first); err != nil || p.DstPort != 6881 || p.Fragment {
 		t.Fatalf("the first fragment is not read as one with its port: %+v, %v", p, err)
@@ -319,54 +319,6 @@ func TestALaterFragmentHasNoPort(t *testing.T) {
 	}
 }
 
-// TestAHubAsksThePortOfTheClientEndToo (S6-05): on a hub a packet is asked
-// of both of its ends, and each end by its address, its protocol and its
-// port. A rule with a port for the network of the clients denies what
-// comes from that port, and what goes to it.
-func TestAHubAsksThePortOfTheClientEndToo(t *testing.T) {
-	const web = "203.0.113.5"
-	d, _ := newFilter(t, 1, Rules{Default: Deny, Allow: rules("0.0.0.0/0"),
-		Deny: rules("10.10.0.0/24 udp 6881-6999")})
-	defer d.Close()
-	for _, c := range []struct {
-		name   string
-		packet []byte
-		dir    Direction
-		want   bool
-	}{
-		{"from the client's port 6881, going out", ip4(client, web, protoUDP, udp(6881, 53, 0)), Out, false},
-		{"from the client's port 60000, going out", ip4(client, web, protoUDP, udp(60000, 53, 0)), Out, true},
-		{"to the client's port 6999, coming back", ip4(web, client, protoUDP, udp(53, 6999, 0)), In, false},
-		{"to the client's port 60000, coming back", ip4(web, client, protoUDP, udp(53, 60000, 0)), In, true},
-		{"a ping of the client: the rule says udp", ping(web, client), Out, true},
-	} {
-		if got := d.Forwarded(c.packet, c.dir); got != c.want {
-			t.Errorf("Forwarded said %v of the packet %s; want %v", got, c.name, c.want)
-		}
-	}
-
-	// A rule with a protocol alone says it of that protocol: the client's
-	// TCP is forwarded nothing, and its ping still is.
-	d.SetRules(Rules{Default: Deny, Allow: rules("0.0.0.0/0"), Deny: rules(client + " tcp")})
-	if d.Forwarded(ip4(client, web, protoTCP, tcp(50000, 443)), Out) ||
-		d.Forwarded(ip4(web, client, protoTCP, tcp(443, 50000)), In) {
-		t.Error("the TCP of a client whose rule says tcp is forwarded; want nothing")
-	}
-	if !d.Forwarded(ping(web, client), Out) {
-		t.Error("a ping of a client whose rule says tcp is forwarded nothing; want it forwarded")
-	}
-
-	// What a hub says of a client by its address alone is said by rules
-	// without a protocol: a rule with a protocol or a port says something
-	// of a packet, and not of the client.
-	rules := Rules{Default: Deny, Allow: rules("0.0.0.0/0"), Deny: rules(client+" tcp", "10.10.0.0/24 udp 6881-6999")}
-	if rule, denied := rules.DeniedBy(addr(client)); denied {
-		t.Errorf("by its address alone the client is said to be forwarded nothing, by %s", rule)
-	}
-}
-
-// TestParseRuleOfAProtocolAndAPort: the text of a rule as it is written,
-// and as it is kept.
 func TestParseRuleOfAProtocolAndAPort(t *testing.T) {
 	tests := []struct {
 		text string

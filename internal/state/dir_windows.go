@@ -32,10 +32,9 @@ const (
 )
 
 // MaxMTU is the largest MTU of the adapter that config.json may name on
-// Windows. The transport here (wireguard-go) carries IP packets of at most
-// 1984 bytes: a longer one does not fit its buffers for Windows, and is
-// lost without a word. A test in internal/transport/wg compares this with
-// what wireguard-go says.
+// Windows. It was the limit of the transport of the tunnel between
+// machines, which went with M-Fixing, part 6; it stays, so that a
+// config.json that was right before is right still.
 const MaxMTU = 1984
 
 var (

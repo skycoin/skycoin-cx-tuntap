@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,15 +19,20 @@ import (
 
 	"github.com/skycoin/tuntap/internal/api"
 	"github.com/skycoin/tuntap/internal/filter"
+	"github.com/skycoin/tuntap/internal/forward"
 	"github.com/skycoin/tuntap/internal/state"
 )
 
 // The tests of M3: the filter around the adapter, the lists, and the
 // connection table (docs/design/M3-allow-deny-lists.md).
 
-// The addresses of the tests: this machine is at 10.10.0.2, its hub at
-// 10.10.0.1, and another machine at 10.10.0.3.
-const otherAddress = "10.10.0.3"
+// The addresses of the tests: this machine is at 10.10.0.2, and two
+// addresses of the network of the adapter are at 10.10.0.1 and 10.10.0.3,
+// under the names that the tests of the tunnel between machines had.
+const (
+	hubAddress   = "10.10.0.1"
+	otherAddress = "10.10.0.3"
+)
 
 // aRule is a rule as the state folder keeps it.
 func aRule(text string) state.Rule {
@@ -42,23 +48,24 @@ func ping(dst, src string) []byte {
 	return tuntest.Ping(netip.MustParseAddr(dst), netip.MustParseAddr(src))
 }
 
-// filterOf is the filter the transport of the adapter was started with.
+// filterOf is the filter that was started behind the adapter: what stands
+// behind it takes it from the engine.
 func filterOf(t *testing.T, te *testEngine) *filter.Device {
 	t.Helper()
-	tr := te.lastTransport()
-	if tr == nil || tr.dev == nil {
-		t.Fatal("no transport was started")
+	stack := te.lastStack()
+	if stack == nil || stack.dev == nil {
+		t.Fatal("nothing was started behind the adapter")
 	}
-	flt, ok := tr.dev.(*filter.Device)
+	flt, ok := stack.dev.(*filter.Device)
 	if !ok {
-		t.Fatalf("the transport was started with a %T, and not with the filter", tr.dev)
+		t.Fatalf("what stands behind the adapter was started with a %T, and not with the filter", stack.dev)
 	}
 	return flt
 }
 
-// readThrough reads once from the filter, as WireGuard does: into a buffer
-// with the room in front that it leaves. It gives the packet that passed,
-// or nil when none did.
+// readThrough reads once from the filter, as what stands behind the
+// adapter does: into a buffer with the room in front that it leaves. It
+// gives the packet that passed, or nil when none did.
 func readThrough(t *testing.T, flt *filter.Device) []byte {
 	t.Helper()
 	bufs, sizes := [][]byte{make([]byte, 1500)}, []int{0}
@@ -72,8 +79,8 @@ func readThrough(t *testing.T, flt *filter.Device) []byte {
 	return bytes.Clone(bufs[0][16 : 16+sizes[0]])
 }
 
-// writeThrough writes one packet to the filter, as WireGuard does: in a
-// buffer with the room in front that it leaves.
+// writeThrough writes one packet to the filter, as what stands behind the
+// adapter does: in a buffer with the room in front that it leaves.
 func writeThrough(t *testing.T, flt *filter.Device, packet []byte) {
 	t.Helper()
 	buf := make([]byte, 16+len(packet))
@@ -105,47 +112,293 @@ func connLines(conns []api.Conn) []string {
 	return out
 }
 
-// TestUpGivesTheTransportTheFilterAndNeverTheAdapter: the transport is
-// started with the filter around the adapter, with the lists of the config
-// (playbook, section 5.1: "No path from the adapter to the transport skips
-// the filter").
-func TestUpGivesTheTransportTheFilterAndNeverTheAdapter(t *testing.T) {
+// checksum4 is the checksum of the header of IPv4 (RFC 1071).
+func checksum4(header []byte) uint16 {
+	var total uint32
+	for i := 0; i+1 < len(header); i += 2 {
+		total += uint32(header[i])<<8 | uint32(header[i+1])
+	}
+	for total>>16 != 0 {
+		total = total&0xffff + total>>16
+	}
+	return ^uint16(total)
+}
+
+// udpTo is a datagram of UDP from src to dst, in IPv4. The checksum of UDP
+// may be left 0 in IPv4.
+func udpTo(dst, src netip.Addr, srcPort, dstPort uint16, payload []byte) []byte {
+	b := make([]byte, 28+len(payload))
+	b[0], b[8], b[9] = 0x45, 64, 17
+	binary.BigEndian.PutUint16(b[2:4], uint16(len(b)))
+	from, to := src.As4(), dst.As4()
+	copy(b[12:16], from[:])
+	copy(b[16:20], to[:])
+	binary.BigEndian.PutUint16(b[10:12], checksum4(b[:20]))
+	u := b[20:]
+	binary.BigEndian.PutUint16(u[0:2], srcPort)
+	binary.BigEndian.PutUint16(u[2:4], dstPort)
+	binary.BigEndian.PutUint16(u[4:6], uint16(len(u)))
+	copy(b[28:], payload)
+	return b
+}
+
+// udp6To is a datagram of UDP from src to dst, in IPv6. The checksum of
+// UDP is over a header that is not sent (RFC 8200, section 8.1).
+func udp6To(dst, src netip.Addr, srcPort, dstPort uint16, payload []byte) []byte {
+	b := make([]byte, 48+len(payload))
+	b[0] = 0x60
+	binary.BigEndian.PutUint16(b[4:], uint16(8+len(payload)))
+	b[6], b[7] = 17, 64
+	copy(b[8:], of16(src))
+	copy(b[24:], of16(dst))
+	u := b[40:]
+	binary.BigEndian.PutUint16(u[0:2], srcPort)
+	binary.BigEndian.PutUint16(u[2:4], dstPort)
+	binary.BigEndian.PutUint16(u[4:6], uint16(len(u)))
+	copy(b[48:], payload)
+	var pseudo [40]byte
+	copy(pseudo[0:16], of16(src))
+	copy(pseudo[16:32], of16(dst))
+	binary.BigEndian.PutUint32(pseudo[32:], uint32(len(u)))
+	pseudo[39] = 17
+	binary.BigEndian.PutUint16(u[6:], ^uint16(sum16(u, sum16(pseudo[:], 0))))
+	return b
+}
+
+// udpPart is where a datagram that was written to the adapter says it
+// comes from and goes to, and what it carries.
+type udpPart struct {
+	src, dst         netip.Addr
+	srcPort, dstPort uint16
+	payload          []byte
+}
+
+func readUDP(t *testing.T, raw []byte) udpPart {
+	t.Helper()
+	if len(raw) < 28 || raw[0]>>4 != 4 || raw[9] != 17 {
+		t.Fatalf("not a datagram of UDP in IPv4: % x", raw)
+	}
+	return udpPart{
+		src:     netip.AddrFrom4([4]byte(raw[12:16])),
+		dst:     netip.AddrFrom4([4]byte(raw[16:20])),
+		srcPort: binary.BigEndian.Uint16(raw[20:22]),
+		dstPort: binary.BigEndian.Uint16(raw[22:24]),
+		payload: raw[28:],
+	}
+}
+
+func readUDP6(t *testing.T, raw []byte) udpPart {
+	t.Helper()
+	if len(raw) < 48 || raw[0]>>4 != 6 || raw[6] != 17 {
+		t.Fatalf("not a datagram of UDP in IPv6: % x", raw)
+	}
+	return udpPart{
+		src:     netip.AddrFrom16([16]byte(raw[8:24])),
+		dst:     netip.AddrFrom16([16]byte(raw[24:40])),
+		srcPort: binary.BigEndian.Uint16(raw[40:42]),
+		dstPort: binary.BigEndian.Uint16(raw[42:44]),
+		payload: raw[48:],
+	}
+}
+
+// udpAnswer is a datagram, and where it goes or came from.
+type udpAnswer struct {
+	data []byte
+	addr *net.UDPAddr
+}
+
+// udpWays are the two ways between the stack and the internet of a test:
+// what any flow of UDP sends on, the test takes from sent, and what the
+// test puts in answers comes back to the flow that was made last, as the
+// internet would send it. Each flow has a socket of its own, so that the
+// answers of one go to it, and not to another flow that is still open.
+type udpWays struct {
+	mu      sync.Mutex
+	current *udpSocket     // the socket of the flow that was made last
+	sent    chan udpAnswer // what any flow sent on, and where it goes
+}
+
+// udpSocket is the socket of one flow of UDP, over the ways of the test.
+type udpSocket struct {
+	ways    *udpWays
+	answers chan udpAnswer // what comes back to this flow
+	mu      sync.Mutex
+	done    chan struct{}
+	shut    bool
+}
+
+func (w *udpWays) socket() net.PacketConn {
+	s := &udpSocket{ways: w, answers: make(chan udpAnswer, 4),
+		done: make(chan struct{})}
+	w.mu.Lock()
+	w.current = s
+	w.mu.Unlock()
+	return s
+}
+
+// answerTo is the socket whose flow the answers go to: the one that was
+// made last.
+func (w *udpWays) answerTo() *udpSocket {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.current
+}
+
+func (s *udpSocket) WriteTo(p []byte, addr net.Addr) (int, error) {
+	got := addr.(*net.UDPAddr)
+	data := bytes.Clone(p)
+	select {
+	case s.ways.sent <- udpAnswer{data, &net.UDPAddr{
+		IP: append([]byte(nil), got.IP...), Port: got.Port}}:
+		return len(p), nil
+	case <-time.After(5 * time.Second):
+		return 0, errors.New("the test did not take what the stack sent on")
+	}
+}
+
+func (s *udpSocket) ReadFrom(p []byte) (int, net.Addr, error) {
+	select {
+	case a := <-s.answers:
+		return copy(p, a.data), a.addr, nil
+	case <-s.done:
+		return 0, nil, net.ErrClosed
+	}
+}
+
+// Close ends the read of this flow. The ways go on: another flow gets a
+// socket of its own over them.
+func (s *udpSocket) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shut {
+		return nil
+	}
+	s.shut = true
+	close(s.done)
+	return nil
+}
+
+func (s *udpSocket) LocalAddr() net.Addr              { return &net.UDPAddr{} }
+func (s *udpSocket) SetDeadline(time.Time) error      { return nil }
+func (s *udpSocket) SetReadDeadline(time.Time) error  { return nil }
+func (s *udpSocket) SetWriteDeadline(time.Time) error { return nil }
+
+// askedOn waits for the stack to send a datagram on, and gives it with
+// where it goes.
+func askedOn(t *testing.T, w *udpWays) udpAnswer {
+	t.Helper()
+	select {
+	case a := <-w.sent:
+		return a
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stack sent nothing on")
+		return udpAnswer{}
+	}
+}
+
+// answered is what the internet answers to a datagram that went to addr:
+// it comes back from addr, with payload, to the flow that was made last.
+func answered(w *udpWays, addr *net.UDPAddr, payload []byte) {
+	sock := w.answerTo()
+	if sock == nil {
+		panic("answered before a flow of UDP was made")
+	}
+	sock.answers <- udpAnswer{bytes.Clone(payload), addr}
+}
+
+// nothingCrosses waits, and fails when the stack sent a datagram on, or a
+// packet came out of the adapter.
+func nothingCrosses(t *testing.T, w *udpWays, adapter *tuntest.ChannelTUN) {
+	t.Helper()
+	select {
+	case a := <-w.sent:
+		t.Fatalf("the stack sent %q on to %s", a.data, a.addr)
+	case got := <-adapter.Inbound:
+		t.Fatalf("a packet came out of the adapter: % x", got)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// comesBack waits for a packet to come out of the adapter, and reads it as
+// a datagram of UDP, of the family that six says.
+func comesBack(t *testing.T, adapter *tuntest.ChannelTUN, six bool) udpPart {
+	t.Helper()
+	select {
+	case got := <-adapter.Inbound:
+		if six {
+			return readUDP6(t, got)
+		}
+		return readUDP(t, got)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no datagram came out of the adapter")
+	}
+	return udpPart{}
+}
+
+// udpSockets gives the stack the sockets of the test: every flow of UDP
+// gets a socket over the ways that come back, and a ping finds no socket,
+// as on a machine of a test. The machine of a test is in no network of
+// IPv6, and has no routes of IPv6 (near6 asks for nothing of the machine
+// of the test).
+func udpSockets(te *testEngine) *udpWays {
+	w := &udpWays{sent: make(chan udpAnswer, 16)}
+	te.mu.Lock()
+	te.sockets = func(o *forward.Options) {
+		o.ListenPacket = func(string, *net.UDPAddr, netip.Addr) (net.PacketConn, error) {
+			return w.socket(), nil
+		}
+		o.ListenEcho = noICMP
+		o.Way6 = func() error { return nil }
+		o.Own = func() ([]netip.Addr, error) { return nil, nil }
+		o.Broadcasts = func() ([]netip.Addr, error) { return nil, nil }
+		o.Networks = func() ([]netip.Prefix, error) { return nil, nil }
+		o.Routes = func() ([]netip.Prefix, error) { return nil, nil }
+	}
+	te.mu.Unlock()
+	return w
+}
+
+// TestUpGivesTheStackTheFilterAndNeverTheAdapter: what stands behind the
+// adapter is started with the filter around the adapter, with the lists of
+// the config (playbook, section 5.1: "No path from the adapter to the
+// stack skips the filter").
+func TestUpGivesTheStackTheFilterAndNeverTheAdapter(t *testing.T) {
 	cfg := downConfig()
 	cfg.Filter.Allow = []state.Rule{aRule(hubAddress)}
 	te := newTestEngine(t, cfg)
 	if err := te.e.Up(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	dev, tr := te.lastDev(), te.lastTransport()
+	dev, stack := te.lastDev(), te.lastStack()
 	flt := filterOf(t, te)
-	if _, isAdapter := tr.dev.(*fakeDev); isAdapter {
-		t.Fatal("the transport was started with the adapter itself")
+	if _, isAdapter := stack.dev.(*fakeDev); isAdapter {
+		t.Fatal("what stands behind the adapter was started with the adapter itself")
 	}
 	// The network configuration got the adapter itself, as before: it
-	// needs the Wintun adapter to find it on Windows.
+	// needs the adapter to find it on Windows.
 	if applied, _ := te.net.calls(); applied != 1 {
 		t.Errorf("the network was set %d times, want once", applied)
 	}
 
 	// What leaves: one packet to the allowed address, one to another.
 	dev.packets = make(chan []byte, 4)
-	toHub, toOther := ping(hubAddress, "10.10.0.2"), ping(otherAddress, "10.10.0.2")
+	toFriend, toOther := ping(hubAddress, "10.10.0.2"), ping(otherAddress, "10.10.0.2")
 	dev.packets <- toOther
 	if got := readThrough(t, flt); got != nil {
 		t.Errorf("a packet to an address that is not allowed left: %x", got)
 	}
-	dev.packets <- toHub
-	if got := readThrough(t, flt); !bytes.Equal(got, toHub) {
+	dev.packets <- toFriend
+	if got := readThrough(t, flt); !bytes.Equal(got, toFriend) {
 		t.Errorf("a packet to the allowed address did not leave as it was: %x", got)
 	}
 	// What arrives: one packet from the allowed address, one from another.
-	fromOther, fromHub := ping("10.10.0.2", otherAddress), ping("10.10.0.2", hubAddress)
+	fromOther, fromFriend := ping("10.10.0.2", otherAddress), ping("10.10.0.2", hubAddress)
 	writeThrough(t, flt, fromOther)
 	if got := dev.wrote(); len(got) != 0 {
 		t.Errorf("a packet from an address that is not allowed arrived: %x", got)
 	}
-	writeThrough(t, flt, fromHub)
-	if got := dev.wrote(); !onePacket(got, fromHub) {
+	writeThrough(t, flt, fromFriend)
+	if got := dev.wrote(); !onePacket(got, fromFriend) {
 		t.Errorf("a packet from the allowed address did not arrive as it was: %x", got)
 	}
 
@@ -182,10 +435,10 @@ func TestARuleIsAddedAndRemovedThroughTheEngine(t *testing.T) {
 	dev := te.lastDev()
 	dev.packets = make(chan []byte, 4)
 	flt := filterOf(t, te)
-	toHub := ping(hubAddress, "10.10.0.2")
+	toFriend := ping(hubAddress, "10.10.0.2")
 
 	// Nothing is allowed: nothing leaves.
-	dev.packets <- toHub
+	dev.packets <- toFriend
 	if got := readThrough(t, flt); got != nil {
 		t.Fatalf("a packet left although nothing is allowed: %x", got)
 	}
@@ -194,8 +447,8 @@ func TestARuleIsAddedAndRemovedThroughTheEngine(t *testing.T) {
 	if err := te.e.AddRule(ctx, api.ListAllow, hubAddress); err != nil {
 		t.Fatalf("allow add gave %v", err)
 	}
-	dev.packets <- toHub
-	if got := readThrough(t, flt); !bytes.Equal(got, toHub) {
+	dev.packets <- toFriend
+	if got := readThrough(t, flt); !bytes.Equal(got, toFriend) {
 		t.Fatalf("a packet did not leave after its address was allowed: %x", got)
 	}
 	want := api.FilterStatus{Default: "deny", Allow: []string{hubAddress + "/32"},
@@ -219,7 +472,7 @@ func TestARuleIsAddedAndRemovedThroughTheEngine(t *testing.T) {
 	if err := te.e.AddRule(ctx, api.ListDeny, "10.10.0.0/24"); err != nil {
 		t.Fatalf("deny add gave %v", err)
 	}
-	dev.packets <- toHub
+	dev.packets <- toFriend
 	if got := readThrough(t, flt); got != nil {
 		t.Fatalf("a packet left after its address was denied: %x", got)
 	}
@@ -241,8 +494,8 @@ func TestARuleIsAddedAndRemovedThroughTheEngine(t *testing.T) {
 	if err := te.e.RemoveRule(ctx, api.ListDeny, "10.10.0.0/24"); err != nil {
 		t.Fatalf("deny remove gave %v", err)
 	}
-	dev.packets <- toHub
-	if got := readThrough(t, flt); !bytes.Equal(got, toHub) {
+	dev.packets <- toFriend
+	if got := readThrough(t, flt); !bytes.Equal(got, toFriend) {
 		t.Fatalf("a packet did not leave after the deny rule was taken away: %x", got)
 	}
 	if err := te.e.RemoveRule(ctx, api.ListAllow, "10.10.0.1"); err != nil {
@@ -251,7 +504,7 @@ func TestARuleIsAddedAndRemovedThroughTheEngine(t *testing.T) {
 	if err := te.e.RemoveRule(ctx, api.ListAllow, "10.0.0.0/8"); err != nil {
 		t.Fatal(err)
 	}
-	dev.packets <- toHub
+	dev.packets <- toFriend
 	if got := readThrough(t, flt); got != nil {
 		t.Fatalf("a packet left after nothing is allowed again: %x", got)
 	}
@@ -333,9 +586,9 @@ func TestWhatARuleRequestRefuses(t *testing.T) {
 		!slices.Equal(got.Allow, before.Allow) || !slices.Equal(got.Deny, before.Deny) {
 		t.Errorf("config.json keeps %+v, want %+v", got, before)
 	}
-	toHub := ping(hubAddress, "10.10.0.2")
-	dev.packets <- toHub
-	if got := readThrough(t, flt); !bytes.Equal(got, toHub) {
+	toFriend := ping(hubAddress, "10.10.0.2")
+	dev.packets <- toFriend
+	if got := readThrough(t, flt); !bytes.Equal(got, toFriend) {
 		t.Errorf("the filter was changed by what was refused: %x", got)
 	}
 }
@@ -354,8 +607,8 @@ func TestARuleChangedWhileTheAdapterIsDownChangesOnlyConfigJSON(t *testing.T) {
 	if err := te.e.AddRule(ctx, api.ListDeny, "10.10.0.0/24"); err != nil {
 		t.Fatalf("deny add while the adapter is down gave %v", err)
 	}
-	if len(te.trs) != 0 {
-		t.Errorf("%d transports were made although the adapter is down", len(te.trs))
+	if len(te.asks) != 0 {
+		t.Errorf("%d stacks were made although the adapter is down", len(te.asks))
 	}
 	want := api.FilterStatus{Default: "deny", Allow: []string{},
 		Deny: []string{"10.10.0.0/24"}}
@@ -391,7 +644,7 @@ func TestARuleIsNotSavedWhenConfigJSONCannotBeSaved(t *testing.T) {
 	dev := te.lastDev()
 	dev.packets = make(chan []byte, 4)
 	flt := filterOf(t, te)
-	toHub := ping(hubAddress, "10.10.0.2")
+	toFriend := ping(hubAddress, "10.10.0.2")
 
 	te.store.setErr = errors.New("the disk is full")
 	err := te.e.AddRule(ctx, api.ListDeny, "10.10.0.0/24")
@@ -399,9 +652,10 @@ func TestARuleIsNotSavedWhenConfigJSONCannotBeSaved(t *testing.T) {
 		!strings.Contains(err.Error(), "disk is full") {
 		t.Fatalf("deny add gave %v", err)
 	}
-	// The filter has the lists of the file back: the hub is still allowed.
-	dev.packets <- toHub
-	if got := readThrough(t, flt); !bytes.Equal(got, toHub) {
+	// The filter has the lists of the file back: the address is still
+	// allowed.
+	dev.packets <- toFriend
+	if got := readThrough(t, flt); !bytes.Equal(got, toFriend) {
 		t.Errorf("after the save failed the filter kept the lists that were not saved: %x", got)
 	}
 	if st := te.e.Status(); st.State != api.StateUp {
@@ -414,11 +668,11 @@ func TestARuleIsNotSavedWhenConfigJSONCannotBeSaved(t *testing.T) {
 }
 
 // TestAHandEditOfTheFileWaitsForUpThoughARuleIsChanged: an administrator
-// edits config.json by hand while the adapter is up. The edit applies at the
-// next "up", as the guide says, and no change through the CLI applies it. A
-// rule that is added goes to the lists the filter has and to the lists of
-// the file, each as it is. After a save that failed, the filter has the
-// lists it had, and not those of the file (S3-01).
+// edits config.json by hand while the adapter is up. The edit applies at
+// the next "up", as the guide says, and no change through the CLI applies
+// it. A rule that is added goes to the lists the filter has and to the
+// lists of the file, each as it is. After a save that failed, the filter
+// has the lists it had, and not those of the file (S3-01).
 func TestAHandEditOfTheFileWaitsForUpThoughARuleIsChanged(t *testing.T) {
 	te := newTestEngine(t, downConfig())
 	ctx := context.Background()
@@ -554,10 +808,10 @@ func TestWhatDecidesThatARuleIsThereIsTheFilter(t *testing.T) {
 	if err := te.e.RemoveRule(ctx, api.ListAllow, hubAddress); err != nil {
 		t.Fatalf("remove of a rule that the filter has gave %v", err)
 	}
-	toHub := ping(hubAddress, "10.10.0.2")
-	dev.packets <- toHub
+	toFriend := ping(hubAddress, "10.10.0.2")
+	dev.packets <- toFriend
 	if got := readThrough(t, flt); got != nil {
-		t.Errorf("the rule is applied still: a packet to the hub left, %x", got)
+		t.Errorf("the rule is applied still: a packet to the allowed address left, %x", got)
 	}
 	if st := te.e.Status().Filter; len(st.Allow) != 0 {
 		t.Errorf("the status says %+v, want no allow rule", st)
@@ -587,8 +841,8 @@ func TestUpRemovesTheAdapterWhenTheFilterCannotBeMade(t *testing.T) {
 	if dev := te.lastDev(); dev == nil || !dev.isClosed() {
 		t.Error("the adapter is still there although the filter could not be made")
 	}
-	if tr := te.lastTransport(); tr == nil || !tr.isClosed() {
-		t.Error("the transport is still there although the filter could not be made")
+	if stack := te.lastStack(); stack != nil {
+		t.Error("something was started behind the adapter although the filter could not be made")
 	}
 	if st := te.e.Status(); st.State != api.StateDown || st.Adapter != "" ||
 		!strings.Contains(st.Error, "making the filter") {
@@ -643,7 +897,7 @@ func TestConnsSayWhatWasSeen(t *testing.T) {
 		t.Fatal(err)
 	}
 	flt := filterOf(t, te)
-	writeThrough(t, flt, ping("10.10.0.2", otherAddress)) // denied: from another machine
+	writeThrough(t, flt, ping("10.10.0.2", otherAddress)) // denied: from another address
 
 	conns := te.e.Conns()
 	if len(conns) != 1 {
@@ -662,7 +916,7 @@ func TestConnsSayWhatWasSeen(t *testing.T) {
 		}
 	}
 	// A TCP segment: with its ports. The newest comes first.
-	writeThrough(t, flt, tcpFromHub())
+	writeThrough(t, flt, tcpFromAllowed())
 	conns = te.e.Conns()
 	if want := []string{
 		"allow in tcp 10.10.0.1 -> 10.10.0.2 5201 -> 51000 1 pkts",
@@ -681,8 +935,9 @@ func TestConnsSayWhatWasSeen(t *testing.T) {
 	}
 }
 
-// tcpFromHub is a TCP segment from the hub, port 5201, to this machine.
-func tcpFromHub() []byte {
+// tcpFromAllowed is a TCP segment from the allowed address, port 5201, to
+// this machine.
+func tcpFromAllowed() []byte {
 	packet := make([]byte, 52) // IPv4 header, TCP header, 12 bytes
 	packet[0] = 4<<4 | 5
 	packet[2], packet[3] = 0, 52
@@ -692,135 +947,6 @@ func tcpFromHub() []byte {
 	packet[20], packet[21], packet[22], packet[23] = 5201>>8, 5201&0xff, 51000>>8, 51000&0xff
 	packet[32] = 5 << 4
 	return packet
-}
-
-// wirePair is a hub and a client with the real transport, as two machines
-// are (see TestTwoEnginesTalkOverWireGuard). The lists are those of the
-// configs: a new installation, so nothing passes until a rule allows it.
-type wirePair struct {
-	hub, client *testEngine
-	toHub       []byte // an echo request from the client to the hub
-	toClient    []byte // and one from the hub to the client
-}
-
-func newWirePair(t *testing.T) *wirePair {
-	return newWirePairWith(t, nil)
-}
-
-// newWirePairWith is newWirePair after both changed the two configs, as
-// long as the adapter is down: a second address of each, for example.
-func newWirePairWith(t *testing.T, both func(hub, client *state.Config)) *wirePair {
-	t.Helper()
-	port := freeUDPPort(t)
-	hubCfg := hubConfig(false)
-	hubCfg.Port = port
-	clientCfg := clientConfig(false)
-	if both != nil {
-		both(&hubCfg, &clientCfg)
-	}
-	p := &wirePair{hub: newWireEngine(t, hubCfg)}
-	ctx := context.Background()
-	if err := p.hub.e.Up(ctx); err != nil {
-		t.Fatal(err)
-	}
-	clientCfg.Peers[0].PublicKey = p.hub.e.Status().PublicKey
-	clientCfg.Peers[0].Endpoint = fmt.Sprintf("127.0.0.1:%d", port)
-	p.client = newWireEngine(t, clientCfg)
-	if err := p.client.e.Up(ctx); err != nil {
-		t.Fatal(err)
-	}
-	// The client is a peer of the hub, added as the CLI adds it: with
-	// its second address when it has one.
-	peer := api.PeerConfig{PublicKey: p.client.e.Status().PublicKey, Address: "10.10.0.2"}
-	if second := clientCfg.SecondAddress; second.IsValid() {
-		if second.Is4() {
-			peer.Address4 = second.String()
-		} else {
-			peer.Address6 = second.String()
-		}
-	}
-	if err := p.hub.e.AddPeer(ctx, peer); err != nil {
-		t.Fatalf("adding the client as a peer of the hub: %v", err)
-	}
-	p.toHub = ping(hubAddress, "10.10.0.2")
-	p.toClient = ping("10.10.0.2", hubAddress)
-	return p
-}
-
-// send gives a packet to the adapter of one machine, as its system does.
-func (p *wirePair) send(t *testing.T, toHub bool) {
-	t.Helper()
-	from := p.hub
-	if toHub {
-		from = p.client
-	}
-	select {
-	case from.tunnel().Outbound <- map[bool][]byte{true: p.toHub, false: p.toClient}[toHub]:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the adapter took no packet")
-	}
-}
-
-// nothingComes waits and fails when a packet comes out of the tunnel at
-// either machine.
-func (p *wirePair) nothingComes(t *testing.T) {
-	t.Helper()
-	for _, end := range []*testEngine{p.hub, p.client} {
-		select {
-		case got := <-end.tunnel().Inbound:
-			t.Fatalf("a packet came out of the tunnel at the %s: %x", end.e.Status().Role, got)
-		case <-time.After(300 * time.Millisecond):
-		}
-	}
-}
-
-// comes waits for the packet want to come out of the tunnel at the hub
-// (toHub) or at the client.
-func (p *wirePair) comes(t *testing.T, toHub bool) {
-	t.Helper()
-	end, want := p.hub, p.toHub
-	if !toHub {
-		end, want = p.client, p.toClient
-	}
-	select {
-	case got := <-end.tunnel().Inbound:
-		if !bytes.Equal(got, want) {
-			t.Fatalf("another packet came out of the tunnel than was sent:\n%x\n%x", got, want)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("no packet came out of the tunnel")
-	}
-}
-
-// ping6 is an echo request of ICMPv6 from src to dst, both of IPv6: what
-// tuntest.Ping makes for IPv4.
-func ping6(dst, src netip.Addr) []byte {
-	const (
-		ipv6Size       = 40
-		icmpv6Size     = 8
-		nextHeaderICMP = 58
-		echoRequest    = 128
-	)
-	payload := []byte{0x13, 0x37, 0, 0}
-	pkt := make([]byte, ipv6Size+icmpv6Size+len(payload))
-	pkt[0] = 0x60 // the version, and nothing of the rest of the field
-	binary.BigEndian.PutUint16(pkt[4:], uint16(icmpv6Size+len(payload)))
-	pkt[6], pkt[7] = nextHeaderICMP, 64
-	copy(pkt[8:], of16(src))
-	copy(pkt[24:], of16(dst))
-	message := pkt[ipv6Size:]
-	message[0] = echoRequest
-	copy(message[icmpv6Size:], payload)
-	// The checksum is over a header that is not sent (RFC 8200, section
-	// 8.1) and over the message.
-	var pseudo [40]byte
-	copy(pseudo[0:16], of16(src))
-	copy(pseudo[16:32], of16(dst))
-	binary.BigEndian.PutUint32(pseudo[32:], uint32(len(message)))
-	pseudo[39] = nextHeaderICMP
-	binary.BigEndian.PutUint16(message[2:],
-		^uint16(sum16(pseudo[:], sum16(message, 0))))
-	return pkt
 }
 
 // sum16 is the sum of the 16-bit words of buf, as the internet checksum
@@ -845,277 +971,195 @@ func of16(a netip.Addr) []byte {
 	return v[:]
 }
 
-// TestTwoMachinesWithTwoAddressesReachEachOtherInBothFamilies (R6-02):
-// each machine has an address of IPv4 and one of IPv6. A packet passes in
-// either family, each way; and a peer is still only the addresses it has:
-// without the second address of the client, the hub takes no IPv6 packet
-// from it.
-func TestTwoMachinesWithTwoAddressesReachEachOtherInBothFamilies(t *testing.T) {
-	const hubAddress6 = "fd00::1"
-	p := newWirePairWith(t, func(hub, client *state.Config) {
-		hub.SecondAddress = netip.MustParseAddr(hubAddress6)
-		client.SecondAddress = netip.MustParseAddr("fd00::2")
-		// The client knows its hub by both addresses too.
-		client.Peers[0].SecondAddress = hub.SecondAddress
-		// The tunnel has a network of each family, or no machine could
-		// send to the address of a peer in it (R6, found on a machine).
-		hub.Routes = append(slices.Clone(hub.Routes), netip.MustParsePrefix("fd00::/64"))
-		client.Routes = append(slices.Clone(client.Routes), netip.MustParsePrefix("fd00::/64"))
-		if err := hub.Validate(); err != nil {
-			t.Fatalf("the config of the hub is not valid: %v", err)
-		}
-		if err := client.Validate(); err != nil {
-			t.Fatalf("the config of the client is not valid: %v", err)
-		}
-	})
+// TestTwoAddressesOfBothFamiliesPassTheListsInBothDirections (R6-02): the
+// machine has an address of IPv4 and one of IPv6. A datagram of UDP passes
+// in either family, each way: out to the address that was asked, and back
+// from it, when the lists allow it.
+func TestTwoAddressesOfBothFamiliesPassTheListsInBothDirections(t *testing.T) {
+	const friend4 = "203.0.113.5"
+	const friend6 = "2001:db8::5"
+	cfg := downConfig()
+	cfg.SecondAddress = netip.MustParseAddr("fd00::2")
+	// A route of a family needs an address of that family (R6-02): the
+	// machine has a network of each family, next to the one of the
+	// adapter.
+	cfg.Routes = append(slices.Clone(cfg.Routes), netip.MustParsePrefix("fd00::/64"))
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("the config of the test is not valid: %v", err)
+	}
+	te := newRealEngine(t, cfg)
+	sock := udpSockets(te)
 	ctx := context.Background()
-	for _, tc := range []struct {
-		te    *testEngine
-		rules []string
-	}{{p.hub, []string{"10.10.0.2", "fd00::2"}},
-		{p.client, []string{hubAddress, hubAddress6}}} {
-		for _, rule := range tc.rules {
-			if err := tc.te.e.AddRule(ctx, api.ListAllow, rule); err != nil {
-				t.Fatal(err)
-			}
+	if err := te.e.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range []string{friend4, friend6} {
+		if err := te.e.AddRule(ctx, api.ListAllow, rule); err != nil {
+			t.Fatal(err)
 		}
 	}
 
-	// The adapter of each got both addresses, and the status says both.
-	for _, te := range []*testEngine{p.hub, p.client} {
-		address4, address6 := te.net.applied[0].ByFamily()
-		if address4.Addr().String() != te.e.Status().Address ||
-			address6.Addr().String() != te.e.Status().Address6 {
-			t.Errorf("on the %s the adapter got %s and %s, and the status says %s and %s; want the same two",
-				te.e.Status().Role, address4, address6, te.e.Status().Address, te.e.Status().Address6)
-		}
+	// The adapter got both addresses, and the status says both.
+	adapter4, adapter6 := te.net.applied[0].ByFamily()
+	st := te.e.Status()
+	if adapter4.Addr().String() != st.Address || adapter6.Addr().String() != st.Address6 {
+		t.Errorf("the adapter got %s and %s, and the status says %s and %s; want the same two",
+			adapter4, adapter6, st.Address, st.Address6)
 	}
 
 	// Of IPv4, each way.
-	p.bothDirections(t)
+	te.adapter().Outbound <- udpTo(netip.MustParseAddr(friend4), me, 40000, 53, []byte("question"))
+	q := askedOn(t, sock)
+	if string(q.data) != "question" || q.addr.String() != friend4+":53" {
+		t.Fatalf("the stack sent %q to %s", q.data, q.addr)
+	}
+	ip4 := netip.MustParseAddr(friend4).As4()
+	answered(sock, &net.UDPAddr{IP: ip4[:], Port: 53}, []byte("answer"))
+	if got := comesBack(t, te.adapter(), false); got.src.String() != friend4 ||
+		got.srcPort != 53 || got.dst != me || got.dstPort != 40000 ||
+		string(got.payload) != "answer" {
+		t.Fatalf("the machine got %+v; want the answer of %s:53", got, friend4)
+	}
 
 	// Of IPv6, each way.
-	p.toHub = ping6(netip.MustParseAddr(hubAddress6), netip.MustParseAddr("fd00::2"))
-	p.toClient = ping6(netip.MustParseAddr("fd00::2"), netip.MustParseAddr(hubAddress6))
-	p.bothDirections(t)
-
-	// A peer is still only the addresses it has. The hub has the client
-	// again, without its second address: an IPv6 packet from the client
-	// is not taken from it, although the lists of the hub would let it
-	// pass.
-	if err := p.hub.e.RemovePeer(ctx, p.client.e.Status().PublicKey); err != nil {
-		t.Fatal(err)
+	te.adapter().Outbound <- udp6To(netip.MustParseAddr(friend6),
+		cfg.SecondAddress, 40001, 53, []byte("question 6"))
+	q = askedOn(t, sock)
+	if string(q.data) != "question 6" || q.addr.String() != "["+friend6+"]:53" {
+		t.Fatalf("the stack sent %q to %s", q.data, q.addr)
 	}
-	if err := p.hub.e.AddPeer(ctx, api.PeerConfig{
-		PublicKey: p.client.e.Status().PublicKey, Address: "10.10.0.2"}); err != nil {
-		t.Fatal(err)
+	ip6 := netip.MustParseAddr(friend6).As16()
+	answered(sock, &net.UDPAddr{IP: ip6[:], Port: 53}, []byte("answer 6"))
+	if got := comesBack(t, te.adapter(), true); got.src.String() != friend6 ||
+		got.srcPort != 53 || got.dst != cfg.SecondAddress || got.dstPort != 40001 ||
+		string(got.payload) != "answer 6" {
+		t.Fatalf("the machine got %+v; want the answer of [%s]:53", got, friend6)
 	}
-	// The hub forgot the session of the client, and a client only asks
-	// for a new one when it starts: it restarts, as after a boot.
-	if err := p.client.e.Down(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.client.e.Up(ctx); err != nil {
-		t.Fatal(err)
-	}
-	// Of IPv4 it passes, client to hub: the tunnel is up.
-	p.toHub = ping(hubAddress, "10.10.0.2")
-	p.send(t, true)
-	p.comes(t, true)
-	// Of IPv6 it does not.
-	p.toHub = ping6(netip.MustParseAddr(hubAddress6), netip.MustParseAddr("fd00::2"))
-	p.send(t, true)
-	p.nothingComes(t)
 }
 
-// bothDirections sends a ping each way and wants it to come out at the
-// other end.
-func (p *wirePair) bothDirections(t *testing.T) {
-	t.Helper()
-	p.send(t, true)
-	p.comes(t, true)
-	p.send(t, false)
-	p.comes(t, false)
-}
-
-// TestADeniedAddressIsNotReachedInEitherDirectionAndAnAllowedOneIs: two
-// machines with the real transport (playbook, M3, "done when"). The lists
-// are changed while the tunnel runs, and a change works at once.
+// TestADeniedAddressIsNotReachedInEitherDirectionAndAnAllowedOneIs: a
+// datagram passes while its address is allowed, each way, and does not
+// once it is denied, in either direction (playbook, M3, "done when"). The
+// lists are changed while the adapter runs, and a change works at once.
 func TestADeniedAddressIsNotReachedInEitherDirectionAndAnAllowedOneIs(t *testing.T) {
-	p := newWirePair(t)
+	te := newRealEngine(t, downConfig())
+	sock := udpSockets(te)
 	ctx := context.Background()
-
-	// A new installation: nothing is allowed, so nothing passes, in
-	// either direction.
-	p.send(t, true)
-	p.send(t, false)
-	p.nothingComes(t)
-
-	// An allowed address can be reached: one rule on each machine, and
-	// the tunnel passes from the next packet on.
-	if err := p.hub.e.AddRule(ctx, api.ListAllow, "10.10.0.2"); err != nil {
+	if err := te.e.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.client.e.AddRule(ctx, api.ListAllow, hubAddress); err != nil {
+	adapter := te.adapter()
+
+	// A new installation: nothing is allowed, so nothing passes.
+	adapter.Outbound <- udpTo(web, me, 40000, 53, []byte("question"))
+	nothingCrosses(t, sock, adapter)
+
+	// An allowed address can be reached: one rule, and the datagram
+	// passes from the next one on, each way.
+	if err := te.e.AddRule(ctx, api.ListAllow, web.String()); err != nil {
 		t.Fatal(err)
 	}
-	p.bothDirections(t)
-	waitFor(t, "the handshakes", func() bool {
-		return len(p.hub.e.Status().Peers) == 1 &&
-			p.hub.e.Status().Peers[0].LastHandshake != "" &&
-			p.client.e.Status().Peers[0].LastHandshake != ""
-	})
+	adapter.Outbound <- udpTo(web, me, 40001, 53, []byte("question"))
+	q := askedOn(t, sock)
+	if string(q.data) != "question" || q.addr.String() != web.String()+":53" {
+		t.Fatalf("the stack sent %q to %s", q.data, q.addr)
+	}
+	answered(sock, &net.UDPAddr{IP: web.AsSlice(), Port: 53}, []byte("answer"))
+	if got := comesBack(t, te.adapter(), false); string(got.payload) != "answer" ||
+		got.src != web || got.srcPort != 53 || got.dst != me || got.dstPort != 40001 {
+		t.Fatalf("the machine got %+v; want the answer of %s:53", got, web)
+	}
 
-	// "conns" shows allowed and denied attempts, on both machines.
-	for _, te := range []*testEngine{p.hub, p.client} {
-		lines := connLines(te.e.Conns())
-		allowed, denied := 0, 0
-		for _, line := range lines {
-			switch {
-			case strings.HasPrefix(line, "allow in icmp"):
-				allowed++
-			case strings.HasPrefix(line, "deny out icmp"):
-				denied++
-			}
+	// "conns" shows the attempt that was denied when it left, the one
+	// that was allowed, and the answer that arrived.
+	var denied, allowed, allowedIn int
+	for _, line := range connLines(te.e.Conns()) {
+		switch {
+		case strings.HasPrefix(line, "deny out udp"):
+			denied++
+		case strings.HasPrefix(line, "allow out udp"):
+			allowed++
+		case strings.HasPrefix(line, "allow in udp"):
+			allowedIn++
 		}
-		if allowed != 1 || denied != 1 {
-			t.Errorf("on the %s the connections are %v, want one allowed attempt that arrived and one denied that left",
-				te.e.Status().Role, lines)
-		}
+	}
+	if denied != 1 || allowed != 1 || allowedIn != 1 {
+		t.Errorf("the connections are %v; want one attempt that was denied when it left, "+
+			"one that was allowed, and the answer that arrived", connLines(te.e.Conns()))
 	}
 
 	// A denied address cannot be reached, in either direction: a denied
 	// range around the allowed address, and deny wins.
-	if err := p.hub.e.AddRule(ctx, api.ListDeny, "10.10.0.0/24"); err != nil {
+	if err := te.e.AddRule(ctx, api.ListDeny, "203.0.113.0/24"); err != nil {
 		t.Fatal(err)
 	}
-	p.send(t, false) // the hub to the client: denied when it leaves the hub
-	p.send(t, true)  // the client to the hub: denied when it arrives at the hub
-	p.nothingComes(t)
+	adapter.Outbound <- udpTo(web, me, 40002, 53, []byte("question"))
+	nothingCrosses(t, sock, adapter)
+	// An answer to the flow that was made before the denial does not come
+	// in either: the lists judge what arrives as they judge what leaves.
+	answered(sock, &net.UDPAddr{IP: web.AsSlice(), Port: 53}, []byte("answer 2"))
+	nothingCrosses(t, sock, te.adapter())
 
 	// The rule goes: it passes again, at once.
-	if err := p.hub.e.RemoveRule(ctx, api.ListDeny, "10.10.0.0/24"); err != nil {
+	if err := te.e.RemoveRule(ctx, api.ListDeny, "203.0.113.0/24"); err != nil {
 		t.Fatal(err)
 	}
-	p.bothDirections(t)
+	adapter.Outbound <- udpTo(web, me, 40003, 53, []byte("question"))
+	askedOn(t, sock)
+	answered(sock, &net.UDPAddr{IP: web.AsSlice(), Port: 53}, []byte("answer 3"))
+	if got := comesBack(t, te.adapter(), false); string(got.payload) != "answer 3" {
+		t.Fatalf("the machine got %+v; want the answer that was allowed again", got)
+	}
 }
 
 // TestTheListsAreThereAfterARestart: a rule is saved in config.json, and
 // the filter of the next "up" is made with it (playbook, M3: "still there
-// after a restart"). The client restarts here: it shakes hands again at
-// once, where a hub that restarted has to wait for its clients.
+// after a restart"). The adapter is taken down and up, as after a boot.
 func TestTheListsAreThereAfterARestart(t *testing.T) {
-	p := newWirePair(t)
+	te := newRealEngine(t, downConfig())
+	sock := udpSockets(te)
 	ctx := context.Background()
-	if err := p.hub.e.AddRule(ctx, api.ListAllow, "10.10.0.2"); err != nil {
+	if err := te.e.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.client.e.AddRule(ctx, api.ListAllow, hubAddress); err != nil {
+	if err := te.e.AddRule(ctx, api.ListAllow, web.String()); err != nil {
 		t.Fatal(err)
 	}
-	p.bothDirections(t)
+	passes := func(port uint16, payload []byte) {
+		t.Helper()
+		te.adapter().Outbound <- udpTo(web, me, port, 53, payload)
+		q := askedOn(t, sock)
+		if string(q.data) != string(payload) {
+			t.Fatalf("the stack sent %q, want %q", q.data, payload)
+		}
+		answered(sock, &net.UDPAddr{IP: web.AsSlice(), Port: 53}, payload)
+		if got := comesBack(t, te.adapter(), false); string(got.payload) != string(payload) {
+			t.Fatalf("the machine got %+v", got)
+		}
+	}
+	passes(40000, []byte("question"))
 
-	// The client denies its hub, and restarts: the adapter down and up,
-	// as after a boot.
-	if err := p.client.e.AddRule(ctx, api.ListDeny, hubAddress); err != nil {
+	// The address is denied, and the adapter goes down and up: the lists
+	// are as they were saved.
+	if err := te.e.AddRule(ctx, api.ListDeny, web.String()); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.client.e.Down(ctx); err != nil {
+	if err := te.e.Down(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.client.e.Up(ctx); err != nil {
+	if err := te.e.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.client.e.Status().Filter; !slices.Equal(got.Allow, []string{"10.10.0.1/32"}) ||
-		!slices.Equal(got.Deny, []string{"10.10.0.1/32"}) {
+	if got := te.e.Status().Filter; !slices.Equal(got.Allow, []string{"203.0.113.5/32"}) ||
+		!slices.Equal(got.Deny, []string{"203.0.113.5/32"}) {
 		t.Errorf("after the restart the status says %+v, want both lists as they were saved", got)
 	}
-	p.send(t, true)
-	p.nothingComes(t)
+	te.adapter().Outbound <- udpTo(web, me, 40001, 53, []byte("question"))
+	nothingCrosses(t, sock, te.adapter())
 
-	// The rule goes, and the tunnel passes again.
-	if err := p.client.e.RemoveRule(ctx, api.ListDeny, hubAddress); err != nil {
+	// The rule goes, and the datagram passes again.
+	if err := te.e.RemoveRule(ctx, api.ListDeny, web.String()); err != nil {
 		t.Fatal(err)
 	}
-	p.bothDirections(t)
-}
-
-// BenchmarkPacketsThroughTheTunnel is the work of a packet through the
-// whole path: out of the adapter of the client, through the filter, through
-// WireGuard, and into the adapter of the hub. Two engines with the real
-// transport, on one machine. b.N is the number of packets, of 1400 bytes,
-// with empty lists and the default allow.
-//
-// It is what M3 compares with M2: the same benchmark on the commit before
-// the filter, and on this one, on the same machine.
-func BenchmarkPacketsThroughTheTunnel(b *testing.B) {
-	port := freeUDPPortB(b)
-	hubCfg := hubConfig(false)
-	hubCfg.Port = port
-	hubCfg.Filter.Default = state.DefaultAllow
-	hub := newWireEngine(b, hubCfg)
-	ctx := context.Background()
-	if err := hub.e.Up(ctx); err != nil {
-		b.Fatal(err)
-	}
-	clientCfg := clientConfig(false)
-	clientCfg.Filter.Default = state.DefaultAllow
-	clientCfg.Peers[0].PublicKey = hub.e.Status().PublicKey
-	clientCfg.Peers[0].Endpoint = fmt.Sprintf("127.0.0.1:%d", port)
-	client := newWireEngine(b, clientCfg)
-	if err := client.e.Up(ctx); err != nil {
-		b.Fatal(err)
-	}
-	if err := hub.e.AddPeer(ctx, api.PeerConfig{
-		PublicKey: client.e.Status().PublicKey, Address: "10.10.0.2"}); err != nil {
-		b.Fatal(err)
-	}
-	packet := bigPing()
-	// The tunnel has to shake hands first.
-	client.tunnel().Outbound <- packet
-	select {
-	case <-hub.tunnel().Inbound:
-	case <-time.After(10 * time.Second):
-		b.Fatal("no packet came out of the tunnel")
-	}
-
-	const batch = 128 // packets in flight at once
-	b.ReportAllocs()
-	b.SetBytes(int64(len(packet)))
-	b.ResetTimer()
-	for i := 0; i < b.N; i += batch {
-		n := min(batch, b.N-i)
-		for j := 0; j < n; j++ {
-			select {
-			case client.tunnel().Outbound <- packet:
-			case <-time.After(5 * time.Second):
-				b.Fatal("the adapter took no packet")
-			}
-		}
-		for j := 0; j < n; j++ {
-			select {
-			case <-hub.tunnel().Inbound:
-			case <-time.After(10 * time.Second):
-				b.Fatal("no packet came out of the tunnel")
-			}
-		}
-	}
-}
-
-// bigPing is an echo request of 1400 bytes from the client to the hub.
-func bigPing() []byte {
-	packet := tuntest.Ping(netip.MustParseAddr(hubAddress), netip.MustParseAddr("10.10.0.2"))
-	return append(packet, make([]byte, 1400-len(packet))...)
-}
-
-// freeUDPPortB is freeUDPPort for a benchmark.
-func freeUDPPortB(b *testing.B) int {
-	b.Helper()
-	c, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		b.Skipf("this system gives no UDP socket to test with: %v", err)
-	}
-	port := c.LocalAddr().(*net.UDPAddr).Port
-	c.Close()
-	return port
+	passes(40002, []byte("question"))
 }

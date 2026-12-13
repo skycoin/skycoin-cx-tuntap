@@ -74,20 +74,6 @@ github.com/wailsapp/wails/v3/pkg/w32
 # go4.org/netipx v0.0.0-20260823151212-3075585bcbeb
 ## explicit; go 1.18
 go4.org/netipx
-# golang.org/x/crypto v0.59.0
-## explicit; go 1.26.0
-golang.org/x/crypto/blake2s
-golang.org/x/crypto/blowfish
-golang.org/x/crypto/chacha20
-golang.org/x/crypto/chacha20poly1305
-golang.org/x/crypto/cryptobyte
-golang.org/x/crypto/cryptobyte/asn1
-golang.org/x/crypto/curve25519
-golang.org/x/crypto/internal/alias
-golang.org/x/crypto/internal/poly1305
-golang.org/x/crypto/poly1305
-golang.org/x/crypto/ssh
-golang.org/x/crypto/ssh/internal/bcrypt_pbkdf
 # golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f
 ## explicit; go 1.25.0
 golang.org/x/exp/constraints
@@ -158,13 +144,8 @@ golang.zx2c4.com/wintun
 ## explicit; go 1.23.1
 golang.zx2c4.com/wireguard/conn
 golang.zx2c4.com/wireguard/conn/winrio
-golang.zx2c4.com/wireguard/device
-golang.zx2c4.com/wireguard/ipc
 golang.zx2c4.com/wireguard/ipc/namedpipe
-golang.zx2c4.com/wireguard/ratelimiter
-golang.zx2c4.com/wireguard/replay
 golang.zx2c4.com/wireguard/rwcancel
-golang.zx2c4.com/wireguard/tai64n
 golang.zx2c4.com/wireguard/tun
 golang.zx2c4.com/wireguard/tun/tuntest
 # golang.zx2c4.com/wireguard/windows v1.1.1

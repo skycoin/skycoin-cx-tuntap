@@ -16,7 +16,7 @@ const (
 	// Deny drops the packet. It is the zero value: a Verdict that was
 	// never set denies, so nothing passes that was not allowed.
 	Deny Verdict = iota
-	// Allow passes the packet on: to the transport, or to the system.
+	// Allow passes the packet on: to the internet, or to the system.
 	Allow
 )
 
@@ -358,15 +358,6 @@ func (rs *ruleSet) verdict(remote netip.Addr, p *Packet, port uint16) Verdict {
 	return Allow
 }
 
-// denied says whether a rule of the deny list names one end of a packet,
-// whatever the default and the allow list say.
-func (rs *ruleSet) denied(remote netip.Addr, p *Packet, port uint16) bool {
-	if !remote.IsValid() || remote.Zone() != "" {
-		return false
-	}
-	return listed(rs.deny, remote.Unmap(), p, port)
-}
-
 // listed says whether a rule of list names one end of a packet. An IPv4
 // rule has IPv4 addresses only, and an IPv6 rule IPv6 addresses.
 func listed(list []Rule, remote netip.Addr, p *Packet, port uint16) bool {
@@ -406,41 +397,8 @@ const (
 	ByDefault = "default"
 )
 
-// Why says what the lists say of addr by itself, and what in them says it:
-// ByDeny with the rule of the deny list that names addr, ByAllow with the
-// rule of the allow list, or ByDefault, with no rule, for an address in
-// neither list. Of several rules of a list that name the address it gives
-// the narrowest, and ok says whether there is one.
-//
-// Only a rule without a protocol names an address by itself: one with a
-// protocol or a port says something of a packet, which this is not asked
-// of.
-//
-// It is for showing the lists to a person (the status of a hub says of
-// each client what the lists make of it). A packet is not judged by it:
-// that is the rule set of the device, and a test holds the two together.
-func (r Rules) Why(addr netip.Addr) (verdict Verdict, by string, rule Rule, ok bool) {
-	if !addr.IsValid() || addr.Zone() != "" {
-		return Deny, ByDefault, Rule{}, false // no address that a rule could name
-	}
-	addr = addr.Unmap()
-	var nothing Packet // known by its address alone
-	if rule, ok := narrowest(r.Deny, addr, &nothing); ok {
-		return Deny, ByDeny, rule, true
-	}
-	if rule, ok := narrowest(r.Allow, addr, &nothing); ok {
-		return Allow, ByAllow, rule, true
-	}
-	if r.Default == Allow {
-		return Allow, ByDefault, Rule{}, false
-	}
-	return Deny, ByDefault, Rule{}, false
-}
-
 // DeniedBy is the rule of the deny list that names addr by itself, and
-// whether there is one: a rule without a protocol, as in Why. On a hub a
-// client that one names is forwarded nothing (Device.Forwarded), whatever
-// the default and the allow list say.
+// whether there is one: a rule without a protocol, as in Why.
 func (r Rules) DeniedBy(addr netip.Addr) (Rule, bool) {
 	if !addr.IsValid() || addr.Zone() != "" {
 		return Rule{}, false

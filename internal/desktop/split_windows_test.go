@@ -41,7 +41,7 @@ func TestSplitLineIsWhatWindowsMakesOfIt(t *testing.T) {
 	for _, line := range []string{
 		"", " ", "\t", "status", "  allow   add\t10.10.0.7 ",
 		`cx run ticker.cx --out "a b"`, `cx run "--out=a b"c`, `allow add ""`, `""`,
-		`cx run "ticker.cx --out a b`, `peer add a\"b`, `"a\"b"`, `a\\"b c`, `a\\\"b`,
+		`cx run "ticker.cx --out a b`, `allow add a\"b`, `"a\"b"`, `a\\"b c`, `a\\\"b`,
 		`C:\tuntap\x\\y`, `a\`, `"a""b"`, `"a"""`, `"",""`, `a"\b"c`, `a""b`, `a "b" c`,
 		`x""y`, `"\\"`, `"\\"\"`, `\\`, `\\\\`, `"`, `""""`, `a b"`, `--out=""`,
 		`"C:\Program Files\tuntap\tuntap.exe" hidden`,

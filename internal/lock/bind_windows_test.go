@@ -138,8 +138,8 @@ func TestHelperAnswers(t *testing.T) {
 //
 //  1. With the route to everything in an adapter, a socket bound with
 //     IP_UNICAST_IF leaves by the card and reaches the echo server, and a
-//     socket that is not bound does not. The same under the lock with the
-//     permit that names no hub (section 2.5).
+//     socket that is not bound does not. The same under the lock, with
+//     the permit of the program (section 2.5).
 //  2. A route of the local network in the adapter, with a smaller metric
 //     than the one of the card: what goes to that network goes into the
 //     adapter, bound or not, and a bound socket still leaves by the card.
@@ -234,7 +234,7 @@ func TestTheBoundSocketsLeaveByTheCard(t *testing.T) {
 	apply(everything)
 	tryBound(t, bound, seen, server, ping, server6, "without the lock, the route to everything in the adapter")
 
-	// The lock, with the permit that names no hub (section 2.5). Whatever
+	// The lock, with the permit of the program (section 2.5). Whatever
 	// happens in it, the rules go.
 	after := 45 * time.Second
 	if n, err := strconv.Atoi(os.Getenv("TUNTAP_LOCK_OFF_AFTER")); err == nil && n > 0 {
@@ -249,8 +249,8 @@ func TestTheBoundSocketsLeaveByTheCard(t *testing.T) {
 			(Locker{}).Disable()
 		}
 	}()
-	if on, err := (Locker{}).Enable(Options{Tunnel: id, NoHub: true}); !on || err != nil {
-		t.Fatalf("enabling the lock without a hub: on %v, %v", on, err)
+	if on, err := (Locker{}).Enable(Options{Tunnel: id}); !on || err != nil {
+		t.Fatalf("enabling the lock: on %v, %v", on, err)
 	}
 	state, err := (Locker{}).State()
 	t.Logf("RESULT: the lock is on: %+v, %v", state, err)

@@ -77,40 +77,6 @@ func (c *Client) Down(ctx context.Context) (Status, error) {
 	return c.status(ctx, http.MethodPost, DownPath, nil)
 }
 
-// Peers asks for the peers of the server.
-func (c *Client) Peers(ctx context.Context) ([]PeerStatus, error) {
-	data, err := c.do(ctx, http.MethodGet, PeersPath, nil)
-	if err != nil {
-		return nil, err
-	}
-	var peers []PeerStatus
-	if err := json.Unmarshal(data, &peers); err != nil {
-		return nil, fmt.Errorf("GET %s: the answer of the server is not a "+
-			"list of peers: %w", PeersPath, err)
-	}
-	return peers, nil
-}
-
-// AddPeer asks the server to add the peer, and returns the status that
-// follows.
-func (c *Client) AddPeer(ctx context.Context, peer PeerConfig) (
-	Status, error) {
-	body, err := json.Marshal(peer)
-	if err != nil {
-		return Status{}, fmt.Errorf("POST %s: making the body: %w",
-			PeersPath, err)
-	}
-	return c.status(ctx, http.MethodPost, PeersPath, body)
-}
-
-// RemovePeer asks the server to remove the peer with the public key, and
-// returns the status that follows.
-func (c *Client) RemovePeer(ctx context.Context, publicKey string) (
-	Status, error) {
-	return c.status(ctx, http.MethodDelete,
-		PeerPath+url.PathEscape(publicKey), nil)
-}
-
 // Rules asks for one list of the filter: the allow list or the deny list.
 func (c *Client) Rules(ctx context.Context, list List) ([]string, error) {
 	path, err := pathOf(list)
@@ -219,50 +185,6 @@ func (c *Client) CXRun(ctx context.Context, run CXRun) (CXStatus, error) {
 		return CXStatus{}, fmt.Errorf("POST %s: making the body: %w", CXRunPath, err)
 	}
 	return c.cx(ctx, http.MethodPost, CXRunPath, body)
-}
-
-// CXOpen opens the instance to the peers with the addresses, or to every
-// peer with "any", and returns it as it is after.
-func (c *Client) CXOpen(ctx context.Context, name string, addresses []string) (CXStatus, error) {
-	return c.cxAccess(ctx, name, "open", addresses)
-}
-
-// CXClose closes the instance to the peers with the addresses, and to
-// everybody with none, and returns it as it is after.
-func (c *Client) CXClose(ctx context.Context, name string, addresses []string) (CXStatus, error) {
-	return c.cxAccess(ctx, name, "close", addresses)
-}
-
-func (c *Client) cxAccess(ctx context.Context, name, action string,
-	addresses []string) (CXStatus, error) {
-	if addresses == nil {
-		addresses = []string{}
-	}
-	path := cxNamePath(name) + action
-	body, err := json.Marshal(CXAccess{Addresses: addresses})
-	if err != nil {
-		return CXStatus{}, fmt.Errorf("POST %s: making the body: %w", path, err)
-	}
-	return c.cx(ctx, http.MethodPost, path, body)
-}
-
-// CXRemote has the server ask another machine of the tunnel for one of
-// its CX instances, and returns what that machine answered.
-func (c *Client) CXRemote(ctx context.Context, ask CXRemote) (CXRemoteAnswer, error) {
-	body, err := json.Marshal(ask)
-	if err != nil {
-		return CXRemoteAnswer{}, fmt.Errorf("POST %s: making the body: %w", CXRemotePath, err)
-	}
-	data, err := c.do(ctx, http.MethodPost, CXRemotePath, body)
-	if err != nil {
-		return CXRemoteAnswer{}, err
-	}
-	var answer CXRemoteAnswer
-	if err := json.Unmarshal(data, &answer); err != nil {
-		return CXRemoteAnswer{}, fmt.Errorf("POST %s: the answer of the server is not "+
-			"what another machine answered: %w", CXRemotePath, err)
-	}
-	return answer, nil
 }
 
 // CXStart asks the server to start the instance, and returns it as it is

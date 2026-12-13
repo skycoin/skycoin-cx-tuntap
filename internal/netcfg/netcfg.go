@@ -11,28 +11,22 @@ import (
 
 // Config is what goes on the adapter.
 type Config struct {
-	// Address is the address of this machine in the tunnel. Its length
+	// Address is the address of this machine on the adapter. Its length
 	// is 32 for IPv4 and 128 for IPv6: it is one address and not a
 	// network.
 	Address netip.Prefix
-	// SecondAddress is the second address of this machine in the tunnel,
+	// SecondAddress is the second address of this machine on the adapter,
 	// when it has two: one address of the other family than Address
 	// (R6-02). It is not valid when the machine has one address.
 	SecondAddress netip.Prefix
-	// Routes are the networks whose traffic goes into the tunnel.
+	// Routes are the networks whose traffic goes into the adapter.
 	Routes []netip.Prefix
 	// MTU is the largest packet of the adapter.
 	MTU uint32
 	// DNS are the DNS servers that the adapter uses (M6). Each is
-	// reached through the tunnel: a route has it. With none, the adapter
-	// has none, whatever it had before.
+	// reached through the adapter: a route has it. With none, the
+	// adapter has none, whatever it had before.
 	DNS []netip.Addr
-	// Outside are addresses that stay outside the tunnel although a
-	// route to everything in Routes would send them into it (M6): the
-	// hub, which the tunnel itself is made to. Each gets a route of one
-	// address, on the way it had without the tunnel, when that way was
-	// the default route.
-	Outside []netip.Addr
 }
 
 // ByFamily is the addresses of cfg by their family: the one of IPv4 and
@@ -98,8 +92,7 @@ func bootRetry(ctx context.Context, tries int, wait time.Duration,
 }
 
 // Reset takes the address, the routes and the DNS servers of cfg off the
-// adapter dev, and the routes that kept the addresses of Outside where they
-// were.
+// adapter dev.
 func (Configurer) Reset(dev tun.Device, cfg Config) error {
 	return reset(dev, cfg)
 }

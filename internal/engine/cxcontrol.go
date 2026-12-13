@@ -26,11 +26,8 @@ import (
 // A program is not an administrator, and two things are held back from it
 // (the security review of 2026-12-13, CXT-06 and CXT-08):
 //
-//   - Its "down" does not leave the tunnel. While the kill switch holds
-//     the network lock, the lock stays (Engine.down).
-//   - It changes the peers of a hub alone. A client has one peer, its hub,
-//     and in a full tunnel that is where everything of the machine goes:
-//     only an administrator says which machine it is.
+//   - Its "down" does not take the adapter down for good. While the kill
+//     switch holds the network lock, the lock stays (Engine.down).
 
 // controlTimeout is how long a command of a program may take. The server
 // that stops ends it sooner.
@@ -46,9 +43,7 @@ type controlCommand struct {
 	// what they are, for the error.
 	least, most int
 	takes       string
-	// hub says that the command is done on a hub alone: on every other
-	// machine it is refused.
-	hub bool
+
 	// do does it, and returns what the answer says after "ok": "" when
 	// there is nothing to say.
 	do func(e *Engine, ctx context.Context, args []string) (string, error)
@@ -71,14 +66,11 @@ func asker(ctx context.Context) string {
 	return "through the API"
 }
 
-// What a program is answered when the lock stays after its "down", when it
-// asks on a client what is done on a hub alone, and when a command fails
-// for a reason that is not the program's to read.
+// What a program is answered when the lock stays after its "down", and when
+// a command fails for a reason that is not the program's to read.
 const (
-	saidLockStays = "the tunnel is down, and the network lock stays, as the kill switch " +
-		"says: nothing leaves this machine until the tunnel is up again"
-	saidHubOnly = "a program changes the peers of a hub alone. This machine is no hub: its one " +
-		"peer is its hub, and only an administrator changes it"
+	saidLockStays = "the adapter is down, and the network lock stays, as the kill switch " +
+		"says: nothing leaves this machine until the adapter is up again"
 	saidFailed = "the server could not do it; the log of the server says why"
 )
 
@@ -87,10 +79,6 @@ var controlCommands = []controlCommand{
 	{words: []string{"status"}, need: cxmgr.ControlStatus,
 		do: func(e *Engine, _ context.Context, _ []string) (string, error) {
 			return e.controlStatus(), nil
-		}},
-	{words: []string{"peer", "list"}, need: cxmgr.ControlStatus,
-		do: func(e *Engine, _ context.Context, _ []string) (string, error) {
-			return e.controlPeers(), nil
 		}},
 	{words: []string{"allow", "list"}, need: cxmgr.ControlStatus,
 		do: func(e *Engine, _ context.Context, _ []string) (string, error) {
@@ -122,26 +110,13 @@ var controlCommands = []controlCommand{
 		do: func(e *Engine, ctx context.Context, args []string) (string, error) {
 			return "", e.RemoveRule(ctx, api.ListDeny, strings.Join(args, " "))
 		}},
-	{words: []string{"peer", "add"}, need: cxmgr.ControlPeers, least: 2, most: 3, hub: true,
-		takes: "a public key, an address, and an endpoint or none",
-		do: func(e *Engine, ctx context.Context, args []string) (string, error) {
-			peer := api.PeerConfig{PublicKey: args[0], Address: args[1]}
-			if len(args) > 2 {
-				peer.Endpoint = args[2]
-			}
-			return "", e.AddPeer(ctx, peer)
-		}},
-	{words: []string{"peer", "remove"}, need: cxmgr.ControlPeers, least: 1, most: 1, hub: true, takes: "a public key",
-		do: func(e *Engine, ctx context.Context, args []string) (string, error) {
-			return "", e.RemovePeer(ctx, args[0])
-		}},
 	{words: []string{"up"}, need: cxmgr.ControlTunnel,
 		do: func(e *Engine, ctx context.Context, _ []string) (string, error) {
 			return "", e.Up(ctx)
 		}},
 	{words: []string{"down"}, need: cxmgr.ControlTunnel,
 		do: func(e *Engine, ctx context.Context, _ []string) (string, error) {
-			// Not Down: a program does not leave the tunnel.
+			// Not Down: a program does not take the adapter down for good.
 			stays, err := e.down(ctx, false)
 			if err != nil || !stays {
 				return "", err
@@ -177,11 +152,7 @@ func (e *Engine) control(c cxmgr.Command) string {
 		return answerLine("error", strconv.Quote(strings.Join(cmd.words, " "))+" "+takes+
 			", and got "+strconv.Itoa(len(args))+" words")
 	}
-	if cmd.hub && !e.isHub() {
-		e.log.Printf("cx %s: its program asked %s, and this machine is no hub: refused",
-			c.Instance, strconv.Quote(strings.Join(cmd.words, " ")))
-		return answerLine("refused", saidHubOnly)
-	}
+
 	e.mu.Lock()
 	ctx := e.runCtx
 	e.mu.Unlock()
@@ -197,16 +168,9 @@ func (e *Engine) control(c cxmgr.Command) string {
 	return answerLine("ok", data)
 }
 
-// isHub says whether config.json makes this machine a hub. A file that
-// cannot be read makes it none: what is done on a hub alone is refused.
-func (e *Engine) isHub() bool {
-	cfg, err := e.opts.Store.Load()
-	return err == nil && isHub(cfg)
-}
-
 // saidOf is what a program is told of a command that failed. What the
-// engine refuses for what was asked (a rule that is none, a peer that is
-// there already) is an error of the API, made of what the program sent and
+// engine refuses for what was asked (a rule that is none, or that the list
+// has already) is an error of the API, made of what the program sent and
 // of what "status" and the lists show: the program reads it. Every other
 // error can name a file of this machine, as the path of config.json does
 // when a save fails: the log of the server gets it, and the program a
@@ -280,11 +244,11 @@ func counted(items []string) string {
 	return said
 }
 
-// controlStatus is the answer to "status": the tunnel, this machine, and
-// how many peers there are and are online.
+// controlStatus is the answer to "status": whether the adapter is up, and
+// its address.
 func (e *Engine) controlStatus() string {
 	cfg := e.config()
-	now := e.look([]string{cxmgr.EventTunnel, cxmgr.EventPeers})
+	now := e.look([]string{cxmgr.EventTunnel})
 	state := api.StateDown
 	if now.up {
 		state = api.StateUp
@@ -295,26 +259,6 @@ func (e *Engine) controlStatus() string {
 	}
 	return strings.Join([]string{
 		"state=" + string(state),
-		"role=" + string(cfg.Role),
 		"address=" + address,
-		"peers=" + strconv.Itoa(len(cfg.Peers)),
-		"online=" + strconv.Itoa(len(now.online)),
 	}, " ")
-}
-
-// controlPeers is the answer to "peer list": how many peers there are,
-// and for each its public key, its address in the tunnel, and whether it
-// is online, with commas between them.
-func (e *Engine) controlPeers() string {
-	cfg := e.config()
-	now := e.look([]string{cxmgr.EventTunnel, cxmgr.EventPeers})
-	items := make([]string, 0, len(cfg.Peers))
-	for _, p := range cfg.Peers {
-		online := "offline"
-		if slices.Contains(now.online, p.Address) {
-			online = "online"
-		}
-		items = append(items, p.PublicKey+","+p.Address.String()+","+online)
-	}
-	return counted(items)
 }

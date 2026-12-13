@@ -24,8 +24,6 @@ import (
 // The rules of the lock, before Windows sees them, and the changes of the
 // lock against a stand-in for the firewall.
 
-var hub = netip.MustParseAddrPort("203.0.113.1:51820")
-
 // key names a rule by its family, its way and the place it stands at.
 func key(r *wf.Rule) string {
 	family, way := "IPv4", "outbound"
@@ -69,7 +67,7 @@ func allKeys() []string {
 // before the permits, so that no permit is ever there without it.
 func TestTheRulesAreMadeBlockFirst(t *testing.T) {
 	for _, stay := range []bool{false, true} {
-		rules, err := makeRules(Options{Tunnel: 7, Stay: stay, Hub: hub})
+		rules, err := makeRules(Options{Tunnel: 7, Stay: stay})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,14 +94,14 @@ func TestTheRulesAreMadeBlockFirst(t *testing.T) {
 				t.Errorf("%s has no rule", k)
 			}
 		}
-		// With a hub of IPv4: loopback, the way to the hub, the tunnel,
-		// DHCP and the block are 10 of IPv4 (2 + 2 + 2 + 2 + 2), and
-		// loopback, the tunnel, DHCPv6, the neighbour discovery of IPv6
-		// and the block are 15 of IPv6 (2 + 2 + 2 + 7 + 2).
-		if seen["IPv4 outbound at connect"]+seen["IPv4 inbound at connect"] != 10 ||
-			seen["IPv6 outbound at connect"]+seen["IPv6 inbound at connect"] != 15 ||
+		// The program, the tunnel, DHCP and the block are 14 of IPv4
+		// (2 + 6 + 2 + 2 + 2), and the program, the tunnel, DHCPv6, the
+		// neighbour discovery of IPv6 and the block are 19 of IPv6
+		// (2 + 4 + 2 + 7 + 2).
+		if seen["IPv4 outbound at connect"]+seen["IPv4 inbound at connect"] != 14 ||
+			seen["IPv6 outbound at connect"]+seen["IPv6 inbound at connect"] != 19 ||
 			len(rules) != size(stay, true) {
-			t.Errorf("there are %d rules (%v); want %d: where the connection is made, 10 of IPv4 and 15 of IPv6",
+			t.Errorf("there are %d rules (%v); want %d: where the connection is made, 14 of IPv4 and 19 of IPv6",
 				len(rules), seen, size(stay, true))
 		}
 	}
@@ -111,7 +109,7 @@ func TestTheRulesAreMadeBlockFirst(t *testing.T) {
 
 // TestTheFirstRuleOfEachWayBlocksEverything: with no condition.
 func TestTheFirstRuleOfEachWayBlocksEverything(t *testing.T) {
-	rules, err := makeRules(Options{Tunnel: 7, Hub: hub})
+	rules, err := makeRules(Options{Tunnel: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,11 +126,13 @@ func TestTheFirstRuleOfEachWayBlocksEverything(t *testing.T) {
 		}
 	}
 	// The tunnel is permitted on every family and way, with the address
-	// of the tunnel.
+	// of the tunnel. The permit of the program names every interface but
+	// the tunnel, which is the same field, said the other way round.
 	tunnel := 0
 	for _, r := range rules {
 		for _, c := range r.Conditions {
-			if c.Field == wf.FieldIPLocalInterface && c.Value == uint64(7) && r.Action == wf.ActionPermit {
+			if c.Field == wf.FieldIPLocalInterface && c.Op == wf.MatchTypeEqual &&
+				c.Value == uint64(7) && r.Action == wf.ActionPermit {
 				tunnel++
 			}
 		}
@@ -140,18 +140,18 @@ func TestTheFirstRuleOfEachWayBlocksEverything(t *testing.T) {
 	if tunnel != 8 {
 		t.Errorf("the tunnel is permitted in %d rules; want 8: 4 where the connection is made and 4 where the packets go by", tunnel)
 	}
-	// Nothing permits a port outside the tunnel but DHCP and the way to
-	// the hub: DNS outside the tunnel is stopped. (The rules of the
-	// neighbour discovery name a port for the code of ICMP, which is no
-	// port.)
+	// Nothing permits a port outside the tunnel but DHCP: DNS outside the
+	// tunnel is stopped. (The rules of the neighbour discovery name a port
+	// for the code of ICMP, and the rules of the ping name the type and
+	// the code so too, which is no port.)
 	for _, r := range rules {
-		icmpv6 := false
+		icmp := false
 		for _, c := range r.Conditions {
-			icmpv6 = icmpv6 || c.Value == wf.IPProtoICMPV6
+			icmp = icmp || c.Value == wf.IPProtoICMPV6 || c.Value == wf.IPProtoICMP
 		}
 		for _, c := range r.Conditions {
-			if r.Action == wf.ActionPermit && !icmpv6 && c.Field == wf.FieldIPRemotePort &&
-				c.Value != uint16(67) && c.Value != uint16(547) && c.Value != uint16(51820) {
+			if r.Action == wf.ActionPermit && !icmp && c.Field == wf.FieldIPRemotePort &&
+				c.Value != uint16(67) && c.Value != uint16(547) {
 				t.Errorf("%q permits remote port %v", r.Name, c.Value)
 			}
 		}
@@ -163,7 +163,7 @@ func TestTheFirstRuleOfEachWayBlocksEverything(t *testing.T) {
 // it, a program that takes the port 68 talked to the port 67 of any host
 // around the tunnel.
 func TestARequestOfDHCPGoesToItsServersOnly(t *testing.T) {
-	rules, err := makeRules(Options{Tunnel: 7, Hub: hub})
+	rules, err := makeRules(Options{Tunnel: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,12 +197,78 @@ func TestARequestOfDHCPGoesToItsServersOnly(t *testing.T) {
 	}
 }
 
-// TestTheProgramIsLetThroughForTheHubOnly: the rules that name the program
-// name the hub too, as UDP to its address and its port, and they are two:
-// out, and the answers back in. So another connection of the program goes
-// nowhere, as does anything of another program to the hub. The program is
-// named where the connection is made only (TestWhatIsPermittedIsAskedAtBothPlaces).
-func TestTheProgramIsLetThroughForTheHubOnly(t *testing.T) {
+// TestTheProgramIsLetThroughToEverything: the rules that name the program
+// name no address: TCP and UDP, in both families, and the ping of IPv4 out
+// and its answer in. They are this user's, and they stand on every
+// interface but the tunnel. There are no others for the program, and no
+// twin for the start of Windows.
+func TestTheProgramIsLetThroughToEverything(t *testing.T) {
+	for _, tunnel := range []uint64{7, 0} {
+		for _, stay := range []bool{false, true} {
+			mine, theirs := programRules(t, Options{Tunnel: tunnel, Stay: stay})
+			if len(mine) != 10 || len(theirs) != 10 {
+				t.Fatalf("tunnel %d, stay %v: %d rules name the program and %d are theirs where the packets go by; want 10 and 10",
+					tunnel, stay, len(mine), len(theirs))
+			}
+			seen := map[string]int{}
+			for _, r := range append(append([]*wf.Rule{}, mine...), theirs...) {
+				user, interfaceNamed := false, false
+				for _, m := range r.Conditions {
+					switch m.Field {
+					case wf.FieldALEUserID:
+						user = true
+					case wf.FieldIPLocalInterface:
+						interfaceNamed = true
+						if m.Op != wf.MatchTypeNotEqual || m.Value != tunnel {
+							t.Errorf("tunnel %d: %q says the interface is %v %v; want everything but the tunnel",
+								tunnel, r.Name, m.Op, m.Value)
+						}
+					case wf.FieldIPRemoteAddress, wf.FieldIPLocalAddress:
+						t.Errorf("%q names the field %v, and the permit of the program names no address", r.Name, m.Field)
+					case wf.FieldIPRemotePort, wf.FieldIPLocalPort:
+						// A port is told only as the type and the code of a
+						// ping, and nowhere else.
+						if !strings.Contains(r.Name, "ping") {
+							t.Errorf("%q names the field %v, and the permit of the program names no port", r.Name, m.Field)
+						}
+					}
+				}
+				// The tunnel is named on every rule, and not when there is none.
+				if interfaceNamed != (tunnel != 0) {
+					t.Errorf("tunnel %d: %q names an interface %v times", tunnel, r.Name, interfaceNamed)
+				}
+				// The program and its user are named where the connection
+				// is made, and nowhere else (S6-10). No twin.
+				if !whereConnected(r) && user || r.BootTime {
+					t.Errorf("%q names the user %v where the connection is made %v, and is for the start of Windows %v",
+						r.Name, user, whereConnected(r), r.BootTime)
+				}
+				if r.Action != wf.ActionPermit || r.Weight != weightOurs {
+					t.Errorf("%q is %v with the weight %d; want a permit of the highest weight", r.Name, r.Action, r.Weight)
+				}
+				seen[r.Name+" "+key(r)]++
+			}
+			// Each kind, family and way (the name) has a rule at each
+			// place where it stands (the key): TCP and UDP in both
+			// families, a ping out and its answer in, of IPv4. So
+			// 4 x 2 and 2, at two places, and each once.
+			if len(seen) != 20 {
+				t.Errorf("tunnel %d, stay %v: the rules of the program are %d different ones; want 20", tunnel, stay, len(seen))
+			}
+			for k, n := range seen {
+				if n != 1 {
+					t.Errorf("tunnel %d, stay %v: %q is there %d times", tunnel, stay, k, n)
+				}
+			}
+		}
+	}
+}
+
+// programRules are the rules of the program's permit: those that name the
+// program, where the connection is made, and those that are theirs where
+// the packets go by.
+func programRules(t *testing.T, o Options) (mine, theirs []*wf.Rule) {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -211,50 +277,102 @@ func TestTheProgramIsLetThroughForTheHubOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct {
-		hub     netip.AddrPort
-		out, in wf.LayerID
-	}{
-		{hub, wf.LayerALEAuthConnectV4, wf.LayerALEAuthRecvAcceptV4},
-		{netip.MustParseAddrPort("[2001:db8::1]:51820"), wf.LayerALEAuthConnectV6, wf.LayerALEAuthRecvAcceptV6},
-	} {
-		rules, err := makeRules(Options{Tunnel: 7, Hub: c.hub})
-		if err != nil {
-			t.Fatal(err)
+	rules, err := makeRules(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rules {
+		if !strings.Contains(r.Name, programRule) {
+			continue
 		}
-		ours := 0
-		for _, r := range rules {
-			has := map[any]wf.FieldID{}
-			for _, m := range r.Conditions {
-				has[m.Value] = m.Field
-			}
-			if has[appID] != wf.FieldALEAppID {
-				continue
-			}
-			ours++
-			// It is the program's, and this user's (S6-10).
-			user := false
-			for _, m := range r.Conditions {
-				user = user || m.Field == wf.FieldALEUserID
-			}
-			if r.Action != wf.ActionPermit || has[wf.IPProtoUDP] != wf.FieldIPProtocol ||
-				has[c.hub.Addr()] != wf.FieldIPRemoteAddress ||
-				has[uint16(51820)] != wf.FieldIPRemotePort || len(r.Conditions) != 5 || !user ||
-				(r.Layer != c.out && r.Layer != c.in) {
-				t.Errorf("%q (layer %v) is not this user's program's UDP to the hub and nothing more",
-					r.Name, r.Layer)
-			}
+		names := false
+		for _, m := range r.Conditions {
+			names = names || (m.Field == wf.FieldALEAppID && m.Value == appID)
 		}
-		if ours != 2 {
-			t.Errorf("for the hub %v, %d rules name the program; want 2: out to the hub, and its answers in",
-				c.hub, ours)
+		if names {
+			mine = append(mine, r)
+		} else {
+			theirs = append(theirs, r)
 		}
 	}
-	// Without a hub there is no lock: the program could never bring the
-	// tunnel back.
-	for _, none := range []netip.AddrPort{{}, netip.MustParseAddrPort("[fe80::1%3]:51820")} {
-		if _, err := makeRules(Options{Hub: none}); err == nil {
-			t.Errorf("makeRules accepted the hub %v", none)
+	return mine, theirs
+}
+
+// whereConnected says whether a rule stands where a connection is made.
+func whereConnected(r *wf.Rule) bool {
+	switch r.Layer {
+	case wf.LayerALEAuthConnectV4, wf.LayerALEAuthConnectV6,
+		wf.LayerALEAuthRecvAcceptV4, wf.LayerALEAuthRecvAcceptV6:
+		return true
+	}
+	return false
+}
+
+// TestThePermitOfTheProgramHasNoTwin: with the kill switch on, the set
+// has the twins of the rules that need no tunnel, and none for the permit
+// of the program.
+func TestThePermitOfTheProgramHasNoTwin(t *testing.T) {
+	for _, tunnel := range []bool{true, false} {
+		for _, stay := range []bool{false, true} {
+			var id uint64
+			if tunnel {
+				id = 7
+			}
+			rules, err := makeRules(Options{Tunnel: id, Stay: stay})
+			if err != nil {
+				t.Fatal(err)
+			}
+			boot := 0
+			for _, r := range rules {
+				if r.BootTime {
+					boot++
+				}
+			}
+			wantBoot := 0
+			if stay {
+				wantBoot = twins
+			}
+			if len(rules) != size(stay, tunnel) || boot != wantBoot {
+				t.Errorf("tunnel %v, stay %v: %d rules (%d for the start of Windows); want %d (%d)",
+					tunnel, stay, len(rules), boot, size(stay, tunnel), wantBoot)
+			}
+		}
+	}
+}
+
+// TestAPingIsAnEchoRequestOutAndItsReplyIn: the two rules of ICMP are of
+// IPv4 alone, and they name the type and the code as the firewall tells
+// them (the type is the local port, the code the remote one).
+func TestAPingIsAnEchoRequestOutAndItsReplyIn(t *testing.T) {
+	mine, _ := programRules(t, Options{Tunnel: 7})
+	pings := map[wf.LayerID]*wf.Rule{}
+	for _, r := range mine {
+		for _, m := range r.Conditions {
+			if m.Field == wf.FieldIPProtocol && m.Value == wf.IPProtoICMP {
+				pings[r.Layer] = r
+			}
+		}
+	}
+	want := map[wf.LayerID]uint16{
+		wf.LayerALEAuthConnectV4: echoRequest, wf.LayerALEAuthRecvAcceptV4: echoReply}
+	if len(pings) != len(want) {
+		t.Fatalf("%d rules of the program are of ICMP (%v); want %d: the request out, the reply in, and of IPv4 alone",
+			len(pings), pings, len(want))
+	}
+	for layer, typ := range want {
+		var got, code uint16
+		for _, m := range pings[layer].Conditions {
+			if p, is := m.Value.(uint16); is {
+				if m.Field == wf.FieldIPLocalPort {
+					got = p
+				}
+				if m.Field == wf.FieldIPRemotePort {
+					code = p
+				}
+			}
+		}
+		if got != typ || code != 0 {
+			t.Errorf("%q: the type is %d and the code %d; want type %d and code 0", pings[layer].Name, got, code, typ)
 		}
 	}
 }
@@ -262,7 +380,7 @@ func TestTheProgramIsLetThroughForTheHubOnly(t *testing.T) {
 // TestWithoutATunnelNothingGoesThroughIt: the tunnel has a rule only
 // when there is one (the tunnel is not up, and the kill switch is on).
 func TestWithoutATunnelNothingGoesThroughIt(t *testing.T) {
-	rules, err := makeRules(Options{Stay: true, Hub: hub})
+	rules, err := makeRules(Options{Stay: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,6 +393,32 @@ func TestWithoutATunnelNothingGoesThroughIt(t *testing.T) {
 	}
 	if len(rules) != size(true, false) {
 		t.Errorf("there are %d rules; want %d", len(rules), size(true, false))
+	}
+}
+
+// TestALockGoesOnAndOffWhole: Enable and Disable are one change, and the
+// state that is read says what is on.
+func TestALockGoesOnAndOffWhole(t *testing.T) {
+	for _, stay := range []bool{false, true} {
+		f := newFakeFirewall()
+		install(t, f)
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay}); !on || err != nil {
+			t.Fatalf("stay %v: enabling the lock: on %v, %v", stay, on, err)
+		}
+		if f.total() != size(stay, true) || f.least != size(stay, true) {
+			t.Errorf("stay %v: the firewall has %d rules, and the fewest after a change were %d; want %d at every moment",
+				stay, f.total(), f.least, size(stay, true))
+		}
+		state, err := (Locker{}).State()
+		if err != nil || !state.On || state.Stays != stay {
+			t.Errorf("stay %v: the state is %+v, %v; want on, stays %v", stay, state, err, stay)
+		}
+		if on, err := (Locker{}).Disable(); on || err != nil {
+			t.Fatalf("stay %v: disabling the lock: on %v, %v", stay, on, err)
+		}
+		if !f.nothing() {
+			t.Errorf("stay %v: rules are left after Disable", stay)
+		}
 	}
 }
 
@@ -912,7 +1056,7 @@ func (f *fakeFirewall) nothing() bool {
 // rules of a set, made one by one, the block first.
 func (f *fakeFirewall) leftByAnOlder(t *testing.T, m mode, k int) {
 	t.Helper()
-	rules, err := makeRules(Options{Tunnel: 7, Stay: m.stay, Hub: hub})
+	rules, err := makeRules(Options{Tunnel: 7, Stay: m.stay})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -935,7 +1079,7 @@ func (f *fakeFirewall) leftByAnOlder(t *testing.T, m mode, k int) {
 // twins for the start of Windows.
 func (f *fakeFirewall) leftByAnOldVersion(t *testing.T, m mode) {
 	t.Helper()
-	rules, err := makeRules(Options{Tunnel: 7, Stay: m.stay, Hub: hub})
+	rules, err := makeRules(Options{Tunnel: 7, Stay: m.stay})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1016,17 +1160,18 @@ func (f *fakeFirewall) neverOpen(t *testing.T, what string) {
 	}
 }
 
-// The rules of a set, with a hub and a tunnel: where the connection is
-// made (4 blocks and 21 permits), where the packets go by (the same), and
-// where a packet is forwarded (2 blocks and no permit). With the kill
-// switch on come the twins for the start of Windows (S6-14): the rules
-// where the packets go by that need no tunnel (4 blocks and 17 permits),
-// and the blocks where a packet is forwarded (2).
+// The rules of a set, with a tunnel: where the connection is made (4
+// blocks and 29 permits), where the packets go by (the same), and where a
+// packet is forwarded (2 blocks and no permit). With the kill switch on
+// come the twins for the start of Windows (S6-14): the blocks where the
+// packets go by (4) and where one is forwarded (2), and the permits that
+// need no tunnel where the packets go by (15: loopback, DHCP, DHCPv6 and
+// the neighbour discovery of IPv6).
 const (
-	connects = 25
-	packets  = 25
+	connects = 33
+	packets  = 33
 	forwards = 2
-	twins    = 23
+	twins    = 21
 )
 
 // size is how many rules a set has.
@@ -1057,7 +1202,7 @@ func TestAFreshSetThatIsRefusedHalfWay(t *testing.T) {
 			f := newFakeFirewall()
 			install(t, f)
 			f.failAddAt = refused
-			on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub})
+			on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay})
 			if on || !errors.Is(err, errRefused) {
 				t.Fatalf("stay %v, rule %d: Enable says on %v, %v; want off, and the refusal", stay, refused, on, err)
 			}
@@ -1068,7 +1213,7 @@ func TestAFreshSetThatIsRefusedHalfWay(t *testing.T) {
 			f.neverOpen(t, fmt.Sprintf("stay %v, rule %d", stay, refused))
 			// The set that comes next is whole.
 			f.failAddAt = 0
-			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub}); !on || err != nil {
+			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay}); !on || err != nil {
 				t.Fatalf("stay %v, rule %d: the set that comes next: on %v, %v", stay, refused, on, err)
 			}
 			if !f.oneSet(modeOf(stay)) {
@@ -1093,7 +1238,7 @@ func TestADeathAtEveryStepOfAFreshSet(t *testing.T) {
 			f := newFakeFirewall()
 			install(t, f)
 			f.dieAfter = at
-			(Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub}) // it does not return: the process dies
+			(Locker{}).Enable(Options{Tunnel: 7, Stay: stay}) // it does not return: the process dies
 			died := f.isDead()
 			f.died()
 			f.again()
@@ -1108,7 +1253,7 @@ func TestADeathAtEveryStepOfAFreshSet(t *testing.T) {
 				t.Fatalf("stay %v, a death at change %d: %d rules and %d objects are left; want none, they went with the process",
 					stay, at, f.total(), f.objects())
 			}
-			on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub})
+			on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay})
 			if !on || err != nil || !f.oneSet(modeOf(stay)) || !f.whole() {
 				t.Fatalf("stay %v, after a death at change %d: Enable says %v, %v; %d rules and %d objects are there; want on, nothing, one whole set",
 					stay, at, on, err, f.total(), f.objects())
@@ -1135,11 +1280,11 @@ func TestADeathAtEveryStepOfAChange(t *testing.T) {
 		for at := 1; ; at++ {
 			f := newFakeFirewall()
 			install(t, f)
-			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.from, Hub: hub}); !on || err != nil {
+			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.from}); !on || err != nil {
 				t.Fatalf("%s: the first set: on %v, %v", what, on, err)
 			}
 			f.dieAfter = at
-			(Locker{}).Enable(Options{Tunnel: c.tunnel, Stay: c.to, Hub: hub}) // it does not return
+			(Locker{}).Enable(Options{Tunnel: c.tunnel, Stay: c.to}) // it does not return
 			died := f.isDead()
 			f.died()
 			f.again()
@@ -1150,7 +1295,7 @@ func TestADeathAtEveryStepOfAChange(t *testing.T) {
 				t.Fatalf("%s, a death at change %d: %d rules, %d objects, %d families and ways blocked; want a whole lock or none",
 					what, at, f.total(), f.objects(), f.waysBlocked())
 			}
-			on, err := (Locker{}).Enable(Options{Tunnel: c.tunnel, Stay: c.to, Hub: hub})
+			on, err := (Locker{}).Enable(Options{Tunnel: c.tunnel, Stay: c.to})
 			if !on || err != nil || !f.oneSet(modeOf(c.to)) || !f.whole() {
 				t.Fatalf("%s, after a death at change %d: Enable says %v, %v; %d rules and %d objects are there; want on, nothing, one whole set",
 					what, at, on, err, f.total(), f.objects())
@@ -1169,12 +1314,12 @@ func TestAChangeThatIsRefusedKeepsTheRulesThatWereOn(t *testing.T) {
 		for _, refused := range []int{1, 9, 30} {
 			f := newFakeFirewall()
 			install(t, f)
-			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.from, Hub: hub}); !on || err != nil {
+			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.from}); !on || err != nil {
 				t.Fatalf("%v to %v: the first set: on %v, %v", c.from, c.to, on, err)
 			}
 			before := modeOf(c.from)
 			f.failAddAt = size(c.from, true) + refused
-			on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.to, Hub: hub})
+			on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.to})
 			if !on || !errors.Is(err, errRefused) {
 				t.Errorf("%v to %v, rule %d: Enable says on %v, %v; want on, and the refusal", c.from, c.to, refused, on, err)
 			}
@@ -1204,10 +1349,10 @@ func TestTheNewSetIsCompleteBeforeTheOldOneGoes(t *testing.T) {
 	for _, c := range []struct{ from, to bool }{{false, true}, {true, false}, {false, false}, {true, true}} {
 		f := newFakeFirewall()
 		install(t, f)
-		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.from, Hub: hub}); !on || err != nil {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.from}); !on || err != nil {
 			t.Fatalf("%v to %v: the first set: on %v, %v", c.from, c.to, on, err)
 		}
-		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: c.to, Hub: hub}); !on || err != nil {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: c.to}); !on || err != nil {
 			t.Errorf("%v to %v: the second set: on %v, %v", c.from, c.to, on, err)
 		}
 		if f.least < min(size(c.from, true), size(c.to, true)) {
@@ -1228,20 +1373,20 @@ func TestTheNewSetIsCompleteBeforeTheOldOneGoes(t *testing.T) {
 func TestWhatADeadServerLeft(t *testing.T) {
 	f := newFakeFirewall()
 	install(t, f)
-	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true, Hub: hub}); !on || err != nil {
+	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true}); !on || err != nil {
 		t.Fatalf("the first set: on %v, %v", on, err)
 	}
 	f.died()
 
 	f.failAddAt = size(true, true) + 5
-	if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: true, Hub: hub}); !on || !errors.Is(err, errRefused) {
+	if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: true}); !on || !errors.Is(err, errRefused) {
 		t.Errorf("Enable says on %v, %v; want on, and the refusal", on, err)
 	}
 	if got := f.of(onMode.provider); got != size(true, true) || f.total() != size(true, true) || !f.covered() {
 		t.Errorf("after the refusal %d rules of the kind that stays are there, %d in all; want the set that was left, %d, and nothing else",
 			got, f.total(), size(true, true))
 	}
-	if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: true, Hub: hub}); !on || err != nil {
+	if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: true}); !on || err != nil {
 		t.Fatalf("the new set: on %v, %v", on, err)
 	}
 	if !f.oneSet(onMode) || !f.whole() {
@@ -1257,7 +1402,7 @@ func TestWhatADeadServerLeft(t *testing.T) {
 	// off in config.json: the rules that stayed go for a set that goes
 	// with the process, in one change.
 	f.died()
-	if on, err := (Locker{}).Enable(Options{Tunnel: 9, Stay: false, Hub: hub}); !on || err != nil {
+	if on, err := (Locker{}).Enable(Options{Tunnel: 9, Stay: false}); !on || err != nil {
 		t.Fatalf("the set that goes with the process: on %v, %v", on, err)
 	}
 	if !f.oneSet(offMode) || !f.whole() {
@@ -1292,7 +1437,7 @@ func TestWhatAnOlderServerLeftIsReplacedInOneChange(t *testing.T) {
 			f := newFakeFirewall()
 			install(t, f)
 			f.leftByAnOlder(t, onMode, k)
-			on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: to, Hub: hub})
+			on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: to})
 			if !on || err != nil || !f.oneSet(modeOf(to)) || !f.covered() {
 				t.Errorf("to %v, %d rules left: Enable says %v, %v; %d rules and %d objects are there, %d families and ways blocked; want on, nothing, one whole set",
 					to, k, on, err, f.total(), f.objects(), f.waysBlocked())
@@ -1310,7 +1455,7 @@ func TestWhatAnOlderServerLeftIsReplacedInOneChange(t *testing.T) {
 func TestDisableTakesOffWhatStayed(t *testing.T) {
 	f := newFakeFirewall()
 	install(t, f)
-	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true, Hub: hub}); !on || err != nil {
+	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true}); !on || err != nil {
 		t.Fatalf("the first set: on %v, %v", on, err)
 	}
 	f.died()
@@ -1332,7 +1477,7 @@ func TestATeardownThatIsRefusedIsNotATeardown(t *testing.T) {
 	for _, way := range allKeys() {
 		f := newFakeFirewall()
 		install(t, f)
-		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true, Hub: hub}); !on || err != nil {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true}); !on || err != nil {
 			t.Fatalf("the first set: on %v, %v", on, err)
 		}
 		f.refuseKey = way
@@ -1351,11 +1496,11 @@ func TestATeardownThatIsRefusedIsNotATeardown(t *testing.T) {
 
 		// The kill switch goes off while the tunnel is up: the new set
 		// could be made, and the old one not taken off.
-		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true, Hub: hub}); !on || err != nil {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true}); !on || err != nil {
 			t.Fatalf("%s: the set again: on %v, %v", way, on, err)
 		}
 		f.refuseKey = way
-		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: false, Hub: hub}); !on || !errors.Is(err, errRefused) {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: false}); !on || !errors.Is(err, errRefused) {
 			t.Errorf("%s: Enable says on %v, %v; want on (the old set is still the lock), and the refusal", way, on, err)
 		}
 		if !f.oneSet(onMode) || !f.covered() || f.openSessions() != 1 {
@@ -1363,7 +1508,7 @@ func TestATeardownThatIsRefusedIsNotATeardown(t *testing.T) {
 				way, f.total(), f.objects(), f.openSessions())
 		}
 		f.refuseKey = ""
-		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: false, Hub: hub}); !on || err != nil || !f.oneSet(offMode) {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: false}); !on || err != nil || !f.oneSet(offMode) {
 			t.Errorf("%s: Enable after that says on %v, %v, and %d rules are there; want on, nothing, one whole set", way, on, err, f.total())
 		}
 	}
@@ -1377,7 +1522,7 @@ func TestADeathAtEveryStepOfATeardown(t *testing.T) {
 	for at := 1; ; at++ {
 		f := newFakeFirewall()
 		install(t, f)
-		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true, Hub: hub}); !on || err != nil {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true}); !on || err != nil {
 			t.Fatalf("the first set: on %v, %v", on, err)
 		}
 		f.dieAfter = at
@@ -1412,7 +1557,7 @@ func TestWhatIsOnIsReadWhenTheFirewallIsBroken(t *testing.T) {
 	// the 12 rules that were made: the ten blocks and two permits.
 	// Every family, way and place is blocked: a lock is on, not as asked.
 	f.failAddAt, f.failAbort = 13, true
-	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true, Hub: hub}); !on || !errors.Is(err, errRefused) {
+	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true}); !on || !errors.Is(err, errRefused) {
 		t.Fatalf("Enable says on %v, %v; want on (read: every family and way is blocked), and the refusal", on, err)
 	}
 	if n, ways := f.total(), f.waysBlocked(); n != 12 || ways != 10 {
@@ -1426,7 +1571,7 @@ func TestWhatIsOnIsReadWhenTheFirewallIsBroken(t *testing.T) {
 	// A whole set that stays. The teardown takes nine blocks and every
 	// permit off; the tenth block is refused, and the firewall does not
 	// drop the change. A family, way and place is not blocked: no lock is on.
-	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true, Hub: hub}); !on || err != nil {
+	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true}); !on || err != nil {
 		t.Fatalf("the set: on %v, %v", on, err)
 	}
 	f.refuseKey, f.failAbort = "IPv6 inbound at connect", true
@@ -1459,7 +1604,7 @@ func TestAChangeThatFailsAndIsNotAbandoned(t *testing.T) {
 		m := modeOf(stay)
 		good := func(t *testing.T, f *fakeFirewall, what string) {
 			t.Helper()
-			if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub}); !on || err != nil ||
+			if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay}); !on || err != nil ||
 				!f.oneSet(m) || !f.whole() || !f.covered() || f.openSessions() != 1 {
 				t.Errorf("stay %v, %s: Enable says on %v, %v; %d rules and %d objects are there, %d sessions open; want on, nothing, one whole set with all ten blocks, one session",
 					stay, what, on, err, f.total(), f.objects(), f.openSessions())
@@ -1468,11 +1613,11 @@ func TestAChangeThatFailsAndIsNotAbandoned(t *testing.T) {
 
 		f := newFakeFirewall()
 		install(t, f)
-		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub}); !on || err != nil {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay}); !on || err != nil {
 			t.Fatalf("stay %v: the first set: on %v, %v", stay, on, err)
 		}
 		f.failAddAt, f.failAbort = size(stay, true)+9, true
-		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub}); !on || !errors.Is(err, errRefused) {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay}); !on || !errors.Is(err, errRefused) {
 			t.Fatalf("stay %v: the change that is not abandoned: on %v, %v; want on (read), and the refusal", stay, on, err)
 		}
 		if f.openSessions() != 1 || !f.covered() || f.of(m.provider) < size(stay, true) {
@@ -1486,11 +1631,11 @@ func TestAChangeThatFailsAndIsNotAbandoned(t *testing.T) {
 		// The session is gone with the fault.
 		f = newFakeFirewall()
 		install(t, f)
-		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub}); !on || err != nil {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay}); !on || err != nil {
 			t.Fatalf("stay %v: the first set again: on %v, %v", stay, on, err)
 		}
 		f.failAddAt, f.failAbort, f.breakOnAbortFail = size(stay, true)+9, true, true
-		on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub})
+		on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay})
 		if !errors.Is(err, errRefused) || on != f.covered() {
 			t.Errorf("stay %v: the change whose session is gone: on %v, %v; want the refusal, and what the firewall has: on %v", stay, on, err, f.covered())
 		}
@@ -1528,14 +1673,14 @@ func TestASetWhoseRulesCannotBeReadIsNotDropped(t *testing.T) {
 			what := fmt.Sprintf("stay %v, %s", stay, c.name)
 			f := newFakeFirewall()
 			install(t, f)
-			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub}); !on || err != nil {
+			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay}); !on || err != nil {
 				t.Fatalf("%s: the first set: on %v, %v", what, on, err)
 			}
 			// The session of the set (the first one made) cannot read
 			// its rules; another session can.
 			f.read(0, false)
 			f.failAbort = c.notLeft
-			if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub}); !on || !errors.Is(err, errRefused) {
+			if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay}); !on || !errors.Is(err, errRefused) {
 				t.Errorf("%s: the change: on %v, %v; want on (read by another session), and the error of reading", what, on, err)
 			}
 			// The set is kept, with its session: not dropped as lost.
@@ -1548,7 +1693,7 @@ func TestASetWhoseRulesCannotBeReadIsNotDropped(t *testing.T) {
 				f.failAbort = false
 			}
 			if !c.teardown {
-				if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub}); !on || err != nil ||
+				if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay}); !on || err != nil ||
 					!f.oneSet(m) || !f.whole() || !f.covered() || f.openSessions() != 1 {
 					t.Errorf("%s: Enable says on %v, %v; %d rules and %d objects are there, %d sessions open; want on, nothing, one whole set, one session",
 						what, on, err, f.total(), f.objects(), f.openSessions())
@@ -1577,11 +1722,11 @@ func TestACancelledSessionIsReleasedAndNotUsedAgain(t *testing.T) {
 			what := fmt.Sprintf("stay %v, cancelled at call %d", stay, at)
 			f := newFakeFirewall()
 			install(t, f)
-			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub}); !on || err != nil {
+			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay}); !on || err != nil {
 				t.Fatalf("%s: the first set: on %v, %v", what, on, err)
 			}
 			f.cancel(0, at)
-			on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub})
+			on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay})
 			if !errors.Is(err, errSessionAborted) || on != f.covered() || on != stay {
 				t.Errorf("%s: the change says on %v, %v; want the word that the session is gone, and what the firewall has: on %v", what, on, err, stay)
 			}
@@ -1589,7 +1734,7 @@ func TestACancelledSessionIsReleasedAndNotUsedAgain(t *testing.T) {
 				t.Errorf("%s: %d sessions are still open after the change; want none: the handle that is stale is released", what, n)
 			}
 			// The same request again.
-			if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub}); !on || err != nil ||
+			if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay}); !on || err != nil ||
 				!f.oneSet(m) || !f.whole() || !f.covered() || f.openSessions() != 1 {
 				t.Errorf("%s: asked again: Enable says on %v, %v; %d rules and %d objects are there, %d sessions open; want on, nothing, one whole set, one session",
 					what, on, err, f.total(), f.objects(), f.openSessions())
@@ -1619,11 +1764,11 @@ func TestASessionOfTheRulesOfBeforeThatWouldNotEnd(t *testing.T) {
 			what := fmt.Sprintf("%v to %v, then %s", c.from, c.to, next)
 			f := newFakeFirewall()
 			install(t, f)
-			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.from, Hub: hub}); !on || err != nil {
+			if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.from}); !on || err != nil {
 				t.Fatalf("%s: the first set: on %v, %v", what, on, err)
 			}
 			f.ends(0, false) // the session of the rules of before
-			on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.to, Hub: hub})
+			on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.to})
 			var behind *Behind
 			if !on || !errors.As(err, &behind) || !errors.Is(err, errRefused) {
 				t.Errorf("%s: Enable says on %v, %v; want on, and a Behind that says a session would not end", what, on, err)
@@ -1635,7 +1780,7 @@ func TestASessionOfTheRulesOfBeforeThatWouldNotEnd(t *testing.T) {
 			switch next {
 			case "the same request again":
 				f.ends(0, true)
-				if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.to, Hub: hub}); !on || err != nil ||
+				if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: c.to}); !on || err != nil ||
 					!f.oneSet(modeOf(c.to)) || !f.whole() || f.openSessions() != 1 {
 					t.Errorf("%s: Enable says on %v, %v; %d rules and %d objects are there, %d sessions open; want on, nothing, one whole set, one session",
 						what, on, err, f.total(), f.objects(), f.openSessions())
@@ -1664,9 +1809,9 @@ func TestASessionOfTheRulesOfBeforeThatWouldNotEnd(t *testing.T) {
 
 // TestWhatIsOnIsReadWhenTheRulesCannotEvenBeAskedFor (R6-R01f): a set
 // of a server before this one is on, and this process has none. Enable
-// fails before it changes anything: the options are not good, or the
-// firewall cannot be opened. What is on is read, or said to be not
-// known. It is never taken from what this process has.
+// fails before it changes anything: the rules cannot be made (no user is
+// known), or the firewall cannot be opened. What is on is read, or said
+// to be not known. It is never taken from what this process has.
 func TestWhatIsOnIsReadWhenTheRulesCannotEvenBeAskedFor(t *testing.T) {
 	for _, c := range []struct {
 		left int
@@ -1675,11 +1820,15 @@ func TestWhatIsOnIsReadWhenTheRulesCannotEvenBeAskedFor(t *testing.T) {
 		f := newFakeFirewall()
 		install(t, f)
 		f.leftByAnOlder(t, onMode, c.left)
-		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true}); on != c.on || err == nil {
-			t.Errorf("%d rules left, options not good: Enable says on %v, %v; want %v (read from the firewall), and the error", c.left, on, err, c.on)
+		old := userSID
+		userSID = func() (string, error) { return "", errRefused }
+		on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true})
+		userSID = old
+		if on != c.on || !errors.Is(err, errRefused) {
+			t.Errorf("%d rules left, rules not made: Enable says on %v, %v; want %v (read from the firewall), and the error", c.left, on, err, c.on)
 		}
 		f.failOpen = true
-		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: true, Hub: hub}); on ||
+		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: true}); on ||
 			!errors.Is(err, errRefused) || !strings.Contains(err.Error(), "is not known") {
 			t.Errorf("%d rules left, firewall not opened: Enable says on %v, %v; want off, and that it is not known", c.left, on, err)
 		}
@@ -1688,7 +1837,7 @@ func TestWhatIsOnIsReadWhenTheRulesCannotEvenBeAskedFor(t *testing.T) {
 		}
 		// Open again: what stayed is replaced by one whole set.
 		f.failOpen = false
-		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: true, Hub: hub}); !on || err != nil || !f.oneSet(onMode) {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: true}); !on || err != nil || !f.oneSet(onMode) {
 			t.Errorf("%d rules left, open again: Enable says on %v, %v; %d rules and %d objects are there; want on, nothing, one whole set",
 				c.left, on, err, f.total(), f.objects())
 		}
@@ -1704,7 +1853,7 @@ func TestTheSessionOfAReadingIsEndedToo(t *testing.T) {
 	install(t, f)
 	f.failAddAt = 5
 	f.wontEndAt = 1 // the session of the reading: the second one made
-	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true, Hub: hub}); on ||
+	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true}); on ||
 		!errors.Is(err, errRefused) || !strings.Contains(err.Error(), "would not end") {
 		t.Errorf("Enable says on %v, %v; want off, the refusal of the change, and that the session of the reading would not end", on, err)
 	}
@@ -1781,9 +1930,9 @@ func TestHelperDiesInTheLock(t *testing.T) {
 	}
 	if switching {
 		// The kill switch is turned on while the tunnel is up.
-		(Locker{}).Enable(Options{Tunnel: 7, Stay: false, Hub: hub})
+		(Locker{}).Enable(Options{Tunnel: 7, Stay: false})
 	}
-	(Locker{}).Enable(Options{Tunnel: 7, Stay: true, Hub: hub})
+	(Locker{}).Enable(Options{Tunnel: 7, Stay: true})
 	os.Exit(0) // not reached: it dies in the change
 }
 
@@ -1804,36 +1953,29 @@ func (d *dyingSession) AddRule(r *wf.Rule) error {
 }
 
 // TestTheLockOnThisMachine puts the rules on and takes them off, with the
-// real firewall of Windows. While they are on, nothing reaches this
-// machine but the tunnel, the way to the hub and DHCP may, and a
-// connection made before is cut: so it is run only when
-// TUNTAP_LOCK_TEST is set, on a machine with a way back that is not a
-// connection made before, and with the dead man's switch
-// (TestHelperTakesTheLockOff) started in a process of its own, from a
-// task of the scheduler. It is not started over a connection that it
-// will cut: a task of the scheduler runs
+// real firewall of Windows. While they are on, nothing leaves this
+// machine but the tunnel, what the program itself sends by the network
+// card, and what a network needs to work, and a connection made before is
+// cut: so it is run only when TUNTAP_LOCK_TEST is set, on a machine with
+// a way back that is not a connection made before, and with the dead
+// man's switch (TestHelperTakesTheLockOff) started in a process of its
+// own, from a task of the scheduler. It is not started over a connection
+// that it will cut: a task of the scheduler runs
 //
 //	set TUNTAP_LOCK_TEST=1 TUNTAP_LOCK_OFF_AFTER=240 TUNTAP_LOCK_ECHO=<host:port>
 //	lock.test.exe -test.run ^TestHelperTakesTheLockOff$ -test.v
 //	lock.test.exe -test.run ^TestTheLockOnThisMachine$ -test.v
 //
 // What else the test does is its choice, by TUNTAP_LOCK_OFF_AFTER (when
-// the rules go whatever happens, in seconds; 45 without) and by three
-// servers on another machine, each optional:
+// the rules go whatever happens, in seconds; 45 without) and by a server
+// on another machine, optional:
 //
 //	ECHO=<host:port>        TCP, answering with what it was sent: a
 //	                        connection made before the lock goes on is
 //	                        cut, and reset (S6-17)
-//	HUB=<host:port>         UDP, answering too: it stands in for the
-//	ELSEWHERE=<host:port>   hub, and with the other port it shows that
-//	                        the exception to the hub is this user's
-//	                        only, and for the hub only (S6-10): with
-//	                        both, the test starts the same program as
-//	                        SYSTEM, in a task of the scheduler
 //
 // A tunnel that is not there is named (LUID 7): what goes out there is
-// nothing, and the test sees only what Windows keeps. Without HUB the hub
-// is 203.0.113.1:51820, which is nobody's, and nothing is sent to it.
+// nothing, and the test sees only what Windows keeps.
 //
 // It is also the proof on a real firewall that a change is one (R6-R01c):
 // a change that is abandoned is not in the system, and a process that
@@ -1858,12 +2000,6 @@ func TestTheLockOnThisMachine(t *testing.T) {
 			(Locker{}).Disable()
 		}
 	}()
-
-	// The hub of the lock: the one given, or one that is nobody's.
-	theHub := hub
-	if where := os.Getenv("TUNTAP_LOCK_HUB"); where != "" {
-		theHub = netip.MustParseAddrPort(where)
-	}
 
 	// A connection made before the lock goes on (S6-17): it is cut when
 	// the lock is on. The lock resets it: a new one is made when the lock
@@ -1930,37 +2066,12 @@ func TestTheLockOnThisMachine(t *testing.T) {
 		}
 	}
 
-	elsewhere := os.Getenv("TUNTAP_LOCK_ELSEWHERE")
-	both := os.Getenv("TUNTAP_LOCK_HUB") != "" && elsewhere != ""
-
 	for _, stay := range []bool{false, true} {
-		// With the kill switch on, the same program as another user
-		// (SYSTEM) sends under the lock too (S6-10): it is started once
-		// the lock is on, and it finds where to send in a word.
-		system := ""
-		if stay && both {
-			if err := startAsSystem(); err != nil {
-				t.Fatalf("starting the same program as SYSTEM: %v", err)
-			}
-			defer exec.Command("schtasks", "/delete", "/tn", systemTask, "/f").Run()
-			system = filepath.Join(filepath.Dir(self()), systemWord)
-		}
-		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: theHub}); !on || err != nil {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay}); !on || err != nil {
 			t.Fatalf("stay %v: enabling the lock: on %v, %v", stay, on, err)
 		}
-		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: theHub}); !on || err != nil {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay}); !on || err != nil {
 			t.Fatalf("stay %v: enabling the lock again: on %v, %v", stay, on, err)
-		}
-		if system != "" {
-			// The word says where the hub and the other port are: a
-			// task of the scheduler is given no variable of the
-			// environment.
-			if err := os.WriteFile(system, []byte(os.Getenv("TUNTAP_LOCK_HUB")+" "+elsewhere), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if err := runAsSystem(); err != nil {
-				t.Fatalf("running the same program as SYSTEM: %v", err)
-			}
 		}
 		n, sublayers, providers := oursOnThisMachine(t)
 		if n != size(stay, true) || sublayers != 1 || providers != 1 {
@@ -1979,10 +2090,10 @@ func TestTheLockOnThisMachine(t *testing.T) {
 				"and the test stops here. The lock stays on until the dead man's switch comes", stay, len(missing), missing)
 		}
 
-		// What the firewall has is read as it is (S6-12), with the hub.
+		// What the firewall has is read as it is (S6-12).
 		state, err := (Locker{}).State()
-		if err != nil || !state.On || state.Stays != stay || state.Hub != theHub {
-			t.Errorf("stay %v: the state read from the firewall is %+v, %v; want on, stays %v, the hub %v", stay, state, err, stay, theHub)
+		if err != nil || !state.On || state.Stays != stay {
+			t.Errorf("stay %v: the state read from the firewall is %+v, %v; want on, stays %v", stay, state, err, stay)
 		}
 		t.Logf("RESULT: stay %v: the state read from the firewall: %+v", stay, state)
 
@@ -2032,33 +2143,6 @@ func TestTheLockOnThisMachine(t *testing.T) {
 			}
 		}
 
-		// The exception to the hub is this user's only (S6-10): this
-		// process, the one that made the lock, reaches the hub and
-		// nowhere else; the same program as SYSTEM reaches neither.
-		if both {
-			mine, others := sendsTo(theHub.String(), portMine), sendsTo(elsewhere, portMine)
-			t.Logf("RESULT: stay %v: this process had %d of %d answers from the hub and %d of %d from another port",
-				stay, mine, sends, others, sends)
-			if mine == 0 || others != 0 {
-				t.Errorf("stay %v: this process had %d of %d answers from the hub and %d of %d from another port; want the hub answered and the other port not",
-					stay, mine, sends, others, sends)
-			}
-			if stay {
-				// The word was given: SYSTEM sends now.
-				got := ""
-				for i := 0; i < 150 && got == ""; i++ {
-					time.Sleep(200 * time.Millisecond)
-					if b, err := os.ReadFile(filepath.Join(filepath.Dir(self()), systemDone)); err == nil {
-						got = string(b)
-					}
-				}
-				t.Logf("RESULT: the same program as SYSTEM: %s", got)
-				var its, other int
-				if _, err := fmt.Sscanf(got, "hub %d elsewhere %d", &its, &other); err != nil || its != 0 || other != 0 {
-					t.Errorf("the same program as SYSTEM had %q; want no answer from the hub and none from another port", got)
-				}
-			}
-		}
 		if on, err := (Locker{}).Disable(); on || err != nil {
 			t.Fatalf("stay %v: disabling the lock: on %v, %v", stay, on, err)
 		}
@@ -2084,91 +2168,9 @@ func TestTheLockOnThisMachine(t *testing.T) {
 	}
 }
 
-// The same program as another user (S6-10): the task of the scheduler
-// that runs it as SYSTEM, and the two words it and the test exchange,
-// next to the program (a task is given no variable of the environment).
-const (
-	systemTask = "tuntap-lock-test-system"
-	systemWord = "lock-test-on.txt"
-	systemDone = "lock-test-system.txt"
-	portMine   = 40001 // where this process sends from
-	portSystem = 40002 // where the other user sends from
-	sends      = 5
-)
-
-// startAsSystem makes the task of the scheduler that runs the same program
-// as SYSTEM (TestHelperSendsInTheLock), and runAsSystem runs it. This
-// process has the rights of an administrator: a task as SYSTEM needs them.
-func startAsSystem() error {
-	dir := filepath.Dir(self())
-	for _, f := range []string{systemWord, systemDone} {
-		if err := os.Remove(filepath.Join(dir, f)); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
-	run := `"` + self() + `" -test.run ^TestHelperSendsInTheLock$`
-	out, err := exec.Command("schtasks", "/create", "/tn", systemTask, "/tr", run,
-		"/sc", "once", "/st", "00:00", "/ru", "SYSTEM", "/rl", "HIGHEST", "/f").CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%v: %s", err, out)
-	}
-	return nil
-}
-
-func runAsSystem() error {
-	if out, err := exec.Command("schtasks", "/run", "/tn", systemTask).CombinedOutput(); err != nil {
-		return fmt.Errorf("%v: %s", err, out)
-	}
-	return nil
-}
-
-// sendsTo sends datagrams of UDP to where, each from the port port, and
-// says how many had an answer.
-func sendsTo(where string, port int) int {
-	c, err := net.ListenPacket("udp4", fmt.Sprintf(":%d", port))
-	if err != nil {
-		return 0
-	}
-	defer c.Close()
-	to, err := net.ResolveUDPAddr("udp4", where)
-	if err != nil {
-		return 0
-	}
-	answers := 0
-	for i := 0; i < sends; i++ {
-		if _, err := c.WriteTo([]byte("tuntap lock test"), to); err != nil {
-			continue
-		}
-		c.SetReadDeadline(time.Now().Add(700 * time.Millisecond))
-		if _, _, err := c.ReadFrom(make([]byte, 64)); err == nil {
-			answers++
-		}
-	}
-	return answers
-}
-
-// TestHelperSendsInTheLock is no test. It is the same program as SYSTEM,
-// under the lock that TestTheLockOnThisMachine has on: it waits for the
-// word of the test, sends to the hub and to another port, and writes what
-// answered. What a blocked datagram gives is nothing: no error, and no
-// answer.
-func TestHelperSendsInTheLock(t *testing.T) {
-	dir := filepath.Dir(self())
-	word, done := filepath.Join(dir, systemWord), filepath.Join(dir, systemDone)
-	// The word is there only when the test wrote it, just before it
-	// started this.
-	b, err := os.ReadFile(word)
-	if err != nil {
-		t.Skip("it is started by the scheduler, as SYSTEM, from TestTheLockOnThisMachine")
-	}
-	os.Remove(word)
-	where := strings.Fields(string(b))
-	if len(where) != 2 {
-		os.WriteFile(done, []byte("the word is "+string(b)), 0o644)
-		return
-	}
-	os.WriteFile(done, []byte(fmt.Sprintf("hub %d elsewhere %d", sendsTo(where[0], portSystem), sendsTo(where[1], portSystem))), 0o644)
-}
+// sends is how many datagrams a check sends, and how many answers it
+// waits for.
+const sends = 5
 
 // notListed takes off, by their identifiers, the rules this process made
 // that a change would not list, and gives them: a sublayer with a rule in

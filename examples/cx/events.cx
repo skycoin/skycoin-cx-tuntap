@@ -6,8 +6,8 @@ import "sys/string"
 var line [512]ui8
 
 // Prints every line that tuntap tells it on its standard input: the
-// events of the tunnel, for an instance that names them, as
-//   tuntap cx add -events tunnel,peers,conns watch examples/events.cx
+// events of the adapter, for an instance that names them, as
+//   tuntap cx add -events tunnel,conns watch examples/events.cx
 // It ends well when the input ends, which is how tuntap stops it.
 func main() { global line
 	var length i32

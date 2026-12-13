@@ -4,20 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/netip"
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
 
-	"github.com/skycoin/tuntap/internal/api"
 	"github.com/skycoin/tuntap/internal/lock"
 	"github.com/skycoin/tuntap/internal/netcfg"
 	"github.com/skycoin/tuntap/internal/state"
 )
 
-// Full-tunnel mode in the engine (playbook, M6, part 2): the hub is kept
-// outside the tunnel, the lock goes on with the tunnel, and the kill switch
-// says what stays when the tunnel goes down.
+// Full-tunnel mode in the engine (playbook, M6, part 2): all traffic of the
+// machine comes into the adapter, the lock goes on with the adapter, and
+// the kill switch says what stays when the adapter goes down.
 
 // LockController is what the engine needs of the network lock (package
 // lock).
@@ -32,123 +30,16 @@ type LockController interface {
 	State() (lock.State, error)
 }
 
-// Finder finds where an endpoint is: the address and port the transport
-// is given, and every address of the host. It is wg.FindEndpoint.
-type Finder func(ctx context.Context, endpoint string) (
-	netip.AddrPort, []netip.Addr, error)
-
-// pinned is the endpoint of the hub as it was found before the routes of a
-// full tunnel were set. From then on the transport gets the address, and
-// never the name: the name would be looked up through the tunnel.
-type pinned struct {
-	// name is the endpoint as config.json has it. "" when none is pinned.
-	name string
-	// at is where the hub was found.
-	at netip.AddrPort
-}
-
-// valid says whether an endpoint is pinned.
-func (p pinned) valid() bool { return p.name != "" }
-
-// hubEndpoint is the endpoint of the hub: the one a client has (see
-// state.ValidatePeers). "" when there is none, which a full tunnel cannot
-// do without.
-func hubEndpoint(cfg state.Config) string {
-	for _, peer := range cfg.Peers {
-		if peer.Endpoint != "" {
-			return peer.Endpoint
-		}
-	}
-	return ""
-}
-
-// wayTo finds where the hub is, before the routes of a full tunnel are
-// set. It gives every address of the hub: each is kept outside the tunnel.
-//
-// With staying, the lock of before may be on: with the kill switch on it
-// stays from a crash or a restart of Windows until the tunnel is up again,
-// and it stops the name service. The name of the hub cannot be looked up
-// then, and nothing is asked of it: the address is taken from the rules,
-// which permit the program's connection to the hub (S6-13). It fails
-// closed until then, as before.
-func (e *Engine) wayTo(ctx context.Context, cfg state.Config, staying bool) (
-	pinned, []netip.Addr, error) {
-	endpoint := hubEndpoint(cfg)
-	if endpoint == "" {
-		return pinned{}, nil, fmt.Errorf("%w: a client has one peer with an endpoint",
-			errNoHub)
-	}
-	if staying {
-		if at, err := e.hubInTheRules(); err != nil {
-			e.log.Printf("the rules of the lock cannot be read, so the hub is "+
-				"looked for by its name: %v", err)
-		} else if at.IsValid() {
-			return pinned{name: endpoint, at: at}, []netip.Addr{at.Addr().Unmap()}, nil
-		}
-	}
-	at, all, err := e.opts.Find(ctx, endpoint)
-	if err != nil {
-		return pinned{}, nil, fmt.Errorf("finding where the hub is before the "+
-			"tunnel has a route to everything: %w", err)
-	}
-	return pinned{name: endpoint, at: at}, all, nil
-}
-
-// errNoHub marks the error of a full tunnel with no hub to be made to.
-// Trying again cannot change it: a peer is added through the API, and "up"
-// is asked again after. Retrying held the one lock of operations for the
-// whole time of the retries, and "peer add" got no answer (seen on a
-// machine, 2026-12-12).
-var errNoHub = errors.New("the tunnel has no hub to be made to")
-
-// hubInTheRules is the hub as a lock that stays permits it, and is not
-// valid when none is on. The address is only as good as the rules: it is
-// changed by "down" and "up", which look the name up again.
-func (e *Engine) hubInTheRules() (netip.AddrPort, error) {
-	state, err := e.opts.Lock.State()
-	if err != nil {
-		return netip.AddrPort{}, err
-	}
-	if !state.On || !state.Stays {
-		return netip.AddrPort{}, nil
-	}
-	return state.Hub, nil
-}
-
-// asPinned gives the peers with the endpoint of the hub as it was found.
-// moved says whether a peer has another endpoint than the one that was
-// pinned: the way to it is not kept outside the tunnel.
-func asPinned(peers []state.Peer, pin pinned) (given []state.Peer, moved bool) {
-	given = make([]state.Peer, 0, len(peers))
-	for _, peer := range peers {
-		switch {
-		case peer.Endpoint == "":
-		case peer.Endpoint == pin.name:
-			peer.Endpoint = pin.at.String()
-		default:
-			moved = true
-		}
-		given = append(given, peer)
-	}
-	return given, moved
-}
-
-// errHubMoved is what a change of the hub's endpoint gets while the adapter
-// is up in full-tunnel mode.
-var errHubMoved = api.Conflict("the adapter is up in full-tunnel mode, and " +
-	"the way to another hub is made when the adapter comes up: " +
-	"\"tuntap down\", change the peer, and \"tuntap up\"")
-
 // SetKillSwitch turns the kill switch on or off and saves it.
 //
 // What config.json says is written first: a restart goes by it. Then the
 // lock follows it:
 //
-//	on   the tunnel is up: the rules are made anew, and stay now.
-//	     the tunnel should be up and is not: the lock goes on, so that
-//	     nothing leaves the machine until the tunnel is up again.
+//	on   the adapter is up: the rules are made anew, and stay now.
+//	     the adapter should be up and is not: the lock goes on, so that
+//	     nothing leaves the machine until the adapter is up again.
 //	off  the rules go now, and do not stay: the machine uses the internet
-//	     as before the tunnel.
+//	     as before the adapter was up.
 //
 // When the lock cannot follow, config.json is put back to what it said,
 // and nothing is changed: a change of the rules that failed is not in the
@@ -167,7 +58,7 @@ func (e *Engine) SetKillSwitch(ctx context.Context, on bool) error {
 	e.setBusy(true)
 	defer e.setBusy(false)
 	e.mu.Lock()
-	cfg, dev, pin := e.cfg, e.dev, e.pin
+	cfg, dev := e.cfg, e.dev
 	e.mu.Unlock()
 	before := cfg.KillSwitch
 	cfg.KillSwitch = on
@@ -177,45 +68,36 @@ func (e *Engine) SetKillSwitch(ctx context.Context, on bool) error {
 		if err := e.saveKillSwitch(on); err != nil {
 			return fmt.Errorf("the kill switch is not changed: %w", err)
 		}
-		e.keepKillSwitch(cfg, pin)
+		e.keepKillSwitch(cfg)
 		return nil
 	}
-	// Whether the tunnel should be up is what config.json says (the
+	// Whether the adapter should be up is what config.json says (the
 	// config the adapter was made with says what it said then).
 	shouldUp := false
 	if saved, err := e.opts.Store.Load(); err == nil {
 		shouldUp = saved.Up
 	}
-	// The lock lets the program through for its connection to the hub,
-	// so the hub is found first, while the machine still looks names up
-	// as it always did: nothing is changed while it is looked for. With
-	// no transport there is no hub to find.
-	if dev == nil && on && shouldUp && !pin.valid() && !cfg.NoTransport() {
-		var err error
-		if pin, _, err = e.wayTo(ctx, cfg, on); err != nil {
-			return fmt.Errorf("%w: the kill switch is not changed", err)
-		}
-	}
 	// What config.json says comes first: it is what a restart goes by.
 	if err := e.saveKillSwitch(on); err != nil {
 		return fmt.Errorf("the kill switch is not changed: %w", err)
 	}
-	var err error
+	var (
+		err    error
+		behind *lock.Behind
+	)
 	switch {
 	case dev != nil:
-		err = e.lockOn(cfg, dev, pin.at)
+		err = e.lockOn(cfg, dev)
 	case on && shouldUp:
-		err = e.lockOn(cfg, nil, pin.at)
+		err = e.lockOn(cfg, nil)
 	default:
 		err = e.release()
-		pin = pinned{}
 	}
-	var behind *lock.Behind
 	if err == nil || errors.As(err, &behind) {
 		// Made and whole ends here. Made, with the session of the rules
 		// of before unwilling to end, it agrees with config.json too:
 		// it stands, and the error says what may still be on.
-		e.keepKillSwitch(cfg, pin)
+		e.keepKillSwitch(cfg)
 		return err
 	}
 	// The lock did not follow. config.json is put back to what the rules
@@ -241,8 +123,8 @@ func (e *Engine) SetKillSwitch(ctx context.Context, on bool) error {
 }
 
 // saveKillSwitch saves the kill switch, and keepKillSwitch makes cfg, with
-// the kill switch as asked and the hub as it was found, what the engine
-// keeps. A change that is kept whole ends what was apart.
+// the kill switch as asked, what the engine keeps. A change that is kept
+// whole ends what was apart.
 //
 // The caller has opMu.
 func (e *Engine) saveKillSwitch(on bool) error {
@@ -252,40 +134,36 @@ func (e *Engine) saveKillSwitch(on bool) error {
 	return nil
 }
 
-func (e *Engine) keepKillSwitch(cfg state.Config, pin pinned) {
+func (e *Engine) keepKillSwitch(cfg state.Config) {
 	e.mu.Lock()
-	e.cfg.KillSwitch, e.pin, e.apart = cfg.KillSwitch, pin, ""
+	e.cfg.KillSwitch, e.apart = cfg.KillSwitch, ""
 	e.mu.Unlock()
 }
 
 // errLock is in every error of the network lock.
 var errLock = errors.New("the network lock")
 
-// lockOn puts the network lock on: all traffic goes through the tunnel,
+// lockOn puts the network lock on: all traffic goes through the adapter,
 // and nothing goes around it. With the kill switch on, the rules stay in
 // the system when the server dies.
 //
-// hub is where the transport reaches the hub: the program is let through
-// for its connection to it, and for nothing else.
-//
 // It returns what went wrong when the lock is not on, or is not as asked.
-// The caller fails what it was doing: a tunnel with a route to everything
-// and no lock lets traffic go around it. When a change of the rules failed
-// and the rules that were on still are, the lock says so, and "status"
-// too.
+// The caller fails what it was doing: an adapter with a route to
+// everything and no lock lets traffic go around it. When a change of the
+// rules failed and the rules that were on still are, the lock says so,
+// and "status" too.
 //
 // The caller has opMu.
-func (e *Engine) lockOn(cfg state.Config, dev tun.Device, hub netip.AddrPort) error {
+func (e *Engine) lockOn(cfg state.Config, dev tun.Device) error {
 	var id uint64
 	if dev != nil {
 		id = netcfg.TunnelID(dev)
 	}
-	// With the transport on SSH the program reaches the hub over TCP,
-	// and that is what the lock lets through. With no transport there is
-	// no hub: the lock lets the program through to everything, and its
-	// permit has no address (M-Fixing, section 2.5).
-	on, err := e.opts.Lock.Enable(lock.Options{Tunnel: id, Stay: cfg.KillSwitch, Hub: hub,
-		TCP: cfg.OverSSH(), NoHub: cfg.NoTransport()})
+	// There is no tunnel between machines, and so no hub whose connection
+	// the lock let through: the lock lets the program through to
+	// everything, from sockets bound to the network card (M-Fixing,
+	// section 2.5).
+	on, err := e.opts.Lock.Enable(lock.Options{Tunnel: id, Stay: cfg.KillSwitch})
 	said := ""
 	if err != nil {
 		said = "the network lock is not on: " + err.Error()
@@ -300,7 +178,7 @@ func (e *Engine) lockOn(cfg state.Config, dev tun.Device, hub netip.AddrPort) er
 	case err != nil:
 		e.log.Print(said)
 	case cfg.KillSwitch:
-		e.log.Printf("the network lock is on, and stays when the tunnel goes down")
+		e.log.Printf("the network lock is on, and stays when the adapter goes down")
 	default:
 		e.log.Printf("the network lock is on")
 	}
@@ -471,25 +349,19 @@ func (e *Engine) watchLock(ctx context.Context) {
 // has it on. It says whether the lock is on again. Like any change of the
 // rules it has opMu, and it does not wait for one: a change that runs
 // puts the rules on itself, or off on purpose. What the lock is given
-// again is what it had: the config, the adapter and the hub.
+// again is what it had: the config and the adapter.
 func (e *Engine) lockAgain() bool {
 	if !e.opMu.TryLock() {
 		return false
 	}
 	defer e.opMu.Unlock()
 	e.mu.Lock()
-	cfg, dev, pin, on := e.cfg, e.dev, e.pin, e.locked
+	cfg, dev, on := e.cfg, e.dev, e.locked
 	e.mu.Unlock()
 	if !on {
 		return true // a change that ran put it off on purpose
 	}
-	if !pin.at.IsValid() && !cfg.NoTransport() {
-		e.log.Printf("the firewall has the network lock off while it should be " +
-			"on, and the hub is not known to put it on again: \"tuntap down\" and " +
-			"\"tuntap up\" do")
-		return false
-	}
 	e.log.Printf("the firewall has the network lock off while it should be on: " +
 		"putting it on again")
-	return e.lockOn(cfg, dev, pin.at) == nil
+	return e.lockOn(cfg, dev) == nil
 }

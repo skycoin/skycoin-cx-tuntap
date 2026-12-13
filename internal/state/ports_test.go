@@ -71,7 +71,7 @@ func TestParseConfigReadsARuleWithAProtocolAndAPort(t *testing.T) {
 		t.Fatal(err)
 	}
 	if texts := ruleTexts(got.Filter.Allow); !slices.Equal(texts, []string{"10.20.0.0/16", "10.20.0.1/32"}) ||
-		got.Version != ConfigVersion || got.Transport != TransportNone {
+		got.Version != ConfigVersion {
 		t.Errorf("a file of version 10 is read with %q and version %d; want its two rules as they are kept, and version %d",
 			texts, got.Version, ConfigVersion)
 	}

@@ -22,20 +22,17 @@ import (
 
 // The words that an instance may name in "control".
 const (
-	// ControlStatus: the program may read the status, the peers and the
-	// two lists.
+	// ControlStatus: the program may read the status and the two lists.
 	ControlStatus = "status"
 	// ControlLists: the program may change the allow list and the deny
 	// list.
 	ControlLists = "lists"
-	// ControlPeers: the program may add and remove peers.
-	ControlPeers = "peers"
 	// ControlTunnel: the program may bring the tunnel up and down.
 	ControlTunnel = "tunnel"
 )
 
 // controlWords are the words, in the order in which they are said.
-var controlWords = []string{ControlStatus, ControlLists, ControlPeers, ControlTunnel}
+var controlWords = []string{ControlStatus, ControlLists, ControlTunnel}
 
 // The limits of the commands.
 const (

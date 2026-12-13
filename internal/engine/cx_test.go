@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -24,10 +23,10 @@ import (
 
 // The CX manager as the engine owns it: the instances of config.json, what
 // the CLI asks through the engine, and the start and the stop of the
-// server. The processes are fakes here (fakeCXSystem), save for one test
+// server. The processes are fakes here (fakeCXSystem), save for the tests
 // with real ones; how a process is started and ended is in internal/svc.
 
-// TestMain lets the test binary stand in for cx for the one test with real
+// TestMain lets the test binary stand in for cx for the tests with real
 // processes (standInCX).
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "--cxpath=") {
@@ -38,8 +37,8 @@ func TestMain(m *testing.M) {
 
 // standInCX is what the test binary does for cx: the program of its file.
 // ticker.cx prints "tick" every 100 milliseconds, for ever; listen.cx
-// prints every line of its input, until that ends; anything else ends well
-// at once.
+// prints every line of its input, until that ends; ask.cx asks the server
+// what its arguments say; anything else ends well at once.
 func standInCX(args []string) int {
 	for n := 0; n < len(args); n++ {
 		switch {
@@ -369,7 +368,7 @@ func TestAnInstanceWithAutostartThatCannotBeStartedIsSaidAndTheServerRunsOn(t *t
 		t.Errorf("the instance is %+v, want it stopped with the reason", st)
 	}
 	if te.e.Status().State != api.StateDown {
-		t.Errorf("the tunnel is %+v: a CX instance that cannot be started is not to change it",
+		t.Errorf("the adapter is %+v: a CX instance that cannot be started is not to change it",
 			te.e.Status())
 	}
 	if err := stop(); err != nil {
@@ -383,7 +382,7 @@ func TestCXAddSavesAnInstanceAndItIsThereAtTheNextStart(t *testing.T) {
 
 	st, err := te.e.CXAdd(ctx, api.CXConfig{Name: "worker", File: "a.cx",
 		Args: []string{"-v"}, Autostart: true, Restart: "on-failure",
-		Memory: 128 << 20, Enable: []string{"file"}, Events: []string{"tunnel", "peers"},
+		Memory: 128 << 20, Enable: []string{"file"}, Events: []string{"tunnel", "conns"},
 		Control: []string{"status"}})
 	if err != nil {
 		t.Fatal(err)
@@ -391,7 +390,7 @@ func TestCXAddSavesAnInstanceAndItIsThereAtTheNextStart(t *testing.T) {
 	if st.Name != "worker" || st.File != "a.cx" || !slices.Equal(st.Args, []string{"-v"}) ||
 		!st.Autostart || st.Restart != "on-failure" || st.Memory != 128<<20 ||
 		!slices.Equal(st.Enable, []string{"file"}) ||
-		!slices.Equal(st.Events, []string{"tunnel", "peers"}) ||
+		!slices.Equal(st.Events, []string{"tunnel", "conns"}) ||
 		!slices.Equal(st.Control, []string{"status"}) || st.State != api.CXStateStopped ||
 		st.PID != 0 || st.Run {
 		t.Errorf("the engine says %+v", st)
@@ -402,7 +401,7 @@ func TestCXAddSavesAnInstanceAndItIsThereAtTheNextStart(t *testing.T) {
 	// Saved in config.json, with every field.
 	want := state.CXInstance{Name: "worker", File: "a.cx", Args: []string{"-v"},
 		Autostart: true, Restart: state.RestartOnFailure, Memory: 128 << 20,
-		Enable: []string{"file"}, Events: []string{"tunnel", "peers"},
+		Enable: []string{"file"}, Events: []string{"tunnel", "conns"},
 		Control: []string{"status"}}
 	if got := te.store.cfg.CX.Instances; !sameCXInstances(got, []state.CXInstance{want}) {
 		t.Errorf("config.json has %+v, want %+v", got, want)
@@ -854,113 +853,6 @@ func TestNoCXProcessIsLeftWhenTheServerStops(t *testing.T) {
 			t.Errorf("%s is %+v after the server stopped", st.Name, st)
 		}
 	}
-}
-
-// realCXForBench returns the path to the real cx binary (from TUNTAP_CX, or
-// third_party/cx on Windows), skipping the benchmark when none is available.
-func realCXForBench(b *testing.B) string {
-	b.Helper()
-	if cx := os.Getenv("TUNTAP_CX"); cx != "" {
-		info, err := os.Stat(cx)
-		if err != nil || info.IsDir() {
-			b.Fatalf("TUNTAP_CX names %s, which is no program: %v", cx, err)
-		}
-		return cx
-	}
-	if runtime.GOOS == "windows" {
-		cx := filepath.Join("..", "..", "third_party", "cx", "v0.9.0-alpha2", runtime.GOARCH, "cx.exe")
-		if info, err := os.Stat(cx); err == nil && !info.IsDir() {
-			abs, err := filepath.Abs(cx)
-			if err != nil {
-				b.Fatal(err)
-			}
-			return abs
-		}
-	}
-	b.Skip("no cx binary for this system (set TUNTAP_CX)")
-	return ""
-}
-
-// BenchmarkPacketsThroughTheTunnelWhileCXUsesTheCPUs measures the same
-// packet path as BenchmarkPacketsThroughTheTunnel while one real CX
-// spinner per CPU runs under the hub's CX manager.
-func BenchmarkPacketsThroughTheTunnelWhileCXUsesTheCPUs(b *testing.B) {
-	cxBin := realCXForBench(b)
-	programs, err := filepath.Abs(filepath.Join("..", "..", "internal", "svc", "testdata"))
-	if err != nil {
-		b.Fatal(err)
-	}
-	port := freeUDPPortB(b)
-	hubCfg := hubConfig(false)
-	hubCfg.Port = port
-	hubCfg.Filter.Default = state.DefaultAllow
-	hub := newWireEngineCX(b, hubCfg, CXOptions{
-		Program:  cxBin,
-		Programs: programs,
-		System:   svc.CXProcesses{},
-	})
-
-	ctx := context.Background()
-	if err := hub.e.Up(ctx); err != nil {
-		b.Fatal(err)
-	}
-	clientCfg := clientConfig(false)
-	clientCfg.Filter.Default = state.DefaultAllow
-	clientCfg.Peers[0].PublicKey = hub.e.Status().PublicKey
-	clientCfg.Peers[0].Endpoint = fmt.Sprintf("127.0.0.1:%d", port)
-	client := newWireEngine(b, clientCfg)
-	if err := client.e.Up(ctx); err != nil {
-		b.Fatal(err)
-	}
-	if err := hub.e.AddPeer(ctx, api.PeerConfig{
-		PublicKey: client.e.Status().PublicKey, Address: "10.10.0.2"}); err != nil {
-		b.Fatal(err)
-	}
-
-	// Start one spinning CX instance per CPU on the hub.
-	cpus := runtime.NumCPU()
-	for n := 1; n <= cpus; n++ {
-		name := fmt.Sprintf("spin%d", n)
-		if _, err := hub.e.CXAdd(ctx, api.CXConfig{Name: name, File: "spin.cx"}); err != nil {
-			b.Fatal(err)
-		}
-		if _, err := hub.e.CXStart(name); err != nil {
-			b.Fatal(err)
-		}
-	}
-	// Let every spinner enter its loop before timing starts.
-	time.Sleep(300 * time.Millisecond)
-
-	packet := bigPing()
-	client.tunnel().Outbound <- packet
-	select {
-	case <-hub.tunnel().Inbound:
-	case <-time.After(10 * time.Second):
-		b.Fatal("no packet came out of the tunnel")
-	}
-
-	const batch = 128
-	b.ReportAllocs()
-	b.SetBytes(int64(len(packet)))
-	b.ResetTimer()
-	for i := 0; i < b.N; i += batch {
-		n := min(batch, b.N-i)
-		for j := 0; j < n; j++ {
-			select {
-			case client.tunnel().Outbound <- packet:
-			case <-time.After(5 * time.Second):
-				b.Fatal("the adapter took no packet")
-			}
-		}
-		for j := 0; j < n; j++ {
-			select {
-			case <-hub.tunnel().Inbound:
-			case <-time.After(10 * time.Second):
-				b.Fatal("no packet came out of the tunnel")
-			}
-		}
-	}
-	b.StopTimer()
 }
 
 // TestCXFilesAreTheFilesOfTheFolder: the engine answers with what the

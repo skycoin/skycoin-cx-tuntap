@@ -2,8 +2,8 @@
 // the connection table (playbook, M3; docs/design/M3-allow-deny-lists.md).
 //
 // Device wraps the TUN adapter and is a tun.Device itself. Read and Write
-// both pass the lists, so that the transport never sees the real device
-// (playbook, section 5.1).
+// both pass the lists, so that the stack behind the adapter never sees the
+// real device (playbook, section 5.1).
 //
 // The filter passes nothing that is not allowed: a packet that is not IP
 // or cannot be parsed is dropped, an address in the deny list is dropped,

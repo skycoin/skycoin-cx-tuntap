@@ -17,11 +17,10 @@ import (
 // The files of the state folder. A temporary file ends with tempSuffix; a
 // crash can leave one behind, and Open removes it.
 const (
-	ConfigFile     = "config.json"
-	PrivateKeyFile = "private.key"
-	LogFile        = "tuntap.log"
-	OldLogFile     = "tuntap.log.1"
-	tempSuffix     = ".tmp"
+	ConfigFile = "config.json"
+	LogFile    = "tuntap.log"
+	OldLogFile = "tuntap.log.1"
+	tempSuffix = ".tmp"
 	// CXFolder is the folder of the CX instances in the state folder
 	// (package cxmgr): the folder each of them works in, and its log.
 	CXFolder = "cx"
@@ -154,20 +153,6 @@ func (s *Store) SetKillSwitch(on bool) error {
 	}
 	c.KillSwitch = on
 	return s.save(c)
-}
-
-// SetPeers saves the peers. Like SetUp, it is the one change that the
-// server makes to a config that exists: every other field keeps the value
-// that config.json has.
-func (s *Store) SetPeers(peers []Peer) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	c, err := s.load()
-	if err != nil {
-		return err
-	}
-	c.Peers = peers
-	return s.save(c) // which checks them as it checks every field
 }
 
 // SetFilter saves the lists: the default and both of them. Like SetUp, it

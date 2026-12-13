@@ -68,8 +68,6 @@ func TestParseConfigKeepsWhatIsWritten(t *testing.T) {
 		},
 		MTU: 1300,
 		// What the document does not name: the values of a new installation.
-		Role:   RoleClient,
-		Port:   DefaultPort,
 		Filter: DefaultFilter(),
 	}
 	if !sameConfig(got, want) {
@@ -190,16 +188,17 @@ func TestParseConfigRefusesTheFile(t *testing.T) {
 		{"a route of IPv6 without an address of IPv6",
 			`{"version": 4, "address": "10.10.0.2", "routes": ["::/0"]}`,
 			`route ::/0 is of IPv6, and this machine has no address of that ` +
-				`family in the tunnel. Give it one as "address6"`},
+				`family on the adapter. Give it one as "address6"`},
 		{"a route of IPv4 without an address of IPv4",
 			`{"version": 5, "address": "fd00::2", "routes": ["10.0.0.0/8"]}`,
 			`route 10.0.0.0/8 is of IPv4, and this machine has no address of ` +
-				`that family in the tunnel. Give it one as "address4"`},
+				`that family on the adapter. Give it one as "address4"`},
 		{"route is not a network", `{"version": 1, "address": "10.10.0.2", "routes": ["10.0.0.0"]}`, `10.0.0.0`},
-		// A default route is full-tunnel mode (M6): for a client. A hub
-		// would send its own traffic into the tunnel.
-		{"route is a default route of a hub", `{"version": 1, "address": "10.10.0.1", "role": "hub", "routes": ["0.0.0.0/0"]}`, "route 0.0.0.0/0 is a default route"},
-		{"route is a default route of a hub v6", `{"version": 1, "address": "fd00::1", "role": "hub", "routes": ["::/0"]}`, "route ::/0 is a default route"},
+		// A default route is full-tunnel mode (M6). Under it the file has
+		// to name the network of the adapter (M-Fixing, section 2.2). What
+		// it says of the tunnel is left out, and is no reason to refuse it.
+		{"a default route without the network of the adapter", `{"version": 1, "address": "10.10.0.1", "role": "hub", "routes": ["0.0.0.0/0"]}`, "no network of the adapter"},
+		{"a default route of IPv6 without the network of the adapter", `{"version": 1, "address": "fd00::1", "routes": ["::/0"]}`, "no network of the adapter"},
 		{"route is loopback", `{"version": 1, "address": "10.10.0.2", "routes": ["127.0.0.0/8"]}`, "route 127.0.0.0/8 is a loopback network"},
 		{"route is loopback v6", `{"version": 1, "address": "fd00::2", "routes": ["::1/128"]}`, "route ::1/128 is a loopback network"},
 		{"route is multicast", `{"version": 1, "address": "10.10.0.2", "routes": ["224.0.0.0/24"]}`, "multicast"},
@@ -240,10 +239,10 @@ func TestTheSecondAddressIsReadAndWrittenByFamily(t *testing.T) {
 		second []string
 	}{
 		{"next to an address of IPv4",
-			`{"version": 5, "address": "10.10.0.2", "address6": "fd00::2", "routes": ["0.0.0.0/0", "::/0"]}`,
+			`{"version": 5, "address": "10.10.0.2", "address6": "fd00::2", "routes": ["0.0.0.0/0", "::/0", "10.10.0.0/24", "fd00::/64"]}`,
 			[]string{`"address6": "fd00::2"`}},
 		{"next to an address of IPv6",
-			`{"version": 5, "address": "fd00::2", "address4": "10.10.0.2", "routes": ["0.0.0.0/0", "::/0"]}`,
+			`{"version": 5, "address": "fd00::2", "address4": "10.10.0.2", "routes": ["0.0.0.0/0", "::/0", "10.10.0.0/24", "fd00::/64"]}`,
 			[]string{`"address4": "10.10.0.2"`}},
 		{"one address, as in version 4", `{"version": 4, "address": "10.10.0.2"}`, nil},
 	}
@@ -324,7 +323,7 @@ func TestParseConfigBringsAFileOfVersion1ToVersion2(t *testing.T) {
 	}
 	want := DefaultConfig()
 	want.Address = netip.MustParseAddr("10.10.0.9")
-	want.Role = RoleHub
+	want.LeftOut = []string{`role ("hub")`} // what the file says of a tunnel is left out
 	if !sameConfig(got, want) {
 		t.Fatalf(" got %+v\nwant %+v", got, want)
 	}

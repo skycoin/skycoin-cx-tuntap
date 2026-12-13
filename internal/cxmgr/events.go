@@ -25,8 +25,6 @@ import (
 const (
 	// EventTunnel: the tunnel came up, or went down.
 	EventTunnel = "tunnel"
-	// EventPeers: a peer came online, or went offline.
-	EventPeers = "peers"
 	// EventConns: a connection was first seen, or left the table.
 	EventConns = "conns"
 )
@@ -42,12 +40,11 @@ const (
 )
 
 // eventKinds are the kinds, in the order in which they are said.
-var eventKinds = []string{EventTunnel, EventPeers, EventConns}
+var eventKinds = []string{EventTunnel, EventConns}
 
 // Event is one line for the processes that are told of its kind.
 type Event struct {
-	// Kind is the kind of the event: EventTunnel, EventPeers or
-	// EventConns.
+	// Kind is the kind of the event: EventTunnel or EventConns.
 	Kind string
 	// Line is what the process reads, without the end of the line: plain
 	// text of at most MaxLine bytes.
@@ -166,7 +163,7 @@ func (m *Manager) tell(proc *process) {
 }
 
 // EventKinds are the kinds of events that a process which runs now is
-// told of, in the order tunnel, peers, conns. None when no such process
+// told of, in the order tunnel, conns. None when no such process
 // runs: the engine looks at nothing then.
 func (m *Manager) EventKinds() []string {
 	m.mu.Lock()

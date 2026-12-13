@@ -3,7 +3,6 @@ package state
 import (
 	"errors"
 	"net/netip"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,21 +12,24 @@ import (
 // the adapter and the kill switch.
 
 func fullTunnel() Config {
-	c := tunnelConfig()
+	c := DefaultConfig()
+	// The default routes, and next to them the networks of the adapter,
+	// as a capture needs them (TestCaptureNeedsTheNetworkOfTheAdapter).
 	c.Routes = []netip.Prefix{
-		netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}
+		netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0"),
+		netip.MustParsePrefix("10.10.0.0/24"), netip.MustParsePrefix("fd00::/64")}
 	// A route of a family needs an address of that family (R6-02): a
 	// full tunnel of IPv4 and of IPv6 has two addresses.
 	c.SecondAddress = netip.MustParseAddr("fd00::2")
 	return c
 }
 
-// TestDefaultRoutesAreFullTunnelMode: a client may have them, and then
-// all its traffic goes through the tunnel.
+// TestDefaultRoutesAreFullTunnelMode: a machine may have them, and then
+// all its traffic goes through the adapter.
 func TestDefaultRoutesAreFullTunnelMode(t *testing.T) {
 	c := fullTunnel()
 	if err := c.Validate(); err != nil {
-		t.Fatalf("a client with the default routes is refused: %v", err)
+		t.Fatalf("a machine with the default routes is refused: %v", err)
 	}
 	if !c.FullTunnel() || !c.RoutesAll(netip.IPv4Unspecified()) ||
 		!c.RoutesAll(netip.IPv6Unspecified()) {
@@ -47,16 +49,6 @@ func TestDefaultRoutesAreFullTunnelMode(t *testing.T) {
 	}
 }
 
-// TestAHubSendsNothingIntoTheTunnel: a default route is refused for a hub.
-func TestAHubSendsNothingIntoTheTunnel(t *testing.T) {
-	c := fullTunnel()
-	c.Role = RoleHub
-	err := c.Validate()
-	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "route 0.0.0.0/0 is a default route") {
-		t.Errorf("a hub with a default route gave %v; want ErrInvalid and the route", err)
-	}
-}
-
 // TestTheServersOfAFullTunnel: with none in the file, the defaults, and
 // only those that the routes reach.
 func TestTheServersOfAFullTunnel(t *testing.T) {
@@ -71,7 +63,7 @@ func TestTheServersOfAFullTunnel(t *testing.T) {
 	}
 	// Outside full-tunnel mode, with none in the file: none.
 	if got := DefaultConfig().Servers(); len(got) != 0 {
-		t.Errorf("a tunnel that is not full has the servers %v; want none", got)
+		t.Errorf("a machine that does not capture has the servers %v; want none", got)
 	}
 	// What the file names is used as it is.
 	c = fullTunnel()
@@ -81,15 +73,24 @@ func TestTheServersOfAFullTunnel(t *testing.T) {
 	}
 }
 
-func TestADNSServerIsReachedThroughTheTunnel(t *testing.T) {
-	c := tunnelConfig() // the route is 10.10.0.0/24
-	c.DNS = []netip.Addr{netip.MustParseAddr("10.10.0.53")}
+func TestADNSServerIsReachedThroughTheAdapter(t *testing.T) {
+	c := capture() // the route to everything next to 10.10.0.0/24
+	c.DNS = []netip.Addr{netip.MustParseAddr("10.20.0.53")}
 	if err := c.Validate(); err != nil {
-		t.Fatalf("a DNS server in the tunnel is refused: %v", err)
+		t.Fatalf("a DNS server that a route reaches is refused: %v", err)
 	}
 	if got := c.Servers(); len(got) != 1 || got[0] != c.DNS[0] {
 		t.Errorf("the servers are %v; want %v", got, c.DNS)
 	}
+	// One in the network of the adapter is refused: the stack sends
+	// nothing on there (TestADNSServerInTheNetworkOfTheAdapterIsRefused).
+	c.DNS = []netip.Addr{netip.MustParseAddr("10.10.0.53")}
+	if err := c.Validate(); !errors.Is(err, ErrInvalid) ||
+		!strings.Contains(err.Error(), "dns 10.10.0.53 is in the network of the adapter") {
+		t.Errorf("a DNS server in the network of the adapter gave %v; want ErrInvalid", err)
+	}
+	// One that no route reaches is refused.
+	c = DefaultConfig() // the route is 10.10.0.0/24 alone
 	c.DNS = []netip.Addr{netip.MustParseAddr("192.0.2.53")}
 	err := c.Validate()
 	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(),
@@ -113,7 +114,7 @@ func TestADNSServerIsReachedThroughTheTunnel(t *testing.T) {
 // switch is off; the next save writes it with "kill_switch" only when it
 // is on.
 func TestAFileOfVersion3IsReadAsVersion4(t *testing.T) {
-	c, err := ParseConfig([]byte(`{"version": 3, "address": "10.10.0.2", "routes": ["0.0.0.0/0"]}`))
+	c, err := ParseConfig([]byte(`{"version": 3, "address": "10.10.0.2", "routes": ["0.0.0.0/0", "10.10.0.0/24"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,71 +177,5 @@ func TestTheDNSServersAreWrittenOnceAndInOrder(t *testing.T) {
 	want := []string{"10.20.0.53", "10.20.0.54"}
 	if len(got.DNS) != len(want) || got.DNS[0].String() != want[0] || got.DNS[1].String() != want[1] {
 		t.Errorf("the DNS servers are %v; want %v", got.DNS, want)
-	}
-}
-
-// TestTheTransportOfTheTunnel: "transport" came with version 9. A file of
-// an older version has WireGuard, which is all that such a version had,
-// and the file is written with the transport named. Only the ones that
-// there are can be named.
-func TestTheTransportOfTheTunnel(t *testing.T) {
-	old, err := ParseConfig([]byte(`{"version": 8, "address": "10.10.0.2", "routes": ["10.10.0.0/24"]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if old.Transport != TransportWireGuard || old.OverSSH() || old.Version != ConfigVersion || ConfigVersion < 9 {
-		t.Errorf("a file of version 8 is read with the transport %q and as version %d; want %q, and version %d, which is 9 or later",
-			old.Transport, old.Version, TransportWireGuard, ConfigVersion)
-	}
-	// Since version 10 (M-Fixing, part 1) a new installation has no
-	// transport: TestANewInstallationHasNoTransport.
-	if DefaultConfig().Transport != TransportNone {
-		t.Errorf("a new installation has the transport %q; want %q", DefaultConfig().Transport, TransportNone)
-	}
-	for text, want := range map[string]Transport{
-		`"transport": "ssh",`:       TransportSSH,
-		`"transport": "wireguard",`: TransportWireGuard,
-		``:                          TransportWireGuard,
-	} {
-		c, err := ParseConfig([]byte(`{"version": 9, ` + text + ` "address": "10.10.0.2", "routes": ["10.10.0.0/24"]}`))
-		if err != nil {
-			t.Errorf("a file with %s is refused: %v", text, err)
-			continue
-		}
-		if c.Transport != want || c.OverSSH() != (want == TransportSSH) {
-			t.Errorf("a file with %s has the transport %q; want %q", text, c.Transport, want)
-		}
-	}
-	for _, bad := range []string{`"SSH"`, `"tcp"`, `"openvpn"`, `""`, `7`} {
-		_, err := ParseConfig([]byte(`{"version": 9, "transport": ` + bad + `, "address": "10.10.0.2", "routes": ["10.10.0.0/24"]}`))
-		if bad == `""` {
-			// Named as nothing, it is the one of a file that names none.
-			if err != nil {
-				t.Errorf(`"transport": "" is refused: %v`, err)
-			}
-			continue
-		}
-		if !errors.Is(err, ErrInvalid) {
-			t.Errorf(`"transport": %s gave %v; want that it is not known`, bad, err)
-		}
-	}
-	// A config that is made in the program, and names none, is saved with
-	// the name of the one it has.
-	s := testStore(t)
-	c := DefaultConfig()
-	c.Transport = ""
-	if err := s.Save(c); err != nil {
-		t.Fatal(err)
-	}
-	if text := readFile(t, filepath.Join(s.Dir(), ConfigFile)); !strings.Contains(text, `"transport": "wireguard"`) {
-		t.Errorf("the file does not name its transport:\n%s", text)
-	}
-	c.Transport = TransportSSH
-	if err := s.Save(c); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.Load()
-	if err != nil || !got.OverSSH() {
-		t.Errorf("a config with the transport on SSH is read back as %q, %v", got.Transport, err)
 	}
 }

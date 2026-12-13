@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -42,44 +41,12 @@ func TestTheGUIDsAreThoseOfTheFirewall(t *testing.T) {
 	}
 }
 
-// TestARuleIsTheWantedRuleOnlyWhenItIsAllOfIt: the rule stays as it is
-// only when every part of it is what tuntap makes. A rule that somebody
-// changed is made anew. A rule that is off is not the wanted one either:
-// the first run on Windows made a rule that was off, since a new rule is
-// off, and it looked like the wanted one to this test.
-func TestARuleIsTheWantedRuleOnlyWhenItIsAllOfIt(t *testing.T) {
-	wanted := ruleProps{enabled: true, protocol: udp, direction: ruleInbound,
-		action: ruleAllow, profiles: everyProfile, ports: "51820"}
-	if !wanted.isRuleFor(51820) {
-		t.Fatalf("%+v is not taken for the rule of the port 51820", wanted)
-	}
-	if wanted.isRuleFor(51821) {
-		t.Error("the rule of the port 51820 is taken for the one of 51821")
-	}
-	for name, changed := range map[string]ruleProps{
-		"off": {protocol: udp, direction: ruleInbound,
-			action: ruleAllow, profiles: everyProfile, ports: "51820"},
-		"another protocol": {enabled: true, protocol: 6, direction: ruleInbound,
-			action: ruleAllow, profiles: everyProfile, ports: "51820"},
-		"outbound": {enabled: true, protocol: udp, direction: 2,
-			action: ruleAllow, profiles: everyProfile, ports: "51820"},
-		"another action": {enabled: true, protocol: udp, direction: ruleInbound,
-			action: 0, profiles: everyProfile, ports: "51820"},
-		"one profile": {enabled: true, protocol: udp, direction: ruleInbound,
-			action: ruleAllow, profiles: 2, ports: "51820"},
-		"other ports": {enabled: true, protocol: udp, direction: ruleInbound,
-			action: ruleAllow, profiles: everyProfile, ports: "51820-51821"},
-	} {
-		if changed.isRuleFor(51820) {
-			t.Errorf("a rule with %s is taken for the wanted rule: %+v", name, changed)
-		}
-	}
-}
-
-// TestTheRuleOfTheTunnelIsTheWantedRuleOnlyWhenItIsAllOfIt: as for the rule
-// of a hub. For that adapter only: a rule for every adapter would let in
-// what arrives on the other networks of the machine, where no filter of
-// tuntap stands.
+// TestTheRuleOfTheTunnelIsTheWantedRuleOnlyWhenItIsAllOfIt: the rule stays
+// as it is only when every part of it is what tuntap makes. A rule that
+// somebody changed is made anew. A rule that is off is not the wanted one
+// either: a rule that is off lets nothing in. For that adapter only: a
+// rule for every adapter would let in what arrives on the other networks
+// of the machine, where no filter of tuntap stands.
 func TestTheRuleOfTheTunnelIsTheWantedRuleOnlyWhenItIsAllOfIt(t *testing.T) {
 	wanted := ruleProps{enabled: true, protocol: anyProtocol, direction: ruleInbound,
 		action: ruleAllow, profiles: everyProfile, interfaces: []string{"tuntap"}}
@@ -92,7 +59,7 @@ func TestTheRuleOfTheTunnelIsTheWantedRuleOnlyWhenItIsAllOfIt(t *testing.T) {
 	for name, changed := range map[string]ruleProps{
 		"off": {protocol: anyProtocol, direction: ruleInbound,
 			action: ruleAllow, profiles: everyProfile, interfaces: []string{"tuntap"}},
-		"one protocol": {enabled: true, protocol: udp, direction: ruleInbound,
+		"one protocol": {enabled: true, protocol: 17, direction: ruleInbound,
 			action: ruleAllow, profiles: everyProfile, interfaces: []string{"tuntap"}},
 		"outbound": {enabled: true, protocol: anyProtocol, direction: 2,
 			action: ruleAllow, profiles: everyProfile, interfaces: []string{"tuntap"}},
@@ -137,206 +104,10 @@ func TestComErrorSaysWhatItIs(t *testing.T) {
 // only when TUNTAP_SERVICE_TEST is set, and need administrator rights:
 //
 //	set TUNTAP_SERVICE_TEST=1
-//	go test -run "TestFirewallRule|TestTunnelFirewallRule" -v ./internal/svc
+//	go test -run TestTunnelFirewallRule -v ./internal/svc
 //
-// TestFirewallRuleOfAHubOnSSH: a hub whose transport is the one on SSH
-// listens on a TCP port, and its rule is for that. A hub has one rule: the
-// one for TCP goes in the place of the one for UDP, and the other way
-// round.
-func TestFirewallRuleOfAHubOnSSH(t *testing.T) {
-	if os.Getenv("TUNTAP_SERVICE_TEST") == "" {
-		t.Skip("it runs only when TUNTAP_SERVICE_TEST is set: it changes the firewall of this machine")
-	}
-	if !state.IsAdmin() {
-		t.Skip("this test needs administrator rights")
-	}
-	f := Firewall{}
-	if err := f.RemoveRule(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := f.RemoveRule(); err != nil {
-			t.Errorf("taking the rule away after the test: %v", err)
-		}
-	})
-	before := countOfRules(t)
-	if err := f.AllowHubTCP(51820); err != nil {
-		t.Fatalf("making the rule: %v", err)
-	}
-	props, found := theRule(t)
-	if !found || !props.isTCPRuleFor(51820) || props.isRuleFor(51820) {
-		t.Fatalf("the rule is %+v (found: %v), want the rule of the TCP port 51820", props, found)
-	}
-	t.Logf("RESULT SSH: the firewall has the rule %q: %+v", Name, props)
-	if out := netshSays(t, Name); out != "" {
-		t.Logf("netsh says:\n%s", out)
-	}
-	// The transport is changed to WireGuard: the rule is for UDP, and
-	// there is one. And back.
-	if err := f.AllowHub(51820); err != nil {
-		t.Fatal(err)
-	}
-	if props, found = theRule(t); !found || !props.isRuleFor(51820) {
-		t.Errorf("after AllowHub the rule is %+v (found: %v), want the one of the UDP port", props, found)
-	}
-	if err := f.AllowHubTCP(51821); err != nil {
-		t.Fatal(err)
-	}
-	if props, found = theRule(t); !found || !props.isTCPRuleFor(51821) {
-		t.Errorf("after AllowHubTCP the rule is %+v (found: %v), want the one of the TCP port 51821", props, found)
-	}
-	if got := countOfRules(t); got != before+1 {
-		t.Errorf("there are %d rules, want %d: one, and not two", got, before+1)
-	}
-	if err := f.AllowHubTCP(0); err == nil {
-		t.Error("a rule for the port 0 was made")
-	}
-	// What install does for the config it finds.
-	cfg := state.DefaultConfig()
-	cfg.Role, cfg.Port, cfg.Transport = state.RoleHub, 51822, state.TransportSSH
-	if err := firewallFor(cfg); err != nil {
-		t.Fatal(err)
-	}
-	if props, found = theRule(t); !found || !props.isTCPRuleFor(51822) {
-		t.Errorf("for a hub on SSH the rule is %+v (found: %v), want the one of the TCP port 51822", props, found)
-	}
-	cfg.Transport = state.TransportWireGuard
-	if err := firewallFor(cfg); err != nil {
-		t.Fatal(err)
-	}
-	if props, found = theRule(t); !found || !props.isRuleFor(51822) {
-		t.Errorf("for a hub on WireGuard the rule is %+v (found: %v), want the one of the UDP port 51822", props, found)
-	}
-}
-
-// TestFirewallRule makes the rule, and takes it away. The rule is on: one
-// that is off lets no client in, and netsh says whether it is. Made again
-// for the same port, the rule stays as it is. Made for another port, there
-// is one rule and not two. Changed by somebody, or switched off, it is made
-// anew.
-func TestFirewallRule(t *testing.T) {
-	if os.Getenv("TUNTAP_SERVICE_TEST") == "" {
-		t.Skip("it runs only when TUNTAP_SERVICE_TEST is set: it changes the firewall of this machine")
-	}
-	if !state.IsAdmin() {
-		t.Skip("this test needs administrator rights")
-	}
-	f := Firewall{}
-	// Whatever an earlier run left, there is no rule now.
-	if err := f.RemoveRule(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := f.RemoveRule(); err != nil {
-			t.Errorf("taking the rule away after the test: %v", err)
-		}
-	})
-
-	before := countOfRules(t)
-	if err := f.AllowHub(51820); err != nil {
-		t.Fatalf("making the rule: %v", err)
-	}
-	props, found := theRule(t)
-	if !found || !props.enabled {
-		t.Fatalf("the rule is %+v (found: %v): it must be on, or no client comes in",
-			props, found)
-	}
-	if !props.isRuleFor(51820) {
-		t.Fatalf("the rule is %+v, want the rule of the UDP port 51820", props)
-	}
-	t.Logf("RESULT M2: the firewall has the rule %q: %+v", Name, props)
-	if out := netshSays(t, Name); out != "" {
-		t.Logf("netsh says:\n%s", out)
-	}
-
-	// Made again for the same port, the rule stays as it is.
-	if err := f.AllowHub(51820); err != nil {
-		t.Fatalf("making the rule again: %v", err)
-	}
-	if got := countOfRules(t); got != before+1 {
-		t.Errorf("after making the rule again there are %d rules, want %d: one, and not two", got, before+1)
-	}
-
-	// Another port: the rule is made anew, and there is still one.
-	if err := f.AllowHub(51821); err != nil {
-		t.Fatalf("making the rule for another port: %v", err)
-	}
-	if props, found = theRule(t); !found || !props.isRuleFor(51821) {
-		t.Errorf("the rule is %+v (found: %v), want the rule of the UDP port 51821", props, found)
-	}
-	if got := countOfRules(t); got != before+1 {
-		t.Errorf("after another port there are %d rules, want %d: one, and not two", got, before+1)
-	}
-
-	// Changed by somebody: made anew. The rule is for the private profile
-	// only now.
-	setRuleByHand(t, ruleSetProfiles, 2)
-	if props, found = theRule(t); !found || props.isRuleFor(51821) {
-		t.Fatalf("the rule was not changed by hand: %+v", props)
-	}
-	if err := f.AllowHub(51821); err != nil {
-		t.Fatalf("making the rule anew after it was changed: %v", err)
-	}
-	if props, found = theRule(t); !found || !props.isRuleFor(51821) {
-		t.Errorf("the rule is %+v (found: %v), want the one of tuntap again", props, found)
-	}
-
-	// Switched off by somebody: made anew, and on.
-	setRuleByHand(t, ruleSetEnabled, 0)
-	if props, found = theRule(t); !found || props.enabled {
-		t.Fatalf("the rule was not switched off by hand: %+v", props)
-	}
-	if err := f.AllowHub(51821); err != nil {
-		t.Fatalf("making the rule anew after it was switched off: %v", err)
-	}
-	if props, found = theRule(t); !found || !props.isRuleFor(51821) {
-		t.Errorf("the rule is %+v (found: %v), want the one of tuntap again, and on",
-			props, found)
-	}
-	if got := countOfRules(t); got != before+1 {
-		t.Errorf("after the rule was switched off and made anew there are %d rules, want %d",
-			got, before+1)
-	}
-
-	// Two rules of the name, made by hand (S4-11): Windows takes a second
-	// rule with the name of a first, and Item gives only the last. Both go
-	// before the wanted one comes: there is one rule, and it is for the
-	// port. A first one left would let in what it lets in, unchecked.
-	addRuleByHand(t, Name, 6) // TCP, to every port
-	addRuleByHand(t, Name, anyProtocol)
-	if got := countOfRules(t); got != before+3 {
-		t.Fatalf("with two rules made by hand there are %d rules, want %d", got, before+3)
-	}
-	if err := f.AllowHub(51821); err != nil {
-		t.Fatalf("making the rule anew over two of its name: %v", err)
-	}
-	if props, found = theRule(t); !found || !props.isRuleFor(51821) {
-		t.Errorf("the rule is %+v (found: %v), want the one of tuntap again", props, found)
-	}
-	if got := countOfRules(t); got != before+1 {
-		t.Errorf("after making the rule anew over two of its name there are %d rules, want %d: one",
-			got, before+1)
-	}
-	t.Logf("RESULT S4-11: two rules named %q made by hand, then AllowHub: %d rules of the firewall, want %d: the one of tuntap, and no other with the name",
-		Name, countOfRules(t), before+1)
-
-	// Away, and away again.
-	if err := f.RemoveRule(); err != nil {
-		t.Fatal(err)
-	}
-	if _, found = theRule(t); found {
-		t.Error("the rule is still there after it was taken away")
-	}
-	if got := countOfRules(t); got != before {
-		t.Errorf("after taking the rule away there are %d rules, want %d", got, before)
-	}
-	if err := f.RemoveRule(); err != nil {
-		t.Errorf("taking away a rule that is not there gave %v", err)
-	}
-}
-
-// TestTunnelFirewallRule is TestFirewallRule for the rule of the tunnel
-// (R2-02): what comes in on the adapter that is named. The adapter is made
+// TestTunnelFirewallRule makes the rule of the tunnel (R2-02) and takes it
+// away: what comes in on the adapter that is named. The adapter is made
 // first, as the service makes it, and the rule right after it: the firewall
 // refuses the name of an adapter that is not there, so it has to know this
 // one at once. That is tried four times, and said in the log. Made again
@@ -396,8 +167,8 @@ func TestTunnelFirewallRule(t *testing.T) {
 		t.Errorf("after making the rule again there are %d rules, want %d: one, and not two", got, before+1)
 	}
 
-	// Changed by somebody, to UDP only: made anew, for every protocol.
-	setRuleByHandNamed(t, tunnelRuleName, ruleSetProtocol, udp)
+	// Changed by somebody, to UDP only (17): made anew, for every protocol.
+	setRuleByHandNamed(t, tunnelRuleName, ruleSetProtocol, 17)
 	if props, found = theRuleNamed(t, tunnelRuleName, true); !found || props.isTunnelRuleFor(adapter) {
 		t.Fatalf("the rule was not changed by hand: %+v", props)
 	}
@@ -429,7 +200,7 @@ func TestTunnelFirewallRule(t *testing.T) {
 	// and Item, with two of the name, gives only the last. Both go before
 	// the wanted one comes.
 	addRuleByHand(t, tunnelRuleName, anyProtocol)
-	addRuleByHand(t, tunnelRuleName, udp)
+	addRuleByHand(t, tunnelRuleName, 17)
 	if props, found = theRuleNamed(t, tunnelRuleName, true); !found || len(props.interfaces) != 0 {
 		t.Fatalf("the rule made by hand is %+v (found: %v), want one for every adapter: no adapters named",
 			props, found)
@@ -453,7 +224,7 @@ func TestTunnelFirewallRule(t *testing.T) {
 	// Taking the rule away takes every one with the name: two made by hand
 	// are not left behind one.
 	addRuleByHand(t, tunnelRuleName, anyProtocol)
-	addRuleByHand(t, tunnelRuleName, udp)
+	addRuleByHand(t, tunnelRuleName, 17)
 	if err := f.RemoveTunnelRule(); err != nil {
 		t.Fatalf("taking two rules of the name away: %v", err)
 	}
@@ -464,17 +235,7 @@ func TestTunnelFirewallRule(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Away, and away again. The rule of a hub is another one: taking the
-	// rule of the tunnel away leaves a rule of a hub, and the other way.
-	if err := f.AllowHub(51820); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.RemoveRule(); err != nil {
-		t.Fatal(err)
-	}
-	if _, found = theRuleNamed(t, tunnelRuleName, true); !found {
-		t.Error("taking the rule of a hub away took the rule of the tunnel too")
-	}
+	// Away, and away again.
 	if err := f.RemoveTunnelRule(); err != nil {
 		t.Fatal(err)
 	}
@@ -488,13 +249,25 @@ func TestTunnelFirewallRule(t *testing.T) {
 		t.Errorf("taking away a rule that is not there gave %v", err)
 	}
 
-	// Both at once: two rules, and then none.
-	if err := f.AllowHub(51820); err != nil {
-		t.Fatal(err)
-	}
+	// The rule of a hub's port, as a program of before M-Fixing, part 6,
+	// made it: RemoveRule takes it away, and the rule of the tunnel stays.
+	addRuleByHand(t, Name, anyProtocol)
 	if err := f.AllowTunnel(adapter); err != nil {
 		t.Fatal(err)
 	}
+	if err := f.RemoveRule(); err != nil {
+		t.Fatal(err)
+	}
+	if _, found = theRuleNamed(t, tunnelRuleName, true); !found {
+		t.Error("taking the rule of the service away took the rule of the tunnel too")
+	}
+	if _, found = theRuleNamed(t, Name, false); found {
+		t.Error("the rule of the service is still there after it was taken away")
+	}
+
+	// Both at once: RemoveRules takes the rule of the tunnel away, and
+	// every one with the name of the service.
+	addRuleByHand(t, Name, anyProtocol)
 	if got := countOfRules(t); got != before+2 {
 		t.Errorf("with both rules there are %d rules, want %d", got, before+2)
 	}
@@ -535,26 +308,8 @@ type ruleProps struct {
 	direction int32
 	action    int32
 	profiles  int32
-	ports     string
 	// interfaces are the adapters the rule is for.
 	interfaces []string
-}
-
-// isRuleFor says whether the rule is the one that lets UDP packets to
-// port in. It has to be on for that: Windows keeps a rule that is off,
-// and lets nothing through it.
-func (r ruleProps) isRuleFor(port uint16) bool {
-	return r.enabled && r.protocol == udp && r.direction == ruleInbound &&
-		r.action == ruleAllow && r.profiles == everyProfile &&
-		r.ports == strconv.Itoa(int(port))
-}
-
-// isTCPRuleFor says whether the rule is the one of a hub whose transport
-// is the one on SSH: as isRuleFor, for TCP.
-func (r ruleProps) isTCPRuleFor(port uint16) bool {
-	return r.enabled && r.protocol == tcp && r.direction == ruleInbound &&
-		r.action == ruleAllow && r.profiles == everyProfile &&
-		r.ports == strconv.Itoa(int(port))
 }
 
 // isTunnelRuleFor says whether the rule is the one that lets what arrives
@@ -571,18 +326,13 @@ func (r ruleProps) isTunnelRuleFor(adapter string) bool {
 // rule is for are read too.
 func (r *comObject) props(interfaces bool) (ruleProps, error) {
 	var p ruleProps
-	ports, err := r.string(rulePorts)
-	if err != nil {
-		return p, err
-	}
-	defer freeBSTR(ports)
-	p.ports = bstrToString(ports)
 	// Enabled is a VARIANT_BOOL: 16 bits, and no more are written.
 	var on int16
 	if err := r.call(ruleEnabled, uintptr(unsafe.Pointer(&on))); err != nil {
 		return p, err
 	}
 	p.enabled = uint16(on) == variantOn
+	var err error
 	for _, get := range []struct {
 		at int
 		to *int32
@@ -658,12 +408,6 @@ func addRuleByHand(t *testing.T, name string, protocol int32) {
 	}
 }
 
-// theRule is what the rule of a hub says of itself, and whether it is
-// there.
-func theRule(t *testing.T) (ruleProps, bool) {
-	return theRuleNamed(t, Name, false)
-}
-
 // theRuleNamed is what the rule with the name says of itself, and whether
 // it is there. With interfaces, the adapters it is for are read too.
 func theRuleNamed(t *testing.T, ruleName string, interfaces bool) (ruleProps, bool) {
@@ -718,14 +462,9 @@ func countOfRules(t *testing.T) int32 {
 	return n
 }
 
-// setRuleByHand changes the rule as an administrator can in the firewall:
-// the property at is given the value. For example the private profile only
-// (ruleSetProfiles, 2), or off (ruleSetEnabled, 0).
-func setRuleByHand(t *testing.T, at int, value uintptr) {
-	setRuleByHandNamed(t, Name, at, value)
-}
-
-// setRuleByHandNamed is setRuleByHand for the rule with the name.
+// setRuleByHandNamed changes the rule with the name as an administrator
+// can in the firewall: the property at is given the value. For example the
+// private profile only (ruleSetProfiles, 2), or off (ruleSetEnabled, 0).
 func setRuleByHandNamed(t *testing.T, ruleName string, at int, value uintptr) {
 	t.Helper()
 	err := withCOM(func() error {

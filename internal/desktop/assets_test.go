@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -10,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skycoin/tuntap/internal/api"
 	"github.com/skycoin/tuntap/internal/cxmgr"
 )
 
@@ -471,47 +469,10 @@ func TestThePageNamesAProgramAsTheServiceDoes(t *testing.T) {
 	}
 }
 
-// TestTheWindowSaysTheTransportOnSSH: with the transport on SSH the sheet
-// of this machine says so and names a TCP port, which only a hub has; the
-// form of a peer asks for the TCP port of the hub. With WireGuard both
-// say what they said before. The bridge gives the page both fields.
-func TestTheWindowSaysTheTransportOnSSH(t *testing.T) {
-	app, err := fs.ReadFile(&assets, "assets/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(app)
-	for _, want := range []string{
-		"const ssh = s.transport === 'ssh';",
-		"if (ssh) port = s.tcp_port ? String(s.tcp_port) : s.role === 'hub' ? 'none while down' : 'none: a client dials its hub';",
-		"${ssh ? '<dt>Tunnel</dt><dd>over SSH (TCP)</dd>' : ''}",
-		"<dt>${ssh ? 'TCP' : 'UDP'} port</dt><dd>${esc(port)}</dd>",
-		"`The public address and the ${s.transport === 'ssh' ? 'TCP' : 'UDP'} port of the hub.`",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("app.js has no %q", want)
-		}
-	}
-	got := statusOf(api.Status{Role: "hub", Transport: "ssh", TCPPort: 51820})
-	if got.Transport != "ssh" || got.TCPPort != 51820 || got.UDPPort != 0 {
-		t.Errorf("the page is given the transport %q, the TCP port %d and the UDP port %d; want ssh, 51820, 0",
-			got.Transport, got.TCPPort, got.UDPPort)
-	}
-	data, err := json.Marshal(got)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{`"transport":"ssh"`, `"tcp_port":51820`, `"udp_port":0`} {
-		if !strings.Contains(string(data), want) {
-			t.Errorf("the status that the page gets has no %s: %s", want, data)
-		}
-	}
-}
-
 // TestTheNotesUnderAProgramSayWhatItMayAsk (CXT-01 of the security review
 // of 2026-12-13): the page prints, under a program, what the instance may
-// ask of tuntap, the events it is told, and who may start and stop it from
-// another machine. Before, it printed the libraries alone.
+// ask of tuntap, and the events it is told. Before, it printed the
+// libraries alone.
 func TestTheNotesUnderAProgramSayWhatItMayAsk(t *testing.T) {
 	app, err := fs.ReadFile(&assets, "assets/app.js")
 	if err != nil {
@@ -520,12 +481,9 @@ func TestTheNotesUnderAProgramSayWhatItMayAsk(t *testing.T) {
 	text := string(app)
 	for _, want := range []string{
 		"...cxStanding(i),",
-		"const control = i.control || [], events = i.events || [], remote = i.remote || [];",
+		"const control = i.control || [], events = i.events || [];",
 		"if (control.length) notes.push(`May ask tuntap to ${control.map((w) => controlSays[w] || w).join(', ')}`);",
 		"if (events.length) notes.push(`Is told these events: ${events.join(', ')}`);",
-		"if (remote.length === 1 && remote[0] === 'any') notes.push('Every peer may start and stop it " +
-			"from their machine, also a peer that is added later');",
-		"else if (remote.length) notes.push(`May be started and stopped from ${remote.join(', ')}`);",
 		// Every note is written into the page as text, never as HTML.
 		"<p class=\"log-meta\">${meta.map(esc).join('. ')}.</p>",
 	} {
@@ -533,14 +491,14 @@ func TestTheNotesUnderAProgramSayWhatItMayAsk(t *testing.T) {
 			t.Errorf("app.js has no %q", want)
 		}
 	}
-	// The page and the box say the four words of the control alike.
+	// The page and the box say the three words of the control alike.
 	for word, said := range controlSays {
 		if want := word + ": '" + said + "'"; !strings.Contains(text, want) {
 			t.Errorf("app.js does not say %q of the word %q of the control", said, word)
 		}
 	}
-	if len(controlSays) != 4 {
-		t.Errorf("the box knows %d words of the control; want 4", len(controlSays))
+	if len(controlSays) != 3 {
+		t.Errorf("the box knows %d words of the control; want 3", len(controlSays))
 	}
 }
 
@@ -558,5 +516,57 @@ func TestThePageDoesNotSayThatPortsAreNotMatched(t *testing.T) {
 	}
 	if !strings.Contains(text, "and the protocol and the port when a rule gives them") {
 		t.Error("the page does not say that a rule may give a protocol and a port")
+	}
+}
+
+// TestTheSheetOfThisMachineHasTheKillSwitch (M6): the sheet "This
+// machine..." has the kill switch under full-tunnel mode, with the button
+// that turns it. It was at the end of the tab of the peers, which went with
+// M-Fixing, part 6; the kill switch stays, and the manual says it is under
+// "...".
+func TestTheSheetOfThisMachineHasTheKillSwitch(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+	for _, want := range []string{
+		"<dt>DNS</dt><dd class=\"sign\">${esc(s.dns.join(', '))}</dd>",
+		"<dt>Kill switch</dt><dd class=\"with-btn\"><span id=\"kill-switch\">${s.kill_switch ? 'on' : 'off'}</span>" +
+			"<button class=\"btn small\" data-act=\"killSwitch\" data-id=\"kill switch\">",
+		"case 'killSwitch': {",
+		"doing(change(['kill-switch', on ? 'on' : 'off'],",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("app.js has no %q", want)
+		}
+	}
+	// The two rows are in the sheet of this machine, and under the full
+	// tunnel only: there is no lock outside it. The sheet is cut out of
+	// the page and looked at on its own.
+	from := strings.Index(text, "function sheetMachine() {")
+	if from < 0 {
+		t.Fatal("app.js has no function sheetMachine")
+	}
+	to := strings.Index(text[from:], "\n    }\n")
+	if to < 0 {
+		t.Fatal("the end of sheetMachine is not found")
+	}
+	sheet := text[from : from+to]
+	for _, want := range []string{"Kill switch", "DNS"} {
+		if n := strings.Count(sheet, want); n != 1 {
+			t.Errorf("the sheet of this machine says %q %d times; want once", want, n)
+		}
+	}
+	if n := strings.Count(sheet, "s.full_tunnel"); n != 2 {
+		t.Errorf("the sheet of this machine asks whether the machine is under the full tunnel %d times; want 2 (DNS, kill switch)", n)
+	}
+	if strings.Contains(sheet, "s.peers") || strings.Contains(sheet, "public_key") {
+		t.Error("the sheet of this machine still speaks of the peers or of a public key")
+	}
+	// What the button asks for is one change, made as the terminal makes
+	// it: the box asks before it, as before every other change.
+	if !strings.Contains(text, "const on = !st().kill_switch;") {
+		t.Error("the button does not turn the switch to what it is not")
 	}
 }

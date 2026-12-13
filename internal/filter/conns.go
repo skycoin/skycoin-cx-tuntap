@@ -29,7 +29,7 @@ type Direction uint8
 
 const (
 	// Out is a packet that leaves the machine: the filter read it from the
-	// adapter, on its way to the transport. The address that is matched is
+	// adapter, on its way to the internet. The address that is matched is
 	// its destination.
 	Out Direction = iota
 	// In is a packet that arrives: the filter writes it to the adapter.
@@ -128,8 +128,9 @@ type connEntry struct {
 // when a packet comes or when somebody asks for it, at most once in
 // sweepEvery. So nothing of it outlives the filter (rule C3).
 //
-// It is safe for use from more than one goroutine: WireGuard reads the
-// adapter and writes to it from two of its own.
+// It is safe for use from more than one goroutine: the stack behind the
+// adapter reads the adapter and writes to it from more than one of its
+// own.
 type table struct {
 	// max is how many entries the table holds, timeout how long an entry
 	// stays without a packet, and sweepEvery how often at the most it is

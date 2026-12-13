@@ -11,9 +11,10 @@ func DefaultDir() string { return "/Library/Application Support/tuntap" }
 // ErrUnsupported.
 
 // MaxMTU is the largest MTU of the adapter that config.json may name
-// here. The transport (wireguard-go) carries IP packets of at most 65503
-// bytes on macOS and on Linux: a longer one does not fit its buffers. A
-// test in internal/transport/wg compares this with what wireguard-go says.
+// here: 65503 bytes on macOS and on Linux. It was the limit of the
+// transport of the tunnel between machines, which went with M-Fixing,
+// part 6; it stays, so that a config.json that was right before is right
+// still.
 // The adapter of macOS comes with M7, and may carry less: that is said
 // there.
 const MaxMTU = 65503

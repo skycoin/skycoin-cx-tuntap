@@ -22,15 +22,10 @@ import (
 //	tuntap cx logs [-lines N] [-json] <name>
 //	tuntap cx add [-autostart] [-restart never|on-failure|always]
 //	                [-memory <size>] [-enable <libraries>] [-events <kinds>]
-//	                [-control <words>] [-remote <addresses>]
-//	                <name> <file.cx> [arguments]
+//	                [-control <words>] <name> <file.cx> [arguments]
 //	tuntap cx remove <name>
 //	tuntap cx run [-memory <size>] [-enable <libraries>] [-events <kinds>]
 //	                [-control <words>] <file.cx> [arguments]
-//	tuntap cx open <name> <address|any> [address ...]
-//	tuntap cx close <name> [address ...]
-//	tuntap cx remote [-port N] [-lines N] [-json] <address>
-//	                list | start <name> | stop <name> | restart <name> | logs <name>
 //
 // The flags of add and of run go before the file: everything after the
 // file is the program's, also what looks like a flag.
@@ -58,7 +53,7 @@ func cxCommand(args []string, flags func(string) *flag.FlagSet,
 	error), asJSON bool, rest []string, ok bool) {
 	if len(args) == 0 {
 		fmt.Fprintf(stderr, "%s: cx takes a command: list, files, start, "+
-			"stop, restart, logs, add, remove, run, open, close or remote\n\n", name)
+			"stop, restart, logs, add, remove or run\n\n", name)
 		usage(stderr)
 		return nil, false, nil, false
 	}
@@ -146,90 +141,10 @@ func cxCommand(args []string, flags func(string) *flag.FlagSet,
 		}, asJSON, nil, true
 	case "add", "run":
 		return cxProgramCommand(sub, args, flags, stderr)
-	case "remote":
-		return cxRemoteCommand(args, flags, stderr)
-	case "open", "close":
-		// Who may start the instance from another machine: the name,
-		// and the peers after it.
-		least := map[string]int{"open": 2, "close": 1}[sub]
-		if len(args) < least {
-			if sub == "open" {
-				fmt.Fprintf(stderr, "%s: cx open takes the name of an instance, and who it is "+
-					"opened to: the addresses of peers in the tunnel, or \"any\" for every peer, also one that is added later. "+
-					"Got %d arguments\n\n", name, len(args))
-			} else {
-				fmt.Fprintf(stderr, "%s: cx close takes the name of an instance, and the "+
-					"addresses of the peers it is closed to; with none it is closed to "+
-					"everybody. Got no argument\n\n", name)
-			}
-			usage(stderr)
-			return nil, false, nil, false
-		}
-		instance, addresses := args[0], args[1:]
-		return func(c *api.Client, ctx context.Context) (answer, error) {
-			if sub == "open" {
-				return c.CXOpen(ctx, instance, addresses)
-			}
-			return c.CXClose(ctx, instance, addresses)
-		}, false, nil, true
 	}
 	fmt.Fprintf(stderr, "%s: %q is not a command of \"cx\"\n\n", name, sub)
 	usage(stderr)
 	return nil, false, nil, false
-}
-
-// cxRemoteCommand is "cx remote": what another machine of the tunnel is
-// asked for one of its CX instances (docs/design/CX-and-the-tunnel.md,
-// section 6). The flags go before the address.
-func cxRemoteCommand(args []string, flags func(string) *flag.FlagSet,
-	stderr io.Writer) (call func(*api.Client, context.Context) (answer, error),
-	asJSON bool, rest []string, ok bool) {
-	var ask api.CXRemote
-	f := flags("cx remote")
-	f.IntVar(&ask.Port, "port", 0,
-		"the port that the other machine is asked at (the \"cx.remote_port\" of this "+
-			"machine when left out, which is 51821)")
-	f.IntVar(&ask.Lines, "lines", 0,
-		"how many lines of the log to show, from the end; 200 at most (50 when left out)")
-	f.BoolVar(&asJSON, "json", false,
-		"print the answer as JSON, as the API sends it")
-	if err := f.Parse(args); err != nil {
-		return nil, false, nil, false
-	}
-	wrong := func(format string, a ...any) (func(*api.Client, context.Context) (answer, error),
-		bool, []string, bool) {
-		fmt.Fprintf(stderr, "%s: "+format+"\n\n", append([]any{name}, a...)...)
-		usage(stderr)
-		return nil, false, nil, false
-	}
-	given := f.Args()
-	if len(given) < 2 {
-		return wrong("cx remote takes the address of the other machine in the tunnel, and "+
-			"what it is asked: list, start, stop, restart or logs. Got %d arguments", len(given))
-	}
-	ask.Address, ask.Command = given[0], given[1]
-	switch ask.Command {
-	case "list":
-		if len(given) != 2 {
-			return wrong("cx remote %s list takes nothing after it, and got %d arguments",
-				printable(ask.Address), len(given)-2)
-		}
-	case "start", "stop", "restart", "logs":
-		if len(given) != 3 {
-			return wrong("cx remote %s %s takes the name of one instance of that machine, "+
-				"and got %d arguments", printable(ask.Address), ask.Command, len(given)-2)
-		}
-		ask.Name = given[2]
-	default:
-		return wrong("%q is not what another machine can be asked: it is list, start, stop, "+
-			"restart or logs", ask.Command)
-	}
-	if ask.Lines != 0 && ask.Command != "logs" {
-		return wrong("-lines is for the log: cx remote %s logs <name>", printable(ask.Address))
-	}
-	return func(c *api.Client, ctx context.Context) (answer, error) {
-		return c.CXRemote(ctx, ask)
-	}, asJSON, nil, true
 }
 
 // cxProgramCommand is "cx add" and "cx run". To register takes the name
@@ -246,7 +161,6 @@ func cxProgramCommand(sub string, args []string,
 		enable   string
 		events   string
 		control  string
-		remote   string
 	)
 	f := flags("cx " + sub)
 	if sub == "add" {
@@ -261,17 +175,11 @@ func cxProgramCommand(sub string, args []string,
 		"what the program may call of the system libraries of cx: a library, as file, or one "+
 			"operation of one, as cipher.HashStateNew, as file,cipher.HashStateNew (none when left out)")
 	f.StringVar(&events, "events", "",
-		"what the program is told of the tunnel, as lines on its standard input: tunnel, "+
-			"peers and conns, as tunnel,peers (nothing when left out)")
+		"what the program is told of the tunnel, as lines on its standard input: tunnel "+
+			"and conns, as tunnel,conns (nothing when left out)")
 	f.StringVar(&control, "control", "",
 		"what the program may ask of the server with a line \"@tuntap <command>\" on its "+
-			"standard output: status, lists, peers and tunnel, as status,lists (nothing when left out)")
-	if sub == "add" {
-		f.StringVar(&remote, "remote", "",
-			"the peers that may start and stop the instance from their machine with \"cx remote\", "+
-				"by their addresses in the tunnel, as 10.10.0.2,10.10.0.3, or any for every peer, also one that is added later "+
-				"(nobody when left out; \"cx open\" and \"cx close\" change it later)")
-	}
+			"standard output: status, lists and tunnel, as status,lists (nothing when left out)")
 	if err := f.Parse(args); err != nil {
 		return nil, false, nil, false
 	}
@@ -287,7 +195,6 @@ func cxProgramCommand(sub string, args []string,
 		instance.Name, instance.File, instance.Args = given[0], given[1], given[2:]
 		instance.Memory, instance.Enable = memory.bytes, splitList(enable)
 		instance.Events, instance.Control = splitList(events), splitList(control)
-		instance.Remote = splitList(remote)
 		return func(c *api.Client, ctx context.Context) (answer, error) {
 			return c.CXAdd(ctx, instance)
 		}, false, nil, true
@@ -467,11 +374,6 @@ func cxDetails(st api.CXStatus) []string {
 	if len(st.Control) > 0 {
 		said = append(said, "control "+printable(strings.Join(st.Control, ", ")))
 	}
-	if len(st.Remote) == 1 && st.Remote[0] == "any" {
-		said = append(said, "open to every peer")
-	} else if len(st.Remote) > 0 {
-		said = append(said, "open to "+printable(strings.Join(st.Remote, ", ")))
-	}
 	if st.Restarts == 1 {
 		said = append(said, "started again 1 time after it ended by itself")
 	} else if st.Restarts > 1 {
@@ -528,68 +430,6 @@ func printable(s string) string {
 		}
 	}
 	return b.String()
-}
-
-// printCXRemote prints what another machine answered to "cx remote". What
-// it sent is not trusted more than what a program printed: every name
-// and every line is shown as text and nothing more.
-func printCXRemote(w io.Writer, answer api.CXRemoteAnswer) {
-	at := printable(answer.Address)
-	switch answer.Command {
-	case "logs":
-		printCXLogs(w, logLines(answer.Lines))
-		return
-	case "list":
-		if len(answer.Instances) == 0 {
-			fmt.Fprintf(w, "CX instances of %s that are open to this machine: (none)\n", at)
-			return
-		}
-		fmt.Fprintf(w, "CX instances of %s that are open to this machine: %d\n", at, len(answer.Instances))
-		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "Name\tState\tEnded\tSince")
-		for _, in := range answer.Instances {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", printable(in.Name), printable(in.State),
-				cxProcess(remoteStatus(in)), remoteSince(in))
-			if in.Problem {
-				fmt.Fprintf(tw, "\t\t\t%s\n", remoteProblem)
-			}
-		}
-		if err := tw.Flush(); err != nil {
-			fmt.Fprintf(w, "printing the instances: %v\n", err)
-		}
-		return
-	}
-	for _, in := range answer.Instances {
-		fmt.Fprintf(w, "%s on %s is %s", printable(in.Name), at, printable(in.State))
-		if ended := cxProcess(remoteStatus(in)); ended != "" {
-			fmt.Fprintf(w, ", %s", ended)
-		}
-		fmt.Fprintln(w)
-		if in.Problem {
-			fmt.Fprintln(w, "  "+remoteProblem)
-		}
-	}
-}
-
-// remoteProblem is what is said of an instance of another machine that
-// has a problem: that machine does not say more to a peer.
-const remoteProblem = "something is wrong with it: the log of the server of that machine says what"
-
-// remoteSince is when the process of an instance of another machine was
-// started, while it runs, and when it ended, when it does not.
-func remoteSince(in api.CXRemoteInstance) string {
-	if in.State == api.CXStateRunning || in.State == api.CXStateStopping {
-		return ago(in.StartedAt)
-	}
-	return ago(in.EndedAt)
-}
-
-// remoteStatus is an instance of another machine as the columns of an
-// instance of this machine read it. It has no process id: that is of no
-// use here.
-func remoteStatus(in api.CXRemoteInstance) api.CXStatus {
-	return api.CXStatus{Name: in.Name, State: in.State, StartedAt: in.StartedAt,
-		EndedAt: in.EndedAt, Exit: in.Exit}
 }
 
 // printCXLogs prints what an instance printed, as text: a terminal shows

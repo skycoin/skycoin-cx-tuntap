@@ -101,17 +101,6 @@ func (s *fakeService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Args: run.Args, Memory: run.Memory, Enable: run.Enable,
 			Run: true, State: api.CXStateExited})
 		s.write(w, s.cx[len(s.cx)-1])
-	case path == api.PeersPath && method == http.MethodPost:
-		var peer api.PeerConfig
-		_ = json.Unmarshal(body, &peer)
-		s.status.Peers = append(s.status.Peers, api.PeerStatus{
-			PublicKey: peer.PublicKey, Address: peer.Address, Endpoint: peer.Endpoint})
-		s.write(w, s.status)
-	case strings.HasPrefix(path, api.PeerPath) && method == http.MethodDelete:
-		key := strings.TrimPrefix(path, api.PeerPath)
-		s.status.Peers = slices.DeleteFunc(s.status.Peers,
-			func(p api.PeerStatus) bool { return p.PublicKey == key })
-		s.write(w, api.Status{State: s.status.State})
 	case (path == api.AllowPath || path == api.DenyPath) && method == http.MethodPost:
 		var rule api.RuleConfig
 		_ = json.Unmarshal(body, &rule)
@@ -375,8 +364,8 @@ func (h *fakeHooks) opened(what string) error {
 	return h.openErr
 }
 
-// newService is a service with the tunnel up, one peer, one connection
-// and one program that runs.
+// newService is a service with the tunnel up, one connection and one
+// program that runs.
 func newService() *fakeService {
 	return &fakeService{
 		status: upStatus,
@@ -397,21 +386,9 @@ func newService() *fakeService {
 	}
 }
 
-// Two public keys, made up: 32 bytes of 0x11 (of this machine) and of
-// 0x22 (of the hub).
-var (
-	ownKey = strings.Repeat("11", 32)
-	hubKey = strings.Repeat("22", 32)
-)
-
 var upStatus = api.Status{
 	Version: "1.2.3", State: api.StateUp, Adapter: "tuntap",
 	Address: "10.10.0.2", Routes: []string{"10.10.0.0/24"}, MTU: 1420,
-	Role: "client", PublicKey: ownKey, UDPPort: 51820,
-	Peers: []api.PeerStatus{{
-		PublicKey: hubKey, Address: "10.10.0.1", Endpoint: "192.0.2.1:51820",
-		LastHandshake: "2026-01-02T03:04:05.123Z", TxBytes: 1500, RxBytes: 2500000,
-	}},
 	Filter: api.FilterStatus{
 		Default: api.VerdictDeny, Allow: []string{"10.10.0.0/24"}, Deny: []string{"10.20.0.1/32"},
 	},
@@ -672,13 +649,9 @@ func TestTheBridgeKeepsWhatThePageAsksSmall(t *testing.T) {
 func TestASnapshotIsTheWorldOfTheService(t *testing.T) {
 	service := newService()
 	service.conns, service.cx, service.files, service.logs = nil, nil, nil, nil
-	service.status.Peers = nil
 	b, _ := startBridge(t, service)
 
 	answer := call(t, b, "snapshot", "{}")
-	if strings.Contains(answer, "private") {
-		t.Errorf("the world says something of a private key: %s", answer)
-	}
 	var shape map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(answer), &shape); err != nil {
 		t.Fatal(err)
@@ -702,8 +675,7 @@ func TestASnapshotIsTheWorldOfTheService(t *testing.T) {
 	w := ask(t, b, "snapshot", "{}")
 	st := w.Status
 	if st == nil || st.Version != "1.2.3" || st.State != api.StateUp ||
-		st.Address != "10.10.0.2" || st.Role != "client" || st.PublicKey != ownKey ||
-		st.UDPPort != 51820 || st.MTU != 1420 || st.Adapter != "tuntap" || st.Busy {
+		st.Address != "10.10.0.2" || st.MTU != 1420 || st.Adapter != "tuntap" || st.Busy {
 		t.Errorf("the status of the world is %+v", st)
 	}
 	if !slices.Equal(st.Routes, []string{"10.10.0.0/24"}) ||
@@ -711,9 +683,6 @@ func TestASnapshotIsTheWorldOfTheService(t *testing.T) {
 		!slices.Equal(st.Filter.Deny, []string{"10.20.0.1/32"}) ||
 		st.Filter.Default != api.VerdictDeny {
 		t.Errorf("the lists of the world are %+v", st.Filter)
-	}
-	if st.Peers == nil || len(st.Peers) != 0 {
-		t.Errorf("the peers of the world are %+v, want an empty list", st.Peers)
 	}
 	if w.Version != version.Version || w.Pinned || w.Badconfig || w.SignIn != nil {
 		t.Errorf("the world says version %q, pinned %v, badconfig %v, sign_in %v",
@@ -728,11 +697,6 @@ func TestTheWorldHasTheTimesOfTheServiceAsThePageReadsThem(t *testing.T) {
 	b, _ := startBridge(t, newService())
 	w := ask(t, b, "watch", `{"conns": true, "logs": ["worker"]}`)
 
-	handshake := time.Date(2026, 1, 2, 3, 4, 5, 123000000, time.UTC).UnixMilli()
-	if len(w.Status.Peers) != 1 || w.Status.Peers[0].LastHandshake != handshake ||
-		w.Status.Peers[0].TxBytes != 1500 || w.Status.Peers[0].Endpoint != "192.0.2.1:51820" {
-		t.Errorf("the peers of the world are %+v", w.Status.Peers)
-	}
 	if len(w.Conns) != 1 {
 		t.Fatalf("the connection table of the world has %d entries, want 1", len(w.Conns))
 	}
@@ -905,22 +869,6 @@ func TestWhatTheSheetsSendIsWhatTheCLITakes(t *testing.T) {
 	if run.File != "ticker.cx" || run.Memory != 67108864 ||
 		!slices.Equal(run.Args, []string{"--once"}) {
 		t.Errorf("the service was given %+v", run)
-	}
-
-	// "Add a peer".
-	peerArgs := fmt.Sprintf(`{"argv": ["peer", "add", %q, "10.10.0.5", "198.51.100.7:51820"]}`, ownKey)
-	if r := ran(t, b, peerArgs); r.Code != 0 {
-		t.Fatalf("peer add gave %d, %q, %q", r.Code, r.Out, r.Err)
-	}
-	var peer api.PeerConfig
-	for _, got := range service.got {
-		if strings.HasPrefix(got, "POST /v1/peers ") {
-			_ = json.Unmarshal([]byte(strings.TrimPrefix(got, "POST /v1/peers ")), &peer)
-		}
-	}
-	if peer.PublicKey != ownKey || peer.Address != "10.10.0.5" ||
-		peer.Endpoint != "198.51.100.7:51820" {
-		t.Errorf("the service was given %+v", peer)
 	}
 
 	// The program's menu: start, stop, restart, remove.
@@ -1185,7 +1133,9 @@ func TestTheTrayIsToldOfAChangeAndThePageOfEveryWorld(t *testing.T) {
 }
 
 // TestAConfigJSONThatCouldNotBeRead: the world says it, and the tray
-// says it, as the tunnel is down until the file is right.
+// says it, as the tunnel is down until the file is right. The status of
+// a config.json that could not be read has no default of the filter,
+// and the error in it.
 func TestAConfigJSONThatCouldNotBeRead(t *testing.T) {
 	service := newService()
 	service.status = api.Status{
@@ -1194,8 +1144,8 @@ func TestAConfigJSONThatCouldNotBeRead(t *testing.T) {
 	}
 	b, _ := startBridge(t, service)
 	w := ask(t, b, "snapshot", "{}")
-	if !w.Badconfig || w.Status == nil || w.Status.Role != "" || w.Status.Error == "" ||
-		trayOf(w) != sign.Failed {
+	if !w.Badconfig || w.Status == nil || w.Status.Error == "" ||
+		w.Status.Filter.Default != "" || trayOf(w) != sign.Failed {
 		t.Errorf("the world is %+v; the tray is %v", w, trayOf(w))
 	}
 	if title, sub, main, _ := trayTexts(&w); title != "config.json has an error" ||

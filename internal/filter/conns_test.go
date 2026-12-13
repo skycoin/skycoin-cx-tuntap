@@ -276,9 +276,10 @@ func TestATableWithNothingSaysAnEmptyList(t *testing.T) {
 	}
 }
 
-// TestTheTableFromManyGoroutines: the adapter is read and written by two
-// goroutines of WireGuard, and the table is asked for meanwhile. With the
-// race detector, nothing may be seen twice.
+// TestTheTableFromManyGoroutines: the adapter is read and written from
+// more than one goroutine, as the stack behind the adapter does, and the
+// table is asked for meanwhile. With the race detector, nothing may be
+// seen twice.
 func TestTheTableFromManyGoroutines(t *testing.T) {
 	tbl := smallTable(200, time.Minute)
 	var wg sync.WaitGroup

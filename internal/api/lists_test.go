@@ -153,7 +153,7 @@ func TestAddRuleRefusesABodyThatIsNotARule(t *testing.T) {
 	}
 }
 
-// TestAddRuleRefusesABodyThatCannotBeRead: as with "peer add", a body of
+// TestAddRuleRefusesABodyThatCannotBeRead: as with "up", a body of
 // which nothing can be read is not taken for one.
 func TestAddRuleRefusesABodyThatCannotBeRead(t *testing.T) {
 	for _, list := range bothLists {
@@ -276,13 +276,15 @@ func TestRuleAndConnRequestsTakeTheMethodsTheyTake(t *testing.T) {
 }
 
 // TestAPathThatIsNoAPIPath: the paths of the lists are whole words, and
-// nothing is under the path of the connections.
+// nothing is under the path of the connections. The paths that went with
+// M-Fixing, part 6 are no API paths either.
 func TestAPathThatIsNoAPIPath(t *testing.T) {
 	s := NewServer(&fakeBackend{status: upStatus}, t.Logf)
 	for _, path := range []string{
 		ConnsPath + "/", ConnsPath + "/x",
 		"/v1", "/v1/", "/v1/allowed", "/v1/allowlist/10.10.0.3", "/v1/denyy/10.10.0.3",
 		AllowPath + "x", DenyPath + "x/1",
+		"/v1/peers", "/v1/peers/aa", "/v1/cx-remote",
 	} {
 		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
 			rec := serve(t, s, method, path, "", false)

@@ -124,6 +124,9 @@ func (b *Bound) Close() error {
 	return errors.Join(errs...)
 }
 
+// errNoWay is that the machine has no way to dst without the adapter.
+var errNoWay = errors.New("the machine has no way to it without the adapter")
+
 // Interface is the interface that carries dst, as a socket is bound with
 // it: its index, of a copy of the table of routes that is read again when
 // Windows says that the table changed. The error is errNoWay when the

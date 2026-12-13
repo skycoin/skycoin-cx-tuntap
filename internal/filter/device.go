@@ -13,10 +13,11 @@ import (
 // Device is the filter around an adapter, and is a tun.Device itself
 // (playbook, section 5.1).
 //
-// The transport gets a Device and never the adapter. So every packet
-// between the adapter and the transport passes the lists here: in Read, on
-// its way from the system to the peers, and in Write, on its way back. A
-// packet that is dropped is gone before the other side sees it.
+// The stack behind the adapter gets a Device and never the adapter. So
+// every packet between the adapter and the stack passes the lists here: in
+// Read, on its way from the system to the internet, and in Write, on its
+// way back. A packet that is dropped is gone before the other side sees
+// it.
 //
 // A Device is safe for use from more than one goroutine.
 type Device struct {
@@ -28,18 +29,17 @@ type Device struct {
 	// there in one step, so a packet is matched against one whole rule set,
 	// and never against half of a change.
 	rules atomic.Pointer[ruleSet]
-	// carrier is what stands behind the adapter when it is not a tunnel
-	// (see Carrier). nil then: a tunnel takes every packet that passed.
+	// carrier is what stands behind the adapter (see Carrier). nil: then
+	// nothing is asked, and every packet that the lists passed crosses.
 	carrier atomic.Pointer[carrierBox]
 	table   *table
 }
 
-// Carrier is what stands behind the adapter of a machine that has no tunnel
-// to other machines: the stack of the program itself (M-Fixing, part 1,
-// package forward). A tunnel takes every packet that the lists passed. The
-// stack sends only some on: TCP, UDP and a ping of IPv4. So the filter asks
-// the carrier first, and the table of the connections ("conns") has only
-// what crosses, as it has on a hub (package forward, toInternet).
+// Carrier is what stands behind the adapter: the stack of the program
+// itself (M-Fixing, part 1, package forward). The stack sends only some of
+// the packets on: TCP, UDP and a ping of IPv4. So the filter asks the
+// carrier first, and the table of the connections ("conns") has only what
+// crosses.
 type Carrier interface {
 	// Carried says whether the stack sends a packet that leaves the machine
 	// on, or answers it itself. One that it does not carry is dropped
@@ -57,11 +57,11 @@ type Carrier interface {
 type carrierBox struct{ carrier Carrier }
 
 // Carry makes c say of a packet whether the stack behind the adapter takes
-// it (see Carrier). nil says that a tunnel is behind the adapter, as
-// before. It is asked once, before the adapter is read.
+// it (see Carrier). nil says that nothing is asked: the tests of the lists
+// alone do that. It is asked once, before the adapter is read.
 func (d *Device) Carry(c Carrier) { d.carrier.Store(&carrierBox{c}) }
 
-// carried says what stands behind the adapter, or nil for a tunnel.
+// carried says what stands behind the adapter, or nil when nothing does.
 func (d *Device) carried() Carrier {
 	if box := d.carrier.Load(); box != nil {
 		return box.carrier
@@ -82,8 +82,8 @@ func New(dev tun.Device, rules Rules) (*Device, error) {
 		return nil, fmt.Errorf("the rules of the filter: %w", err)
 	}
 	// Both are asked once. A Device must say the same batch size for as
-	// long as it lives (see tun.Device), and WireGuard reads the events
-	// from the channel it was given.
+	// long as it lives (see tun.Device), and the events come from the one
+	// channel all along.
 	batch, events := dev.BatchSize(), dev.Events()
 	d := &Device{dev: dev, events: events, batch: batch, table: newTable()}
 	d.rules.Store(compile(rules))
@@ -132,7 +132,7 @@ func (d *Device) passOut(bufs [][]byte, sizes []int, offset, n int) int {
 		}
 		packet := bufs[i][offset : offset+size]
 		// What the stack behind the adapter does not send on crosses
-		// nothing: the lists are not asked, as on a hub (Carrier).
+		// nothing: the lists are not asked (Carrier).
 		if c := d.carried(); c != nil && !c.Carried(packet) {
 			continue
 		}
@@ -152,7 +152,7 @@ func (d *Device) passOut(bufs [][]byte, sizes []int, offset, n int) int {
 }
 
 // Write is the write to the adapter, without the packets that the lists
-// drop (see tun.Device). A packet here arrives from a peer, on its way to
+// drop (see tun.Device). A packet here comes from the stack, on its way to
 // the system.
 func (d *Device) Write(bufs [][]byte, offset int) (int, error) {
 	set, now := d.rules.Load(), time.Now()
@@ -192,44 +192,6 @@ func (d *Device) Write(bufs [][]byte, offset int) (int, error) {
 		return 0, nil
 	}
 	return d.dev.Write(bufs, offset)
-}
-
-// Forwarded says whether a packet that a hub forwards for a client goes
-// on (M6): what is neither for the hub nor for another machine of the
-// tunnel, and goes to the internet in the name of the hub. It is checked
-// as a packet of a program of the hub would be, and counted like one: by
-// where it goes when it goes out (Out), by where it comes from when it
-// comes back (In).
-//
-// The client is asked too (S6-05): a packet is asked of both of its ends,
-// and a client whose address is in the deny list is forwarded nothing,
-// whichever way. So "deny add" of the address of a client on a hub cuts
-// it off from the hub and from the internet. At the client's end only a
-// deny counts: the default and the allow list say what may be reached,
-// and not who may ask, so that a hub whose default is "deny" forwards as
-// it did for the clients it does not deny. The packet is counted once,
-// with the verdict it got.
-//
-// Each end is asked as the filter asks the other end of a packet (passes):
-// by its address, and for a rule with a port by the port of that end.
-func (d *Device) Forwarded(packet []byte, dir Direction) bool {
-	set, now := d.rules.Load(), time.Now()
-	var p Packet
-	if err := p.Parse(packet); err != nil {
-		return false // not in the table: nothing is known of it (see passes)
-	}
-	remote, client := p.Dst, p.Src
-	remotePort, clientPort := p.DstPort, p.SrcPort
-	if dir == In {
-		remote, client = p.Src, p.Dst
-		remotePort, clientPort = p.SrcPort, p.DstPort
-	}
-	verdict := set.verdict(remote, &p, remotePort)
-	if set.denied(client, &p, clientPort) {
-		verdict = Deny
-	}
-	d.table.add(&p, dir, verdict, now)
-	return verdict == Allow
 }
 
 // passes says whether a packet goes on, and counts it in the connection
@@ -277,7 +239,7 @@ func (d *Device) Conns() []Conn {
 // asked for.
 func (d *Device) Close() error { return d.dev.Close() }
 
-// A Device is a tun.Device, as the transport gets it.
+// A Device is a tun.Device, as the stack behind the adapter gets it.
 var _ tun.Device = (*Device)(nil)
 
 // File, MTU, Name, Events and BatchSize are those of the adapter.

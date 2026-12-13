@@ -11,10 +11,12 @@ import (
 )
 
 // TestRuleC2PacketPathAndCXManagerImportNothingFromEachOther enforces
-// playbook rule C2: the packet path (internal/device, internal/filter,
-// internal/transport and its subpackages) and the CX manager (internal/cxmgr)
-// import nothing from each other, directly or through other packages of this
-// module. It reads every non-test Go file across all operating systems.
+// playbook rule C2: the packet path (internal/device, internal/filter and
+// internal/forward, the stack behind the adapter) and the CX manager
+// (internal/cxmgr) import nothing from each other, directly or through
+// other packages of this module. It reads every non-test Go file across all
+// operating systems. The stack is where internal/transport was before
+// M-Fixing, part 6 (docs/design/M-Fixing.md, section 9).
 func TestRuleC2PacketPathAndCXManagerImportNothingFromEachOther(t *testing.T) {
 	const module = "github.com/skycoin/tuntap/"
 	root, err := filepath.Abs(filepath.Join("..", ".."))
@@ -62,7 +64,7 @@ func TestRuleC2PacketPathAndCXManagerImportNothingFromEachOther(t *testing.T) {
 	}
 
 	isPacketPath := func(pkg string) bool {
-		for _, prefix := range []string{"internal/device", "internal/filter", "internal/transport"} {
+		for _, prefix := range []string{"internal/device", "internal/filter", "internal/forward"} {
 			if pkg == prefix || strings.HasPrefix(pkg, prefix+"/") {
 				return true
 			}

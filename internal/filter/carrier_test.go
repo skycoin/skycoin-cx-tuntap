@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// What stands behind the adapter when it is not a tunnel (Carrier): the
-// stack of the program itself (M-Fixing, part 1).
+// What stands behind the adapter (Carrier): the stack of the program
+// itself (M-Fixing, part 1).
 
 // carrierOf is what stands behind the adapter in a test: it says what a
 // test gives for a packet, by where that goes.
@@ -31,20 +31,20 @@ func (c *carrierOf) Own(packet []byte) bool {
 	return c.own(p.Src.String())
 }
 
-// TestWhatTheStackDoesNotCarryIsNotAskedOfTheLists: behind the adapter of
-// a machine with no tunnel there is the stack of the program, which sends
-// only some packets on. What it does not carry crosses nothing: the lists
-// are not asked, and "conns" has no line of it, allowed or denied.
+// TestWhatTheStackDoesNotCarryIsNotAskedOfTheLists: behind the adapter
+// there is the stack of the program, which sends only some packets on.
+// What it does not carry crosses nothing: the lists are not asked, and
+// "conns" has no line of it, allowed or denied.
 func TestWhatTheStackDoesNotCarryIsNotAskedOfTheLists(t *testing.T) {
 	for _, r := range []Rules{
 		{Default: Allow},
-		{Default: Deny, Allow: rules(hub)},
+		{Default: Deny, Allow: rules(there)},
 	} {
 		d, inner := newFilter(t, 2, r)
-		d.Carry(&carrierOf{carries: func(dst string) bool { return dst == hub }})
-		toHub, toOther := ping(hub, client), ping(otherMachine, client)
-		inner.give(toHub, toOther)
-		if got := readOnce(t, d, 2); !samePackets(got, [][]byte{toHub}) {
+		d.Carry(&carrierOf{carries: func(dst string) bool { return dst == there }})
+		toThere, toOther := ping(there, here), ping(otherMachine, here)
+		inner.give(toThere, toOther)
+		if got := readOnce(t, d, 2); !samePackets(got, [][]byte{toThere}) {
 			t.Errorf("with %v: of a packet the stack carries and one it does not, passed %v", r, said(got))
 		}
 		want := []string{
@@ -56,12 +56,12 @@ func TestWhatTheStackDoesNotCarryIsNotAskedOfTheLists(t *testing.T) {
 		d.Close()
 	}
 
-	// Without a carrier, as with a tunnel, every packet that passes the
-	// lists is the transport's.
+	// Without a carrier nothing is asked, and every packet that passes
+	// the lists crosses.
 	d, inner := newFilter(t, 1, Rules{Default: Allow})
-	inner.give(ping(otherMachine, client))
+	inner.give(ping(otherMachine, here))
 	if got := readOnce(t, d, 1); len(got) != 1 {
-		t.Errorf("with a tunnel behind the adapter a packet to %s did not pass", otherMachine)
+		t.Errorf("without a carrier a packet to %s did not pass", otherMachine)
 	}
 	d.Close()
 }
@@ -70,18 +70,18 @@ func TestWhatTheStackDoesNotCarryIsNotAskedOfTheLists(t *testing.T) {
 // gives itself is asked of the lists like every answer, and it is no
 // connection from anywhere: it is in no table.
 func TestTheStacksOwnAnswerIsJudgedAndNotCounted(t *testing.T) {
-	own := &carrierOf{own: func(src string) bool { return src == client }}
+	own := &carrierOf{own: func(src string) bool { return src == here }}
 	for _, c := range []struct {
 		rules     Rules
 		ownPasses bool
 	}{
 		{Rules{Default: Allow}, true},
-		{Rules{Default: Allow, Deny: rules(client)}, false},
+		{Rules{Default: Allow, Deny: rules(here)}, false},
 		{Rules{Default: Deny, Allow: rules(otherMachine)}, false},
 	} {
 		d, inner := newFilter(t, 1, c.rules)
 		d.Carry(own)
-		answer, fromTheInternet := ping(client, client), ping(client, otherMachine)
+		answer, fromTheInternet := ping(here, here), ping(here, otherMachine)
 		want := [][]byte{fromTheInternet}
 		if c.ownPasses {
 			want = [][]byte{answer, fromTheInternet}
@@ -106,19 +106,19 @@ func TestTheStacksOwnAnswerIsJudgedAndNotCounted(t *testing.T) {
 	}
 }
 
-// TestCarryAsksNobodyOfATunnel: nil is a tunnel, and what the filter had
+// TestCarryNilAsksNothing: nil asks nothing, and what the filter had
 // is forgotten.
-func TestCarryAsksNobodyOfATunnel(t *testing.T) {
+func TestCarryNilAsksNothing(t *testing.T) {
 	d, inner := newFilter(t, 1, Rules{Default: Allow})
 	d.Carry(&carrierOf{carries: func(string) bool { return false }})
-	inner.give(ping(hub, client))
+	inner.give(ping(there, here))
 	if got := readOnce(t, d, 1); len(got) != 0 {
 		t.Errorf("a packet passed that the stack does not carry: %v", said(got))
 	}
 	d.Carry(nil)
-	inner.give(ping(hub, client))
+	inner.give(ping(there, here))
 	if got := readOnce(t, d, 1); len(got) != 1 {
-		t.Errorf("with a tunnel behind the adapter again, a packet did not pass: %v", said(got))
+		t.Errorf("with nil behind the adapter, a packet did not pass: %v", said(got))
 	}
 	d.Close()
 }

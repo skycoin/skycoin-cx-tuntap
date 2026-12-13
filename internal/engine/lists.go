@@ -73,8 +73,8 @@ func (e *Engine) changeRule(ctx context.Context, list api.List, text string,
 	// While the adapter is up, the filter has the lists it was made with,
 	// and those are what "allow list" says and what decides that a rule is
 	// there. While it is down there is no filter, and the file decides.
-	_, flt, cfg, tr := e.parts()
-	live := flt != nil && !stopped(tr)
+	_, flt, cfg, stack := e.parts()
+	live := flt != nil && !stopped(stack)
 	applied := cfg.Filter
 	decides := inFile.Filter
 	if live {

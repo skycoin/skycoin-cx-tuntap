@@ -99,9 +99,9 @@ func usage(w io.Writer) {
 
 %s is the window of tuntap, in the tray. It starts by a double-click:
 Windows asks once for the rights of an administrator, and then the icon
-of tuntap is in the tray. A click opens the window: the sign of the
-tunnel, the peers, the lists, the traffic, and the CX programs. Under
-the tabs is the command line, with every command of tuntap.
+of tuntap is in the tray. A click opens the window: whether the adapter
+is up, the lists, the traffic, and the CX programs. Under the tabs is
+the command line, with every command of tuntap.
 
   hidden    start in the tray, without the window. The task that starts
             tuntap at sign-in starts it so

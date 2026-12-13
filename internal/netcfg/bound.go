@@ -16,6 +16,6 @@ import "net/netip"
 // names it. table is the routes of the family of addr. false when the
 // machine has no way to addr without the adapter.
 func carried(table []forward, tunnel uint64, addr netip.Addr) (uint32, bool) {
-	best, _, ok := wayOutside(table, tunnel, addr.Unmap())
+	best, ok := wayOutside(table, tunnel, addr.Unmap())
 	return best.index, ok && best.index != 0
 }

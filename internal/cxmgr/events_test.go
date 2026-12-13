@@ -179,15 +179,15 @@ func (tm *testManager) hasRead(name string, want ...string) {
 
 func ev(kind, line string) Event { return Event{Kind: kind, Line: line} }
 
-// all are the three kinds, as the engine gets them from EventKinds.
-var all = []string{EventTunnel, EventPeers, EventConns}
+// all are the kinds, as the engine gets them from EventKinds.
+var all = []string{EventTunnel, EventConns}
 
 // TestAProcessIsToldTheEventsOfItsKinds: a process reads first how things
 // are, and then what changed, each line of a kind that its instance names
 // and no other. An instance that names none is told nothing.
 func TestAProcessIsToldTheEventsOfItsKinds(t *testing.T) {
 	tm := newProcManager(t, "echo")
-	tm.add(tm.instance("watch", "watch.cx", toldOf(EventTunnel, EventPeers)))
+	tm.add(tm.instance("watch", "watch.cx", toldOf(EventTunnel)))
 	tm.add(tm.instance("table", "table.cx", toldOf(EventConns)))
 	tm.add(tm.instance("plain", "plain.cx"))
 	if got := tm.m.EventKinds(); len(got) != 0 {
@@ -202,22 +202,18 @@ func TestAProcessIsToldTheEventsOfItsKinds(t *testing.T) {
 
 	state := []Event{
 		ev(EventTunnel, "event tunnel up"),
-		ev(EventPeers, "event peer online 10.10.0.2"),
 	}
 	conn := "allow in tcp 10.10.0.2 51691 10.10.0.1 7007"
 	// The first time, each process is told how things are. What changed
 	// is of before it was there.
 	tm.m.Events(all, state, []Event{ev(EventConns, "event conn open "+conn)})
-	tm.hasRead("watch", "event tunnel up", "event peer online 10.10.0.2")
-
+	tm.hasRead("watch", "event tunnel up")
 	// After that, what changed.
 	tm.m.Events(all, []Event{ev(EventTunnel, "event tunnel down")}, []Event{
 		ev(EventTunnel, "event tunnel down"),
-		ev(EventPeers, "event peer offline 10.10.0.2"),
 		ev(EventConns, "event conn close "+conn),
 	})
-	tm.hasRead("watch", "event tunnel up", "event peer online 10.10.0.2",
-		"event tunnel down", "event peer offline 10.10.0.2")
+	tm.hasRead("watch", "event tunnel up", "event tunnel down")
 	tm.hasRead("table", "event conn close "+conn)
 
 	// A process that is started again is told how things are, as the
@@ -226,9 +222,8 @@ func TestAProcessIsToldTheEventsOfItsKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	tm.m.Events(all, []Event{ev(EventTunnel, "event tunnel down")},
-		[]Event{ev(EventPeers, "event peer online 10.10.0.3")})
-	tm.hasRead("watch", "event tunnel up", "event peer online 10.10.0.2",
-		"event tunnel down", "event peer offline 10.10.0.2", "event tunnel down")
+		[]Event{ev(EventConns, "event conn close "+conn)})
+	tm.hasRead("watch", "event tunnel up", "event tunnel down", "event tunnel down")
 
 	// A line that is no line is told to nobody, and said.
 	tm.m.Events(all, nil, []Event{
@@ -237,8 +232,7 @@ func TestAProcessIsToldTheEventsOfItsKinds(t *testing.T) {
 		ev(EventTunnel, ""),
 		ev(EventTunnel, "event tunnel up"),
 	})
-	tm.hasRead("watch", "event tunnel up", "event peer online 10.10.0.2",
-		"event tunnel down", "event peer offline 10.10.0.2", "event tunnel down",
+	tm.hasRead("watch", "event tunnel up", "event tunnel down", "event tunnel down",
 		"event tunnel up")
 	if said := strings.Count(tm.log.String(), "is no line of at most 512 bytes"); said != 3 {
 		t.Errorf("the log says %d times that an event is no line, want 3:\n%s", said, tm.log.String())
@@ -270,19 +264,19 @@ func TestAProcessIsToldTheEventsOfItsKinds(t *testing.T) {
 // time.
 func TestAProcessIsToldHowThingsAreOnlyWhenAllOfItWasLookedAt(t *testing.T) {
 	tm := newProcManager(t, "echo")
-	tm.add(tm.instance("late", "late.cx", toldOf(EventTunnel, EventPeers)))
+	tm.add(tm.instance("late", "late.cx", toldOf(EventTunnel, EventConns)))
 	tm.start("late")
 
 	tunnel := ev(EventTunnel, "event tunnel up")
-	peer := ev(EventPeers, "event peer online 10.10.0.2")
+	conn := ev(EventConns, "event conn open allow in tcp 10.10.0.2 51691 10.10.0.1 7007")
 	// Only the tunnel was looked at: before this process was there.
 	tm.m.Events([]string{EventTunnel}, []Event{tunnel}, []Event{tunnel})
 	time.Sleep(100 * time.Millisecond)
 	if got := tm.read("late"); len(got) != 0 {
-		t.Fatalf("the process read %q of a look that had no peers, want nothing yet", got)
+		t.Fatalf("the process read %q of a look that had no connections, want nothing yet", got)
 	}
-	tm.m.Events([]string{EventTunnel, EventPeers}, []Event{tunnel, peer}, nil)
-	tm.hasRead("late", "event tunnel up", "event peer online 10.10.0.2")
+	tm.m.Events([]string{EventTunnel, EventConns}, []Event{tunnel, conn}, nil)
+	tm.hasRead("late", "event tunnel up", "event conn open allow in tcp 10.10.0.2 51691 10.10.0.1 7007")
 }
 
 // TestTheQueueOfAProcessNeverWaitsAndSaysWhatWasLost: a full queue drops
@@ -474,7 +468,7 @@ func TestAnInstanceNamesTheEventsItIsToldOf(t *testing.T) {
 	if good.Events == nil || len(good.Events) != 0 {
 		t.Fatalf("an instance that says nothing is told %#v, want an empty list", good.Events)
 	}
-	for _, events := range [][]string{{}, {EventConns}, {EventPeers, EventTunnel, EventConns}} {
+	for _, events := range [][]string{{}, {EventConns}, {EventTunnel, EventConns}} {
 		good.Events = events
 		if err := good.Validate(); err != nil {
 			t.Errorf("the events %q are refused: %v", events, err)
@@ -484,10 +478,10 @@ func TestAnInstanceNamesTheEventsItIsToldOf(t *testing.T) {
 		events []string
 		want   string
 	}{
-		{[]string{"packets"}, `instance "watch" is told the events "packets": it is one of tunnel, peers, conns`},
+		{[]string{"packets"}, `instance "watch" is told the events "packets": it is one of tunnel, conns`},
 		{[]string{EventTunnel, ""}, `is told the events "": it is one of`},
-		{[]string{EventTunnel, EventPeers, EventTunnel}, `is told the events "tunnel" twice`},
-		{[]string{"tunnel,peers"}, `is told the events "tunnel,peers"`},
+		{[]string{EventTunnel, EventConns, EventTunnel}, `is told the events "tunnel" twice`},
+		{[]string{"peers"}, `is told the events "peers"`},
 	} {
 		bad := good
 		bad.Events = tt.events

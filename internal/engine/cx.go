@@ -42,7 +42,7 @@ func (f cxFiles) RemoveLog(name string) error { return f.store.RemoveCXLog(name)
 
 // giveCX gives the manager the instances of config.json, and starts those
 // with autostart. An instance that cannot be used, or started, is said in
-// the log and left: the tunnel does not depend on it.
+// the log and left: the adapter does not depend on it.
 func (e *Engine) giveCX(instances []state.CXInstance) {
 	if err := e.cx.SetInstances(instances); err != nil {
 		e.log.Printf("cx: the instances of config.json cannot be used, so no "+
@@ -307,7 +307,6 @@ func instanceOf(config api.CXConfig) state.CXInstance {
 		Enable:    config.Enable,
 		Events:    config.Events,
 		Control:   config.Control,
-		Remote:    config.Remote,
 	}.Filled()
 }
 
@@ -360,7 +359,6 @@ func cxStatus(st cxmgr.Status) api.CXStatus {
 		Enable:    st.Instance.Enable,
 		Events:    st.Instance.Events,
 		Control:   st.Instance.Control,
-		Remote:    st.Instance.Remote,
 		Run:       st.Run,
 		State:     string(st.State),
 		PID:       st.PID,

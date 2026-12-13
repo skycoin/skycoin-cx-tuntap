@@ -94,15 +94,15 @@ func ownAccount(t *testing.T) string {
 
 // TestACXProcessIsNotTheServer is the test of S4-01. The server is an
 // administrator here, or SYSTEM, as the service is. Its CX process is
-// neither: it does not read the private key or the config, does not open
-// the pipe of the API, does not write the folder of the programs, and does
-// not open the server process. Its token is not one of SYSTEM, and has the
+// neither: it does not read the config, does not open the pipe of the
+// API, does not write the folder of the programs, and does not open the
+// server process. Its token is not one of SYSTEM, and has the
 // low integrity level.
 func TestACXProcessIsNotTheServer(t *testing.T) {
 	if !state.IsAdmin() {
 		t.Skip("this test needs administrator rights: it makes a state folder")
 	}
-	// The state folder as the server makes it, with the key and the config.
+	// The state folder as the server makes it, with the config.
 	dir := filepath.Join(t.TempDir(), "state")
 	s, err := state.Open(dir)
 	if err != nil {
@@ -111,10 +111,6 @@ func TestACXProcessIsNotTheServer(t *testing.T) {
 	if err := s.Save(state.DefaultConfig()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Private(); err != nil {
-		t.Fatal(err)
-	}
-	key := filepath.Join(dir, state.PrivateKeyFile)
 	config := filepath.Join(dir, state.ConfigFile)
 	// The folder of the programs as install makes it.
 	programs := filepath.Join(t.TempDir(), "cx")
@@ -145,7 +141,7 @@ func TestACXProcessIsNotTheServer(t *testing.T) {
 		filepath.Join(programs, "planted.cx"),
 	}
 	r := runAccount(t, ct, "one",
-		"read="+key, "read="+config, "list="+dir, "write="+planted[0],
+		"read="+config, "list="+dir, "write="+planted[0],
 		"list="+s.CXDir(), "write="+planted[1],
 		"pipe="+thePipe,
 		"read="+program, "write="+program, "write="+planted[2],
@@ -181,7 +177,6 @@ func TestACXProcessIsNotTheServer(t *testing.T) {
 	}
 
 	// What the finding names.
-	r.refused("read "+key, "the private key")
 	r.refused("read "+config, "the config")
 	r.refused("list "+dir, "the state folder")
 	r.refused("write "+planted[0], "the state folder")

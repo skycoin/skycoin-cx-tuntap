@@ -166,11 +166,11 @@ func wordText(word string) string {
 
 // mayAsk is the note of the box for a "cx start" or a "cx restart" of the
 // page: what the instance may do for as long as its program runs. The
-// words of the command do not show it, and a program that may ask "tunnel"
-// or that every peer may start is not a program that may ask nothing
-// (CXT-01 of the security review of 2026-12-13). It is read from the
-// service now, and it is "" for every other command, and for an instance
-// that has none of it or that the service does not know.
+// words of the command do not show it, and a program that may ask
+// "tunnel" is not a program that may ask nothing (CXT-01 of the security
+// review of 2026-12-13). It is read from the service now, and it is ""
+// for every other command, and for an instance that has none of it or
+// that the service does not know.
 func (b *Bridge) mayAsk(argv []string) string {
 	if len(argv) != 3 || argv[0] != "cx" || (argv[1] != "start" && argv[1] != "restart") {
 		return ""
@@ -190,16 +190,15 @@ func (b *Bridge) mayAsk(argv []string) string {
 }
 
 // controlSays is what each word of the control lets a program ask, as the
-// box and the page say it (app.js has the same four).
+// box and the page say it (app.js has the same three).
 var controlSays = map[string]string{
 	"status": "read the status",
 	"lists":  "change the allow and deny lists",
-	"peers":  "change the peers of a hub",
 	"tunnel": "take the tunnel up and down",
 }
 
 // maxStanding is the most words of one kind that the box names. The
-// service holds an instance to fewer: 4 words, 3 kinds, 16 peers.
+// service holds an instance to fewer: 3 words, 2 kinds.
 const maxStanding = 16
 
 // standingText is what an instance may do for as long as its program
@@ -228,13 +227,6 @@ func standingText(i api.CXStatus) string {
 	}
 	if len(i.Events) > 0 {
 		said = append(said, "its program is told these events: "+words(i.Events, nil))
-	}
-	if len(i.Remote) == 1 && i.Remote[0] == "any" {
-		said = append(said, "every peer may start and stop it from their machine, "+
-			"also a peer that is added later")
-	} else if len(i.Remote) > 0 {
-		said = append(said, "these peers may start and stop it from their machine: "+
-			words(i.Remote, nil))
 	}
 	if len(said) == 0 {
 		return ""

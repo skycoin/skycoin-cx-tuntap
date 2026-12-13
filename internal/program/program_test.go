@@ -88,7 +88,7 @@ func TestTheWordsOfTheServiceGoToTheService(t *testing.T) {
 // terminal, "service start" too.
 func TestTheOtherWordsGoToTheCommands(t *testing.T) {
 	for _, words := range [][]string{
-		{"status"}, {"up"}, {"peer", "list"}, {"service", "start"},
+		{"status"}, {"up"}, {"allow", "list"}, {"service", "start"},
 		{"sign-in", "on"}, {"not-a-command"},
 	} {
 		ran := standInForTheParts(t)
@@ -123,7 +123,7 @@ func TestHelpSaysTheWindowTheServiceAndEveryCommand(t *testing.T) {
 	for _, want := range []string{
 		"Usage: tuntap", "tuntap hidden", "the window of tuntap, in the tray",
 		"service", "run", "install", "uninstall",
-		"status [-json]", "up", "peer add", "allow add", "deny add", "conns",
+		"status [-json]", "up", "allow add", "deny add", "conns",
 		"cx start", "cx run", "service start", "sign-in [on|off]",
 		"kill-switch [on|off]", "version",
 		"administrator rights", "start /wait tuntap",

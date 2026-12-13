@@ -13,16 +13,14 @@ import (
 
 	"github.com/skycoin/tuntap/internal/api"
 	"github.com/skycoin/tuntap/internal/cxmgr"
-	"github.com/skycoin/tuntap/internal/state"
 	"github.com/skycoin/tuntap/internal/svc"
-	"github.com/skycoin/tuntap/internal/transport"
 )
 
 // The control of the CX programs (docs/design/CX-and-the-tunnel.md,
 // section 5).
 
-// allWords are the four words of a control.
-var allWords = []string{cxmgr.ControlStatus, cxmgr.ControlLists, cxmgr.ControlPeers, cxmgr.ControlTunnel}
+// allWords are the three words of a control.
+var allWords = []string{cxmgr.ControlStatus, cxmgr.ControlLists, cxmgr.ControlTunnel}
 
 // ask is what the engine answers to a command of an instance that has
 // these words.
@@ -33,9 +31,7 @@ func ask(te *testEngine, text string, may ...string) string {
 // TestAProgramAsksWhatTheCLIAsks: each command does what the command of
 // the CLI does, and answers in one line.
 func TestAProgramAsksWhatTheCLIAsks(t *testing.T) {
-	cfg := hubConfig(false,
-		state.Peer{PublicKey: aKey(2), Address: netip.MustParseAddr("10.10.0.2")})
-	te := newTestEngine(t, cfg)
+	te := newTestEngine(t, downConfig())
 	stop := runServer(t, te)
 	defer func() {
 		if err := stop(); err != nil {
@@ -50,15 +46,10 @@ func TestAProgramAsksWhatTheCLIAsks(t *testing.T) {
 		}
 	}
 
-	tell("status", "ok state=down role=hub address=10.10.0.1 peers=1 online=0")
+	tell("status", "ok state=down address=10.10.0.2")
 	tell("up", "ok")
-	tr := te.lastTransport()
-	tr.mu.Lock()
-	tr.handshake = map[string]transport.PeerStatus{aKey(2): {LastHandshake: time.Now()}}
-	tr.mu.Unlock()
-	tell("status", "ok state=up role=hub address=10.10.0.1 peers=1 online=1")
-	tell("  status  ", "ok state=up role=hub address=10.10.0.1 peers=1 online=1")
-	tell("peer list", "ok 1 "+aKey(2)+",10.10.0.2,online")
+	tell("status", "ok state=up address=10.10.0.2")
+	tell("  status  ", "ok state=up address=10.10.0.2")
 
 	tell("allow list", "ok 0")
 	tell("allow add 10.10.0.0/24", "ok")
@@ -76,24 +67,15 @@ func TestAProgramAsksWhatTheCLIAsks(t *testing.T) {
 	tell("deny remove 10.10.0.2", "ok")
 	tell("deny list", "ok 0")
 
-	tell("peer add "+aKey(3)+" 10.10.0.3", "ok")
-	tell("peer list", "ok 2 "+aKey(2)+",10.10.0.2,online "+aKey(3)+",10.10.0.3,offline")
-	tell("peer remove "+aKey(3), "ok")
-	if got := te.e.Status().Peers; len(got) != 1 || got[0].PublicKey != aKey(2) {
-		t.Errorf("the peers of the engine are %+v", got)
-	}
-
 	tell("down", "ok")
-	tell("status", "ok state=down role=hub address=10.10.0.1 peers=1 online=0")
+	tell("status", "ok state=down address=10.10.0.2")
 }
 
 // TestAProgramMayAskOnlyWhatTheWordsOfItsInstanceSay: each command needs
-// one word of the four, and without that word it is refused and not done,
+// one word of the three, and without that word it is refused and not done,
 // whatever other words the instance has.
 func TestAProgramMayAskOnlyWhatTheWordsOfItsInstanceSay(t *testing.T) {
-	cfg := hubConfig(true,
-		state.Peer{PublicKey: aKey(2), Address: netip.MustParseAddr("10.10.0.2")})
-	te := newTestEngine(t, cfg)
+	te := newTestEngine(t, upConfig())
 	if err := te.e.Up(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -103,16 +85,15 @@ func TestAProgramMayAskOnlyWhatTheWordsOfItsInstanceSay(t *testing.T) {
 
 	// The whole of each command, as a program would ask it.
 	whole := map[string]string{
-		"status": "status", "peer list": "peer list", "allow list": "allow list",
+		"status": "status", "allow list": "allow list",
 		"deny list": "deny list", "allow add": "allow add 10.9.0.0/16",
 		"allow remove": "allow remove 10.9.0.0/16", "deny add": "deny add 10.9.0.0/16",
-		"deny remove": "deny remove 10.9.0.0/16", "peer add": "peer add " + aKey(7) + " 10.10.0.7",
-		"peer remove": "peer remove " + aKey(2), "up": "up", "down": "down",
+		"deny remove": "deny remove 10.9.0.0/16", "up": "up", "down": "down",
 	}
 	need := map[string]string{
-		"status": "status", "peer list": "status", "allow list": "status", "deny list": "status",
-		"allow add": "lists", "allow remove": "lists", "deny add": "lists", "deny remove": "lists",
-		"peer add": "peers", "peer remove": "peers", "up": "tunnel", "down": "tunnel",
+		"status": "status", "allow list": "status", "deny list": "status",
+		"allow add": "lists", "allow remove": "lists", "deny add": "lists",
+		"deny remove": "lists", "up": "tunnel", "down": "tunnel",
 	}
 	if len(controlCommands) != len(need) {
 		t.Fatalf("there are %d commands, and the test knows %d", len(controlCommands), len(need))
@@ -133,16 +114,16 @@ func TestAProgramMayAskOnlyWhatTheWordsOfItsInstanceSay(t *testing.T) {
 			}
 		}
 	}
-	// Nothing of it was done, to the tunnel or to config.json.
+	// Nothing of it was done, to the adapter or to config.json.
 	st := te.e.Status()
 	te.store.mu.Lock()
 	saved, ups := te.store.cfg, len(te.store.setUps)
 	te.store.mu.Unlock()
-	if st.State != api.StateUp || len(st.Peers) != 1 || len(st.Filter.Allow) != 0 ||
+	if st.State != api.StateUp || len(st.Filter.Allow) != 0 ||
 		len(st.Filter.Deny) != 0 {
 		t.Errorf("after the refusals the status is %+v", st)
 	}
-	if len(saved.Peers) != 1 || len(saved.Filter.Allow) != 0 || len(saved.Filter.Deny) != 0 ||
+	if len(saved.Filter.Allow) != 0 || len(saved.Filter.Deny) != 0 ||
 		!saved.Up || ups != before {
 		t.Errorf("after the refusals config.json has %+v, and \"up\" was saved %d times more",
 			saved, ups-before)
@@ -152,9 +133,9 @@ func TestAProgramMayAskOnlyWhatTheWordsOfItsInstanceSay(t *testing.T) {
 // TestWhatIsNoCommandIsAnErrorInOneLine: nothing else can be asked, and
 // what fails says why, as one line of plain text.
 func TestWhatIsNoCommandIsAnErrorInOneLine(t *testing.T) {
-	te := newTestEngine(t, hubConfig(false))
+	te := newTestEngine(t, downConfig())
 	for _, tt := range []struct{ text, want string }{
-		{"kill-switch off", `error "kill-switch off" is no command that a program may ask. They are: status, peer list,`},
+		{"kill-switch off", `error "kill-switch off" is no command that a program may ask. They are: status, allow list,`},
 		{"cx start worker", `error "cx start worker" is no command`},
 		{"cx run -control tunnel examples/control.cx down", `is no command`},
 		{"key", `error "key" is no command`},
@@ -168,11 +149,9 @@ func TestWhatIsNoCommandIsAnErrorInOneLine(t *testing.T) {
 		{"deny add 10.0.0.0/8 tcp 443 udp", `error "deny add" takes a rule, and got 4 words`},
 		{"allow add 10.0.0.0/8 icmp 8", `error icmp has no port`},
 		{"allow add 10.0.0.0/8 tcp 0", `error the port is one`},
-		{"peer add " + aKey(3), `error "peer add" takes a public key, an address, and an endpoint or none, and got 1 words`},
 		{"allow add not-an-address", `error `},
 		{"allow remove 10.99.0.0/16", `error the allow list has no rule 10.99.0.0/16`},
-		{"peer add short 10.10.0.3", `error `},
-		{"peer remove " + aKey(9), `error `},
+		{"deny remove 10.99.0.0/16", `error `},
 	} {
 		got := ask(te, tt.text, allWords...)
 		if !strings.HasPrefix(got, "error ") || !strings.Contains(got, tt.want) {
@@ -182,7 +161,7 @@ func TestWhatIsNoCommandIsAnErrorInOneLine(t *testing.T) {
 			t.Errorf("%q is answered with what is no line: %q", tt.text, got)
 		}
 	}
-	if st := te.e.Status(); len(st.Peers) != 0 || len(st.Filter.Allow) != 0 || st.State != api.StateDown {
+	if st := te.e.Status(); len(st.Filter.Allow) != 0 || st.State != api.StateDown {
 		t.Errorf("after the errors the status is %+v", st)
 	}
 }
@@ -204,7 +183,8 @@ func TestAnAnswerIsOneLineThatIsNotTooLong(t *testing.T) {
 	}
 	var rules []string
 	for n := 0; n < 1024; n++ {
-		rules = append(rules, netip.PrefixFrom(netip.AddrFrom4([4]byte{10, byte(n >> 8), byte(n), 0}), 24).String())
+		rules = append(rules, netip.PrefixFrom(netip.AddrFrom4(
+			[4]byte{10, byte(n >> 8), byte(n), 0}), 24).String())
 	}
 	got := "ok " + counted(rules)
 	words := strings.Fields(got)
@@ -234,7 +214,7 @@ func TestACXProgramAsksTheServerAndReadsTheAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	te := newTestEngineCX(t, hubConfig(false), CXOptions{Program: exe, Programs: programs,
+	te := newTestEngineCX(t, downConfig(), CXOptions{Program: exe, Programs: programs,
 		System: svc.CXProcesses{}})
 	stop := runServer(t, te)
 	waitFor(t, "the server to read its config", func() bool { return te.e.Status().MTU != 0 })
@@ -299,18 +279,18 @@ func TestACXProgramAsksTheServerAndReadsTheAnswer(t *testing.T) {
 	}
 }
 
-// lockedClient is a client in a full tunnel, with the tunnel up and the
+// lockedEngine is an engine in a full tunnel, with the adapter up and the
 // network lock on, and the lock of the test.
-func lockedClient(t *testing.T, killSwitch bool) (*testEngine, *fakeLock) {
+func lockedEngine(t *testing.T, killSwitch bool) (*testEngine, *fakeLock) {
 	t.Helper()
 	te := newTestEngine(t, fullTunnel(killSwitch))
 	l := &fakeLock{}
-	wire(te, l, newFinder())
+	wire(te, l)
 	if err := te.e.Up(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if st := te.e.Status(); !st.Lock || !st.FullTunnel {
-		t.Fatalf("the client is not locked: lock %v, full tunnel %v", st.Lock, st.FullTunnel)
+		t.Fatalf("the engine is not locked: lock %v, full tunnel %v", st.Lock, st.FullTunnel)
 	}
 	return te, l
 }
@@ -324,12 +304,12 @@ func lockOffs(l *fakeLock) int {
 
 // TestAProgramWithTheWordTunnelKeepsTheLock (CXT-06 of the security review
 // of 2026-12-13): the "down" of a CX program is not the "down" of an
-// administrator. While the kill switch holds the network lock, the tunnel
-// goes and the lock stays, and config.json still says that the tunnel
+// administrator. While the kill switch holds the network lock, the adapter
+// goes and the lock stays, and config.json still says that the adapter
 // should be up, so that a server that starts again does not take the lock
 // off either. The log says that a program asked.
 func TestAProgramWithTheWordTunnelKeepsTheLock(t *testing.T) {
-	te, l := lockedClient(t, true)
+	te, l := lockedEngine(t, true)
 
 	if got, want := ask(te, "down", cxmgr.ControlTunnel), "ok "+saidLockStays; got != want {
 		t.Fatalf("\"down\" is answered\n %q\nwant\n %q", got, want)
@@ -356,7 +336,7 @@ func TestAProgramWithTheWordTunnelKeepsTheLock(t *testing.T) {
 		t.Errorf("the log says that the API asked for the \"down\" of a program:\n%s", te.log.String())
 	}
 
-	// The program brings the tunnel up again, under the lock.
+	// The program brings the adapter up again, under the lock.
 	if got := ask(te, "up", cxmgr.ControlTunnel); got != "ok" {
 		t.Fatalf("\"up\" is answered %q", got)
 	}
@@ -367,8 +347,8 @@ func TestAProgramWithTheWordTunnelKeepsTheLock(t *testing.T) {
 		t.Errorf("the lock was taken off %d times", n)
 	}
 
-	// An administrator leaves the tunnel, also after a program took it
-	// down: the lock goes, and config.json says down.
+	// An administrator leaves the tunnel, also after a program took the
+	// adapter down: the lock goes, and config.json says down.
 	if got := ask(te, "down", cxmgr.ControlTunnel); got != "ok "+saidLockStays {
 		t.Fatalf("the second \"down\" is answered %q", got)
 	}
@@ -393,7 +373,7 @@ func TestAProgramWithTheWordTunnelKeepsTheLock(t *testing.T) {
 // off nothing holds the lock, for a program as for a server that dies. The
 // word "tunnel" gives that, and the documents say so.
 func TestTheDownOfAProgramIsADownWithoutTheKillSwitch(t *testing.T) {
-	te, l := lockedClient(t, false)
+	te, l := lockedEngine(t, false)
 	if got := ask(te, "down", cxmgr.ControlTunnel); got != "ok" {
 		t.Fatalf("\"down\" is answered %q", got)
 	}
@@ -411,81 +391,17 @@ func TestTheDownOfAProgramIsADownWithoutTheKillSwitch(t *testing.T) {
 	}
 }
 
-// TestAProgramCannotChangeTheHubOfAClient (CXT-08): on a client "peer add"
-// and "peer remove" are refused, with every word, with the adapter up and
-// with it down, in a full tunnel and without one. config.json is as it
-// was, and so is the peer of the transport. A program could take the place
-// of the hub of a client otherwise: "down", "peer remove", "peer add" with
-// a key and an endpoint of its own, "up".
-func TestAProgramCannotChangeTheHubOfAClient(t *testing.T) {
-	mine := aKey(9) + " 10.10.0.9 203.0.113.9:51820"
-	for _, full := range []bool{true, false} {
-		var te *testEngine
-		if full {
-			te, _ = lockedClient(t, true)
-		} else {
-			te = newTestEngine(t, clientConfig(false))
-			if err := te.e.Up(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-		}
-		te.store.mu.Lock()
-		before := slices.Clone(te.store.cfg.Peers)
-		te.store.mu.Unlock()
-		refused := func(when string) {
-			t.Helper()
-			for _, text := range []string{"peer remove " + hubKey, "peer add " + mine} {
-				if got, want := ask(te, text, allWords...), "refused "+saidHubOnly; got != want {
-					t.Errorf("full tunnel %v, %s: %q is answered\n %q\nwant\n %q", full, when, text, got, want)
-				}
-			}
-			te.store.mu.Lock()
-			now := slices.Clone(te.store.cfg.Peers)
-			te.store.mu.Unlock()
-			if !slices.EqualFunc(now, before, func(a, b state.Peer) bool {
-				return a.PublicKey == b.PublicKey && a.Address == b.Address && a.Endpoint == b.Endpoint
-			}) {
-				t.Fatalf("full tunnel %v, %s: the peers of config.json are %+v, and were %+v", full, when, now, before)
-			}
-		}
-		refused("with the adapter up")
-		if got := ask(te, "down", allWords...); !strings.HasPrefix(got, "ok") {
-			t.Fatalf("full tunnel %v: \"down\" is answered %q", full, got)
-		}
-		refused("with the adapter down")
-		if got := ask(te, "up", allWords...); got != "ok" {
-			t.Fatalf("full tunnel %v: \"up\" is answered %q", full, got)
-		}
-		// The tunnel that came up again is the one to the hub.
-		tr := te.lastTransport()
-		tr.mu.Lock()
-		peers := slices.Clone(tr.peers)
-		tr.mu.Unlock()
-		if len(peers) != 1 || peers[0].PublicKey != hubKey {
-			t.Errorf("full tunnel %v: after \"up\" the transport has the peers %+v, want the hub alone", full, peers)
-		}
-		// It may still read them.
-		if got := ask(te, "peer list", allWords...); !strings.HasPrefix(got, "ok 1 "+hubKey) {
-			t.Errorf("full tunnel %v: \"peer list\" is answered %q", full, got)
-		}
-		if !strings.Contains(te.log.String(), "this machine is no hub: refused") {
-			t.Errorf("full tunnel %v: the log does not say what was refused:\n%s", full, te.log.String())
-		}
-	}
-}
-
 // TestNoAnswerOfTheControlNamesAFile (CXT-03): an error that names a file
 // of this machine, as a save of config.json that failed does, goes to the
 // log of the server and not to the program. What the engine refuses for
 // what the program sent is still said to it.
 func TestNoAnswerOfTheControlNamesAFile(t *testing.T) {
-	te := newTestEngine(t, hubConfig(false))
+	te := newTestEngine(t, downConfig())
 	place := filepath.Join(`C:\ProgramData\tuntap`, "config.json")
 	te.store.mu.Lock()
 	te.store.setErr = &os.PathError{Op: "rename", Path: place + ".tmp", Err: os.ErrPermission}
 	te.store.mu.Unlock()
-	for _, text := range []string{"allow add 10.10.0.9", "deny add 10.10.0.8",
-		"peer add " + aKey(3) + " 10.10.0.3"} {
+	for _, text := range []string{"allow add 10.10.0.9", "deny add 10.10.0.8"} {
 		got := ask(te, text, allWords...)
 		if got != "error "+saidFailed {
 			t.Errorf("%q is answered\n %q\nwant\n %q", text, got, "error "+saidFailed)
@@ -504,7 +420,7 @@ func TestNoAnswerOfTheControlNamesAFile(t *testing.T) {
 	if got := ask(te, "allow add no-rule-at-all", allWords...); !strings.HasPrefix(got, "error ") || got == "error "+saidFailed {
 		t.Errorf("a rule that is none is answered %q", got)
 	}
-	if got := ask(te, "peer remove "+aKey(7), allWords...); !strings.Contains(got, "there is no peer") {
-		t.Errorf("a peer that is not there is answered %q", got)
+	if got := ask(te, "deny remove 10.99.0.0/16", allWords...); !strings.Contains(got, "the deny list has no rule 10.99.0.0/16") {
+		t.Errorf("a rule that is not there is answered %q", got)
 	}
 }
