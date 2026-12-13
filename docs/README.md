@@ -43,6 +43,7 @@ The manual, by what you want to do:
 | [`design/M6-one-program.md`](design/M6-one-program.md) | One program for the service, the commands and the window |
 | [`design/M6-all-traffic.md`](design/M6-all-traffic.md) | The full tunnel, the network lock, the kill switch, the hub that forwards |
 | [`design/SSH-transport.md`](design/SSH-transport.md) | The second transport: the tunnel over SSH (TCP), how its keys are made of the keys of the machines, and what was run |
+| [`design/M-Fixing.md`](design/M-Fixing.md) | The next step, written before its code: the adapter ends in the program on the same machine, a CX program decides about each connection, and the tunnel between machines is taken out |
 
 ## To know what was done, and what was found
 

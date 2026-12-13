@@ -14,6 +14,9 @@ NAMES
 The order is M0, R0, S0, M1, R1, S1, and so on. Milestone M<n> is
 closed only when R<n> and S<n> have both passed.
 
+M-Fixing has no number. It was put between M6 and M7 on 2026-12-13,
+with its gates R-Fixing and S-Fixing.
+
 
 ======================================================================
 HOW THE GATES WORK
@@ -1270,6 +1273,66 @@ Windows: one program, and all system traffic
            pair: the client online, denied by one address and by
            both, let again, and offline 3 minutes after its last
            handshake. Both machines are as they were.
+
+The adapter ends in a program, and CX decides
+
+  Added on 2026-12-13, by the owner, after the boss saw the first
+  release and wrote that it is not what he asked for (playbook,
+  M-Fixing): tuntap is no VPN. It is what captures the traffic of
+  the machine: the adapter ends in the program, on the same machine,
+  and a CX program says what happens to a connection. It is the next
+  step, before M7.
+  Before M-Fixing: design note, reviewed.
+
+  [ ] M-Fixing
+           The adapter with no transport behind it: no peer, no
+           port. The network stack that a hub has for its clients,
+           behind the adapter of the machine itself, with its
+           sockets bound to the card. The capture of all traffic of
+           the machine as the main use. A rule of the lists with a
+           protocol and a port. A CX program that is asked of each
+           new connection (accept, block, forward, process), with a
+           time limit and a default. Ports that a CX program opens.
+           The documents say what tuntap is. The tunnel between
+           machines (WireGuard, SSH, the hub, the peers, cx remote)
+           is taken out: the boss, 2026-12-13, "Ssh and wiregaudd
+           have nothing tk do with it".
+           2026-12-13, part 1 only ("transport": "none"): made,
+           run on the pair and committed on the branch m-fixing
+           (4be7cea, and the documents after it). Nothing is ticked;
+           parts 2 to 6 are open. Ran: section 12, items 1 and 2 of the
+           note (both hold); "install" on a clean client with "none"
+           (the adapter, no key, no port); a file of version 8 over
+           WireGuard, as before; capture under the lock, twice, with a
+           page in Edge and in curl, "conns" and a capture on the card
+           of the hub (nothing by the card from "up" to "down"); the
+           kill switch with the server killed (nothing leaves); the
+           throughput with a small tool that is not iperf3 (TCP 180 to
+           206 Mbit/s, against 114 to 140 for M2; UDP 85 Mbit/s offered,
+           7.6 % lost: not the number of M2); the tests of Windows on
+           the client (1848 pass; 2 fail for want of the source tree
+           there). Found in the runs and fixed in part 1: with four
+           downloads at once, streams stood still for half a minute (the
+           queue from the stack to the adapter dropped; behind the
+           adapter of the machine itself it waits now). Found and left:
+           2.5 % of the datagrams of UDP are lost in the stack (a queue
+           of 32 KiB; for the owner to decide), and the name service of
+           NetBIOS of Windows reaches the local network from the address
+           of the adapter, under the lists. All of it:
+           docs/design/M-Fixing.md, 12.1 and 14.
+           What did not run: SSH live; a connection of TCP over IPv6
+           bound to the card; the capture over IPv6 (the pair has no
+           way); the browser only without a window; the commands of
+           part 5 ("capture": the routes were put in config.json by
+           hand). Both machines are as they were, by hash (the logs and
+           the UDP port of the client's program differ, as after any
+           start); the virtual machine stays on.
+  [ ] R-Fixing
+           Tech and code review of M-Fixing.
+  [ ] S-Fixing
+           Security review of M-Fixing (full).
+           Areas: CX in the decision, the filter, the network lock
+           in local mode, plus every area from S0 to S6.
 
 macOS
 

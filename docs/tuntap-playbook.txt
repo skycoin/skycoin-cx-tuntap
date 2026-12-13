@@ -27,6 +27,10 @@ The order is M0, R0, S0, M1, R1, S1, and so on. Milestone M<n> is
 closed only when R<n> and S<n> have both passed. The short list of
 all steps is in steps.txt.
 
+One milestone has no number: M-Fixing, put between M6 and M7 on
+2026-12-13 (section 6). Its gates are R-Fixing and S-Fixing. After
+S6 the order is M-Fixing, R-Fixing, S-Fixing, and then M7.
+
 Starting decisions (from the proposal):
 
   - Windows first, then macOS, Android, Linux.
@@ -306,6 +310,8 @@ of its gates passed.
   M4.  CX manager [x]                    medium  R4, S4 (full)
   M5.  The program of the tray [x]       medium  R5, S5 (full)
   M6.  One program, all system traffic  large   R6, S6 (full)
+  M-Fixing. The adapter ends in a        large   R-Fixing, S-Fixing
+       program, and CX decides                   (full)
   M7.  macOS                             medium  R7, S7 (light)
   M8.  Android                           large   R8, S8 (full)
   M9.  Linux                             medium  R9, S9 (light)
@@ -744,6 +750,301 @@ milestones own.
 Read first: Tailscale wf/firewall.go and
 wgengine/router/osrouter/router_windows.go. Eddie
 src/Lib.Platform.Windows/NetworkLockWfp.cs.
+
+----------------------------------------------------------------------
+M-Fixing. The adapter ends in a program, and CX decides
+----------------------------------------------------------------------
+
+Added on 2026-12-13, by the owner. The boss saw the first release
+that day and wrote that it is not what he asked for. M-Fixing brings
+the program back to his direction. It is the next step of the work
+and comes before M7: M7, M8 and M9 carry the program to the other
+systems as M-Fixing leaves it. Where they say "M1 to M6", M-Fixing
+is meant too.
+
+What the boss wrote (2026-12-13), in his words:
+
+    why wire guared
+    packet go in
+    cx approves/dispapves
+    or processes
+    accept/block
+    etc; or forward
+    and handles connections
+    it has nothing ot do with wireguard
+    its about blocking connections or allowing them; packet filter,
+    control, open port, etc from cx
+    its not vpn
+    its TUN/TAP
+    tuntap, forwards to program
+    not to ...
+
+And later that day, in answer to the first plan of this milestone,
+which kept the tunnel between machines as an option that is off:
+
+    Ssh and wiregaudd have nothing tk do with it
+    Its what captures the traffic
+
+How it is read:
+
+  F1. tuntap is what captures the traffic of the machine: an adapter
+      (TUN/TAP) and the program behind it, on one machine. What goes
+      into the adapter comes to the program, and not to another
+      machine. It is no VPN.
+  F2. A CX program says what happens to what came in: accept, block,
+      process (the program takes it itself) or forward (it goes on,
+      to where it was going or to another place).
+  F3. A CX program handles connections: it can be the end of one.
+  F4. The filter, the control and the open ports are driven from CX.
+      The allow and deny lists of the CLI stay, as the first message
+      asks for them.
+  F5. WireGuard and SSH are no part of it, and not as an option
+      either.
+
+Where the program stands on 2026-12-13:
+
+  In his direction, and kept: the adapter without cgo (M1), the
+  service and the one program with its commands and its window (M1,
+  M5, M6), the allow and deny lists and the connection table (M3),
+  the start, stop and run of CX programs (M4), the build from the
+  repository alone (M0).
+
+  Not asked for: the tunnel between machines. That is the transport
+  of M2 (WireGuard) and the one on SSH, the hub and its clients, the
+  peers and their keys, the full tunnel through a hub (M6, part 2),
+  and the start of a CX program from another machine. Today the far
+  end of the adapter is always another machine.
+
+  Missing: a CX program in the decision. Today a program is told of
+  a connection up to a second after it began, and can change the
+  lists then (docs/design/CX-and-the-tunnel.md): nothing waits for
+  its word. No connection is given to a program. A rule of the lists
+  knows addresses only, and no port.
+
+  There already, in another place: the network stack in the program
+  that a hub has for its clients (internal/forward). It takes each
+  connection that comes out of an adapter and sends it on by a
+  socket of its own, which is "forwards to program". It stands on
+  the wrong machine, behind the tunnel. And the lines between the
+  server and a CX program (events on its input, "@tuntap ..." on its
+  output) can carry a question and its answer as they are.
+
+One point of the two messages has to be put together. The first one
+says "main path doesnt goes through cx", and the second one says
+that CX approves what comes in. The reading of this milestone fits
+both: a CX program is asked once for a connection, while its first
+packet waits, and the answer is kept. The packets after the first go
+by the Go code alone. The boss is asked (below), and the work starts
+on this reading.
+
+Goal: tuntap captures the traffic of the machine. With no peer and
+no tunnel, what enters the adapter comes to tuntap, and the lists
+and a CX program say of each connection whether it is accepted,
+blocked, forwarded, or processed by the program.
+
+Before coding: a design note, docs/design/M-Fixing.md (the modes,
+the order of the lists and the program, the lines of a question and
+its answer, the time limit, what is counted and bounded), reviewed
+first.
+
+Work, in six parts, each a change of its own:
+
+  Part 1. The adapter ends in the program
+  - The engine brings the adapter up with no transport behind it.
+    There is no peer, no hub and no client, and the program opens no
+    port. Until part 6 a third value of "transport" in config.json
+    says so, "none", which a new installation has: a machine that
+    runs today runs as before, and every part leaves a program that
+    works. With part 6 the field goes, and there is one way only.
+  - The network stack of internal/forward goes behind the adapter of
+    the machine itself:
+      programs  ->  routes  ->  adapter  <->  filter  <->  stack
+    The stack takes each connection that comes out of the adapter
+    and gives it its end: sent on, refused, or joined to a program.
+  - What tuntap sends on leaves by the network card, in the name of
+    the machine. Every socket that the stack opens for it is bound
+    to the interface of the way out (on Windows IP_UNICAST_IF and
+    IPV6_UNICAST_IF): by the routes alone it would come back into
+    the adapter.
+  - Capture is the main use: the routes to everything go into the
+    adapter, with the DNS servers on it, the network lock and the
+    kill switch, all from M6. Then every connection that a program
+    of the machine makes comes to tuntap. The lock permits on the
+    card what tuntap itself sends, and nothing else.
+  - With the network of the adapter alone in the routes, only what
+    is sent to that network comes to tuntap. That is for a test, and
+    for the ports that a CX program opens.
+  - A new installation does not capture: with the default "deny" of
+    the lists and no rule, nothing would leave the machine. An
+    administrator turns the capture on (part 5).
+
+  Part 2. A rule knows a protocol and a port
+  - A rule of the lists is an address or a range, and now also a
+    protocol and a port when they are given, as
+    "tuntap allow add 10.0.0.0/8 tcp 443". Deny wins, as before.
+    That is how a port is opened and closed from the CLI.
+
+  Part 3. A CX program decides
+  - A setting of one instance, given by an administrator as events
+    and control are: the instance decides. One instance at a time.
+  - The order: a connection that the deny list names is blocked, and
+    one that the allow list names passes. Neither is asked of a
+    program. Every other new connection is asked of the program that
+    decides. Without one, it gets the default of the lists.
+  - The question is a line on the input of the program, with a
+    number, the direction, the protocol, the addresses and the
+    ports. The answer is a line on its output:
+      @tuntap answer <number> accept
+      @tuntap answer <number> block
+      @tuntap answer <number> forward <address> <port>
+      @tuntap answer <number> process <own port>
+  - The first packet of the connection waits for the answer, and no
+    other packet waits for a program. The answer is kept with the
+    connection, and "conns" says who gave it: a list, or the program
+    by its name.
+  - A time limit (2 seconds, a setting). With no answer in time the
+    connection gets the default, which is shipped as "block". How
+    many connections wait at once is bounded, for all and by source.
+    So a program that is slow, stuck or dead holds nothing: the rule
+    of M4 stays.
+  - A flow of UDP and a ping are connections here, as they are in
+    the connection table.
+  - Rule C2 stays as it is written, as a rule of imports: the engine
+    carries the question from the stack to the CX manager. What
+    changes is one sentence of the design of M4: "no packet waits
+    for a CX program" becomes "only the first packet of a connection
+    waits, and for a bounded time".
+
+  Part 4. A CX program handles connections
+  - "process": the connection is joined to a port at which the
+    program listens on the machine (CX has sockets, with
+    "-enable net"). The program is the end of the connection.
+  - "forward": the connection is joined to another address and port,
+    of the machine or of the network.
+  - A CX program opens a port, as
+    "@tuntap port open tcp 8080 <own port>": what a program of the
+    machine sends to that port, at the address of tuntap in the
+    network of the adapter, comes to the CX program, with no
+    question each time. The port closes when the program asks for
+    it, and when the program ends.
+  - Both are words that an administrator gives to one instance, with
+    the words of control.
+
+  Part 5. The commands, the window and the documents
+  - "capture on" and "capture off" put the routes to everything on
+    the adapter and take them off. "status" says whether the traffic
+    of the machine is captured. "conns" says who decided. "cx list"
+    says which instance decides and which ports it has open.
+  - The window has no peers any more.
+  - Examples in CX, shipped with the build: one that decides by the
+    port, one that processes a connection and answers it, one that
+    opens a port.
+  - README, TUTORIAL, USING and BUILD.md say what tuntap is: what
+    captures the traffic of the machine, an adapter and a program,
+    with CX in the decision. They say nothing of a tunnel between
+    machines. The proposal gets a version 3, with F1 to F5.
+
+  Part 6. The tunnel between machines is taken out
+  - Changed on 2026-12-13, after the second words of the boss, as
+    the owner reads them: the tunnel does not stay as an option. It
+    is the last part, so that the parts before it leave nothing that
+    uses the tunnel.
+  - What goes: the transports (internal/transport, WireGuard and
+    SSH), the hub and the client, the peers and the key of the
+    machine, the start of a CX program from another machine
+    (internal/remote, with "cx remote", "cx open" and "cx close"),
+    the commands "key" and "peer", and what config.json, the window,
+    the events and the control of CX, and the documents have for
+    them. A config.json of an older version is still read.
+  - The modules of vendor/ that nothing uses then go too: the
+    WireGuard protocol (the packages device and conn of
+    wireguard-go) and the SSH package of golang.org/x/crypto.
+  - The commit before this part gets a tag, so that the tunnel can
+    be found again.
+  - Three packages of the WireGuard project stay, and none of them
+    has the WireGuard protocol in it: "tun" of wireguard-go, which
+    is the library of the adapter (Wintun, utun, /dev/net/tun) that
+    Tailscale uses; its package for the named pipe of the local API;
+    and winipcfg, for the addresses and the routes on Windows.
+
+Done when (on Windows 10, 64-bit: one machine, and a capture of
+packets outside it):
+  - After "tuntap install" on a clean machine the adapter is there,
+    netstat shows no port of tuntap, and no peer and no key was
+    asked for.
+  - With all traffic in the adapter, a page of the internet loads in
+    a browser. The capture outside shows its packets with the
+    address of the machine, and "conns" shows the connection.
+  - A rule with a port: "deny add 0.0.0.0/0 tcp 80" stops plain HTTP
+    for every program of the machine, and HTTPS still works.
+  - A CX program decides: with the example, a connection that it
+    blocks is not made, one that it accepts is, and "conns" names
+    the program. A deny of the lists wins over an accept of the
+    program.
+  - forward: a connection to one address comes out at another, as
+    the program said.
+  - process: a program of the machine connects to an address of the
+    network of the adapter, and the CX program answers it.
+  - A port that a CX program opened answers, and is closed when the
+    program is stopped.
+  - The program that decides is stopped, and one with an endless
+    loop is put in its place: a new connection gets the default
+    within the time limit, and a connection that was made goes on.
+  - While the program that decides uses full CPU, the throughput of
+    a connection that is made stays close to the number without it.
+  - The throughput through the adapter is measured and written
+    down, next to the number of M2.
+  - Leak test, as in M6: with all traffic in the adapter and the
+    lock on, the capture outside shows only what tuntap sent on and
+    what the rules of the lock permit. With tuntap killed and the
+    kill switch on, nothing leaves.
+  - A config.json of version 9 is read: what it says of the tunnel
+    is left out, and its lists and its CX instances are kept.
+  - No package of the WireGuard protocol and none of SSH is in the
+    program: "go list -deps ./cmd/tuntap" names neither
+    wireguard/device, wireguard/conn nor crypto/ssh, for every
+    target.
+  - The README says in its first lines what tuntap is, and says
+    nothing of a tunnel between machines.
+  - tools/check passes, and so does the proof from the ZIP file with
+    the network denied.
+
+For S-Fixing:
+  - A CX program is code from others, and now it is asked about
+    every new connection. What it can do with its answers is to be
+    read: the deny list over it, the limits of what waits, an answer
+    for a number it was not given, a forward to a place that the
+    administrator did not mean.
+  - The permit of the lock for what tuntap itself sends on the card
+    is wide: every address, where the lock of M6 permitted the way
+    to one hub.
+  - A port that a program opens is reached by the programs of the
+    machine alone.
+
+Gates: R-Fixing, then S-Fixing (full).
+
+Open with the boss, with the numbers they were sent under on
+2026-12-13 (the work starts without the answers, on the reading
+above):
+  1. Is a CX program asked once for a connection, or must it see
+     every packet?
+  2. Is TUN (layer 3) enough, or is TAP (layer 2) wanted too?
+     (Question 2 of the proposal, not answered yet.)
+  3. Is the tunnel between machines (WireGuard, SSH) taken out of
+     the tree, or kept as an option that is off?
+     Answered the same day: "Ssh and wiregaudd have nothing tk do
+     with it". It is taken out (part 6).
+  4. Does a CX program need the packet itself, or the connection?
+  5. What comes to the machine from outside never passes the
+     adapter. Is it to be decided too? That is the firewall of the
+     system (the Windows Filtering Platform, as the lock of M6 uses
+     it), and not the adapter.
+
+Read first: Tailscale wgengine/netstack (connections that come out
+of the adapter and end in the program), net/netns (a socket bound to
+the interface of the way out) and net/tstun/wrap.go. Ours:
+internal/forward, docs/design/M6-all-traffic.md and
+docs/design/CX-and-the-tunnel.md.
 
 ----------------------------------------------------------------------
 M7. macOS
