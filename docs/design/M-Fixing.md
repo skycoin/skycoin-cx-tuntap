@@ -1161,6 +1161,54 @@ everything in; that is its work), and it needs hands at its console:
 `C:\ProgramData\tuntap-demo\mfix3-backup` on the machine (the outputs of
 every run are in `C:\Users\windows10\mfix3\out`, and in `out/` here).
 
+### 12.5 What the runs showed of part 4 (2026-12-14)
+
+**The client did not answer on SSH.** Before coding, SSH to the client
+(`192.168.1.141`) timed out from both the build machine
+(`192.168.1.142`) and the hub (`192.168.1.138`); `ping` from the hub
+also timed out, while the hub's ARP table still showed `192.168.1.141`
+(`08-00-27-fc-51-1c`, dynamic) and `tuntap status` on the hub showed the
+peer offline (last handshake two hours before). Likely cause:
+`tuntap kill-switch off` at the console turns off persistence of the
+lock, whereas while the service is still up with capture routes
+(`0.0.0.0/0`), `tuntap down` (or stopping the service) is what removes
+the active WFP lock. As instructed, neither the console, the keyboard,
+nor VirtualBox guest control was tried, the hub was not modified, and
+nothing of Step 2 ran on the pair. The client still needs to be
+unlocked (`tuntap down` and `tuntap kill-switch off`) and restored from
+`C:\ProgramData\tuntap-demo\mfix3-backup` before running Step 2.
+
+**What ran on the build machine (macOS arm64, Go 1.27.5):**
+
+- `tools/check`: `gofmt`, `go vet` (windows, darwin, linux, and windows
+  production), `staticcheck` (windows, darwin, linux), and all package
+  tests passed.
+- `go test -cpu 1,2 -count=1 ./...`: all packages passed.
+- `go test -race -count=1` on `filter`, `forward`, `cxmgr`, `engine`,
+  `state`, `svc`, `api`, `cli` and `desktop`: all passed with zero
+  races.
+- Fuzzing (30 seconds each, zero crashes): `FuzzAnswerLinePart4`
+  (69,928 executions), `FuzzPortCommand` (283,905 executions),
+  `FuzzApplyProgramAnswer` (716,419 executions).
+- Real CX (`v0.9.0-alpha2`, macOS binary via `TUNTAP_CX`): all tests in
+  `internal/svc` passed, and the three new example programs
+  (`examples/cx/process.cx`, `examples/cx/port.cx`,
+  `examples/cx/forward.cx`) were run live against `cx`, with `port.cx`
+  and `process.cx` serving real HTTP 200 responses over loopback TCP.
+- Build and Windows cross-compilation: `go run ./tools/build -os
+  windows -arch amd64` built `out/windows_amd64` with all 9 CX example
+  programs in `cx/examples/`; the Windows-only tests in `internal/svc`
+  (`cxport_windows.go`, `cxport_windows_test.go`) cross-compiled cleanly
+  for `windows/amd64`, `windows/arm64` and `windows/386`.
+- `vendor/`, `go.mod`, `go.sum` and `tools/build` did not change.
+
+**What did not run:** everything of Step 2 on the Windows pair (client
+restore from `mfix3-backup`, live open ports / own-port refusal /
+`process` / `forward` without capture, live unlock-task proof and
+capture runs with `curl` and deny over `forward`, and the Windows-only
+tests at `-test.cpu=1,2`, including `TestWindowsOwnPortVerification` in
+`internal/svc/cxport_windows_test.go`).
+
 ## 13. For the security review
 
 - A CX program is code from others, and it is asked about every new
@@ -1171,11 +1219,55 @@ every run are in `C:\Users\windows10\mfix3\out`, and in `out/` here).
   program with that word can put itself between a program of the
   machine and its server. It is the administrator who gives the word,
   for one instance.
+- `forward` to the loopback (`127.0.0.1`, `::1`): unlike `process`, it
+  has no check of the own port and connects from an unbound socket in
+  the name of the service (`SYSTEM` on Windows). A program with
+  `forward` can therefore send connections of the machine to any
+  service listening on the loopback of the machine, and that service
+  sees the service of tuntap as its caller. This stays by design, for
+  forwarding to a local proxy or service is part of `forward`: it is
+  gated behind its own administrator-granted word (separate from
+  `process`), and the deny list stands over it both at connect time and
+  when the lists change (`deny add 127.0.0.0/8` and `deny add ::1/128`
+  close the loopback to `forward`).
 - `process` and the ports: the check of the own port (section 5.1).
+  Only a listener or UDP socket bound to `127.0.0.1` alone is taken
+  (wildcard `0.0.0.0` is refused, preventing port shadowing and
+  non-loopback exposure); every process bound to `127.0.0.1:<own port>`
+  must belong to the instance's Windows job object; for TCP, the check
+  runs both before the connect (listener table) and of the established
+  connection after the connect (connections table, matching the
+  loopback 4-tuple) before any byte is copied, closing the TOCTOU
+  window if a port changes owner in between. For UDP, which has no
+  established-connection row, ownership is checked at `port open` /
+  decision time and again after opening the backend socket before
+  sending (a residual race remains if the UDP port changes owner
+  between the check and a datagram). Where a system cannot be asked
+  (non-Windows until M7 and M9), the check fails closed and refuses.
+- Open ports (`ports`, section 5.3): reached by the programs of the
+  machine alone, because tuntap opens no external listener (open ports
+  answer only at tuntap's address inside the userspace stack behind the
+  TUN adapter) and the CX listener binds `127.0.0.1` alone; subject to
+  S6-04 if IP forwarding is manually enabled without the lock. Bounded
+  to 16 ports per instance; port numbers are unique across instances;
+  `port list` and `port close` are scoped to the calling instance;
+  ports close automatically when the process ends, stops or restarts,
+  keyed by a per-process identifier so a late exit or command cannot
+  affect a restarted process.
 - The permit of the lock for the program has no address (section 2.5).
 - The limits of what waits (section 4.5), and an answer for a number
-  that the program was not asked.
-- The deny list over every answer, and over a `forward`.
+  that the program was not asked. `process <number> <port>` goes
+  through the bounded queue of questions (64) and is dropped without
+  blocking if full.
+- The deny list over every answer, over open ports, and over a
+  `forward` (both by the original destination and by the forwarded
+  destination, including when the lists change while a connection is
+  open).
+- Nothing is dialed to the network of the adapter (S6-01 holds for both
+  `accept` and `forward`), to broadcasts, multicast, link-local,
+  unspecified, or the machine's own non-loopback addresses (failing
+  closed when interface addresses cannot be read). Port 0, pings, zones
+  and IPv4-in-IPv6 forms are refused for `forward` and `process`.
 
 ## 14. What the reading against the code changed (2026-12-13)
 
@@ -1506,5 +1598,206 @@ Part 6 was run on the pair the same day (12.3). What the runs said:
   every rule that needs no tunnel. The permit of the program has none by
   design (2.5). The test is corrected; the rules were right.
 
-What the runs on the pair showed is in 12.1, of part 2 in 12.2, and of
-part 6 in 12.3.
+Before part 4 was coded (2026-12-14), section 5 was read against the
+code, with sections 2.2, 2.3, 4, 8, 9 and 13, and with CX `v0.9.0-alpha2`
+(`sys/net`). No line of section 4.4 or of section 5.3 has to change.
+What the code said otherwise, or what part 4 needed settled:
+
+- 2.2, 5.1, 5.3 (the network of the adapter): before part 4, `Carried`,
+  `toInternet` and `forbidden` rejected every address in
+  `Options.Adapter`. Now:
+  - The address of tuntap in each family that the adapter has is the
+    first host address (`network + 1`) of the non-default route of
+    `routes` that contains the machine's adapter address of that family
+    (`10.10.0.1` in `10.10.0.0/24` on a new installation; `fd00::1` in
+    `fd00::/64` for IPv6, since `network + 0` is the RFC 4291
+    subnet-router anycast address). If the machine itself holds
+    `network + 1` (as an upgraded hub config with `10.10.0.1` does),
+    the address of tuntap is `network + 2` (`10.10.0.2`, `fd00::2`). If
+    the prefix has no room for two distinct host addresses (longer than
+    `/30` for IPv4 or longer than `/126` for IPv6), or no non-default
+    route contains the machine's address, tuntap has no address in that
+    family.
+  - `Carried` and `toInternet` now carry TCP and UDP (and IPv4 UDP
+    fragments) to addresses in `Options.Adapter`, except the machine's
+    own adapter addresses (`Options.Local`), broadcasts (`.255` and
+    directed broadcasts of IPv4 adapter prefixes), and pings (`icmp` in
+    the adapter network is never carried). For IPv6 addresses inside
+    `Options.Adapter`, `toInternet` does not check `noWay6` (no way to
+    the IPv6 internet is needed to reach tuntap's open ports or ask a
+    CX program).
+  - At tuntap's address (`10.10.0.1`, `fd00::1`), only open ports
+    answer (section 5.3): the deny list is asked first, and a matching
+    open port is joined directly without asking the allow list or the
+    decider. A connection to a port that is not open at tuntap's
+    address is refused at once (TCP reset, UDP dropped), asks no
+    question, and dials nothing.
+  - A connection to any other address in the network of the adapter
+    (such as `10.10.0.9` or `fd00::3`) is asked of the lists and of the
+    program that decides (section 4.2), which matches the playbook's
+    "done when" for `process` and lets both `process` and `forward` run
+    without capture. If the decision is `process` or `forward`, it is
+    carried out; if the decision is `accept` (from the allow list, the
+    decider, or the default), `accept` has nowhere to go because
+    `forbidden` still rejects `inAdapter(dst)` (S6-01), so the stack
+    refuses the connection (TCP reset, UDP dropped) without dialing.
+- 5.1 (the check of the own port): platform code in `internal/svc`
+  (rule C1: `cxport_windows.go`, `cxport_other.go`, pure matching logic
+  in `cxport.go`; nothing new outside `vendor/`).
+  - On Windows, `GetExtendedTcpTable` (`AF_INET`,
+    `TCP_TABLE_OWNER_PID_LISTENER`) names the owning PID of each IPv4
+    TCP listener, `GetExtendedTcpTable` (`AF_INET`,
+    `TCP_TABLE_OWNER_PID_CONNECTIONS`) names the owning PID of each
+    established IPv4 TCP connection, and `GetExtendedUdpTable`
+    (`AF_INET`, `UDP_TABLE_OWNER_PID`) names the owning PID of each
+    IPv4 UDP socket.
+  - A listener or UDP socket is taken only when bound to `127.0.0.1`
+    alone: a wildcard listener on `0.0.0.0` (every address) is refused,
+    because another process can bind `127.0.0.1:<port>` specifically
+    and shadow it, and because `0.0.0.0` exposes the port beyond the
+    loopback. Every row matching `127.0.0.1:<own port>` must be owned
+    by a PID in the instance's Windows job object (at least one row,
+    and no row owned by any process outside the job).
+  - PID-to-job matching queries `cxTree.job` with
+    `windows.QueryInformationJobObject(..., JobObjectBasicProcessIdList)`
+    while holding `cxTree.mu`, so the job handle cannot be closed
+    concurrently and no `OpenProcess` is needed.
+  - Timing: checked before the connect (for `process` and `port open`,
+    and before connecting to an open port), AND of the connection that
+    was made after `Dial` succeeds and before any byte is copied: for
+    TCP, `GetExtendedTcpTable(TCP_TABLE_OWNER_PID_CONNECTIONS)` looks
+    up the peer row `(local=127.0.0.1:<own port>,
+    remote=127.0.0.1:<tuntap local port>)` and checks that its owning
+    PID is in the instance's job (closing the TOCTOU window if the port
+    changed owner between check and connect); for UDP, which has no
+    connection row, ownership of `127.0.0.1:<own port>` is re-checked
+    after opening the backend socket right before sending.
+  - On non-Windows systems (where the check is not built yet, M7 and
+    M9), the check fails closed and returns unsupported, so `process`
+    and `port open` are refused.
+- 5.1 (`process <number> <port>` on the input of the program): reading
+  CX `v0.9.0-alpha2` (`t1-cx-library-networkbatch`, `docs/Networking.md`)
+  shows that `sys/net` exposes 15 operations (`net.Update` through
+  `net.UDPPeerResolve`):
+  - For TCP, `sys/net` gives a program nothing of the remote address or
+    remote port of an accepted handle (`net.TriggerAccepted` returns
+    only the new handle). So with CX `v0.9.0-alpha2` the `<port>` in
+    `process <number> <port>` cannot be matched against a TCP handle;
+    the line still confirms that tuntap connected and remains ready for
+    any program or future `sys/net` that reads peer ports.
+  - For UDP, `net.UDPReadFrom` returns an integer `peer` ID assigned to
+    the sender's `(ip, port)`, and `net.UDPPeerResolve("127.0.0.1",
+    port)` returns that same `peer` ID, so `process <number> <port>`
+    does let a UDP CX program match datagrams back to question
+    `<number>`.
+  - `<number>` is the question number from `ask <number> ...` (no line
+    is sent for open-port connections, which have no question). The
+    line goes through the `questions` queue (capacity 64, between
+    command answers and events, not counted as a lost event). If that
+    queue is full (or the process has ended), the line is dropped
+    without blocking and logged at most once a second; the connection
+    itself is not stalled.
+- 5.2 (`forward`):
+  - Refused: bad syntax or non-numeric port, port 0, address with a
+    zone, IPv4-in-IPv6 (`::ffff:...`), an address in the network of the
+    adapter (`inAdapter`), an address/protocol/port named by the deny
+    list (`flt.Verdicts(targetAddr, q.Proto, targetPort)`), and
+    everything `forbidden` refuses except loopback: unspecified,
+    multicast, link-local, broadcasts (including directed broadcasts of
+    the machine's interfaces and adapter networks), and the machine's
+    own non-loopback addresses (failing closed if interface addresses
+    cannot be read). Note that `ownAddresses()` returns loopback
+    addresses from `lo`, so `forbiddenForward` explicitly permits
+    loopback (`127.0.0.0/8` except `.255`, and `::1`) before checking
+    `own`.
+  - Loopback: `forward` to loopback uses an unbound socket
+    (`Bound.Control` skips interface binding when `dst.IsLoopback()`)
+    in the name of the service, with no own-port check. What that opens
+    and why it stays (gated behind its own word `forward`, with the
+    deny list over it) is in section 13.
+  - Ping: both `forward` and `process` of a ping (`icmp`) are refused
+    (a ping has no port and `echo.go` relays ICMPv4 alone); the program
+    gets `refused answer <number> ...` and the ping gets the default.
+  - Address family: the family may change on both `process` (IPv6 to
+    `127.0.0.1`) and `forward` (IPv4 to IPv6 or IPv6 to IPv4), because
+    the stack terminates one connection and opens a separate OS socket
+    for the other end. `lose6` is not called for loopback `::1` dials.
+- 4.1 (`reask` on list changes for forwarded connections): `filter.Device`
+  sees only packets on the adapter (the original destination). So
+  `engine.live` also records the forwarded target `(fwdDst, fwdPort)`,
+  and `Engine.reask()` asks `flt.Verdicts` of BOTH the original
+  destination and the forwarded target: if a new deny rule names the
+  forwarded address/protocol/port, the open forwarded connection is
+  closed immediately.
+- 5.3 (ports):
+  - Open ports are kept on the `Engine` (not inside `forward.Local`, so
+    they survive adapter `down`/`up` while the CX process keeps
+    running), protected by `portsMu` and keyed by `(proto, port)` with
+    value `{instance, procID, ownPort}`.
+  - Each launched process gets a monotonic `procID` from `cxmgr`;
+    `cxmgr.Options.OnEnd(name, procID)` runs in `ended()` after
+    clearing `inst.proc` and releasing `m.mu`, and before
+    `close(proc.done)`. Thus ports close immediately when a process
+    exits, stops (`cx stop`), or restarts (`cx restart`), and a
+    concurrent late `port open` cannot survive `OnEnd` nor can a late
+    exit remove a restarted process's ports.
+  - `port open` refuses (with `refused`): missing `ports` word, own
+    port not owned by the instance (or unsupported OS), already at 16
+    open ports for this instance, or `(proto, port)` already open. It
+    returns `error` for invalid protocol/ports. `port close` closes
+    only a port owned by the calling instance (and returns `error`
+    otherwise, leaking nothing about other instances). `port list`
+    returns `ok <count> <proto>:<port>-><ownPort> ...` for the calling
+    instance alone.
+  - `conns` records open-port connections with `Verdict: allow`, `By`
+    equal to the instance name, and `To` equal to
+    `127.0.0.1:<ownPort>` (and `conns` also records `To` for `process`
+    and `forward` connections). When a deny rule blocks an open port,
+    the filter drops its packets (and `reask` closes any already-open
+    connection to it); a closed port at tuntap's address is refused at
+    once without adding a `conns` entry or asking the decider.
+  - Reachability: open ports are reached by programs of this machine
+    alone because tuntap listens on no network card (only inside the
+    userspace stack behind the TUN adapter), the CX listener binds
+    `127.0.0.1` alone, and Windows does not forward packets by default
+    (and blocks forwarding under the WFP lock).
+- 4.3, 8 (the words and version 14):
+  - Control words are `status`, `lists`, `tunnel`, `decide`, `forward`,
+    `process` and `ports` (`config.json` version 14; version 13 and
+    older are read as they are).
+  - `forward` and `process` without `decide` are **refused** when an
+    instance is validated (`config.json`, `cx add`, `cx run`), so a
+    misconfigured instance does not silently ignore them. `ports` needs
+    no `decide`, and multiple instances may hold `ports` at once.
+  - Because an instance with `ports` appears in `By` of `conns` (like
+    one with `decide`), an instance with `ports` also cannot be named
+    `allow`, `deny` or `default`.
+  - When a deciding instance answers `forward` without the word
+    `forward`, or `process` without the word `process`, `cxmgr` sends
+    `refused answer <number> ...` and the connection gets the default
+    of the lists, as in part 3. When the engine refuses a `forward` or
+    `process` answer (bad syntax, refused destination, deny list,
+    unowned port), the manager sends `error answer <number> ...` or
+    `refused answer <number> ...` and the connection gets the default.
+- 9 (rule C2): unchanged. `internal/cxmgr` still imports only the
+  standard library (`Tree` gains an optional `PortChecker` interface
+  checked by type assertion, using built-in types alone),
+  `internal/forward` imports only `internal/filter` (receiving
+  `TuntapAddrs`, `OpenPort`, `CheckPeer`, and `OnProcess` via
+  `Options`), and `internal/svc` implements the Windows port-owner
+  check on `cxTree` (rule C1).
+- Examples (shipped with the build via `examples/cx` -> `cx/examples`):
+  - `examples/cx/process.cx`: listens on `127.0.0.1:<port>`, answers
+    `ask` lines with `process <port>`, accepts and answers the
+    connection (e.g. a plain HTTP/text reply), and handles `process`
+    lines cleanly.
+  - `examples/cx/port.cx`: listens on `127.0.0.1:<own port>`, opens a
+    port on tuntap with `@tuntap port open tcp <port> <own port>`,
+    waits for `ok`, and answers every connection that comes in.
+  - `examples/cx/forward.cx`: a small example of its own (keeping
+    `decide.cx` simple for accept/block by port), taking `<address>
+    <port>` as arguments and answering every TCP/UDP `ask` with
+    `@tuntap answer <number> forward <address> <port>`.
+
+What the runs on the pair showed is in 12.1, of part 2 in 12.2, of part 6
+in 12.3, of part 3 in 12.4, and of part 4 in 12.5.

@@ -985,9 +985,10 @@ packets outside it):
   - forward: a connection to one address comes out at another, as
     the program said.
   - process: a program of the machine connects to an address of the
-    network of the adapter, and the CX program answers it.
-  - A port that a CX program opened answers, and is closed when the
-    program is stopped.
+    network of the adapter (other than the address of tuntap, where
+    open ports answer), and the CX program answers it.
+  - A port that a CX program opened answers at the address of tuntap,
+    and is closed when the program is stopped.
   - The program that decides is stopped, and one with an endless
     loop is put in its place: a new connection gets the default
     within the time limit, and a connection that was made goes on.

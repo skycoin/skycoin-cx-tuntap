@@ -1518,6 +1518,55 @@ The adapter ends in a program, and CX decides
            firewall, the files) and verified by hash: the program
            folder and the state folder are as they were, and the
            service runs as it did.
+           2026-12-14, part 4 only ("a CX program handles connections":
+           process, forward, and open ports): made, verified on the
+           build machine and committed on the branch m-fixing. Nothing
+           is ticked; part 5 is open, and Step 2 of part 4 on the pair
+           did not run. What was built: "@tuntap answer <number>
+           process <own port>" and "@tuntap answer <number> forward
+           <address> <port>" for TCP and UDP; "@tuntap port open|close|
+           list" (up to 16 ports per instance, closed automatically on
+           process exit, stop or restart via per-process OnEnd); the
+           control words "forward", "process" (both requiring "decide")
+           and "ports" (no "decide" needed) in config.json version 14
+           (version 13 and older read as-is); Windows job-object and
+           loopback-only own-port check (before connect and of the
+           established TCP peer after connect) in internal/svc
+           (rule C1, failing closed on non-Windows); adapter-network
+           handling (tuntap's address 10.10.0.1 / fd00::1 for open
+           ports, closed ports reset at once, other adapter addresses
+           asked of the lists and decider with accept refused without
+           dialing); "reask" re-checking forwarded connections by their
+           new destination when the lists change; "conns" showing where
+           forward, process and open-port connections went ("To"); and
+           three new CX examples (examples/cx/process.cx, port.cx,
+           forward.cx) shipped in cx/examples/ and mirrored in
+           internal/svc/testdata/. Rule C2 kept; no new dependencies.
+           Ran, on the machine of the build (macOS arm64, Go 1.27.5):
+           tools/check (gofmt, go vet for windows/darwin/linux and
+           windows production, staticcheck for windows/darwin/linux,
+           all tests); go test -cpu 1,2 -count=1 ./... (all packages);
+           go test -race -count=1 on filter, forward, cxmgr, engine,
+           state, svc, api, cli and desktop (all pass); fuzz tests
+           FuzzAnswerLinePart4 (69,928 execs, 30 s), FuzzPortCommand
+           (283,905 execs, 30 s) and FuzzApplyProgramAnswer (716,419
+           execs, 30 s), zero failures; real CX v0.9.0-alpha2 tests via
+           TUNTAP_CX on internal/svc plus live loopback HTTP tests of
+           port.cx, process.cx and forward.cx; tools/build for
+           windows/amd64 (9 CX examples shipped) and cross-compilation
+           of internal/svc Windows tests for amd64, arm64 and 386.
+           What did not run: everything of Step 2 on the Windows pair
+           (client restore from mfix3-backup, live open ports /
+           own-port refusal / process / forward without capture, the
+           unlock-task proof and capture runs with curl and deny over
+           forward, and the Windows-only tests at -test.cpu=1,2). The
+           client (192.168.1.141) did not answer SSH or ping from the
+           build machine or the hub (though ARP on the hub still saw
+           08-00-27-fc-51-1c, dynamic; likely still under the active
+           WFP lock until "tuntap down" is run at its console). Per
+           instructions, console, keyboard and VirtualBox guest control
+           were not touched, and the hub was left untouched. Details:
+           docs/design/M-Fixing.md, 12.5, 13 and 14.
   [ ] R-Fixing
            Tech and code review of M-Fixing.
   [ ] S-Fixing
