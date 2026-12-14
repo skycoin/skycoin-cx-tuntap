@@ -1555,12 +1555,17 @@ The adapter ends in a program, and CX decides
            port.cx, process.cx and forward.cx; tools/build for
            windows/amd64 (9 CX examples shipped) and cross-compilation
            of internal/svc Windows tests for amd64, arm64 and 386.
+           GitHub CI (run 49183822664 on 341dc3b): all 9 jobs passed,
+           including Check (windows-latest) with
+           TestWindowsOwnPortVerification on real Windows (after fixing
+           a double tree.Wait() in that test caught by run 49182247894),
+           Check (ubuntu-latest), and all 7 target builds.
            What did not run: everything of Step 2 on the Windows pair
            (client restore from mfix3-backup, live open ports /
            own-port refusal / process / forward without capture, the
            unlock-task proof and capture runs with curl and deny over
-           forward, and the Windows-only tests at -test.cpu=1,2). The
-           client (192.168.1.141) did not answer SSH or ping from the
+           forward, and the Windows-only tests at -test.cpu=1,2 on the
+           client itself). The client (192.168.1.141) did not answer SSH or ping from the
            build machine or the hub (though ARP on the hub still saw
            08-00-27-fc-51-1c, dynamic; likely still under the active
            WFP lock until "tuntap down" is run at its console). Per

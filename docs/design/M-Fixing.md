@@ -1200,14 +1200,20 @@ unlocked (`tuntap down` and `tuntap kill-switch off`) and restored from
   programs in `cx/examples/`; the Windows-only tests in `internal/svc`
   (`cxport_windows.go`, `cxport_windows_test.go`) cross-compiled cleanly
   for `windows/amd64`, `windows/arm64` and `windows/386`.
+- GitHub CI (run `49183822664` on `341dc3b`): all 9 jobs passed —
+  `Check (ubuntu-latest)`, `Check (windows-latest)` (including
+  `TestWindowsOwnPortVerification` against real Windows job objects and
+  `GetExtendedTcpTable` / `GetExtendedUdpTable`, after fixing a double
+  `tree.Wait()` in the test's `defer` found by run `49182247894`), and
+  all 7 target builds (`windows/amd64`, `windows/arm64`, `windows/386`,
+  `darwin/amd64`, `darwin/arm64`, `linux/amd64`, `linux/arm64`).
 - `vendor/`, `go.mod`, `go.sum` and `tools/build` did not change.
 
 **What did not run:** everything of Step 2 on the Windows pair (client
 restore from `mfix3-backup`, live open ports / own-port refusal /
 `process` / `forward` without capture, live unlock-task proof and
 capture runs with `curl` and deny over `forward`, and the Windows-only
-tests at `-test.cpu=1,2`, including `TestWindowsOwnPortVerification` in
-`internal/svc/cxport_windows_test.go`).
+tests at `-test.cpu=1,2` on the client itself).
 
 ## 13. For the security review
 
