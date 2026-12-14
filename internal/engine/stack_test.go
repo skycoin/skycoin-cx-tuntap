@@ -305,15 +305,19 @@ func TestAPacketOfTheMachineCrossesTheStackAndItsAnswerComesBack(t *testing.T) {
 	})
 
 	// What the stack does not carry crosses nothing: it is not in the
-	// table, and nothing comes back for it. So it is for an address of
-	// the network of the adapter: the stack sends nothing on there.
-	// It is dialed for neither.
-	// The machine says that it got the data: nothing of that connection
-	// comes again.
+	// table, and nothing comes back for it (non-echo ICMP, adapter broadcast).
+	// A TCP SYN to another address of the adapter network (10.10.0.3) IS
+	// carried to Decide in part 4 (so CX can process or forward it), is never
+	// dialed on accept, and gets a TCP reset with verdict deny.
 	adapter.Outbound <- segment(me, web, 40000, 80, first+6, start+6, 0x10, nil)
 	time.Sleep(100 * time.Millisecond)
 	before := len(sent())
 	adapter.Outbound <- icmpOf(me, web)
+	adapter.Outbound <- segment(me, netip.MustParseAddr("10.10.0.255"), 40003, 80, first, 0, 0x02, nil)
+	time.Sleep(200 * time.Millisecond)
+	for _, raw := range sent()[before:] {
+		t.Errorf("something came back for what crosses nothing: % x", raw)
+	}
 	adapter.Outbound <- segment(me, lan, 40002, 80, first, 0, 0x02, nil)
 	time.Sleep(300 * time.Millisecond)
 	te.mu.Lock()
@@ -335,13 +339,13 @@ func TestAPacketOfTheMachineCrossesTheStackAndItsAnswerComesBack(t *testing.T) {
 			t.Errorf("the table has no line %q: %v", line, said)
 		}
 	}
-	for _, line := range []string{"icmp", "10.10.0.3"} {
+	for _, line := range []string{"icmp", "10.10.0.255"} {
 		if hasLine(said, line) {
 			t.Errorf("the table has %q, which crosses nothing: %v", line, said)
 		}
 	}
-	for _, raw := range sent()[before:] {
-		t.Errorf("something came back for what crosses nothing: % x", raw)
+	if !hasLine(said, "deny out tcp 10.10.0.2:40002->10.10.0.3:80") {
+		t.Errorf("10.10.0.3 was not refused as deny (accept has nowhere to go in the adapter network): %v", said)
 	}
 }
 

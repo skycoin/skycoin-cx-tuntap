@@ -33,10 +33,22 @@ const (
 	// lists do not name (M-Fixing, part 3, section 4.3). One instance
 	// that has it runs at a time.
 	ControlDecide = "decide"
+	// ControlForward: the program that decides may answer "forward
+	// <address> <port>" (M-Fixing, part 4, section 5.2). Requires decide.
+	ControlForward = "forward"
+	// ControlProcess: the program that decides may answer "process <own
+	// port>" (M-Fixing, part 4, section 5.1). Requires decide.
+	ControlProcess = "process"
+	// ControlPorts: the program may open, close and list ports at the
+	// address of tuntap (M-Fixing, part 4, section 5.3). Needs no decide.
+	ControlPorts = "ports"
 )
 
 // controlWords are the words, in the order in which they are said.
-var controlWords = []string{ControlStatus, ControlLists, ControlTunnel, ControlDecide}
+var controlWords = []string{
+	ControlStatus, ControlLists, ControlTunnel, ControlDecide,
+	ControlForward, ControlProcess, ControlPorts,
+}
 
 // The limits of the commands.
 const (
@@ -64,6 +76,9 @@ const (
 type Command struct {
 	// Instance is the name of the instance that asked.
 	Instance string
+	// ProcID identifies the running process of the instance that asked, so
+	// what it opens is tied to that process alone and closes when it ends.
+	ProcID uint64
 	// May are the words of the control of the instance: what it may ask.
 	May []string
 	// Text is the command, without the prefix: plain text of at most
@@ -89,6 +104,7 @@ const (
 // (serve).
 type asker struct {
 	name     string
+	procID   uint64
 	may      []string
 	in       *input
 	commands chan string
@@ -104,8 +120,8 @@ type asker struct {
 	saidAt  time.Time
 }
 
-func newAsker(name string, may []string, in *input, logf func(string, ...any)) *asker {
-	return &asker{name: name, may: may, in: in, logf: logf,
+func newAsker(name string, procID uint64, may []string, in *input, logf func(string, ...any)) *asker {
+	return &asker{name: name, procID: procID, may: may, in: in, logf: logf,
 		commands: make(chan string, commandsWaiting),
 		tokens:   commandsAtOnce, last: time.Now()}
 }
@@ -185,7 +201,7 @@ func (m *Manager) serve(a *asker) {
 			}
 			answer := answerNoControl
 			if m.opts.Control != nil {
-				answer = m.opts.Control(Command{Instance: a.name, May: a.may, Text: command})
+				answer = m.opts.Control(Command{Instance: a.name, ProcID: a.procID, May: a.may, Text: command})
 			}
 			if !validAnswer(answer) {
 				m.log.Printf("cx %s: the answer to %q was no line of at most %d bytes "+

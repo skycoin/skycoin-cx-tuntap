@@ -17,7 +17,7 @@ import (
 // brings a file of the old version to the new one (playbook, section 5.5).
 // That step is in ParseConfig: it reads every version from
 // firstConfigVersion on.
-const ConfigVersion = 13
+const ConfigVersion = 14
 
 // firstConfigVersion is the oldest version of config.json that this
 // program reads. Version 1 is that of M1 and M2: it has no lists, so a
@@ -51,7 +51,10 @@ const ConfigVersion = 13
 // the control of a CX instance, and "cx.ask_ms", the time limit of the
 // answer of a program that decides: a file of version 12 or older is read
 // as it is, for it has neither; an instance without the word decides
-// nothing, and the time limit is 2 s then.
+// nothing, and the time limit is 2 s then. Version 14 (M-Fixing, part 4)
+// adds the words "forward", "process" and "ports" of the control of a CX
+// instance: a file of version 13 or older is read as it is, for it has
+// none of them.
 const firstConfigVersion = 1
 
 // firstNoTunnelVersion is the first version whose file says nothing of a

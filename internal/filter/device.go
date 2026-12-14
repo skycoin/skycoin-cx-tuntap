@@ -108,7 +108,13 @@ func (d *Device) DecideConnections() { d.byConnection.Store(true) }
 // the same connection said is changed. It is asked where the connection is
 // taken, and again when the lists changed and the decision stands.
 func (d *Device) Decided(k Key, allow bool, by string) {
-	d.table.decided(k.key2(), allow, by, time.Now())
+	d.DecidedTo(k, allow, by, "")
+}
+
+// DecidedTo is Decided with where a forwarded, processed or open-port
+// connection went (M-Fixing, part 4, section 4.6).
+func (d *Device) DecidedTo(k Key, allow bool, by, to string) {
+	d.table.decided(k.key2(), allow, by, to, time.Now())
 }
 
 // Verdicts says what the lists of the moment say of one end of a

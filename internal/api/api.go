@@ -172,10 +172,14 @@ type Conn struct {
 	// Verdict is what the lists did with the packets: "allow" or "deny".
 	Verdict string `json:"verdict"`
 	// By is who decided of the connection, when somebody did: "allow",
-	// "deny", "default", or the name of the instance that decides. It is
-	// left out when the filter decided by packet, as before M-Fixing,
-	// part 3.
+	// "deny", "default", or the name of the instance that decides or opened
+	// the port. It is left out when the filter decided by packet, as before
+	// M-Fixing, part 3.
 	By string `json:"by,omitempty"`
+	// To is where the connection went when it was forwarded or processed
+	// (including open ports), as "192.0.2.7:8443" or "127.0.0.1:7007"
+	// (M-Fixing, part 4, section 4.6). Left out otherwise.
+	To string `json:"to,omitempty"`
 	// Direction is the way the packets went: "out" when they left the
 	// machine, "in" when they arrived.
 	Direction string `json:"direction"`

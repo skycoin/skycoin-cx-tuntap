@@ -159,7 +159,10 @@ func (e *Engine) Conns() []api.Conn {
 			ICMP:      c.ICMPText(),
 			// By is who decided (M-Fixing, section 4.6): the allow list,
 			// the deny list, the default, or the name of the instance.
+			// To is where a forwarded, processed or open-port connection
+			// went (part 4).
 			By:        c.By,
+			To:        c.To,
 			FirstSeen: c.FirstSeen.UTC().Format(time.RFC3339),
 			LastSeen:  c.LastSeen.UTC().Format(time.RFC3339),
 			Packets:   c.Packets,

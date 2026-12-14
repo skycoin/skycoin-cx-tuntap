@@ -69,13 +69,17 @@ type Options struct {
 	// from the one of IPv6 (unreachable6).
 	Local []netip.Addr
 	// Adapter is the network of the adapter, as the routes of the file
-	// have it next to the route to everything. A packet to an address of
-	// it is not sent on (S6-01): sent on, it would go back into the
-	// adapter from the socket of the stack itself. Under capture the
-	// routes of the file have the route to everything, so the engine
-	// passes the network alone and not the routes (M-Fixing, section
-	// 2.2).
+	// have it next to the route to everything. Nothing is dialed into it
+	// (S6-01): dialed, it would go back into the adapter from the socket of
+	// the stack itself. Under capture the routes of the file have the route
+	// to everything, so the engine passes the network alone and not the
+	// routes (M-Fixing, section 2.2).
 	Adapter []netip.Prefix
+	// Tuntap are the addresses of tuntap itself in the adapter networks
+	// (such as 10.10.0.1 and fd00::1; M-Fixing, part 4, section 5.3). At
+	// these addresses only open ports answer (OpenPort), and closed ports
+	// are refused at once without asking Decide.
+	Tuntap []netip.Addr
 	// MTU is the largest packet of the adapter.
 	MTU uint32
 	// Dial dials the internet for a connection. The default is the dialer
@@ -120,6 +124,11 @@ type Options struct {
 	// to the CX manager, which asks the program that decides. nil: every
 	// connection is made, as before part 3.
 	Decide func(Question) Answer
+	// OpenPort is asked for TCP and UDP connections to an address in Tuntap
+	// (M-Fixing, part 4, section 5.3). It checks the deny list and the open
+	// ports table and returns ActionProcess for an open port or ActionBlock
+	// otherwise (never asks the decider). nil: no open ports.
+	OpenPort func(Question) Answer
 	// Ended says that the connection of the question ended, however it
 	// ended: made and gone, blocked, or closed by Cancel. It is said once
 	// for each question that Decide was asked. The engine takes the
@@ -563,17 +572,32 @@ func (l *Local) toInternet(packet []byte) {
 	if !ok {
 		return
 	}
-	if !dst.IsGlobalUnicast() || broadcast(dst, nil) || l.inAdapter(dst) {
+	if !dst.IsGlobalUnicast() || broadcast(dst, nil) {
 		// For nobody in particular, or for nowhere (a broadcast, the
 		// loopback, a link-local address): nothing is asked of the
 		// internet. Go takes a directed broadcast of IPv4 for a unicast
 		// address (S6-16): on a machine of the test of M6 the table
-		// showed the discovery packets of a client as passed. For the
-		// network of the adapter: it is not sent on (S6-01, see
-		// Options.Adapter).
+		// showed the discovery packets of a client as passed.
 		return
 	}
 	if fragment, udp := fragmentOf(packet); fragment && !udp {
+		return
+	}
+	if l.inAdapter(dst) {
+		// Inside the network of the adapter (M-Fixing, part 4): tuntap's
+		// own addresses answer open ports (section 5.3), and other non-local
+		// non-broadcast addresses are asked of the lists and the decider
+		// (where process/forward work and accept is refused without dialing).
+		// Pings are never carried, and no way to the IPv6 internet is needed.
+		if !l.adapterPacketOK(dst, protocol, packet) {
+			return
+		}
+		pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{
+			Payload: buffer.MakeWithData(slices.Clone(packet)),
+		})
+		pkt.NetworkProtocolNumber = protocol
+		l.link.InjectInbound(protocol, pkt)
+		pkt.DecRef()
 		return
 	}
 	if protocol == ipv6.ProtocolNumber && l.noWay6(dst) {
@@ -671,6 +695,31 @@ func (l *Local) forbidden(dst netip.Addr) bool {
 	return !known || broadcast(dst, casts) || slices.Contains(own, dst)
 }
 
+// forbiddenForward says whether dst cannot be the target of a "forward"
+// answer (section 5.2): unspecified, multicast, link-local, broadcast,
+// in the network of the adapter, or an address of this machine outside the
+// loopback. Loopback (127.0.0.0/8 except .255, and ::1) is permitted.
+func (l *Local) forbiddenForward(dst netip.Addr) bool {
+	if !dst.IsValid() || dst.Zone() != "" || dst.Is4In6() ||
+		dst.IsUnspecified() || dst.IsMulticast() || dst.IsLinkLocalUnicast() ||
+		l.inAdapter(dst) {
+		return true
+	}
+	if dst.IsLoopback() {
+		return broadcast(dst, nil)
+	}
+	if !dst.IsGlobalUnicast() {
+		return true
+	}
+	own, casts, known := l.ownNow()
+	return !known || broadcast(dst, casts) || slices.Contains(own, dst.Unmap())
+}
+
+// canForward reports whether dst is permitted as a "forward" target.
+func (l *Local) canForward(dst netip.Addr) bool {
+	return !l.forbiddenForward(dst)
+}
+
 // inAdapter says whether dst is in the network of the adapter
 // (Options.Adapter). An address of IPv4 written as one of IPv6 is taken as
 // the address of IPv4 it is.
@@ -682,6 +731,59 @@ func (l *Local) inAdapter(dst netip.Addr) bool {
 		}
 	}
 	return false
+}
+
+// isLocal says whether dst is one of this machine's own addresses on the
+// adapter (Options.Local).
+func (l *Local) isLocal(dst netip.Addr) bool {
+	return slices.Contains(l.opts.Local, dst.Unmap())
+}
+
+// isTuntap says whether dst is one of tuntap's own addresses in the adapter
+// network(s), where open ports of CX programs answer (section 5.3).
+func (l *Local) isTuntap(dst netip.Addr) bool {
+	return slices.Contains(l.opts.Tuntap, dst.Unmap())
+}
+
+// isAdapterBroadcast says whether dst is the directed broadcast address of
+// any IPv4 prefix in Options.Adapter.
+func (l *Local) isAdapterBroadcast(dst netip.Addr) bool {
+	dst = dst.Unmap()
+	if !dst.Is4() {
+		return false
+	}
+	dst4 := binary.BigEndian.Uint32(dst.AsSlice())
+	for _, p := range l.opts.Adapter {
+		if !p.IsValid() || !p.Addr().Is4() || p.Bits() < 1 || p.Bits() > 30 {
+			continue
+		}
+		if !p.Contains(dst) {
+			continue
+		}
+		mask := uint32(0xffffffff) << (32 - p.Bits())
+		base := binary.BigEndian.Uint32(p.Masked().Addr().AsSlice())
+		if dst4 == (base | ^mask) {
+			return true
+		}
+	}
+	return false
+}
+
+// adapterPacketOK says whether a packet to an address inside Options.Adapter
+// is carried by the stack (M-Fixing, part 4). Pings, the machine's own
+// adapter address, and adapter broadcasts are never carried. Tuntap's own
+// addresses require OpenPort; other adapter addresses require Decide.
+func (l *Local) adapterPacketOK(dst netip.Addr, protocol tcpip.NetworkProtocolNumber, packet []byte) bool {
+	if l.isLocal(dst) || l.isAdapterBroadcast(dst) {
+		return false
+	}
+	if isPing(protocol, packet) || !isTCPOrUDP(protocol, packet) {
+		return false
+	}
+	if l.isTuntap(dst) {
+		return l.opts.OpenPort != nil
+	}
+	return l.opts.Decide != nil
 }
 
 // ownNow is the addresses of the machine outside the adapter and the
@@ -1203,7 +1305,17 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 			l.leave()
 		}
 	}()
-	if l.forbidden(dst.Addr()) {
+	inAd := l.inAdapter(dst.Addr())
+	if inAd {
+		if l.isLocal(dst.Addr()) || l.isAdapterBroadcast(dst.Addr()) {
+			r.Complete(true)
+			return
+		}
+		if l.opts.Decide == nil && l.opts.OpenPort == nil {
+			r.Complete(true)
+			return
+		}
+	} else if l.forbidden(dst.Addr()) {
 		l.limitedLog("forward: %s was asked for, which is not reached by this way", dst)
 		r.Complete(true)
 		return
@@ -1212,7 +1324,35 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 		r.Complete(true)
 		return
 	}
+	if l.isTuntap(dst.Addr()) {
+		if l.opts.OpenPort == nil {
+			r.Complete(true)
+			l.release(dst.Addr())
+			return
+		}
+		closer := &tcpCloser{req: r}
+		q := Question{
+			ID: l.ids.new(), Proto: ProtoTCP,
+			Src: src.Addr(), SrcPort: src.Port(),
+			Dst: dst.Addr(), DstPort: dst.Port(),
+			Cancel: closer.Cancel,
+		}
+		answer := l.opts.OpenPort(q)
+		if answer.action() != ActionProcess || closer.canceled() {
+			closer.Cancel()
+			l.release(dst.Addr())
+			l.sayEnded(q)
+			return
+		}
+		piped = l.connectProcessTCP(r, dst, closer, q, answer)
+		return
+	}
 	if l.opts.Decide == nil {
+		if inAd {
+			r.Complete(true)
+			l.release(dst.Addr())
+			return
+		}
 		client := l.makeTCP(r, dst, nil)
 		if client == nil {
 			return
@@ -1234,14 +1374,45 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 		ID: l.ids.new(), Proto: ProtoTCP,
 		Src: src.Addr(), SrcPort: src.Port(),
 		Dst: dst.Addr(), DstPort: dst.Port(),
-		Cancel: closer.Cancel,
+		CanForward: l.canForward,
+		Cancel:     closer.Cancel,
 	}
 	answer := l.opts.Decide(q)
-	if !answer.Allow || closer.canceled() {
+	act := answer.action()
+	if act == ActionBlock || closer.canceled() {
 		// Blocked, or the lists changed while the answer was on its way,
 		// and the connection was closed: it says no with a reset, so that
 		// the program of the machine reads "refused" at once (section
 		// 4.6).
+		closer.Cancel()
+		l.release(dst.Addr())
+		l.sayEnded(q)
+		return
+	}
+	var target netip.AddrPort
+	switch act {
+	case ActionAccept:
+		if inAd || l.forbidden(dst.Addr()) {
+			l.limitedLog("forward: %s is in the network of the adapter; accept has nowhere to go", dst)
+			closer.Cancel()
+			l.release(dst.Addr())
+			l.sayEnded(q)
+			return
+		}
+		target = dst
+	case ActionForward:
+		if !answer.Target.IsValid() || answer.Target.Port() == 0 || l.forbiddenForward(answer.Target.Addr()) {
+			l.limitedLog("forward: refusing forward target %s", answer.Target)
+			closer.Cancel()
+			l.release(dst.Addr())
+			l.sayEnded(q)
+			return
+		}
+		target = answer.Target
+	case ActionProcess:
+		piped = l.connectProcessTCP(r, dst, closer, q, answer)
+		return
+	default:
 		closer.Cancel()
 		l.release(dst.Addr())
 		l.sayEnded(q)
@@ -1259,8 +1430,112 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 		defer l.leave()
 		defer closer.gone()
 		defer l.sayEnded(q)
-		l.pipe(closer, client, dst)
+		l.pipe(closer, client, target)
 	}()
+}
+
+// loopbackV4 is 127.0.0.1, the loopback address on which a CX program
+// listens for ActionProcess connections (sections 5.1 and 5.3).
+var loopbackV4 = netip.AddrFrom4([4]byte{127, 0, 0, 1})
+
+// connectProcessTCP connects an ActionProcess TCP connection to
+// 127.0.0.1:<ownPort>, verifies port ownership both before Dial and of the
+// established peer socket after Dial before completing the client handshake
+// or copying any bytes (section 5.1), sends the "process <number> <port>"
+// notice when requested, and spawns the copy worker. Returns true if the
+// worker took ownership of the flow slot (l.leave).
+func (l *Local) connectProcessTCP(r *tcp.ForwarderRequest, dst netip.AddrPort,
+	closer *tcpCloser, q Question, answer Answer) bool {
+	if !answer.Target.IsValid() || answer.Target.Addr().Unmap() != loopbackV4 ||
+		answer.Target.Port() == 0 || answer.VerifyListener == nil || answer.VerifyTCPPeer == nil {
+		closer.Cancel()
+		l.release(dst.Addr())
+		l.sayEnded(q)
+		return false
+	}
+	if !answer.VerifyListener() || closer.canceled() {
+		closer.Cancel()
+		l.release(dst.Addr())
+		l.sayEnded(q)
+		return false
+	}
+	ctx, cancel := context.WithTimeout(l.ctx, dialTimeout)
+	upstream, err := l.opts.Dial(ctx, "tcp4", answer.Target)
+	cancel()
+	if err != nil || closer.canceled() {
+		if upstream != nil {
+			upstream.Close()
+		}
+		if err != nil {
+			l.limitedLog("forward: could not reach CX listener %s: %v", answer.Target, err)
+		}
+		closer.Cancel()
+		l.release(dst.Addr())
+		l.sayEnded(q)
+		return false
+	}
+	localPort, ok := localPortOf(upstream.LocalAddr())
+	if !ok || !answer.VerifyTCPPeer(localPort) || closer.canceled() {
+		l.limitedLog("forward: refusing process to %s: port owner changed or not verified", answer.Target)
+		upstream.Close()
+		closer.Cancel()
+		l.release(dst.Addr())
+		l.sayEnded(q)
+		return false
+	}
+	closer.dialing(upstream)
+	if closer.canceled() || !l.track(upstream) {
+		upstream.Close()
+		closer.Cancel()
+		l.release(dst.Addr())
+		l.sayEnded(q)
+		return false
+	}
+	if answer.OnProcess != nil {
+		answer.OnProcess(localPort)
+	}
+	client := l.makeTCP(r, dst, closer)
+	if client == nil {
+		l.untrack(upstream)
+		upstream.Close()
+		closer.gone()
+		l.sayEnded(q)
+		return false
+	}
+	l.workers.Add(1)
+	go func() {
+		defer l.workers.Done()
+		defer l.leave()
+		defer closer.gone()
+		defer l.sayEnded(q)
+		defer l.untrack(upstream)
+		defer upstream.Close()
+		defer client.Close()
+		l.pipeJoined(client, upstream)
+	}()
+	return true
+}
+
+// localPortOf extracts the local port of an OS socket address.
+func localPortOf(addr net.Addr) (uint16, bool) {
+	if addr == nil {
+		return 0, false
+	}
+	switch a := addr.(type) {
+	case *net.TCPAddr:
+		if a != nil && a.Port > 0 && a.Port <= 65535 {
+			return uint16(a.Port), true
+		}
+	case *net.UDPAddr:
+		if a != nil && a.Port > 0 && a.Port <= 65535 {
+			return uint16(a.Port), true
+		}
+	}
+	ap, err := netip.ParseAddrPort(addr.String())
+	if err == nil && ap.Port() != 0 {
+		return ap.Port(), true
+	}
+	return 0, false
 }
 
 // makeTCP makes the client end of a connection of TCP that was allowed,
@@ -1299,15 +1574,15 @@ func (l *Local) makeTCP(r *tcp.ForwarderRequest, dst netip.AddrPort,
 // for TCPIdle. closer is what closes the connection from outside, and
 // what is told of the end to the internet, so that a close from outside
 // closes both; nil is none.
-func (l *Local) pipe(closer *tcpCloser, client *gonet.TCPConn, dst netip.AddrPort) {
+func (l *Local) pipe(closer *tcpCloser, client *gonet.TCPConn, target netip.AddrPort) {
 	defer client.Close()
 	ctx, cancel := context.WithTimeout(l.ctx, dialTimeout)
-	upstream, err := l.opts.Dial(ctx, network("tcp", dst.Addr()), dst)
+	upstream, err := l.opts.Dial(ctx, network("tcp", target.Addr()), target)
 	cancel()
 	if err != nil {
-		l.limitedLog("forward: the internet is not reached for %s: %v", dst, err)
-		if dst.Addr().Is6() && !dst.Addr().Is4In6() {
-			l.lose6(dst.Addr())
+		l.limitedLog("forward: the internet is not reached for %s: %v", target, err)
+		if target.Addr().Is6() && !target.Addr().Is4In6() && !target.Addr().IsLoopback() {
+			l.lose6(target.Addr())
 		}
 		return
 	}
@@ -1321,6 +1596,12 @@ func (l *Local) pipe(closer *tcpCloser, client *gonet.TCPConn, dst netip.AddrPor
 		l.untrack(upstream)
 		upstream.Close()
 	}()
+	l.pipeJoined(client, upstream)
+}
+
+// pipeJoined copies data in both directions between client and upstream until
+// both sides close or nothing crosses for TCPIdle.
+func (l *Local) pipeJoined(client *gonet.TCPConn, upstream net.Conn) {
 	// Only data keeps the connection: a packet that carries none, as one
 	// that asks whether the other is still there, does not (S6-07).
 	idle := time.AfterFunc(l.opts.TCPIdle, func() {
@@ -1396,7 +1677,13 @@ func (l *Local) acceptUDP(r *udp.ForwarderRequest) bool {
 	if !okDst || !okSrc || !l.enter() {
 		return true
 	}
-	if l.forbidden(dst.Addr()) {
+	if l.inAdapter(dst.Addr()) {
+		if l.isLocal(dst.Addr()) || l.isAdapterBroadcast(dst.Addr()) ||
+			(l.opts.Decide == nil && l.opts.OpenPort == nil) {
+			l.leave()
+			return true
+		}
+	} else if l.forbidden(dst.Addr()) {
 		// The place it took is given back (S6-06): kept, 4096 packets
 		// to a forbidden address took every place for good.
 		l.leave()
@@ -1427,11 +1714,12 @@ func (l *Local) acceptUDP(r *udp.ForwarderRequest) bool {
 	return true
 }
 
-// relayUDP carries a flow of UDP between the program and the internet,
-// until neither sends for a while. The question of the flow is asked
-// first, and the first datagrams of the flow are kept while the answer
-// waits: at most 8 of them, and what comes beyond is dropped; the queue
-// of the endpoint holds what waits behind them (section 4.5).
+// relayUDP carries a flow of UDP between the program and the internet (or a
+// forwarded destination or a CX program on loopback), until neither sends for
+// a while. The question of the flow is asked first, and the first datagrams
+// of the flow are kept while the answer waits: at most 8 of them, and what
+// comes beyond is dropped; the queue of the endpoint holds what waits behind
+// them (section 4.5).
 func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 	defer client.Close()
 
@@ -1442,11 +1730,44 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 	// It is nil for a stack that decides of nothing: the relay reads the
 	// client itself then, as it did before part 3.
 	var (
-		kept    chan datagramOfFlow
-		decided atomic.Bool
-		asked   Question
+		kept      chan datagramOfFlow
+		decided   atomic.Bool
+		canceled  atomic.Bool
+		asked     Question
+		answer    Answer
+		target    = dst
+		isProcess bool
 	)
-	if l.opts.Decide != nil {
+	inAd := l.inAdapter(dst.Addr())
+	if l.isTuntap(dst.Addr()) {
+		if l.opts.OpenPort == nil {
+			return
+		}
+		kept = make(chan datagramOfFlow, keptDatagrams)
+		l.workers.Add(1)
+		go func() {
+			defer l.workers.Done()
+			l.readFlow(client, kept, &decided)
+		}()
+		asked = Question{
+			ID: l.ids.new(), Proto: ProtoUDP,
+			Src: src.Addr(), SrcPort: src.Port(),
+			Dst: dst.Addr(), DstPort: dst.Port(),
+			Cancel: sync.OnceFunc(func() {
+				canceled.Store(true)
+				client.Close()
+			}),
+		}
+		answer = l.opts.OpenPort(asked)
+		if answer.action() != ActionProcess || canceled.Load() {
+			l.sayEnded(asked)
+			return
+		}
+		target = answer.Target
+		isProcess = true
+		decided.Store(true)
+		defer l.sayEnded(asked)
+	} else if l.opts.Decide != nil {
 		kept = make(chan datagramOfFlow, keptDatagrams)
 		l.workers.Add(1)
 		go func() {
@@ -1458,34 +1779,89 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 			ID: l.ids.new(), Proto: ProtoUDP,
 			Src: src.Addr(), SrcPort: src.Port(),
 			Dst: dst.Addr(), DstPort: dst.Port(),
-			Cancel: sync.OnceFunc(func() { client.Close() }),
+			CanForward: l.canForward,
+			Cancel: sync.OnceFunc(func() {
+				canceled.Store(true)
+				client.Close()
+			}),
 		}
 		// At most 64 flows wait (section 4.5). Without a place, the
 		// question is asked bounded, and is answered at once.
 		asked.Bounded = !l.beginUDPWait()
-		answer := l.opts.Decide(asked)
+		answer = l.opts.Decide(asked)
 		if !asked.Bounded {
 			l.endUDPWait()
 		}
-		if !answer.Allow {
+		act := answer.action()
+		if canceled.Load() || act == ActionBlock {
 			l.sayEnded(asked)
 			return // the close of the client ends the reader
 		}
+		switch act {
+		case ActionAccept:
+			if inAd || l.forbidden(dst.Addr()) {
+				l.sayEnded(asked)
+				return
+			}
+			target = dst
+		case ActionForward:
+			if !answer.Target.IsValid() || answer.Target.Port() == 0 || l.forbiddenForward(answer.Target.Addr()) {
+				l.sayEnded(asked)
+				return
+			}
+			target = answer.Target
+		case ActionProcess:
+			target = answer.Target
+			isProcess = true
+		default:
+			l.sayEnded(asked)
+			return
+		}
 		decided.Store(true)
 		defer l.sayEnded(asked)
+	} else if inAd {
+		return
 	}
-	family := &net.UDPAddr{IP: net.IPv4zero}
-	if dst.Addr().Is6() {
+
+	if isProcess {
+		if !target.IsValid() || target.Addr().Unmap() != loopbackV4 || target.Port() == 0 ||
+			answer.VerifyListener == nil || !answer.VerifyListener() {
+			return
+		}
+	}
+
+	var family *net.UDPAddr
+	switch {
+	case target.Addr().IsLoopback() && target.Addr().Is4():
+		family = &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}
+	case target.Addr().IsLoopback():
+		family = &net.UDPAddr{IP: net.IPv6loopback}
+	case target.Addr().Is6():
 		family = &net.UDPAddr{IP: net.IPv6zero}
+	default:
+		family = &net.UDPAddr{IP: net.IPv4zero}
 	}
 	// The socket takes the port that the system gives, and never that of
 	// the program: the program would say which port of the machine is
 	// taken by the stack, and could take one that a service of the
 	// machine needs, or read what the internet sends to it (S6-16).
-	backend, err := l.opts.ListenPacket(network("udp", dst.Addr()), family, dst.Addr())
+	backend, err := l.opts.ListenPacket(network("udp", target.Addr()), family, target.Addr())
 	if err != nil {
-		l.limitedLog("forward: no socket for the UDP flow from %s to %s: %v", src, dst, err)
+		l.limitedLog("forward: no socket for the UDP flow from %s to %s: %v", src, target, err)
 		return
+	}
+	if isProcess {
+		// Re-check ownership after opening the backend socket and before any
+		// datagram is sent, in case the UDP port changed owner (section 5.1).
+		if canceled.Load() || !answer.VerifyListener() {
+			backend.Close()
+			return
+		}
+		if answer.OnProcess != nil {
+			if localPort, ok := localPortOf(backend.LocalAddr()); ok {
+				answer.OnProcess(localPort)
+			}
+		}
 	}
 	if !l.track(backend) {
 		return
@@ -1494,7 +1870,7 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 	defer backend.Close()
 
 	idle := udpIdle
-	if dst.Port() == 53 {
+	if dst.Port() == 53 || target.Port() == 53 {
 		idle = dnsIdle
 	}
 	// A packet in either way starts the time anew.
@@ -1505,7 +1881,7 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 	defer timer.Stop()
 	extend := func() { timer.Reset(idle) }
 
-	to := net.UDPAddrFromAddrPort(dst)
+	to := net.UDPAddrFromAddrPort(target)
 	from := net.UDPAddrFromAddrPort(src)
 	done := make(chan struct{}, 2)
 	// Each way reads into a buffer of its own (S6-09): with one for both,
@@ -1532,6 +1908,11 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 		// What was kept while the question waited goes on first, and what
 		// the reader hands over after it.
 		for dg := range kept {
+			if isProcess && !answer.VerifyListener() {
+				// Port changed owner mid-flow: stop sending immediately.
+				client.Close()
+				return
+			}
 			if _, err := backend.WriteTo(dg.data, to); err != nil {
 				return
 			}
@@ -1555,7 +1936,7 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 				continue
 			}
 			a, ok := netip.AddrFromSlice(got.IP)
-			if !ok || a.Unmap() != dst.Addr() || got.Port != int(dst.Port()) {
+			if !ok || a.Unmap() != target.Addr().Unmap() || got.Port != int(target.Port()) {
 				continue
 			}
 			if _, err := client.WriteTo(data, from); err != nil {

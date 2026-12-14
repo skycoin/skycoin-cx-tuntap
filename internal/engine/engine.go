@@ -254,6 +254,14 @@ type Engine struct {
 	askLogMu  sync.Mutex
 	askCount  int
 	askSaidAt time.Time
+
+	// Open ports of CX programs (ports.go, part 4, section 5.3).
+	portsMu sync.Mutex
+	ports   map[portKey]openPort
+	// checkListener and checkTCPPeer check loopback port ownership for an
+	// instance (section 5.1). nil uses e.cx.OwnsListener / e.cx.OwnsTCPPeer.
+	checkListener func(instance string, procID uint64, proto string, port uint16) (bool, error)
+	checkTCPPeer  func(instance string, procID uint64, ownPort, clientPort uint16) (bool, error)
 }
 
 // New returns the engine of opts.
@@ -303,7 +311,9 @@ func New(opts Options) (*Engine, error) {
 		// What a program asks is done here, by what does it for the CLI
 		// (cxcontrol.go).
 		Control: e.control,
-		Logger:  opts.Logger,
+		// Open ports of a CX process close as soon as it ends (ports.go).
+		OnEnd:  e.closeInstancePorts,
+		Logger: opts.Logger,
 	})
 	if err != nil {
 		return nil, err
@@ -955,9 +965,10 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 // the lists, and then the instance that decides.
 func (e *Engine) stackOptions(cfg state.Config) forward.Options {
 	return forward.Options{
-		Local: cfg.Addresses(), Adapter: cfg.AdapterNetworks(), MTU: uint32(cfg.MTU),
+		Local: cfg.Addresses(), Adapter: cfg.AdapterNetworks(),
+		Tuntap: cfg.TuntapAddresses(), MTU: uint32(cfg.MTU),
 		Routes: e.opts.Routes6, Logf: e.log.Printf,
-		Decide: e.decide, Ended: e.forgot}
+		Decide: e.decide, OpenPort: e.openPort, Ended: e.forgot}
 }
 
 // releaseUnlessStaying takes the lock off after an "up" that failed, when

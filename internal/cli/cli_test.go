@@ -482,3 +482,44 @@ func TestAParsedCommandRunsAsTheCommandLineDoes(t *testing.T) {
 		}
 	}
 }
+
+func TestConnsShowsWhereForwardAndProcessWent(t *testing.T) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	var out strings.Builder
+	err := printConns(&out, []api.Conn{
+		{
+			Verdict: api.VerdictAllow, By: "fwd", To: "192.0.2.7:8443",
+			Direction: api.DirectionOut, Protocol: "tcp",
+			Src: "10.10.0.2", SrcPort: 50001, Dst: "10.10.0.9", DstPort: 80,
+			FirstSeen: now, LastSeen: now, Packets: 4, Bytes: 320,
+		},
+		{
+			Verdict: api.VerdictAllow, By: "proc", To: "127.0.0.1:7007",
+			Direction: api.DirectionOut, Protocol: "tcp",
+			Src: "10.10.0.2", SrcPort: 50002, Dst: "10.10.0.9", DstPort: 8080,
+			FirstSeen: now, LastSeen: now, Packets: 6, Bytes: 512,
+		},
+		{
+			Verdict: api.VerdictAllow, By: "allow",
+			Direction: api.DirectionOut, Protocol: "tcp",
+			Src: "10.10.0.2", SrcPort: 50003, Dst: "203.0.113.5", DstPort: 443,
+			FirstSeen: now, LastSeen: now, Packets: 2, Bytes: 120,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	for _, want := range []string{
+		"10.10.0.9:80 -> 192.0.2.7:8443",
+		"10.10.0.9:8080 -> 127.0.0.1:7007",
+		"203.0.113.5:443",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("conns output missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "203.0.113.5:443 ->") {
+		t.Errorf("plain accepted connection unexpectedly printed arrow:\n%s", text)
+	}
+}

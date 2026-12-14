@@ -278,7 +278,7 @@ func TestTheOrderOfTheDecision(t *testing.T) {
 		// number that fits is of the manager (ask_test.go there).
 		filled := 0
 		for {
-			name, answers := te.e.cx.Ask("out udp 10.10.0.2 53000 203.0.113.5 53")
+			name, _, _, answers := te.e.cx.Ask("out udp 10.10.0.2 53000 203.0.113.5 53")
 			if name == "" {
 				break
 			}
@@ -298,7 +298,7 @@ func TestTheOrderOfTheDecision(t *testing.T) {
 		// asks go on until five of them were refused one after another.
 		rejections := 0
 		for rejections < 5 {
-			if name, _ := te.e.cx.Ask("out udp 10.10.0.2 53000 203.0.113.5 53"); name == "" {
+			if name, _, _, _ := te.e.cx.Ask("out udp 10.10.0.2 53000 203.0.113.5 53"); name == "" {
 				rejections++
 				// The manager may write what waits and make room: the
 				// pause says whether the pipe is full.
@@ -307,7 +307,7 @@ func TestTheOrderOfTheDecision(t *testing.T) {
 				rejections = 0
 			}
 		}
-		probe, _ := te.e.cx.Ask("out udp 10.10.0.2 53998 203.0.113.5 53")
+		probe, _, _, _ := te.e.cx.Ask("out udp 10.10.0.2 53998 203.0.113.5 53")
 		if probe != "" {
 			t.Fatalf("the queue of the questions took one more; the pipe is not full")
 		}
@@ -587,7 +587,7 @@ func TestTheProcessThatDecidesEnds(t *testing.T) {
 	te := deciderOf(t, "deaf")
 
 	// A question that waits, as a connection asks one.
-	name, answers := te.e.cx.Ask("out udp 10.10.0.2 53000 203.0.113.5 53")
+	name, _, _, answers := te.e.cx.Ask("out udp 10.10.0.2 53000 203.0.113.5 53")
 	if name == "" {
 		t.Fatal("the instance that decides was not asked")
 	}

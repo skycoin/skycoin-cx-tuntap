@@ -1,0 +1,140 @@
+package main
+
+import "sys/net"
+import "sys/os"
+import "sys/string"
+
+var line [4096]ui8
+var buf [1024]ui8
+
+// argument reads the argument of the program at index as a string.
+func argument(index i32) (text str) {
+	var raw [64]ui8
+	var bytes []ui8
+	var length i32
+	var i i32
+	length = os.ArgRead(index, raw)
+	bytes = []ui8{}
+	for i = 0; i < length; i++ {
+		bytes = append(bytes, raw[i])
+	}
+	text = string.StringOfBytes(bytes)
+}
+
+// writeReply writes a short HTTP/1.1 plain-text response on handle and closes it.
+func writeReply(handle i32) { global buf
+	var reply []ui8
+	var j i32
+	var queued i32
+	var closed bool
+	reply = string.BytesOfString("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 19\r\nConnection: close\r\n\r\nhello from cx port\n")
+	for j = 0; j < len(reply); j++ {
+		buf[j] = reply[j]
+	}
+	queued = net.Write(handle, buf, len(reply))
+	printf("wrote %d bytes\n", queued)
+	closed = net.Close(handle)
+}
+
+// Opens a TCP port at tuntap's address in the network of the adapter
+// (10.10.0.1 on a new installation) and answers every connection:
+//   tuntap cx add -enable net -control ports myport examples/port.cx 8080 [own_port]
+//
+// It listens on 127.0.0.1 (port 0 picks a free port when omitted), sends
+// "@tuntap port open tcp <port> <own port>", checks for "ok", and answers
+// connections until stopped (when tuntap closes the port automatically).
+func main() { global line; global buf
+	var pubPort i32
+	var wantOwn i32
+	var ownPort i32
+	var listener i32
+	var count i32
+	var handle i32
+	var trigger i32
+	var message i32
+	var detail i32
+	var length i32
+	var i i32
+	var step i32
+	var text []ui8
+	var answer str
+	var ok bool
+	var closed bool
+
+	if os.ArgCount() < 1 {
+		string.PrintLine("give the port to open on tuntap, and optionally the own port")
+		os.Exit(2)
+	}
+	pubPort = string.ParseDecimalI32(argument(0))
+	wantOwn = 0
+	if os.ArgCount() >= 2 {
+		wantOwn = string.ParseDecimalI32(argument(1))
+	}
+
+	listener = net.TCPListen("127.0.0.1", wantOwn)
+	for step = 0; step < 50 && ownPort == 0; step++ {
+		count = net.Update(100)
+		for i = 0; i < count; i++ {
+			handle, trigger, message, detail = net.ReadyNext()
+			if trigger == net.TriggerListening && handle == listener {
+				ownPort = detail
+				printf("listening on 127.0.0.1 port %d\n", ownPort)
+			}
+			if trigger == net.TriggerError && handle == listener {
+				printf("listen error %d\n", detail)
+				os.Exit(1)
+			}
+		}
+	}
+	if ownPort == 0 {
+		string.PrintLine("listener did not start")
+		os.Exit(1)
+	}
+
+	printf("@tuntap port open tcp %d %d\n", pubPort, ownPort)
+	for true {
+		length = os.InputLineRead(line)
+		if length < 0 {
+			string.PrintLine("input ended before port open answer")
+			closed = net.Close(listener)
+			os.Exit(3)
+		}
+		text = []ui8{}
+		for i = 0; i < length; i++ {
+			text = append(text, line[i])
+		}
+		answer = string.StringOfBytes(text)
+		if string.ByteIndexOfFirstSubstring(answer, "event ") == 0 {
+			continue
+		}
+		printf("port open answer: %s\n", answer)
+		if string.ByteIndexOfFirstSubstring(answer, "ok") != 0 {
+			closed = net.Close(listener)
+			os.Exit(1)
+		}
+		break
+	}
+
+	for true {
+		count = net.Update(200)
+		for i = 0; i < count; i++ {
+			handle, trigger, message, detail = net.ReadyNext()
+			if trigger == net.TriggerAccepted {
+				ok = net.TimeoutSet(detail, 300)
+				string.PrintLine("a connection came in")
+			}
+			if trigger == net.TriggerData {
+				length = net.Read(handle, message, buf, 0)
+				printf("read %d bytes\n", length)
+				writeReply(handle)
+			}
+			if trigger == net.TriggerTimeout {
+				writeReply(handle)
+			}
+			if trigger == net.TriggerError && handle == listener {
+				printf("listener error %d\n", detail)
+				os.Exit(1)
+			}
+		}
+	}
+}

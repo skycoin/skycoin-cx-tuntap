@@ -63,11 +63,14 @@ func (l *Local) Err() error {
 // what crosses nothing is not in the table of the connections.
 func (l *Local) Carried(packet []byte) bool {
 	dst, protocol, ok := destinationOf(packet)
-	if !ok || !dst.IsGlobalUnicast() || broadcast(dst, nil) || l.inAdapter(dst) {
-		return false // for nobody in particular, for nowhere, or for the network of the adapter
+	if !ok || !dst.IsGlobalUnicast() || broadcast(dst, nil) {
+		return false // for nobody in particular, or for nowhere
 	}
 	if fragment, udp := fragmentOf(packet); fragment && !udp {
 		return false
+	}
+	if l.inAdapter(dst) {
+		return l.adapterPacketOK(dst, protocol, packet)
 	}
 	ping := isPing(protocol, packet)
 	return ping && isEchoRequest(packet) || !ping && isTCPOrUDP(protocol, packet)

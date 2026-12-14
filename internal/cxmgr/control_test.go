@@ -22,7 +22,7 @@ import (
 // commands, so they stay in its queue.
 func taken() (*asker, *bytes.Buffer) {
 	var log bytes.Buffer
-	a := newAsker("ask", []string{ControlStatus}, newInput(), func(format string, args ...any) {
+	a := newAsker("ask", 1, []string{ControlStatus}, newInput(), func(format string, args ...any) {
 		fmt.Fprintf(&log, format+"\n", args...)
 	})
 	return a, &log

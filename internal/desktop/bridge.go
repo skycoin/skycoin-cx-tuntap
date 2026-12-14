@@ -674,8 +674,10 @@ type conn struct {
 	Verdict string `json:"verdict"`
 	// By is who decided of the connection, when somebody did (M-Fixing,
 	// part 3): the allow list, the deny list, the default, or the name of
-	// the instance. The page says more of it with part 5.
+	// the instance. To is where a forwarded or processed connection went
+	// (part 4). The page says more of them with part 5.
 	By        string `json:"by,omitempty"`
+	To        string `json:"to,omitempty"`
 	Direction string `json:"direction"`
 	Protocol  string `json:"protocol"`
 	Src       string `json:"src"`
@@ -825,7 +827,7 @@ func connsOf(conns []api.Conn) []conn {
 	out := make([]conn, 0, len(conns))
 	for _, c := range conns {
 		out = append(out, conn{
-			Verdict: c.Verdict, By: c.By, Direction: c.Direction, Protocol: c.Protocol,
+			Verdict: c.Verdict, By: c.By, To: c.To, Direction: c.Direction, Protocol: c.Protocol,
 			Src: c.Src, Dst: c.Dst, SrcPort: c.SrcPort, DstPort: c.DstPort,
 			ICMP: c.ICMP, FirstSeen: millis(c.FirstSeen), LastSeen: millis(c.LastSeen),
 			Packets: c.Packets, Bytes: c.Bytes})

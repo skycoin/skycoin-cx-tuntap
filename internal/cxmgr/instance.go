@@ -81,6 +81,8 @@ type instance struct {
 	nextAsk          uint64
 	refusedQuestions int
 	saidRefusedAt    time.Time
+	droppedProcess   int
+	saidDroppedAt    time.Time
 	// waiting says that the process ended by itself, and that its runner
 	// waits to start it again. wake is closed when that wait should end:
 	// a start by hand came, or a stop.
@@ -94,6 +96,7 @@ type instance struct {
 
 // process is a process of an instance, and what the manager opened for it.
 type process struct {
+	id   uint64
 	tree Tree
 	// stdin is the end of the pipe that the process reads from. The
 	// manager closes it to say that there is no more input.
@@ -261,11 +264,13 @@ func (m *Manager) launch(inst *instance) (*process, error) {
 		answersOf *answering
 		stdout    io.Writer = log
 	)
+	m.nextProc++
+	procID := m.nextProc
 	if len(inst.def.Events) > 0 || len(inst.def.Control) > 0 {
 		in = newInput()
 	}
 	if len(inst.def.Control) > 0 {
-		asker = newAsker(inst.def.Name, inst.def.Control, in, m.log.Printf)
+		asker = newAsker(inst.def.Name, procID, inst.def.Control, in, m.log.Printf)
 		answersOf = &answering{m: m, name: inst.def.Name, in: in, logf: m.log.Printf}
 		stdout = &asks{log: log, asker: asker, answers: answersOf}
 	}
@@ -287,7 +292,7 @@ func (m *Manager) launch(inst *instance) (*process, error) {
 		}
 		return nil, errors.Join(fmt.Errorf("starting cx: %w", err))
 	}
-	proc := &process{tree: tree, stdin: writer, log: log, input: in,
+	proc := &process{id: procID, tree: tree, stdin: writer, log: log, input: in,
 		gone: make(chan struct{}), done: make(chan struct{})}
 	if in != nil {
 		// One goroutine writes what the process is told. It ends with the
@@ -485,8 +490,9 @@ func (m *Manager) lookAfter(inst *instance, proc *process, gen uint64) {
 func (m *Manager) ended(inst *instance, proc *process, exit Exit) (
 	wait time.Duration, wake <-chan struct{}, again bool) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	name := inst.def.Name
+	procID := proc.id
+	onEnd := m.opts.OnEnd
 	for _, c := range []struct {
 		what string
 		file io.Closer
@@ -507,22 +513,35 @@ func (m *Manager) ended(inst *instance, proc *process, exit Exit) (
 	inst.proc, inst.pid, inst.endedAt = nil, 0, time.Now()
 	if proc.stop {
 		inst.state = StateStopped
+		m.mu.Unlock()
+		if onEnd != nil {
+			onEnd(name, procID)
+		}
 		close(proc.done)
 		return 0, nil, false
 	}
 	inst.state, inst.exit = StateExited, exit
 	if !policyRestarts(inst.def, exit) {
 		m.log.Printf("cx %s: the process ended by itself %s", name, exit)
+		m.mu.Unlock()
+		if onEnd != nil {
+			onEnd(name, procID)
+		}
 		close(proc.done)
 		return 0, nil, false
 	}
 	wait = m.backoff(inst)
 	inst.restartAt = time.Now().Add(wait)
 	inst.waiting, inst.wake = true, make(chan struct{})
+	wake = inst.wake
 	m.log.Printf("cx %s: the process ended by itself %s. It is started again "+
 		"in %v, as its policy says", name, exit, wait.Round(time.Millisecond))
+	m.mu.Unlock()
+	if onEnd != nil {
+		onEnd(name, procID)
+	}
 	close(proc.done)
-	return wait, inst.wake, true
+	return wait, wake, true
 }
 
 // closerFunc makes a function an io.Closer.

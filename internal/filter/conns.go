@@ -67,9 +67,13 @@ type Conn struct {
 	Fragment           bool
 	// By is who decided of the connection, when somebody did: the allow
 	// list, the deny list, the default, or the name of the instance that
-	// decides. "" when nobody did: the filter decided by packet, as
-	// before part 3.
-	By                  string
+	// decides or opened the port. "" when nobody did: the filter decided by
+	// packet, as before part 3.
+	By string
+	// To is where the connection went when it was forwarded or processed
+	// (including open ports): "<addr>:<port>", e.g. "192.0.2.7:8443" or
+	// "127.0.0.1:7007" (M-Fixing, part 4, section 4.6). "" otherwise.
+	To                  string
 	FirstSeen, LastSeen time.Time
 	Packets, Bytes      uint64
 }
@@ -135,6 +139,7 @@ type connEntry struct {
 	decided        bool     // an entry of a decision (connLive), not of a packet
 	allow          bool     // what was decided: the packets pass, or not
 	by             string   // who decided: a list, the default, or an instance
+	to             string   // where a forward/process/open-port connection went
 	in             bool
 	fragment       bool
 	first, last    time.Time
@@ -230,6 +235,7 @@ func (t *table) conns(now time.Time) []Conn {
 		if e.decided {
 			conn.Verdict = verdictOf(e.allow)
 			conn.By = e.by
+			conn.To = e.to
 			conn.Direction = Out // the connection went out, as it was asked
 		} else {
 			conn.Verdict = e.key.verdict
@@ -285,11 +291,12 @@ func (t *table) sweepLocked(now time.Time) {
 	}
 }
 
-// decided notes what was decided of a connection, and by whom: the entry
-// is made, or what an entry of the connection said is changed (a second
-// ping of the same ends, or a connection that the lists closed). The
-// packets of both directions are counted into the entry from here on.
-func (t *table) decided(k connKey2, allow bool, by string, now time.Time) {
+// decided notes what was decided of a connection, by whom, and where it went
+// when forwarded or processed (to): the entry is made, or what an entry of
+// the connection said is changed (a second ping of the same ends, or a
+// connection that the lists closed). The packets of both directions are
+// counted into the entry from here on.
+func (t *table) decided(k connKey2, allow bool, by, to string, now time.Time) {
 	if t.max <= 0 {
 		return
 	}
@@ -323,7 +330,7 @@ func (t *table) decided(k connKey2, allow bool, by string, now time.Time) {
 	} else {
 		t.unlink(e)
 	}
-	e.allow, e.by = allow, by
+	e.allow, e.by, e.to = allow, by, to
 	e.key = connKey{
 		proto: k.proto, src: k.src, dst: k.dst,
 		srcPort: k.srcPort, dstPort: k.dstPort,

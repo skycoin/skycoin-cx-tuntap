@@ -215,15 +215,25 @@ func (i Instance) Validate() error {
 	if err := checkWords(i.Control, controlWords); err != nil {
 		return fmt.Errorf("%shas the control %s", what, err)
 	}
-	// An instance that decides is never named what a decision says (part
-	// 3, section 4.6): "conns" says who decided, and the name of the
-	// instance would be read two ways.
-	if slices.Contains(i.Control, ControlDecide) {
+	// "forward" and "process" are answers to "ask" questions, which only
+	// an instance with "decide" is asked (M-Fixing, part 4, section 14).
+	hasDecide := slices.Contains(i.Control, ControlDecide)
+	for _, needDecide := range []string{ControlForward, ControlProcess} {
+		if slices.Contains(i.Control, needDecide) && !hasDecide {
+			return fmt.Errorf("%shas the control %q without %q: a program gives a %s "+
+				"answer only when it decides. Add %q to its control",
+				what, needDecide, ControlDecide, needDecide, ControlDecide)
+		}
+	}
+	// An instance that decides or opens ports is never named what a
+	// decision says (part 3, section 4.6; part 4, section 5.3): "conns"
+	// says who handled the connection, and the name would be read two ways.
+	if hasDecide || slices.Contains(i.Control, ControlPorts) {
 		switch i.Name {
 		case ByAllow, ByDeny, ByDefault:
-			return fmt.Errorf("%sis named %q, and decides. \"conns\" says who "+
-				"decided, and the name would be read two ways: the name of an "+
-				"instance that decides is not %q", what, i.Name, i.Name)
+			return fmt.Errorf("%sis named %q, and decides or opens ports. \"conns\" says who "+
+				"decided, and the name would be read two ways: the name of such an "+
+				"instance is not %q", what, i.Name, i.Name)
 		}
 	}
 	return nil

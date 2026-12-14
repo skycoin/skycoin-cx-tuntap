@@ -52,15 +52,26 @@ type controlCommand struct {
 // asking is the key of who asks, in the context of a command.
 type asking struct{}
 
+type askingInfo struct {
+	instance string
+	procID   uint64
+}
+
 // byProgram says in the context of a command that the CX program of the
 // instance asks it, and no administrator through the API.
-func byProgram(ctx context.Context, instance string) context.Context {
-	return context.WithValue(ctx, asking{}, instance)
+func byProgram(ctx context.Context, instance string, procID uint64) context.Context {
+	return context.WithValue(ctx, asking{}, askingInfo{instance: instance, procID: procID})
+}
+
+// caller returns the CX instance name and process ID from ctx, if any.
+func caller(ctx context.Context) (string, uint64, bool) {
+	info, ok := ctx.Value(asking{}).(askingInfo)
+	return info.instance, info.procID, ok
 }
 
 // asker is who asked for what ctx is the context of, for the log.
 func asker(ctx context.Context) string {
-	if instance, ok := ctx.Value(asking{}).(string); ok {
+	if instance, _, ok := caller(ctx); ok {
 		return "by the CX program of the instance " + strconv.Quote(instance)
 	}
 	return "through the API"
@@ -123,6 +134,24 @@ var controlCommands = []controlCommand{
 			}
 			return saidLockStays, nil
 		}},
+	// Open ports at tuntap's address (M-Fixing, part 4, section 5.3).
+	{words: []string{"port", "open"}, need: cxmgr.ControlPorts, least: 3, most: 3,
+		takes: "tcp or udp, the port and the own port",
+		do: func(e *Engine, ctx context.Context, args []string) (string, error) {
+			inst, pid, _ := caller(ctx)
+			return e.portOpen(inst, pid, args)
+		}},
+	{words: []string{"port", "close"}, need: cxmgr.ControlPorts, least: 2, most: 2,
+		takes: "tcp or udp and the port",
+		do: func(e *Engine, ctx context.Context, args []string) (string, error) {
+			inst, pid, _ := caller(ctx)
+			return e.portClose(inst, pid, args)
+		}},
+	{words: []string{"port", "list"}, need: cxmgr.ControlPorts,
+		do: func(e *Engine, ctx context.Context, _ []string) (string, error) {
+			inst, pid, _ := caller(ctx)
+			return e.portList(inst, pid), nil
+		}},
 }
 
 // control does what a CX program asked, and returns the answer: one line.
@@ -159,10 +188,14 @@ func (e *Engine) control(c cxmgr.Command) string {
 	if ctx == nil {
 		ctx = context.Background() // the server does not run: a test
 	}
-	ctx, cancel := context.WithTimeout(byProgram(ctx, c.Instance), controlTimeout)
+	ctx, cancel := context.WithTimeout(byProgram(ctx, c.Instance, c.ProcID), controlTimeout)
 	defer cancel()
 	data, err := cmd.do(e, ctx, args)
 	if err != nil {
+		var asked *api.Error
+		if errors.As(err, &asked) && asked.Code == http.StatusForbidden {
+			return answerLine("refused", asked.Message)
+		}
 		return answerLine("error", e.saidOf(c.Instance, cmd, err))
 	}
 	return answerLine("ok", data)

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -57,11 +58,16 @@ type connKey = filter.Key
 
 // live is a connection that the engine answered, until it ends. The
 // closing of it is what the stack gave the question: it is how the lists
-// close a connection that is open (section 4.1).
+// close a connection that is open (section 4.1). For a forwarded connection,
+// fwdDst and fwdPort record where it actually went so reask checks the lists
+// against the new place as well as the original one.
 type live struct {
-	q     forward.Question
-	by    string
-	allow bool
+	q       forward.Question
+	by      string
+	allow   bool
+	to      string
+	fwdDst  netip.Addr
+	fwdPort uint16
 	// answered says that the question was answered, and that nothing that
 	// comes late says anything any more: the lists may have changed and
 	// closed the connection while the answer of the program was on its
@@ -82,29 +88,56 @@ func (e *Engine) decide(q forward.Question) forward.Answer {
 	answer := forward.Answer{By: byDefault}
 	switch {
 	case denied:
-		answer.Allow, answer.By = false, byDeny
+		answer.Allow, answer.Action, answer.By = false, forward.ActionBlock, byDeny
 	case allowed:
-		answer.Allow, answer.By = true, byAllow
+		answer.Allow, answer.Action, answer.By = true, forward.ActionAccept, byAllow
 	case q.Bounded:
 		// No place to wait: the default, and no program is asked
 		// (section 4.5).
-		answer.Allow = e.defaultAllows(flt)
+		e.applyDefault(flt, &answer)
 	default:
-		if e.askProgram(q, &answer) {
-			// The program answered, or its answer was refused: what the
-			// answer said is done.
-		} else {
-			answer.By = byDefault
-			answer.Allow = e.defaultAllows(flt)
+		if !e.askProgram(q, flt, &answer) {
+			e.applyDefault(flt, &answer)
 		}
 	}
 	// What the lists closed while the answer waited says nothing: the
 	// connection was closed, and is closed still (section 4.1).
 	if !e.answerStands(q) {
-		answer.Allow, answer.By = false, byDeny
+		answer = forward.Answer{Allow: false, Action: forward.ActionBlock, By: byDeny}
+	}
+	// An "accept" to an address in the network of the adapter has nowhere to
+	// go (S6-01: nothing is dialed into the adapter network). Refuse it here
+	// so conns does not record it as allowed.
+	if answer.Action == forward.ActionAccept && e.inAdapter(q.Dst) {
+		answer.Allow = false
+		answer.Action = forward.ActionBlock
 	}
 	e.took(q, answer)
+	// Re-check the deny list after q.ID is visible to reask() so a list
+	// update racing with the decision cannot slip past both checks.
+	if answer.Allow {
+		if fltNow := e.filter(); fltNow != nil {
+			denied, _ := fltNow.Verdicts(q.Dst, q.Proto, q.DstPort)
+			if !denied && answer.Action == forward.ActionForward && answer.Target.IsValid() {
+				denied, _ = fltNow.Verdicts(answer.Target.Addr(), q.Proto, answer.Target.Port())
+			}
+			if denied {
+				answer = forward.Answer{Allow: false, Action: forward.ActionBlock, By: byDeny}
+				e.took(q, answer)
+			}
+		}
+	}
 	return answer
+}
+
+// applyDefault sets answer to the default verdict of the lists.
+func (e *Engine) applyDefault(flt *filter.Device, answer *forward.Answer) {
+	allow := e.defaultAllows(flt)
+	act := forward.ActionBlock
+	if allow {
+		act = forward.ActionAccept
+	}
+	*answer = forward.Answer{Allow: allow, Action: act, By: byDefault}
 }
 
 // defaultAllows is the default of the lists: what a connection that no
@@ -122,12 +155,12 @@ func (e *Engine) defaultAllows(flt *filter.Device) bool {
 // the time limit. It says whether the answer is the program's: the
 // connection gets the default when it is not, and says so in the log at
 // most once a second (section 4.5).
-func (e *Engine) askProgram(q forward.Question, answer *forward.Answer) bool {
+func (e *Engine) askProgram(q forward.Question, flt *filter.Device, answer *forward.Answer) bool {
 	if !e.cx.AnswerIsDecide() {
 		return false
 	}
 	wait := e.askWait()
-	name, answers := e.cx.Ask(questionLine(q))
+	name, procID, number, answers := e.cx.Ask(questionLine(q))
 	if name == "" {
 		// No instance that decides, or the queue of the questions was
 		// full: the default (section 4.4).
@@ -149,22 +182,110 @@ func (e *Engine) askProgram(q forward.Question, answer *forward.Answer) bool {
 				"decides ended, and got the default")
 			return false
 		}
-		place, rest, _ := strings.Cut(said, " ")
-		switch place {
-		case "accept":
-			answer.Allow, answer.By = true, name
-			return true
-		case "block":
-			answer.Allow, answer.By = false, name
-			return true
-		default:
-			// forward or process, which no instance may give in part 3, or
-			// what is no place: refused, and the default (section 4.4).
-			// The manager has told the program so.
-			e.limitedAskLog("answers", "were refused, and the connection "+
-				"got the default: "+strings.TrimSpace(place+" "+rest))
+		if said == "refused" {
+			// cxmgr already sent "refused answer <number> <why>" to the program.
+			e.limitedAskLog("answers", "were refused by the manager, and the connection got the default")
 			return false
 		}
+		return e.applyProgramAnswer(q, flt, name, procID, number, said, answer)
+	}
+}
+
+// applyProgramAnswer parses and validates an answer line from the deciding
+// program (accept, block, forward <addr> <port>, process <own port>). On any
+// error or refusal it informs the program via AnswerFeedback and returns
+// false so the connection gets the default of the lists (sections 4.4, 5).
+func (e *Engine) applyProgramAnswer(q forward.Question, flt *filter.Device,
+	name string, procID, number uint64, said string, answer *forward.Answer) bool {
+	reject := func(kind, why string) bool {
+		e.cx.AnswerFeedback(name, procID, kind, number, why)
+		e.limitedAskLog("answers", "were refused, and the connection got the default: "+sanitizeReason(why))
+		return false
+	}
+	words := strings.Fields(said)
+	if len(words) == 0 {
+		return reject("error", "the answer is empty")
+	}
+	switch words[0] {
+	case "accept":
+		if len(words) != 1 {
+			return reject("error", "accept takes nothing after it")
+		}
+		if e.inAdapter(q.Dst) {
+			return reject("refused", "accept has nowhere to go in the network of the adapter")
+		}
+		*answer = forward.Answer{Allow: true, Action: forward.ActionAccept, By: name}
+		return true
+	case "block":
+		if len(words) != 1 {
+			return reject("error", "block takes nothing after it")
+		}
+		*answer = forward.Answer{Allow: false, Action: forward.ActionBlock, By: name}
+		return true
+	case "forward":
+		if q.Proto == forward.ProtoICMP {
+			return reject("refused", "a ping cannot be forwarded")
+		}
+		addr, port, kind, why := parseForwardArgs(words[1:])
+		if why != "" {
+			return reject(kind, why)
+		}
+		if q.CanForward != nil && !q.CanForward(addr) {
+			return reject("refused", addr.String()+" is refused as a forward destination")
+		}
+		// The deny list stands over the new place (section 5.2).
+		if flt != nil {
+			if denied, _ := flt.Verdicts(addr, q.Proto, port); denied {
+				return reject("refused", "the deny list names "+netip.AddrPortFrom(addr, port).String())
+			}
+		}
+		*answer = forward.Answer{
+			Allow:  true,
+			Action: forward.ActionForward,
+			By:     name,
+			Target: netip.AddrPortFrom(addr, port),
+		}
+		return true
+	case "process":
+		if q.Proto == forward.ProtoICMP {
+			return reject("refused", "a ping cannot be processed")
+		}
+		ownPort, kind, why := parseProcessArgs(words[1:])
+		if why != "" {
+			return reject(kind, why)
+		}
+		protoName := filter.ProtocolName(q.Proto)
+		owned, err := e.ownsListener(name, procID, protoName, ownPort)
+		if err != nil {
+			if errors.Is(err, cxmgr.ErrPortCheckUnsupported) {
+				return reject("refused", err.Error())
+			}
+			e.log.Printf("cx %s: checking ownership of %s port %d failed: %v", name, protoName, ownPort, err)
+			return reject("refused", "could not verify ownership of "+protoName+" port "+strconv.Itoa(int(ownPort))+" on 127.0.0.1")
+		}
+		if !owned {
+			return reject("refused", protoName+" port "+strconv.Itoa(int(ownPort))+" on 127.0.0.1 is not owned by this instance")
+		}
+		*answer = forward.Answer{
+			Allow:  true,
+			Action: forward.ActionProcess,
+			By:     name,
+			Target: netip.AddrPortFrom(loopbackV4, ownPort),
+			VerifyListener: func() bool {
+				ok, err := e.ownsListener(name, procID, protoName, ownPort)
+				return err == nil && ok
+			},
+			VerifyTCPPeer: func(localPort uint16) bool {
+				ok, err := e.ownsTCPPeer(name, procID, ownPort, localPort)
+				return err == nil && ok
+			},
+			OnProcess: func(localPort uint16) {
+				e.cx.NotifyProcess(name, procID, number, localPort)
+			},
+		}
+		return true
+	default:
+		return reject("refused", "the place is not accept, block, forward or process")
 	}
 }
 
@@ -176,14 +297,30 @@ func (e *Engine) took(q forward.Question, answer forward.Answer) {
 		Proto: q.Proto, Src: q.Src.Unmap(), Dst: q.Dst.Unmap(),
 		SrcPort: q.SrcPort, DstPort: q.DstPort,
 	}
+	to := ""
+	var fwdDst netip.Addr
+	var fwdPort uint16
+	if answer.Allow && answer.Target.IsValid() {
+		switch answer.Action {
+		case forward.ActionForward:
+			to = answer.Target.String()
+			fwdDst = answer.Target.Addr().Unmap()
+			fwdPort = answer.Target.Port()
+		case forward.ActionProcess:
+			to = answer.Target.String()
+		}
+	}
 	e.decidedMu.Lock()
 	if e.decided == nil {
 		e.decided = map[uint64]*live{}
 	}
-	e.decided[q.ID] = &live{q: q, by: answer.By, allow: answer.Allow}
+	e.decided[q.ID] = &live{
+		q: q, by: answer.By, allow: answer.Allow,
+		to: to, fwdDst: fwdDst, fwdPort: fwdPort,
+	}
 	e.decidedMu.Unlock()
 	if flt := e.filter(); flt != nil {
-		flt.Decided(key, answer.Allow, answer.By)
+		flt.DecidedTo(key, answer.Allow, answer.By, to)
 	}
 }
 
@@ -223,6 +360,12 @@ func (e *Engine) reask() {
 	e.decidedMu.Unlock()
 	for _, one := range alive {
 		denied, allowed := flt.Verdicts(one.q.Dst, one.q.Proto, one.q.DstPort)
+		// For a forwarded connection, the filter on the adapter sees only
+		// the original destination: ask the deny list of the new place too
+		// (M-Fixing, part 4, section 4.1).
+		if !denied && one.fwdDst.IsValid() {
+			denied, _ = flt.Verdicts(one.fwdDst, one.q.Proto, one.fwdPort)
+		}
 		if !denied && !(one.by == byAllow && !allowed) {
 			continue // it stays, as section 4.1 has it
 		}
@@ -242,7 +385,7 @@ func (e *Engine) reask() {
 			SrcPort: one.q.SrcPort, DstPort: one.q.DstPort,
 		}
 		if flt2 := e.filter(); flt2 != nil {
-			flt2.Decided(key, false, byDeny)
+			flt2.DecidedTo(key, false, byDeny, one.to)
 		}
 		e.log.Printf("the lists closed the connection to %s, for a rule of the "+
 			"deny list names it, or the rule of the allow list that had it is gone",
@@ -292,6 +435,18 @@ func endText(a netip.Addr, port uint16) string {
 // is.
 func waitString(d time.Duration) string {
 	return strconv.FormatInt(d.Milliseconds(), 10) + " ms"
+}
+
+// inAdapter reports whether addr lies inside any adapter network of the
+// current config (excluding default routes).
+func (e *Engine) inAdapter(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	for _, n := range e.config().AdapterNetworks() {
+		if n.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 // questionLine is the question as the input of the program reads it, after

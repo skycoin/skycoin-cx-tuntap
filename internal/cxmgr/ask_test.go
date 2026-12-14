@@ -91,7 +91,7 @@ func askOf(t *testing.T, tm *testManager, name string) <-chan string {
 		st, err := tm.m.Status(name)
 		return err == nil && st.State == StateRunning
 	})
-	got, answers := tm.m.Ask("out tcp 10.10.0.2 40000 203.0.113.5 80")
+	got, _, _, answers := tm.m.Ask("out tcp 10.10.0.2 40000 203.0.113.5 80")
 	if got != name {
 		t.Fatalf("the ask was given to %q; want %q", got, name)
 	}
@@ -177,7 +177,7 @@ func TestALineThatIsNoAnswerIsNoAnswer(t *testing.T) {
 	}, in: in}
 	// The writer of the output, as the process has it.
 	w := &asks{log: io.Discard, answers: a,
-		asker: newAsker("one", []string{ControlDecide}, in, a.logf)}
+		asker: newAsker("one", 1, []string{ControlDecide}, in, a.logf)}
 	w.Write([]byte("@tuntap answer no-number accept\n"))
 	w.Write([]byte("@tuntap answer 2 \n"))
 	w.Write([]byte("@tuntap answer 3 what ever\n"))
@@ -266,7 +266,7 @@ func TestOneInstanceThatDecidesRunsAtATime(t *testing.T) {
 // connection gets the default (section 4.4).
 func TestAskNeedsAnInstanceThatDecides(t *testing.T) {
 	tm := newTestManager(t)
-	if name, answers := tm.m.Ask("out tcp 10.10.0.2 40000 203.0.113.5 80"); name != "" || answers != nil {
+	if name, _, _, answers := tm.m.Ask("out tcp 10.10.0.2 40000 203.0.113.5 80"); name != "" || answers != nil {
 		t.Fatal("an ask was taken while no instance decides")
 	}
 	// An instance that has not the word decides of nothing.
@@ -274,7 +274,7 @@ func TestAskNeedsAnInstanceThatDecides(t *testing.T) {
 	if _, err := tm.m.Start("plain"); err != nil {
 		t.Fatal(err)
 	}
-	if name, _ := tm.m.Ask("out tcp 10.10.0.2 40000 203.0.113.5 80"); name != "" {
+	if name, _, _, _ := tm.m.Ask("out tcp 10.10.0.2 40000 203.0.113.5 80"); name != "" {
 		t.Fatal("an ask was given to an instance that may not decide")
 	}
 	if tm.m.AnswerIsDecide() {
@@ -317,7 +317,7 @@ func FuzzAnswerLine(f *testing.F) {
 			log.WriteString(fmt.Sprintf(format, args...))
 		}}
 		w := &asks{log: io.Discard, answers: a,
-			asker: newAsker("one", []string{ControlDecide}, in, a.logf)}
+			asker: newAsker("one", 1, []string{ControlDecide}, in, a.logf)}
 		// In pieces, as the output of a process comes.
 		for n := 0; n < len(output); {
 			end := n + 1 + n%7

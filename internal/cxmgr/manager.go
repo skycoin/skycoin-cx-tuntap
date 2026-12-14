@@ -88,6 +88,12 @@ type Options struct {
 	// process, with no mutex of the manager held. nil answers every
 	// command with an error.
 	Control func(Command) string
+	// OnEnd is called whenever a process of an instance ends (by itself, by
+	// Stop, by Restart, or by Close), with the instance name and the process
+	// identifier (Command.ProcID). It is called with no mutex of the manager
+	// held and before Stop/Restart returns, so open ports of that process are
+	// closed before a stop finishes or a new start runs (M-Fixing, section 5.3).
+	OnEnd func(name string, procID uint64)
 	// Logger is where the manager logs. nil is log.Default().
 	Logger *log.Logger
 
@@ -120,6 +126,7 @@ type Manager struct {
 
 	mu        sync.Mutex
 	instances map[string]*instance
+	nextProc  uint64
 	closed    bool
 	// runners counts the goroutines that look after a process
 	// (lookAfter). Close waits for them.

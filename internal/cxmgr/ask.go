@@ -49,29 +49,30 @@ const (
 // Ask asks the instance that decides about a connection. line is what
 // follows "ask <number> " on the input of the program, as "out tcp
 // 10.10.0.2 50123 93.184.216.34 443". It gives the name of the instance
-// that decides and the channel that the answer comes on, which has room
+// that decides, the running process identifier, the question number written
+// to the program, and the channel that the answer comes on, which has room
 // for one. The channel is closed when the process ended: the answer is
 // none then, and the connection gets the default at once (section 4.4).
 //
-// nil and "" when there is no instance that decides, when the line is
+// "", 0, 0, nil when there is no instance that decides, when the line is
 // longer than a line may be, or when the queue of the questions is full:
 // the connection gets the default at once then, and it is not counted as a
 // lost event.
-func (m *Manager) Ask(line string) (string, <-chan string) {
+func (m *Manager) Ask(line string) (string, uint64, uint64, <-chan string) {
 	if len(askPrefix)+len(line)+1 > MaxLine {
-		return "", nil
+		return "", 0, 0, nil
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return "", nil
+		return "", 0, 0, nil
 	}
 	inst, found := m.theDecider()
 	if !found {
-		return "", nil
+		return "", 0, 0, nil
 	}
 	if inst.proc == nil || inst.proc.input == nil {
-		return "", nil
+		return "", 0, 0, nil
 	}
 	inst.nextAsk++
 	number := inst.nextAsk
@@ -86,14 +87,123 @@ func (m *Manager) Ask(line string) (string, <-chan string) {
 				"the questions was full", inst.def.Name, inst.refusedQuestions)
 			inst.refusedQuestions, inst.saidRefusedAt = 0, now
 		}
-		return "", nil
+		return "", 0, 0, nil
 	}
 	answers := make(chan string, 1)
 	if inst.pending == nil {
 		inst.pending = map[uint64]chan string{}
 	}
 	inst.pending[number] = answers
-	return inst.def.Name, answers
+	return inst.def.Name, inst.proc.id, number, answers
+}
+
+// AnswerFeedback tells a deciding program that its answer to question number
+// was not taken by the engine (for example, a forbidden forward destination
+// or an own port that does not belong to the instance; section 4.4). kind is
+// "refused" or "error". It never waits.
+func (m *Manager) AnswerFeedback(name string, procID uint64, kind string, number uint64, why string) {
+	if kind != "refused" && kind != "error" {
+		kind = "error"
+	}
+	clean := cleanFeedback(why)
+	line := kind + " answer " + strconv.FormatUint(number, 10)
+	if clean != "" {
+		line += " " + clean
+	}
+	if len(line) > MaxAnswer {
+		line = strings.ToValidUTF8(line[:MaxAnswer], "")
+	}
+	m.mu.Lock()
+	inst, found := m.instances[name]
+	if found && inst.proc != nil && (procID == 0 || inst.proc.id == procID) && inst.proc.input != nil {
+		inst.proc.input.answer(line)
+	}
+	m.mu.Unlock()
+}
+
+// cleanFeedback makes s one line of plain text for an answer line.
+func cleanFeedback(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)), " ")
+}
+
+// NotifyProcess writes "process <number> <port>" to the deciding instance's
+// standard input once tuntap has connected to its loopback port (section 5.1).
+// It uses the bounded questions queue (never waits, not counted as a lost
+// event); when that queue is full the notice is dropped and logged at most
+// once a second.
+func (m *Manager) NotifyProcess(name string, procID uint64, number uint64, localPort uint16) {
+	line := "process " + strconv.FormatUint(number, 10) + " " + strconv.Itoa(int(localPort))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, found := m.instances[name]
+	if !found || inst.proc == nil || inst.proc.stop || (procID != 0 && inst.proc.id != procID) || inst.proc.input == nil {
+		return
+	}
+	if !inst.proc.input.question(line) {
+		inst.droppedProcess++
+		if now := time.Now(); now.Sub(inst.saidDroppedAt) >= time.Second {
+			m.log.Printf("cx %s: %d process notices were dropped, for the queue of "+
+				"the questions was full", inst.def.Name, inst.droppedProcess)
+			inst.droppedProcess, inst.saidDroppedAt = 0, now
+		}
+	}
+}
+
+// IsProcess reports whether name currently has a running (non-stopping)
+// process with identifier procID.
+func (m *Manager) IsProcess(name string, procID uint64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, found := m.instances[name]
+	return found && inst.proc != nil && !inst.proc.stop && inst.proc.id == procID
+}
+
+// OwnsListener reports whether 127.0.0.1:<port> for proto ("tcp" or "udp")
+// is owned exclusively by a process in the running tree of instance name
+// (with procID when non-zero). Where the system cannot check ownership, it
+// fails closed and returns ErrPortCheckUnsupported (M-Fixing, section 5.1).
+func (m *Manager) OwnsListener(name string, procID uint64, proto string, port uint16) (bool, error) {
+	tree := m.runningTree(name, procID)
+	if tree == nil {
+		return false, nil
+	}
+	owner, ok := tree.(PortOwner)
+	if !ok {
+		return false, ErrPortCheckUnsupported
+	}
+	return owner.OwnsListener(proto, port)
+}
+
+// OwnsTCPPeer reports whether the established loopback TCP peer socket
+// (local 127.0.0.1:<ownPort>, remote 127.0.0.1:<clientPort>) belongs to the
+// running tree of instance name (with procID when non-zero).
+func (m *Manager) OwnsTCPPeer(name string, procID uint64, ownPort, clientPort uint16) (bool, error) {
+	tree := m.runningTree(name, procID)
+	if tree == nil {
+		return false, nil
+	}
+	owner, ok := tree.(PortOwner)
+	if !ok {
+		return false, ErrPortCheckUnsupported
+	}
+	return owner.OwnsTCPPeer(ownPort, clientPort)
+}
+
+// runningTree returns the Tree of the running (non-stopping) process of name,
+// matching procID when non-zero, or nil.
+func (m *Manager) runningTree(name string, procID uint64) Tree {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, found := m.instances[name]
+	if !found || inst.proc == nil || inst.proc.stop || (procID != 0 && inst.proc.id != procID) {
+		return nil
+	}
+	return inst.proc.tree
 }
 
 // theDecider is the instance that decides, while its process runs. The
@@ -134,19 +244,22 @@ func (m *Manager) answered(a *answering, number uint64, answer string, long bool
 			case long:
 				m.answerRefused(inst, ch, number,
 					"the answer is longer than a line")
+			case hasControl(answer):
+				m.answerRefused(inst, ch, number,
+					"the answer has a control character in it")
 			case place != placeAccept && place != placeBlock &&
 				place != placeForward && place != placeProcess:
 				m.answerRefused(inst, ch, number,
 					"the place is not accept, block, forward or process")
-			case place == placeForward || place == placeProcess:
-				// The places of part 4 (M-Fixing, section 5). In part 3
-				// no instance has their words, so every such answer is
-				// refused (section 4.4).
-				m.answerRefused(inst, ch, number,
-					"the instance has not the word "+place)
 			case !slices.Contains(inst.def.Control, ControlDecide):
 				m.answerRefused(inst, ch, number,
 					"the instance has not the word "+ControlDecide)
+			case place == placeForward && !slices.Contains(inst.def.Control, ControlForward):
+				m.answerRefused(inst, ch, number,
+					"the instance has not the word "+ControlForward)
+			case place == placeProcess && !slices.Contains(inst.def.Control, ControlProcess):
+				m.answerRefused(inst, ch, number,
+					"the instance has not the word "+ControlProcess)
 			default:
 				// The answer is given to who waits, and once. It gets no
 				// line (section 4.4). The one who asked may have stopped

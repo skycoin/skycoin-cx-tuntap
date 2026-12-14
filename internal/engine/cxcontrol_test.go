@@ -19,8 +19,8 @@ import (
 // The control of the CX programs (docs/design/CX-and-the-tunnel.md,
 // section 5).
 
-// allWords are the three words of a control.
-var allWords = []string{cxmgr.ControlStatus, cxmgr.ControlLists, cxmgr.ControlTunnel}
+// allWords are the words of a control that gate @tuntap commands.
+var allWords = []string{cxmgr.ControlStatus, cxmgr.ControlLists, cxmgr.ControlTunnel, cxmgr.ControlPorts}
 
 // ask is what the engine answers to a command of an instance that has
 // these words.
@@ -89,11 +89,14 @@ func TestAProgramMayAskOnlyWhatTheWordsOfItsInstanceSay(t *testing.T) {
 		"deny list": "deny list", "allow add": "allow add 10.9.0.0/16",
 		"allow remove": "allow remove 10.9.0.0/16", "deny add": "deny add 10.9.0.0/16",
 		"deny remove": "deny remove 10.9.0.0/16", "up": "up", "down": "down",
+		"port open": "port open tcp 8080 7007", "port close": "port close tcp 8080",
+		"port list": "port list",
 	}
 	need := map[string]string{
 		"status": "status", "allow list": "status", "deny list": "status",
 		"allow add": "lists", "allow remove": "lists", "deny add": "lists",
 		"deny remove": "lists", "up": "tunnel", "down": "tunnel",
+		"port open": "ports", "port close": "ports", "port list": "ports",
 	}
 	if len(controlCommands) != len(need) {
 		t.Fatalf("there are %d commands, and the test knows %d", len(controlCommands), len(need))

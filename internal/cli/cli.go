@@ -664,9 +664,13 @@ func printConns(w io.Writer, conns []api.Conn) error {
 		if c.By != "" {
 			verdict = c.By
 		}
+		dst := endPoint(c.Dst, c.DstPort)
+		if c.To != "" {
+			dst += " -> " + c.To
+		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n",
 			verdict, c.Direction, protocolOf(c),
-			endPoint(c.Src, c.SrcPort), endPoint(c.Dst, c.DstPort),
+			endPoint(c.Src, c.SrcPort), dst,
 			ago(c.FirstSeen), ago(c.LastSeen), c.Packets, size(c.Bytes))
 	}
 	return tw.Flush()

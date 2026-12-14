@@ -71,6 +71,56 @@ func (c Config) Servers() []netip.Addr {
 	return servers
 }
 
+// TuntapAddresses are the addresses of tuntap itself in the network(s) of
+// the adapter, where open ports of CX programs answer (M-Fixing, part 4,
+// section 5.3). In each family that the adapter has, it is the first host
+// address (network + 1) of the narrowest non-default route containing the
+// machine's adapter address of that family (10.10.0.1 in 10.10.0.0/24,
+// fd00::1 in fd00::/64); if the machine itself holds network + 1, it is
+// network + 2. A prefix with no room for two distinct host addresses
+// (> /30 for IPv4, > /126 for IPv6) yields no address.
+func (c Config) TuntapAddresses() []netip.Addr {
+	nets := c.AdapterNetworks()
+	var out []netip.Addr
+	for _, local := range c.Addresses() {
+		var best netip.Prefix
+		for _, n := range nets {
+			if n.Addr().Is4() == local.Is4() && n.Contains(local) {
+				if !best.IsValid() || n.Bits() > best.Bits() {
+					best = n
+				}
+			}
+		}
+		if !best.IsValid() {
+			continue
+		}
+		if addr, ok := tuntapAddressIn(best, local); ok {
+			out = append(out, addr)
+		}
+	}
+	return out
+}
+
+// tuntapAddressIn is the address of tuntap in net when this machine's adapter
+// address is local.
+func tuntapAddressIn(net netip.Prefix, local netip.Addr) (netip.Addr, bool) {
+	if net.Addr().Is4() {
+		if net.Bits() > 30 {
+			return netip.Addr{}, false
+		}
+	} else if net.Bits() > 126 {
+		return netip.Addr{}, false
+	}
+	addr := net.Masked().Addr().Next()
+	if addr == local {
+		addr = addr.Next()
+	}
+	if !net.Contains(addr) {
+		return netip.Addr{}, false
+	}
+	return addr, true
+}
+
 // validateAdapterNetworks reports what cannot be used since the adapter
 // ends in the program (M-Fixing, section 2.2).
 //

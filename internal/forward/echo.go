@@ -174,7 +174,7 @@ func (l *Local) echoRequest(packet []byte) {
 		// the default are asked, and no program.
 		answer := l.opts.Decide(flow.q)
 		l.echoDecided(flow, answer)
-		if answer.Allow {
+		if answer.action() == ActionAccept {
 			l.sendEcho(socket, flow, ours, seq, kept)
 		}
 		return
@@ -183,7 +183,7 @@ func (l *Local) echoRequest(packet []byte) {
 	go func() {
 		answer := l.opts.Decide(q)
 		l.echoDecided(flow, answer)
-		if answer.Allow && !l.echoCanceled(flow) {
+		if answer.action() == ActionAccept && !l.echoCanceled(flow) {
 			l.sendEcho(l.echoSocketIfOpen(), flow, ours, seq, kept)
 		}
 	}()
@@ -217,6 +217,7 @@ func (l *Local) echoCanceled(flow *echoFlow) bool {
 // echoDecided is what was decided of the flow, where the answer is there:
 // the repeats of its request go on from here, or nothing of it does.
 func (l *Local) echoDecided(flow *echoFlow, answer Answer) {
+	allow := answer.action() == ActionAccept
 	l.mu.Lock()
 	if flow.waiting {
 		flow.waiting = false
@@ -226,13 +227,13 @@ func (l *Local) echoDecided(flow *echoFlow, answer Answer) {
 	if flow.canceled {
 		// The connection was closed while the answer was on its way: what
 		// comes late says nothing.
-		answer.Allow = false
+		allow = false
 	}
-	if !answer.Allow {
+	if !allow {
 		flow.canceled = true
 	}
 	l.mu.Unlock()
-	if !answer.Allow {
+	if !allow {
 		l.echoEnded(flow)
 	}
 }

@@ -107,6 +107,44 @@ func standInCX(args []string) int {
 				}
 			}
 			return 0
+		case filepath.Base(args[n]) == "part4.cx":
+			// Interactive stand-in CX process for part 4 tests: connects
+			// to the test's loopback control socket given as its first
+			// argument, forwards every line read from stdin to the test,
+			// and prints every line received from the test to stdout
+			// ("__EXIT__" ends the process with code 0).
+			var ctlAddr string
+			for _, arg := range args[n+1:] {
+				if word := strings.TrimPrefix(arg, "++"); word != "" {
+					ctlAddr = word
+					break
+				}
+			}
+			conn, err := net.Dial("tcp4", ctlAddr)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 2
+			}
+			defer conn.Close()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				sc := bufio.NewScanner(os.Stdin)
+				for sc.Scan() {
+					_, _ = fmt.Fprintln(conn, sc.Text())
+				}
+				_ = conn.Close()
+			}()
+			sc := bufio.NewScanner(conn)
+			for sc.Scan() {
+				line := sc.Text()
+				if line == "__EXIT__" {
+					return 0
+				}
+				fmt.Println(line)
+			}
+			<-done
+			return 0
 		default:
 			return 0
 		}

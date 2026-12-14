@@ -30,6 +30,22 @@ const (
 	ProtoUDP  uint8 = 17
 )
 
+// Action says what the stack does with a connection (M-Fixing, parts 3 and 4).
+type Action uint8
+
+const (
+	// ActionBlock refuses the connection (TCP reset; UDP and ping dropped).
+	ActionBlock Action = iota
+	// ActionAccept dials where the connection was going, by the network card.
+	ActionAccept
+	// ActionForward dials Answer.Target in place of where the connection was
+	// going (section 5.2).
+	ActionForward
+	// ActionProcess joins the connection to Answer.Target on 127.0.0.1, after
+	// verifying that the port belongs to the CX instance (sections 5.1, 5.3).
+	ActionProcess
+)
+
 // Question is a connection that the stack asks about. The stack makes one
 // for each connection, and uses the same value for Decide and Ended: ID
 // says which connection it is, for the one who keeps the answers.
@@ -49,6 +65,13 @@ type Question struct {
 	// from the lists and the default alone, and asks no program. It
 	// answers at once, so the one who asks may ask in its own turn.
 	Bounded bool
+	// CanForward reports whether addr is permitted as the target of a
+	// "forward" answer: not unspecified, multicast, link-local, broadcast,
+	// in the network of the adapter, or an address of this machine outside
+	// loopback (loopback is permitted; section 5.2). Set by the stack so the
+	// engine can refuse forbidden destinations before falling back to the
+	// default of the lists.
+	CanForward func(netip.Addr) bool
 	// Cancel closes the connection: one of TCP is reset, a flow of UDP
 	// and a ping are dropped. It may be called twice, and after the
 	// connection ended by itself it does nothing. It is what the engine
@@ -59,11 +82,43 @@ type Question struct {
 
 // Answer is what was decided of a connection.
 type Answer struct {
-	// Allow says whether the connection passes.
+	// Allow says whether the connection passes. An Answer with Allow==true
+	// and Action==ActionBlock is treated as ActionAccept.
 	Allow bool
+	// Action says what happens to the connection: block, accept, forward or
+	// process (M-Fixing, part 4, section 5).
+	Action Action
 	// By says who decided: the allow list, the deny list, the default, or
-	// the name of the instance that decides.
+	// the name of the instance that decides or opened the port.
 	By string
+	// Target is where the connection goes for ActionForward or ActionProcess.
+	// For ActionProcess it is 127.0.0.1:<ownPort>.
+	Target netip.AddrPort
+	// VerifyListener checks before connecting or sending on an ActionProcess
+	// connection that 127.0.0.1:<ownPort> is owned by the instance's process
+	// tree. Required for ActionProcess; nil fails closed.
+	VerifyListener func() bool
+	// VerifyTCPPeer checks after TCP Dial succeeds and before any byte is
+	// copied that the established peer socket (local 127.0.0.1:<ownPort>,
+	// remote 127.0.0.1:<localPort>) is owned by the instance's process tree
+	// (section 5.1). Required for ActionProcess TCP; nil fails closed.
+	VerifyTCPPeer func(localPort uint16) bool
+	// OnProcess is called once an ActionProcess socket is connected and
+	// verified (TCP) or bound and verified (UDP), with tuntap's local
+	// ephemeral port, so the engine can write "process <number> <port>" to
+	// the program (section 5.1). nil for open-port connections.
+	OnProcess func(localPort uint16)
+}
+
+// action is the effective action of a.
+func (a Answer) action() Action {
+	if a.Action != ActionBlock {
+		return a.Action
+	}
+	if a.Allow {
+		return ActionAccept
+	}
+	return ActionBlock
 }
 
 // idOfConnection numbers the connections of a stack.
@@ -92,14 +147,15 @@ func (c *tcpCloser) Cancel() {
 		return
 	}
 	c.done = true
+	// The end to the internet or loopback is closed first: an end of the
+	// machine that reads on would ask for more of it, and an ActionProcess
+	// upstream may already be open while the client request is still pending.
+	if c.upstream != nil {
+		c.upstream.Close()
+	}
 	if c.req != nil {
 		c.req.Complete(true) // says no with a reset
 		return
-	}
-	// The end to the internet is closed first: an end of the machine that
-	// reads on would ask for more of it.
-	if c.upstream != nil {
-		c.upstream.Close()
 	}
 	if c.conn != nil {
 		c.conn.Close()

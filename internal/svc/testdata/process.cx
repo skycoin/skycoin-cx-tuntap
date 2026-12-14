@@ -1,0 +1,173 @@
+package main
+
+import "sys/net"
+import "sys/os"
+import "sys/string"
+
+var line [512]ui8
+var buf [1024]ui8
+
+// argument reads the argument of the program at index as a string.
+func argument(index i32) (text str) {
+	var raw [64]ui8
+	var bytes []ui8
+	var length i32
+	var i i32
+	length = os.ArgRead(index, raw)
+	bytes = []ui8{}
+	for i = 0; i < length; i++ {
+		bytes = append(bytes, raw[i])
+	}
+	text = string.StringOfBytes(bytes)
+}
+
+// word returns the space-separated word at index n (0-based) of raw[0:length].
+func word(raw [512]ui8, n i32, length i32) str {
+	var i i32
+	var spaces i32
+	var out []ui8
+	out = []ui8{}
+	spaces = 0
+	for i = 0; i < length; i++ {
+		if raw[i] == 32UB {
+			spaces++
+			if spaces > n {
+				break
+			}
+			continue
+		}
+		if spaces == n {
+			out = append(out, raw[i])
+		}
+	}
+	return string.StringOfBytes(out)
+}
+
+// writeReply writes a short HTTP/1.1 plain-text response on handle and closes it.
+func writeReply(handle i32) { global buf
+	var reply []ui8
+	var j i32
+	var queued i32
+	var closed bool
+	reply = string.BytesOfString("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 22\r\nConnection: close\r\n\r\nhello from cx process\n")
+	for j = 0; j < len(reply); j++ {
+		buf[j] = reply[j]
+	}
+	queued = net.Write(handle, buf, len(reply))
+	printf("wrote %d bytes\n", queued)
+	closed = net.Close(handle)
+}
+
+// serveOne waits briefly for one TCP connection on listener, replies to it,
+// and flushes the response before returning to read the next question.
+func serveOne(listener i32) { global buf
+	var count i32
+	var handle i32
+	var trigger i32
+	var message i32
+	var detail i32
+	var i i32
+	var step i32
+	var accepted i32
+	var answered bool
+	var length i32
+	var ok bool
+	for step = 0; step < 30 && answered == false; step++ {
+		count = net.Update(100)
+		for i = 0; i < count; i++ {
+			handle, trigger, message, detail = net.ReadyNext()
+			if trigger == net.TriggerAccepted {
+				accepted = detail
+				ok = net.TimeoutSet(accepted, 300)
+				string.PrintLine("accepted a connection")
+			}
+			if trigger == net.TriggerData && handle == accepted && answered == false {
+				length = net.Read(handle, message, buf, 0)
+				printf("read %d bytes\n", length)
+				writeReply(handle)
+				answered = true
+			}
+			if trigger == net.TriggerTimeout && handle == accepted && answered == false {
+				writeReply(handle)
+				answered = true
+			}
+			if trigger == net.TriggerClosed && handle == accepted {
+				answered = true
+			}
+		}
+	}
+	if answered {
+		count = net.Update(50)
+	}
+}
+
+// Decides connections by answering "process <own port>" for TCP connections
+// and serving each connection directly from this CX program:
+//   tuntap cx add -enable net -control decide,process proc examples/process.cx [port]
+//
+// It listens on 127.0.0.1 (port 0 picks a free port when omitted), answers
+// TCP questions with "@tuntap answer <number> process <own port>", and
+// accepts UDP and ICMP (such as DNS lookups) so clients connecting by name
+// reach it under capture too. Non-"ask" lines on stdin (such as
+// "process <number> <port>" notices) are skipped.
+func main() { global line
+	var wantPort i32
+	var ownPort i32
+	var listener i32
+	var count i32
+	var handle i32
+	var trigger i32
+	var message i32
+	var detail i32
+	var i i32
+	var step i32
+	var length i32
+	var kind str
+	var num str
+	var proto str
+	var closed bool
+
+	wantPort = 0
+	if os.ArgCount() >= 1 {
+		wantPort = string.ParseDecimalI32(argument(0))
+	}
+	listener = net.TCPListen("127.0.0.1", wantPort)
+	for step = 0; step < 50 && ownPort == 0; step++ {
+		count = net.Update(100)
+		for i = 0; i < count; i++ {
+			handle, trigger, message, detail = net.ReadyNext()
+			if trigger == net.TriggerListening && handle == listener {
+				ownPort = detail
+				printf("listening on 127.0.0.1 port %d\n", ownPort)
+			}
+			if trigger == net.TriggerError && handle == listener {
+				printf("listen error %d\n", detail)
+				os.Exit(1)
+			}
+		}
+	}
+	if ownPort == 0 {
+		string.PrintLine("listener did not start")
+		os.Exit(1)
+	}
+
+	for true {
+		length = os.InputLineRead(line)
+		if length < 0 {
+			closed = net.Close(listener)
+			os.Exit(0)
+		}
+		kind = word(line, 0, length)
+		if string.EqualityByByteValue(kind, "ask") == false {
+			continue
+		}
+		num = word(line, 1, length)
+		proto = word(line, 3, length)
+		if string.EqualityByByteValue(proto, "tcp") {
+			printf("@tuntap answer %s process %d\n", num, ownPort)
+			serveOne(listener)
+		} else {
+			printf("@tuntap answer %s accept\n", num)
+		}
+	}
+}
