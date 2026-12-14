@@ -17,9 +17,13 @@ names its section there.
 - [6. The window](#6-the-window)
 - [7. The kill switch](#7-the-kill-switch)
 - [8. A first CX program](#8-a-first-cx-program)
-- [9. A CX program that is told what happens](#9-a-cx-program-that-is-told-what-happens)
-- [10. A CX program that changes the lists](#10-a-cx-program-that-changes-the-lists)
-- [11. Take it off again](#11-take-it-off-again)
+- [9. A CX program that decides](#9-a-cx-program-that-decides)
+- [10. A CX program that is the end of a connection](#10-a-cx-program-that-is-the-end-of-a-connection)
+- [11. A CX program that opens a port](#11-a-cx-program-that-opens-a-port)
+- [12. A CX program that forwards](#12-a-cx-program-that-forwards)
+- [13. A CX program that is told what happens](#13-a-cx-program-that-is-told-what-happens)
+- [14. A CX program that changes the lists](#14-a-cx-program-that-changes-the-lists)
+- [15. Capture off, and take it off again](#15-capture-off-and-take-it-off-again)
 - [When a step fails](#when-a-step-fails)
 
 ## What you need
@@ -109,17 +113,19 @@ Manual: [Install](BUILD.md#install), [What is where](BUILD.md#what-is-where).
     Filter:   default deny
     Allow:    (none)
     Deny:     (none)
+    Capture:  off
     Version:  0.0.0
 
 The routes of a new installation hold the network of the adapter
 alone. Nothing comes to tuntap but what is sent to that network: that
 is for a test. The filter has the default "deny" and no rule, so
-nothing is passed on.
+nothing is passed on. `Capture: off` says that the traffic of the
+machine is not captured; when an instance that decides runs, `status`
+says `Decides:` with its name.
 
 A machine can have a second address, of the other family: `status`
-then says `Also:` with it, next to `Address:`. Under full-tunnel mode
-(part 5) `status` says `Full tunnel:`, `Kill switch:`, `Lock:` and
-`DNS:` as well.
+then says `Also:` with it, next to `Address:`. With the capture on
+(part 5 of the tutorial) `status` says `Kill switch:`, `Lock:` and `DNS:` as well.
 
 Manual: [The commands](BUILD.md#the-commands).
 
@@ -155,66 +161,66 @@ Capture is what tuntap is for: all traffic of the machine comes into
 the adapter, and what the lists let through leaves by the network
 card, in the name of the machine.
 
-**Read this first.** A wrong setting here can cut the machine off from
-its network. Try it on a machine whose keyboard you can reach. To get
-the network back at any time, at that keyboard:
+**Read this first.** While the capture is on, nothing comes into the
+machine from outside, so a session from another machine ends there.
+And with the default "deny" and no rule, nothing leaves. Try it on a
+machine whose keyboard you can reach. To get the network back at any
+time, at that keyboard:
 
-    tuntap kill-switch off
-    tuntap down
+    tuntap capture off
 
-1. Open `C:\ProgramData\tuntap\config.json` in an editor that runs as
-   administrator. Give `routes` the route to everything next to the
-   network of the adapter, and `dns` a server outside that network:
+Say what may pass first, then turn the capture on:
 
-       "routes": [
-         "0.0.0.0/0",
-         "10.10.0.0/24"
-       ],
-       "dns": ["1.1.1.1"],
+    tuntap allow add 0.0.0.0/0
+    tuntap capture on
 
-   The file refuses a route to everything without the network of the
-   adapter next to it, and a DNS server inside the network of the
-   adapter, and says why.
-
-2. Apply it:
-
-       tuntap down
-       tuntap up
+    The traffic of the machine is captured: what its programs send
+    comes into the adapter, and what the lists let through goes on by
+    the network card. Nothing comes into the machine from outside
+    while it is on, so a session from another machine ends there.
+    What the lists let through leaves by the network card.
 
 `tuntap status` now says, under the lists:
 
-    Full tunnel: on
+    Capture:  on
     Kill switch: off
     Lock:        on
-    DNS:         1.1.1.1
+    DNS:         1.1.1.1, 8.8.8.8
 
-The network lock stops what would go around the adapter, and lets
-tuntap itself through, to send on by the card. A page loads in the
-browser, and names are looked up through the adapter.
+The routes to everything are on the adapter (`Routes:` says them next
+to the network of the adapter), the network lock stops what would go
+around it, and lets tuntap itself through, to send on by the card. The
+DNS servers of the adapter are on it: with none in `config.json`, the
+defaults are used. A network that the machine is in by a card, as
+`192.168.1.0/24`, is decided as everything else is, and still reaches
+the machine: tuntap makes a route for it into the adapter while the
+capture is on, and takes it away when the capture is off.
 
-**What passed, and what was dropped.** `tuntap conns` shows it, the
-newest first: the addresses, the ports, when a packet was seen first
-and last, and how many there were. Never what was in a packet.
+A page loads in the browser, and names are looked up through the
+adapter. With the default "deny" and no rule, the answer says so, and
+nothing leaves: allow what should pass, as in part 4 of the tutorial,
+or change the default in `config.json`.
 
-    tuntap conns
+**What passed, and what was dropped, and who decided.** `tuntap conns`
+shows it, the newest first: the addresses, the ports, when a packet
+was seen first and last, and how many there were. Never what was in a
+packet. The first column says who decided: a rule of the lists
+(`allow`, `deny`), the default, or the name of the CX instance. For a
+connection that was forwarded or processed, or that came to a port a
+program opened, it says where it went after the destination, as
+`192.168.1.138:8099 -> 127.0.0.1:7007`.
 
-    Connections: 64
-    Verdict  Dir  Protocol  Source           Destination         First seen  Last seen  Packets  Bytes
+To go back to the network of the adapter alone:
 
-A row of the table is one direction of one connection, as
-`allow out tcp 10.10.0.2:52970 104.20.23.154:443`: the source is the
-address of the adapter, and the destination is where the program of
-the machine went to. The count above and the row are of the machine
-that the runs of 2026-12-13 were on, under the lock: it held 64
-entries, and one page of its browser took 10 packets out and 837 B,
-with 14 packets and 5.9 kB back. With the default "deny" and no rule,
-nothing leaves the machine: allow what should pass, as in part 4, or
-change the default in `config.json`.
+    tuntap capture off
 
-To go back to the network of the adapter alone, take `"0.0.0.0/0"`
-out of `routes` again, then `tuntap down` and `tuntap up`.
+The routes to everything go off the adapter, the lock goes off, and
+the network of the machine by its card is the machine's again. What
+the capture changed in `config.json` is the routes: `capture off`
+takes the routes to everything out, and keeps the networks of the
+adapter.
 
-Manual: [Full-tunnel mode and the kill switch](BUILD.md#full-tunnel-mode-and-the-kill-switch-m6).
+Manual: [The capture](BUILD.md#the-capture), [Full-tunnel mode and the kill switch](BUILD.md#full-tunnel-mode-and-the-kill-switch-m6).
 
 ## 6. The window
 
@@ -230,8 +236,10 @@ adapter is in the tray.
 - Before the window changes anything, a box asks with the command that
   would run. Answer No to a change that you did not ask for.
 - "..." has "Open config.json", "Open the CX folder", "Keep open as a
-  window" and "Start at sign-in", and the DNS servers and the kill
-  switch of full-tunnel mode, with a button.
+  window" and "Start at sign-in", and the capture of the traffic of
+  the machine with its button, and the DNS servers and the kill
+  switch of the capture. The capture is switched there as everywhere
+  in the window: a box asks before the change.
 
 Closing the window does not stop the adapter: the service runs on.
 
@@ -242,17 +250,17 @@ Manual: [The program of the tray](BUILD.md#the-program-of-the-tray).
 
 ## 7. The kill switch
 
-The kill switch says what happens when the adapter goes down by
-itself, as when the service dies:
+The kill switch says what happens when the capture ends by itself, as
+when the service dies:
 
-    tuntap kill-switch on      then nothing leaves the machine until the adapter is up again
+    tuntap kill-switch on      then nothing leaves the machine until the capture is on again
     tuntap kill-switch off     then the machine uses its network as before (the default)
     tuntap kill-switch         says which it is
 
-`tuntap down` takes the adapter and the lock away, whatever the switch
-says. `tuntap kill-switch off` works also when the service does not
-run: with the switch on and the server dead, nothing leaves the
-machine, and that is the way back.
+`tuntap down` and `tuntap capture off` take the adapter and the lock
+away, whatever the switch says. `tuntap kill-switch off` works also
+when the service does not run: with the switch on and the server dead,
+nothing leaves the machine, and that is the way back.
 
 Manual: [Full-tunnel mode and the kill switch](BUILD.md#full-tunnel-mode-and-the-kill-switch-m6).
 
@@ -300,7 +308,124 @@ only when you say so for that instance. The next parts show each.
 
 Manual: [CX programs](BUILD.md#cx-programs).
 
-## 9. A CX program that is told what happens
+## 9. A CX program that decides
+
+This is the part where a CX program says what happens to a connection.
+It is asked once about every connection the lists do not name, while
+its first packet waits, and it answers `accept` or `block`. The deny
+list stands over it: what a rule of the deny list names is dropped
+whatever the program says.
+
+The example decides by the port at the other end: a ping, a name, and
+the ports 80 and 443 are accepted, everything else is blocked.
+
+    tuntap cx run -control decide examples/decide.cx
+    tuntap cx list
+
+    CX instances: 1
+    Name     State    Process   Since   Autostart  Restart  File
+    decide   running  pid 1234  2s ago  no         never    examples/decide.cx
+                                                        decides of the connections the lists do not name
+                                                        control decide
+
+`tuntap status` says `Decides: decide`. While the capture is on, a
+page loads (the program accepted it), a connection to another port is
+refused at once, and `tuntap conns` says who decided:
+
+    tuntap conns
+
+    Verdict  Dir  Protocol  Source            Destination              First seen  Last seen  Packets  Bytes
+    decide   out  tcp       10.10.0.2:52970   104.20.23.154:443        1s ago      now        10       837 B
+    default  out  tcp       10.10.0.2:53000   192.0.2.9:25             4s ago      2s ago     6        312 B
+
+The rule of the lists stands over the program: with
+`tuntap deny add 0.0.0.0/0 tcp 80` on, a page over plain HTTP does not
+load although the program would accept it.
+
+Only one instance decides at a time. A program that answers nothing
+within the time limit (2 seconds, `cx.ask_ms` in `config.json`) leaves
+the connection to the default, which is "deny": a program that is slow,
+stuck or dead holds nothing.
+
+Manual: [CX programs](BUILD.md#cx-programs), "A program that decides".
+
+## 10. A CX program that is the end of a connection
+
+With the words `decide,process`, the program can answer a question
+with `process <its own port>`: tuntap joins the connection to the
+program listening there, and the program is the end of it. The example
+answers every connection with a short page.
+
+    tuntap cx run -enable net -control decide,process examples/process.cx
+    tuntap cx logs process
+
+    listening on 127.0.0.1 port 60810
+
+Point a program of the machine at an address of the network of the
+adapter that is not the address of tuntap, as `10.10.0.9:8080`. The
+program decides, tuntap joins the connection to the CX program, and
+`conns` says where it went:
+
+    curl -s http://10.10.0.9:8080/
+    hello from cx process
+
+    tuntap conns
+
+    process  out  tcp  10.10.0.2:60811  10.10.0.9:8080 -> 127.0.0.1:60810  ...
+
+The port of the program is checked: only a listener of the instance's
+own process is taken, and one that another program of the machine
+holds is refused.
+
+Manual: [CX programs](BUILD.md#cx-programs), "A program that is the
+end of a connection".
+
+## 11. A CX program that opens a port
+
+With the word `ports`, a program can open a port at the address of
+tuntap (`10.10.0.1`), and a program of the machine that connects there
+reaches the CX program, with no question each time. The example opens
+`tcp 8080` and answers every connection with a short page.
+
+    tuntap cx add -enable net -control ports opener examples/port.cx 8080
+    tuntap cx start opener
+
+    curl -s http://10.10.0.1:8080/
+    hello from cx port
+
+    tuntap cx list
+
+    opener   running  pid 7260  15s ago  no   never  examples/port.cx 8080
+                                                       ports tcp:8080->62985
+                                                       libraries net
+                                                       control ports
+
+The port closes when the program is stopped, and when it ends by
+itself. What the deny list names is dropped before the port is asked.
+An instance holds at most 16 ports.
+
+Manual: [CX programs](BUILD.md#cx-programs), "A program that opens
+ports".
+
+## 12. A CX program that forwards
+
+With the words `decide,forward`, the program can answer with
+`forward <address> <port>`: tuntap sends the connection to another
+place, of the machine or of the network, and keeps the protocol. The
+example forwards everything to one place:
+
+    tuntap cx run -control decide,forward examples/forward.cx 192.0.2.7 8443
+
+A connection of the machine is decided by the program and comes out
+where the program said, from a socket of tuntap bound to the network
+card, in the name of the machine. `conns` says the place after the
+destination, as `... -> 192.0.2.7:8443`. What the deny list names,
+by the place it was going to or by the place the program said, is
+refused: the connection gets the default.
+
+Manual: [CX programs](BUILD.md#cx-programs), "A program that forwards".
+
+## 13. A CX program that is told what happens
 
 With `-events` the server writes a line on the input of the program
 for each thing that happens. The example prints what it reads.
@@ -325,7 +450,7 @@ program that reads too slowly loses lines: it reads
 Manual: [CX programs](BUILD.md#cx-programs), "A program that is told
 what happens".
 
-## 10. A CX program that changes the lists
+## 14. A CX program that changes the lists
 
 With `-control` a program may ask the server for what the words say.
 It asks with a line of its output that begins with `@tuntap `, and
@@ -354,7 +479,7 @@ changes nothing:
     answer: refused the instance may not ask "deny add": its control has not the word lists
 
 With `-control lists` the same program puts the rule on, and plain
-HTTP stops, as in part 4:
+HTTP stops, as in part 4 of the tutorial:
 
     tuntap cx run -control lists examples/control.cx deny add 0.0.0.0/0 tcp 80
 
@@ -367,7 +492,17 @@ the program is still code from others.
 Manual: [CX programs](BUILD.md#cx-programs), "A program that asks the
 server".
 
-## 11. Take it off again
+## 15. Capture off, and take it off again
+
+Before the uninstall, the capture off:
+
+    tuntap capture off
+
+    The traffic of the machine is not captured: what its programs send
+    goes by the network card, and only what is sent to the network of
+    the adapter comes to tuntap.
+
+Then:
 
     tuntap uninstall
 
@@ -389,7 +524,7 @@ store of Windows, since another program may use it.
 | `tuntap status` shows an error of `config.json` | The file has a mistake, and the message names it. Correct it, then `tuntap up`. |
 | A page does not load under capture | The lists. `tuntap conns` shows the connection with `deny` where it is dropped; `tuntap allow add <rule>` there, or change the default in `config.json`. |
 | `wintun.dll was not found` | The file must be next to `tuntap.exe`: copy it from the build output. |
-| The network is gone after part 5 | At the keyboard of the machine: `tuntap kill-switch off`, then `tuntap down`. |
+| The network is gone under the capture | At the keyboard of the machine: `tuntap capture off`. When the service does not run: `tuntap kill-switch off`, then `tuntap down`. |
 
 Every message of the program, with what it means, is in the manual:
 [When something fails](BUILD.md#when-something-fails). The log of the

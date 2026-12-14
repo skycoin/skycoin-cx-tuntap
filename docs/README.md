@@ -20,7 +20,7 @@ The manual, by what you want to do:
 | Find a file, a log, a rule or a task of tuntap on the machine | [What is where](BUILD.md#what-is-where) |
 | Change a setting | [config.json](BUILD.md#configjson) |
 | Say what may pass | [The lists](BUILD.md#the-lists) |
-| Capture the traffic of the machine | [Full-tunnel mode and the kill switch](BUILD.md#full-tunnel-mode-and-the-kill-switch-m6) |
+| Capture the traffic of the machine | [The capture, and the kill switch](BUILD.md#the-capture-and-the-kill-switch-m6) |
 | Run CX programs: alone, with events, with control | [CX programs](BUILD.md#cx-programs) |
 | Use the window | [`USING.md`](USING.md), and for an administrator [The program of the tray](BUILD.md#the-program-of-the-tray) |
 | Call the service from a program of your own | [The local API](BUILD.md#the-local-api) |
@@ -40,7 +40,7 @@ The manual, by what you want to do:
 | [`design/M6-one-program.md`](design/M6-one-program.md) | One program for the service, the commands and the window |
 | [`design/M6-all-traffic.md`](design/M6-all-traffic.md) | Full-tunnel mode, the network lock and the kill switch. A dated line at its top says that the tunnel between machines was taken out |
 | [`design/SSH-transport.md`](design/SSH-transport.md) | The transport over SSH. A dated line at its top says that the tunnel between machines was taken out |
-| [`design/M-Fixing.md`](design/M-Fixing.md) | The next step, written before its code: the adapter ends in the program on the same machine, a CX program decides about each connection, and the tunnel between machines is taken out. Parts 1, 2 and 6 are coded |
+| [`design/M-Fixing.md`](design/M-Fixing.md) | The next step, written before its code: the adapter ends in the program on the same machine, a CX program decides about each connection, and the tunnel between machines is taken out. Parts 1 to 6 are coded |
 
 ## To know what was done, and what was found
 

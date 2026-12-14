@@ -1572,6 +1572,220 @@ The adapter ends in a program, and CX decides
            instructions, console, keyboard and VirtualBox guest control
            were not touched, and the hub was left untouched. Details:
            docs/design/M-Fixing.md, 12.5, 13 and 14.
+           2026-12-14, part 5 ("the commands, the window and the
+           documents"; before it, what part 4 left open: the runs of
+           Step 2 of part 4, without capture): made, run on the pair
+           and committed on the branch m-fixing (3c0a8bb for the fault
+           of part 4 that the runs found, 53fda60 for part 5, and the
+           documents after them). Nothing is ticked; R-Fixing and
+           S-Fixing come after.
+           Before the runs: the client was restored from
+           C:\ProgramData\tuntap-demo\mfix3-backup and checked by
+           hash (the program 38072ab4, config.json F1360F40 of 472
+           bytes, the key of 12-07 kept); the eight tasks of part 3
+           (mfix3*) were still on it, and were deleted; the run folder
+           C:\Users\windows10\mfix3 was deleted. The part-5 build
+           was installed as the service with the network of the
+           adapter alone in "routes", the default deny and no rule.
+           Step 1 of part 5 (the runs of part 4 without capture): a
+           port that port.cx opened answered at 10.10.0.1:8080 ("hello
+           from cx port"); a port that is not open and the port after
+           "cx stop" were refused; the check of the own port refused a
+           port that another program of the machine held, for
+           "port open" (the example cannot bind it: "listen error 6")
+           and for "process" (a program that answers process with that
+           port is refused, and the connection gets the default);
+           process answered a connection to 10.10.0.9:8080 from the
+           program of the instance ("hello from cx process"; conns
+           says process ... -> 127.0.0.1:60810); forward brought a
+           connection to 10.10.0.9:8082 out at a listener on the hub,
+           which saw it come from 192.168.1.141 (conns says forward
+           ... -> 192.168.1.138:8099). Found and fixed in a commit of
+           its own: the refusal of a connection of TCP carried the
+           sequence 0 (RFC 793, the reset for a connection that is
+           not), and the stack of Windows read its SYN as not answered
+           — five SYNs half a second apart, "refused" at about 2.1 s;
+           the reset is built with the sequence of the SYN now, and
+           arrives in under 3 ms (pktmon). The tests of Windows at
+           -test.cpu=1,2 on the client: 15 packages pass (see the runs
+           of part 5); the failures are the ones of the source tree
+           there, as in parts 1 to 3, and one of the engine that
+           passed alone, for Defender was scanning the fresh binaries.
+           Step 2 of part 5 (the build): tools/check; the tests at
+           -cpu 1,2; -race on netcfg, api, cli, desktop, engine, cxmgr,
+           state and forward; the capture tests (on and off, up and
+           down, twice, with IPv6 and without, and what config.json
+           holds after each); the local networks of a table; status
+           and cx list with an instance that decides and one with
+           ports; the tests of the window's assets.
+           Step 3 of part 5 (the runs under capture, each armed as a
+           task of Windows, with the task that unlocks as SYSTEM for a
+           set minute and for the start of Windows; no run had the
+           kill switch on; capture was never on on the hub; the
+           machine answered on SSH before the next run was armed):
+           the task that unlocks was shown to work by itself once —
+           "capture on", nothing else, the machine stopped answering
+           on SSH, the task ran at its minute (Last Result 0), and the
+           machine answered again. The clock of the client runs about
+           half an hour behind the build machine's; the tasks fired at
+           the clock of the client. Run 1: "allow add 0.0.0.0/0" and
+           "capture on"; status said Capture: on, Kill switch: off,
+           Lock: on, DNS 1.1.1.1, 8.8.8.8; curl to
+           https://example.com/ was 200 with 577 bytes in 0.7 s, and
+           conns has the connections; "capture off" took the routes to
+           everything off and the lock with them (route print has no
+           default route left). A first attempt without the allow rule
+           let nothing out — the answer said so, and conns shows the
+           flows of DNS denied by the default: the designed behavior.
+           Run 2 (the local network): "allow add 192.168.1.0/24" and
+           "capture on"; the page of the hub (192.168.1.138:8099,
+           inside the network of the card) loaded through the adapter
+           (200, 21 bytes, 0.09 s; conns says allow
+           10.10.0.2:63904 -> 192.168.1.138:8099, the source the
+           address of the adapter); "deny add 192.168.1.138/32 tcp
+           8099" stopped it (the page timed out; deny wins); after
+           "capture off" route print has neither a default route nor a
+           route of the local network left. Run 3 (part 4 under
+           capture): forward — a connection to 93.184.216.34:80 came
+           out at 192.168.1.138:8099, the page of the hub came back
+           (200), the hub saw it from 192.168.1.141, conns says
+           allow forward ... -> 93.184.216.34:80 to
+           192.168.1.138:8099; process — a connection to the same
+           address was answered by the program of the instance (200,
+           conns says to 127.0.0.1:60810); a forward to a place the
+           deny list named was refused ("refused answer 1 the deny
+           list names 192.168.1.138:8099") and the connection got the
+           default (curl read "could not connect"). Run 4: "cx list"
+           says under the instances "decides of the connections the
+           lists do not name" and "ports tcp:8080->62985", and -json
+           has decides and ports; "status" says Capture: on and
+           Decides: decider; a page loaded through the decider (200);
+           the open port answered at 10.10.0.1:8080 (200, "hello from
+           cx port") and was refused after "cx stop opener".
+           The tests of Windows with the build of part 5 at
+           -test.cpu=1,2, one package after another: api, cli, device,
+           sign, server, program, filter, forward, lock, netcfg, state,
+           desktop, svc, ipc (with the service stopped), engine pass;
+           the failures are the ones of the source tree there (the
+           rule C2 twice, the version of cx twice, tools-build and
+           tools-check), as in parts 1 to 3, and one of the engine
+           (the order of the decision) that failed under the fresh
+           copy and passed alone, for Defender was scanning it.
+           What did not run: the page in a browser under capture, the
+           leak test with a capture of packets outside the machine,
+           and the kill switch with the server killed — each needs a
+           person at the console, and they are left to the owner and
+           the gates (the owner said so for this session). IPv6 under
+           capture (the pair has no way to the IPv6 internet). The
+           window on the pair, and the pictures of the window: none
+           was taken — the hub has a console session, but a window
+           cannot be started in it from the SSH session, and the
+           guest control of VirtualBox is for the client. The pictures
+           that are missing: each tab of the window as it is now
+           (Lists with the sheet of a rule with a protocol and a port
+           and the check that reads one, Traffic with who decided and
+           where a connection went, Programs with the notes under a
+           program and its ports), the sheet "This machine" with the
+           row of the capture, the command line (Ctrl+K) with the
+           capture among the commands, and the terminal. The one
+           picture that the documents name (window-add-program.png)
+           is of a form that did not change, and stays.
+           At the end both machines are as they were before part 3, by
+           hash (the demo program 38072ab4, config.json F1360F40, the
+           key of 12-07 on the client; the hub untouched but for the
+           page server of the runs and its firewall rule, taken off),
+           and every task, rule, route and folder of the runs is gone
+           on both.
+           The list "Done when" of the playbook, line by line (2026-
+           12-14; nothing is ticked — R-Fixing and S-Fixing come
+           after):
+           - "After tuntap install on a clean machine the adapter is
+             there, netstat shows no port of tuntap, and no peer and
+             no key was asked for": shown in part 6 (12.3, install on
+             a clean machine: the adapter, no listener and no socket,
+             no key; key and peer refused), and in part 1 (12.1).
+           - "With all traffic in the adapter, a page of the internet
+             loads in a browser. The capture outside shows its packets
+             with the address of the machine, and conns shows the
+             connection": the browser and the capture outside in part
+             1 (12.1: Edge under the lock, twice; pktmon on the card
+             of the hub from up to down); conns with the connection in
+             part 5 (12.6, run 1, curl).
+           - "A rule with a port: deny add 0.0.0.0/0 tcp 80 stops
+             plain HTTP for every program of the machine, and HTTPS
+             still works": shown in part 2 (12.2), in curl, .NET and
+             Edge, and still there after a restart.
+           - "A CX program decides: with the example, a connection
+             that it blocks is not made, one that it accepts is, and
+             conns names the program. A deny of the lists wins over an
+             accept of the program": shown in part 3 (12.4, decide.cx
+             under the capture and the lock); again in part 5 (12.6,
+             run 4: a page through the decider, status says Decides).
+           - "forward: a connection to one address comes out at
+             another, as the program said": shown in part 5 (12.6,
+             run 3, with capture; and in the runs of Step 1 without
+             capture, to a listener on the hub).
+           - "process: a program of the machine connects to an address
+             of the network of the adapter (other than the address of
+             tuntap), and the CX program answers it": shown in the
+             runs of Step 1 of part 5 (10.10.0.9:8080 answered by
+             process.cx, without capture) and in run 3 under capture
+             (to an address of the internet).
+           - "A port that a CX program opened answers at the address
+             of tuntap, and is closed when the program is stopped":
+             shown in the runs of Step 1 and in run 4 of part 5.
+           - "The program that decides is stopped, and one with an
+             endless loop is put in its place: a new connection gets
+             the default within the time limit, and a connection that
+             was made goes on": shown in part 3 (12.4: the spinner in
+             the place of the decider; a new connection got the
+             default at the limit; the connection of the test, allowed
+             by a rule, went on at 198.5 Mbit/s).
+           - "While the program that decides uses full CPU, the
+             throughput of a connection that is made stays close to
+             the number without it": shown in part 3 (12.4: 198.5
+             Mbit/s with the program at full CPU against 204.4
+             without).
+           - "The throughput through the adapter is measured and
+             written down, next to the number of M2": shown in part 1
+             (12.1: TCP 180 to 206 Mbit/s against 114 to 140 for M2;
+             UDP 85 Mbit/s offered, 7.6 % lost — not the number of
+             M2, for the owner to decide).
+           - "Leak test, as in M6: with all traffic in the adapter and
+             the lock on, the capture outside shows only what tuntap
+             sent on and what the rules of the lock permit. With
+             tuntap killed and the kill switch on, nothing leaves":
+             shown in part 1 (12.1: the capture on the card of the hub
+             from up to down; the kill switch with the server killed,
+             17 s of nothing). Not run again in part 5 (12.6).
+           - "A config.json of version 9 is read: what it says of the
+             tunnel is left out, and its lists and its CX instances
+             are kept": shown in part 6 (12.3) with the files of
+             version 8 and of version 11, which the same step of the
+             reading takes.
+           - "No package of the WireGuard protocol and none of SSH is
+             in the program: go list -deps ./cmd/tuntap names neither
+             wireguard/device, wireguard/conn nor crypto/ssh, for
+             every target": shown in part 6 (12.3, and the section 7
+             of the note) as far as it can be: device and ssh for no
+             target; conn for the targets of Linux, because the
+             package tun, which stays, imports it there — the
+             playbook line was written before that was known, and the
+             note says so.
+           - "The README says in its first lines what tuntap is, and
+             says nothing of a tunnel between machines": done in part
+             5 (the documents of this part).
+           - "tools/check passes, and so does the proof from the ZIP
+             file with the network denied": tools/check passed before
+             every commit of part 5; the proof ran on 2026-12-14 on
+             the ZIP of the commit of the documents (f5a4b5e, made
+             with git archive), macOS arm64 with Go 1.27.5: the seven
+             targets built from an empty build cache and an empty
+             module cache, the network denied by the sandbox of macOS
+             (the check with the loopback let through, as BUILD.md
+             says), tools/check ended with "all checks passed", the
+             module cache held no file after, and the program for this
+             machine printed tuntap 0.0.0.
   [ ] R-Fixing
            Tech and code review of M-Fixing.
   [ ] S-Fixing

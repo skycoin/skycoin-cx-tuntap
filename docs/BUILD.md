@@ -259,7 +259,7 @@ and the CX programs, and the command line under its tabs. It listens
 on no port; it runs every command in its own process, over the
 server's local socket. M6 makes it one program, `tuntap`: the window,
 the service and every command of the terminal (part 1). And it brings
-the traffic of the whole machine: full-tunnel mode, DNS on the
+the traffic of the whole machine: the capture with DNS on the
 adapter, the network lock and the kill switch (part 2). M-Fixing ends
 the connections of the machine in the program itself: the stack behind
 the adapter takes what a program sends, decides by the lists, and
@@ -365,7 +365,8 @@ command keeps the name it had.
     tuntap deny add <rule>
     tuntap deny remove <rule>
     tuntap conns [-json]
-    tuntap kill-switch [on|off]   the kill switch of full-tunnel mode
+    tuntap capture [on|off]       the capture of the traffic of the machine
+    tuntap kill-switch [on|off]   the kill switch of the capture
     tuntap cx list [-json]
     tuntap cx files [-json]   the .cx files an instance can run
     tuntap cx add [-autostart] [-restart never|on-failure|always]
@@ -400,8 +401,10 @@ cmd, which is the screen. What follows from that:
 
 `tuntap status` prints: State, Adapter, Address (and Also when there
 is a second address), Routes, MTU, and the Filter: the default, then
-Allow and Deny with their rules. Under full-tunnel mode it says Full
-tunnel, Kill switch, Lock and DNS as well. Then Warning and Error,
+Allow and Deny with their rules. Then Capture, whether the traffic of
+the machine is captured; Decides, the name of the CX instance that
+decides, when one does; and, when the capture or the kill switch has
+anything to say, Kill switch, Lock and DNS. Then Warning and Error,
 when there are any, and Version.
 
 A rule is an address, `10.10.0.1`, or a network, `10.10.0.0/24`, and,
@@ -409,7 +412,11 @@ when they are given, a protocol and a port: `10.0.0.0/8 tcp 443`, or
 `0.0.0.0/0 udp 6881-6999` for a row of ports. `allow add` and `deny
 add` give the rule to the filter at once and save it in `config.json`;
 `allow remove` and `deny remove` take it away in the same way. `conns`
-shows what passed and what the filter dropped. See "The lists".
+shows what passed and what the filter dropped, and who decided of a
+connection: a rule of the lists, the default, or the name of the CX
+instance; and, for a connection that was forwarded or processed, or
+that came to a port a program opened, where it went. See "The lists"
+and "CX programs".
 
 Every command needs administrator rights: the local socket is a named
 pipe that only SYSTEM and Administrators can open. Started from a
@@ -469,7 +476,8 @@ fault of the server.
 The status is one object. Its fields are `version`, `state`, `busy`,
 `adapter`, `address`, `address6` or `address4` when the machine has a
 second address, `routes`, `mtu`, `error`, `filter` (the default and
-both lists), `warning`, and, of full-tunnel mode, `full_tunnel`,
+both lists), `warning`, `capture` (M-Fixing, part 5: the field was
+`full_tunnel`), `decider` (the instance that decides, when one does),
 `kill_switch`, `dns` (the servers of the adapter), `lock` and
 `lock_error`. `tuntap status -json` prints it as the API sends it.
 There is no field for a key.
@@ -486,7 +494,7 @@ There is no field for a key.
     %LOCALAPPDATA%\tuntap-gui\webview\           what the web engine of the window keeps, in the local data of the user
     Task Scheduler, task "\tuntap sign-in"      only when "Start at sign-in" was chosen
     Windows Firewall, inbound rule "tuntap tunnel"   lets in what the filter passed, on the adapter only
-    Windows Filtering Platform, provider "tuntap" the network lock: while full-tunnel mode is up, and what a crash left with the kill switch on
+    Windows Filtering Platform, provider "tuntap" the network lock: while the capture is on, and what a crash left with the kill switch on
     \\.\pipe\ProtectedPrefix\Administrators\tuntap    the local socket
     Event Viewer, Windows Logs, Application     when the service did not start or ended with an error
 
@@ -519,7 +527,7 @@ has the rights of that user and nothing more (S5-17).
 ### config.json
 
     {
-      "version": 12,
+      "version": 14,
       "address": "10.10.0.2",
       "routes": [
         "10.10.0.0/24"
@@ -545,12 +553,14 @@ between machines (`role`, `port`, `transport` and `peers`, and
 `remote` of a CX instance and `remote_port` of `cx`, and `peers` among
 the events and the words of control of an instance) is left out, its
 lists and its CX instances are kept, and the log says once what was
-left out. The file is written as version 12 the next time the server
+left out. The file is written as version 14 the next time the server
 saves it. The program makes no key file and reads none: a
 `private.key` that a program of before left in the state folder stays
-where it is, and the text of `tuntap uninstall` says so. The step is
-in `docs/design/M-Fixing.md`, section 8, and the comment at the top of
-`internal/state/config.go` says the same.
+where it is, and the text of `tuntap uninstall` says so. The steps of
+the versions are in `docs/design/M-Fixing.md`, section 8, and the
+comment at the top of `internal/state/config.go` says the same.
+Version 13 brought the word `decide` of the control of an instance and
+`cx.ask_ms`; version 14 the words `forward`, `process` and `ports`.
 
 address
   The address of this machine on the adapter.
@@ -558,30 +568,33 @@ address6, address4 (can be left out)
   A second address of this machine on the adapter, of the other family
   than `address`: `address6` next to an address of IPv4, and `address4`
   next to one of IPv6. At most one of the two. A machine needs an
-  address of a family to have a route of that family, so full-tunnel
-  mode with `"::/0"` needs an `address6`. Changed by hand; it applies
+  address of a family to have a route of that family, so a capture
+  with `"::/0"` needs an `address6`. Changed by hand; it applies
   at the next `up`, like the address.
 routes
-  The networks whose traffic comes into the adapter. A route to
-  everything (`0.0.0.0/0` or `::/0`) is full-tunnel mode (M6): see
-  "Full-tunnel mode and the kill switch". With it, the routes must
-  also name the network of the adapter, one that has the address of
-  the machine: a file with the route to everything and no other route
-  is refused, and the error says what to write. Nothing is sent on
-  into that network.
+  The networks whose traffic comes into the adapter. The routes to
+  everything (`0.0.0.0/0`, and `::/0` with an address of IPv6) are
+  the capture: `tuntap capture on` and `tuntap capture off` write
+  them and apply them; see "The capture, and the kill switch". With
+  them, the routes must also name the network of the adapter, one
+  that has the address of the machine: a file with the route to
+  everything and no other route is refused, and the error says what
+  to write. Nothing is sent on into that network. `capture on`
+  completes the networks of the adapter when they are missing; what
+  an administrator wrote beside them stays.
 dns (can be left out)
   The DNS servers of the adapter, as addresses. Each must be reached
   by a route, and each must be outside the network of the adapter:
-  nothing answers there. In full-tunnel mode with none named, the
+  nothing answers there. Under the capture with none named, the
   defaults are used that the routes reach: 1.1.1.1, 8.8.8.8,
-  2606:4700:4700::1111 and 2001:4860:4860::8888. Outside full-tunnel
-  mode the adapter has no DNS servers, whatever is here. Changed by
-  hand; it applies at the next `up`.
+  2606:4700:4700::1111 and 2001:4860:4860::8888. Outside the capture
+  the adapter has no DNS servers, whatever is here. Changed by hand;
+  it applies when the routes are applied.
 kill_switch (can be left out)
-  What happens when the adapter of full-tunnel mode goes down by
-  itself: false (off, the default) or true (on). See "Full-tunnel mode
-  and the kill switch". `tuntap kill-switch on` and `off` change it
-  and apply it at once.
+  What happens when the capture ends by itself, as when the service
+  dies: false (off, the default) or true (on). See "The capture, and
+  the kill switch". `tuntap kill-switch on` and `off` change it and
+  apply it at once.
 mtu
   From 576 to 1984 on Windows. 1420, the default, is safe.
 up
@@ -729,30 +742,48 @@ and needs no rule of the program to be off.
 
 The design of the filter is in `docs/design/M3-allow-deny-lists.md`.
 
-### Full-tunnel mode and the kill switch (M6)
+### The capture, and the kill switch (M6)
 
-With the route to everything in `routes`, all traffic of the machine
-comes into the adapter. Windows only, for now.
+The capture of the traffic of the machine is the routes to everything
+in `routes` (`0.0.0.0/0`, and `::/0` when the adapter has an address
+of IPv6). While the adapter is up, `tuntap capture on` and
+`tuntap capture off` apply them at once; while it is down, they write
+`config.json`, and `tuntap up` does the rest. Windows only, for now.
 
-1. In `config.json`, put `"0.0.0.0/0"` in `routes`, next to the
-   network of the adapter, as `["0.0.0.0/0", "10.10.0.0/24"]` (and
-   `"::/0"` for IPv6, with an `address6` for the machine: a route of a
-   family needs an address of that family). The file refuses the route
-   to everything without a network of the adapter next to it, and says
-   why.
-2. Name the DNS servers in `dns`, outside the network of the adapter,
-   as `["1.1.1.1"]`. A server inside that network is refused. With
-   none named, full-tunnel mode takes the defaults that the routes
-   reach: 1.1.1.1, 8.8.8.8, 2606:4700:4700::1111 and
-   2001:4860:4860::8888.
-3. Run `tuntap down` and `tuntap up`.
+1. Say what may pass first: with the default "deny" and no rule,
+   nothing leaves while the capture is on. `tuntap allow add
+   0.0.0.0/0` lets everything pass that the deny list does not name.
+2. Run `tuntap capture on`.
+
+The command answers in plain words: that the traffic of the machine is
+captured, that nothing comes into the machine from outside while it is
+on (a session from another machine ends there), and, when the lists
+let nothing out, that nothing leaves. `capture` alone says whether the
+traffic is captured.
 
 What happens then:
 
-- **Routes.** The adapter has the route to everything, with metric 1,
-  smaller than that of any other network of the machine.
+- **Routes.** The adapter has the routes to everything, with metric 1,
+  smaller than that of any other network of the machine. The networks
+  that the machine is in by a card get a route into the adapter as
+  well, with a smaller metric than the one of the card: what a program
+  sends to the local network is decided as everything else is, and
+  still reaches it. Those routes are never in `config.json`; they are
+  made again when the machine changes network, and exactly they are
+  taken off when the capture goes off. A route of a card that cannot
+  be made is said as a warning in `status`: the capture stays on, and
+  the network lock stops the local network.
+- **The adapter is up already.** The routes, the DNS servers and the
+  metric are set again on the adapter that is up; the adapter is not
+  taken down and up. While it is down, the routes go into
+  `config.json`, and `tuntap up` puts them on, with the lock.
 - **DNS.** The adapter gets the servers of `dns`. Names are looked up
   through the adapter.
+- **DNS.** The adapter gets the servers of `dns`. Names are looked up
+  through the adapter. With none named, the capture takes the defaults
+  that the routes reach: 1.1.1.1, 8.8.8.8, 2606:4700:4700::1111 and
+  2001:4860:4860::8888. `capture off` takes the servers of the adapter
+  away, and the defaults are used again at the next capture on.
 - **The network lock.** Rules in the Windows Filtering Platform stop
   what would go around the adapter, IPv4 and IPv6. They permit loopback
   traffic, the program itself (its TCP, its UDP and the ping of IPv4,
@@ -764,7 +795,7 @@ What happens then:
   where the packets of a connection go by, and where Windows forwards
   a packet of another machine. So a connection that a program made
   before the lock went on is cut when the lock goes on. **WSL, Docker
-  and virtual machines are not supported yet in full-tunnel mode.**
+  and virtual machines are not supported yet under the capture.**
   While the lock is on, Windows forwards nothing for a virtual machine
   or a WSL behind this machine (the Default Switch of Hyper-V, WSL in
   NAT mode, Docker, the sharing of a connection), and one that is
@@ -776,12 +807,12 @@ What happens then:
   the machine when the adapter appears. With the kill switch on, some
   of the rules have a twin that is in force from the first packet of
   Windows, until the firewall has loaded the rules that stay (S6-14).
-  A lock that cannot go on fails `tuntap up`, and the adapter is not
-  made; a change of the lock that is refused changes nothing: the
-  rules that were on still are, and the command says it. A change of
-  the rules is one change of the firewall, so a server that dies in it
-  leaves the rules as they were before it. `tuntap status` shows `Full
-  tunnel: on` and `Lock: on` as the firewall has them: the server asks
+  A lock that cannot go on fails what was asked: `capture on` puts
+  `config.json` back to the routes it had, and the machine is not
+  captured; `tuntap up` fails, and the adapter is not made. A change
+  of the rules is one change of the firewall, so a server that dies in
+  it leaves the rules as they were before it. `tuntap status` shows
+  `Capture: on` and `Lock: on` as the firewall has them: the server asks
   the firewall every 2 s while the lock is on, puts the rules on again
   when they are gone, and says `lock_error: whether the network lock
   is on is not known: ...` when it cannot be read. `Lock: on, but:
@@ -797,7 +828,9 @@ What happens then:
 - **Two addresses.** A machine can have an address of IPv4 and one of
   IPv6 on the adapter (`address6` or `address4` in `config.json`).
   Traffic of both families goes through the adapter, to the DNS
-  servers of `dns` of both.
+  servers of `dns` of both. `capture on` puts `::/0` in `routes` only
+  when the adapter has an address of that family, and the networks of
+  the cards of that family are captured with it.
 - **The kill switch** says what happens when the adapter goes down by
   itself: the server dies, or the adapter goes.
   `tuntap kill-switch` says whether it is on; `tuntap kill-switch on`
@@ -806,8 +839,8 @@ What happens then:
   | | off (the default) | on |
   |---|---|---|
   | the rules of the lock | go when the server ends | stay in the system |
-  | the adapter down by itself | the machine uses the internet as before | nothing leaves the machine |
-  | `tuntap down` | the lock goes off | the lock goes off, the same |
+  | the capture ends by itself | the machine uses the internet as before | nothing leaves the machine |
+  | `tuntap down`, `tuntap capture off` | the lock goes off | the lock goes off, the same |
   | getting the network back | | `tuntap down`; with no server, `tuntap kill-switch off` |
 
   `tuntap kill-switch off` also works when the service does not run.
@@ -820,9 +853,12 @@ What happens then:
   cannot be put back either, `tuntap status` says so after `Lock: on,
   but:`, until the switch is set again.
 
-**A wrong setting can cut a machine off from the network.** Develop on
-virtual machines with snapshots, and with the kill switch off. On a
-machine that is cut off, at its own keyboard: `tuntap kill-switch off`.
+**The capture can cut a machine off from the network.** With the
+default "deny", no rule and no instance that decides, nothing leaves
+while it is on, and nothing comes in from outside. Develop on virtual
+machines with snapshots, and with the kill switch off. On a machine
+that is cut off, at its own keyboard: `tuntap capture off`; when the
+service does not run: `tuntap kill-switch off`.
 
 The window shows the DNS servers and the kill switch under "..." and
 turns it with a button. The design is in `docs/design/M6-all-traffic.md`.
@@ -877,10 +913,11 @@ On macOS and Linux a CX process still has the account of the server;
 its own account comes with the service of each. The design note is in
 `docs/design/M4-cx-manager.md`.
 
-**The examples.** The build puts five programs in
+**The examples.** The build puts nine programs in
 `C:\Program Files\tuntap\cx\examples`, and `tuntap cx files` lists
-them: control.cx, echo-client.cx, echo-server.cx, events.cx and
-hello.cx. Two of them are named here.
+them: control.cx, decide.cx, echo-client.cx, echo-server.cx,
+events.cx, forward.cx, hello.cx, port.cx and process.cx. Some of them
+are named here.
 
     tuntap cx run examples/hello.cx
     tuntap cx logs hello
@@ -910,6 +947,93 @@ The server listens on the address of the adapter, and the client
 connects to it. The connection stays on the machine: the lists are not
 asked of it, and `tuntap conns` has no line of it (it went with the
 default deny and no rule).
+
+**A program that decides.** With `-control decide`, the instance is
+asked about every new connection that the lists do not name, while its
+first packet waits. The question is one line on the input of the
+program, the answer is one line on its output:
+
+    ask 17 out tcp 10.10.0.2 50123 93.184.216.34 443
+    @tuntap answer 17 accept
+    @tuntap answer 17 block
+    @tuntap answer 17 forward 192.0.2.7 8443
+    @tuntap answer 17 process 7007
+
+`accept` sends the connection on where it was going; `block` refuses
+it, and the program of the machine reads "refused" at once; `forward`
+sends it to another address and port; `process` joins it to the port
+of the program. An answer that is not one of these, or one that the
+words of the instance do not allow, is refused, and the connection
+gets the default of the lists. The time limit is `cx.ask_ms` of
+`config.json`: 2 seconds, from 100 ms to 10 s. After it, and when no
+instance decides, or its questions are full, the connection gets the
+default too. The deny list is asked first, and stands over every
+answer. `tuntap conns` says who decided: `allow`, `deny`, `default`,
+or the name of the instance, and where a forwarded or processed
+connection went.
+
+The example `examples/decide.cx` decides by the port: a ping, a name
+and the ports 80 and 443 are accepted, everything else is blocked.
+
+    tuntap cx add -control decide decide-by-port examples/decide.cx
+    tuntap cx start decide-by-port
+    tuntap status
+
+    Decides:  decide-by-port
+
+Only one instance decides at a time: the start of a second one is
+refused while the first runs. An instance that is not running decides
+nothing: `status` then says no instance, and every connection gets the
+lists and the default.
+
+**A program that is the end of a connection.** With the word
+`process` next to `decide`, an answer may join the connection to a
+port that the program listens on at `127.0.0.1`. The program is the
+end of it: what the program of the machine sent comes out of the
+connection of the program. The example answers every connection with
+a short page:
+
+    tuntap cx run -enable net -control decide,process examples/process.cx
+
+Point a program of the machine at an address of the network of the
+adapter that is not the address of tuntap, as `10.10.0.9:8080`. When
+the program has answered, tuntap says `process <number> <port>` on its
+input, with the port that its own end came from. `tuntap conns` shows
+where the connection went, as `10.10.0.9:8080 -> 127.0.0.1:60810`. The
+own port is checked: a listener of another program of the machine is
+refused.
+
+**A program that opens ports.** With the word `ports`, the instance
+may open up to 16 ports at the address of tuntap, with the commands
+
+    @tuntap port open tcp 8080 7007
+    @tuntap port close tcp 8080
+    @tuntap port list
+
+on its output. What a program of the machine sends to that port at the
+address of tuntap (`10.10.0.1`) comes to the CX program at its own
+port (7007 above), with no question each time. The deny list is asked
+first. A port closes when the program asks for it, and when its
+process ends, stops or restarts. `tuntap cx list` says the ports of an
+instance, as `tcp:8080->7007`. The example opens one port and answers
+every connection with a short page:
+
+    tuntap cx add -enable net -control ports opener examples/port.cx 8080
+    tuntap cx start opener
+    curl -s http://10.10.0.1:8080/
+    hello from cx port
+
+**A program that forwards.** With the word `forward` next to
+`decide`, an answer may send the connection to another address and
+port, of the machine or of the network. What is refused as a place:
+the network of the adapter, port 0, and everything the deny list
+names, by the place it was going to or by the new one. The example
+forwards every connection to one place:
+
+    tuntap cx run -control decide,forward examples/forward.cx 192.0.2.7 8443
+
+`conns` says the place after the destination. A connection that the
+deny list refuses there gets the default of the lists.
 
 **A program that is told what happens.** With `-events` an instance
 names what its program is told of, and the server writes a line for
@@ -957,15 +1081,15 @@ Each command does what the command of `tuntap` with the same words
 does, and `config.json` is written as for it. One thing is apart (from
 2026-12-13, the fixes of the security review):
 
-- **The `down` of a program is not the `down` of an administrator.** In
-  full-tunnel mode with the kill switch on, the adapter goes down and
+- **The `down` of a program is not the `down` of an administrator.**
+  Under the capture with the kill switch on, the adapter goes down and
   the network lock **stays**: nothing leaves the machine until the
   adapter is up again. The answer says so: `ok the adapter is down, and
   the network lock stays, as the kill switch says: ...`. `config.json`
   still says that the adapter is to be up, so after a start of the
   machine it is. Only `tuntap down` of an administrator leaves the
   adapter down and takes the lock off. Without the kill switch, or
-  outside full-tunnel mode, there is no lock to keep, and a program's
+  outside the capture, there is no lock to keep, and a program's
   `down` is as `tuntap down`.
 
 The answer is one of three:
@@ -1000,15 +1124,10 @@ The design of the events and of the control is in
 
 ### Still to come
 
-The parts 3 to 5 of M-Fixing are not built yet; what is in this manual
-is what the program does today. A CX program will decide about each new
-connection while its first packet waits: it accepts it, blocks it,
-forwards it, or processes it. A CX program will handle a connection: it
-will be the end of one, forward it to another address and port, or
-open a port. Then `tuntap capture on|off` will turn full-tunnel mode on
-and off, `tuntap conns` will say who decided for a connection, and
-`examples/cx` will have programs that show all of it. The design is in
-`docs/design/M-Fixing.md`.
+Everything of M-Fixing is built; what is in this manual is what the
+program does today. The pictures of the window as it is now (each tab,
+the forms, the menus) are to be taken again on a machine with a
+desktop. The design is in `docs/design/M-Fixing.md`.
 
 ### The program of the tray
 

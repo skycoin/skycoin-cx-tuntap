@@ -52,13 +52,19 @@ at once and is saved.
 
 ### Traffic
 
-Each entry is one direction of one connection: the address at the
-other end, the protocol and the port, in or out, the packets and the
-bytes, and when it was last seen. A blue arrow is traffic that passed,
-a red sign is traffic that was dropped. "All", "Passed" and "Dropped"
-choose what is shown; the glass searches, and the two bars pause the
-table. An entry that was dropped has "Allow..." to let its address
-pass. An entry goes after 10 minutes without a packet.
+Each entry is one connection: the address at the other end, the
+protocol and the port, in or out, the packets and the bytes, and when
+it was last seen. A blue arrow is traffic that passed, a red sign is
+traffic that was dropped. "All", "Passed" and "Dropped" choose what is
+shown; the glass searches, and the two bars pause the table. An entry
+that was dropped has "Allow..." to let its address pass. An entry goes
+after 10 minutes without a packet.
+
+Who decided is said with the entry: a rule of the lists (`allow`,
+`deny`), the default, or the name of the CX instance that decided or
+opened the port. Where a forwarded or processed connection went, or
+where a connection to an open port went, is said after the
+destination, as `→ 192.0.2.7:8443`.
 
 ### Programs
 
@@ -74,6 +80,12 @@ and open network connections, and whether it starts with the service.
 Two options are given only at a command line (the one of the window,
 or the terminal): `-events`, and `-control`.
 
+Under a program the page says what it may do for as long as it runs,
+as `tuntap cx list` says it: the words of the control by what they
+mean — it decides of the connections, it may forward, it may be the
+end of a connection, it may open ports — the ports it has open at the
+address of tuntap, as `tcp:8080->7007`, and the events it is told of.
+
 **A click on a program** opens its log, with "Stop", "Restart" and
 "Follow". A right-click on it has "Stop" or "Start", "Restart", "Show
 the log" and "Remove".
@@ -87,9 +99,11 @@ a window" (the window then stays open and has a button in the taskbar),
 the service and the adapter keep running.
 
 "This machine..." shows what tuntap is on this machine: its address on
-the adapter, the adapter and the version. Under full-tunnel mode it has
-also the DNS servers of the adapter and the kill switch, with a button
-that turns it.
+the adapter, the adapter and the version. It has the capture of the
+traffic of the machine, with a button that turns it; under the capture
+it has also the DNS servers of the adapter and the kill switch, with a
+button that turns it. Like every change of the window, the capture is
+asked about in the box first.
 
 ### Before a change, tuntap asks
 
@@ -138,12 +152,13 @@ ones:
 | Command | What it does |
 |---------|--------------|
 | `tuntap install`, `tuntap uninstall` | Install the service and start it; stop it and remove it |
-| `tuntap status [-json]` | The state of the adapter, the routes, the lists |
+| `tuntap status [-json]` | The state of the adapter, the capture, the lists, what decides |
 | `tuntap up`, `tuntap down` | Bring the adapter up, take it down |
 | `tuntap allow list`, `allow add <rule>`, `allow remove <rule>` | What may pass |
 | `tuntap deny list`, `deny add <rule>`, `deny remove <rule>` | What may not; it wins over the allow list |
 | `tuntap conns [-json]` | What passed and what was dropped |
-| `tuntap kill-switch [on\|off]` | The kill switch of full-tunnel mode |
+| `tuntap capture [on\|off]` | The capture of the traffic of the machine |
+| `tuntap kill-switch [on\|off]` | The kill switch of the capture |
 | `tuntap cx files`, `cx add`, `cx run`, `cx start`, `cx stop`, `cx restart`, `cx logs`, `cx list`, `cx remove` | The CX programs of this machine |
 | `tuntap sign-in [on\|off]` | Whether the window opens at sign-in |
 | `tuntap help`, `tuntap version` | Every command, and the version |

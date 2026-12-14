@@ -1805,5 +1805,259 @@ What the code said otherwise, or what part 4 needed settled:
     <port>` as arguments and answering every TCP/UDP `ask` with
     `@tuntap answer <number> forward <address> <port>`.
 
+Before part 5 was coded (2026-12-14), section 6 was read against the
+code, with 2.4, 2.5 and 8. What the code said otherwise, or what part 5
+needed settled:
+
+- 2.4, the command and its three forms. `capture on` puts the routes to
+  everything into `routes` of config.json and saves them: `0.0.0.0/0`,
+  and `::/0` when the adapter has an address of that family
+  (`Config.HasFamily`). What the file had besides stays: the network of
+  the adapter stays in `routes` (a file with the route to everything
+  alone is refused, as since part 1), and a route of a network that an
+  administrator wrote by hand stays as it is — it is the network of the
+  adapter, and nothing to it is sent on (12.2). The routes of the local
+  networks are never in `routes`: they are made in Windows, after the
+  adapter is up (below). While the adapter is down, `capture on` writes
+  the file alone, and `up` puts the routes on, with the lock, as it does
+  today; the answer says that this waits for `up`. While the adapter is
+  up, `capture on` applies at once, in this order: the routes are saved,
+  the lock goes on (with the rule of the adapter, as `up` makes it, so
+  that the packets of the machine do not go by the card while the routes
+  are still the old ones), then the address, the routes, the DNS servers
+  and the metric of the adapter are set again from the file
+  (`netcfg.Configurer.Apply` on the adapter that is up, which replaces
+  the routes of the family), and then the routes of the local networks
+  are made. The adapter is not taken down and up: what was made through
+  it goes on. `capture off` takes the routes to everything out of the
+  file; while the adapter is up, the routes are applied first and the
+  lock goes off after them (nothing goes around the adapter while the
+  route to everything is still on it), and the routes of the local
+  networks go with the routes that replace them. Neither form changes
+  the kill switch: it says what happens when the adapter goes down by
+  itself, and capture says nothing of it. `capture` alone says whether
+  the traffic of the machine is captured, as `kill-switch` alone says
+  whether the kill switch is on.
+- 2.4, what `capture on` says before it cuts. The answer of the command
+  says, in plain words, that nothing comes into the machine from
+  outside while the capture is on, so that a session from another
+  machine ends there (and the answer of this very command may not reach
+  it); and, when the lists let nothing out (the default is "deny", the
+  allow list has no rule, and no instance decides), that nothing leaves
+  the machine. It does no more than say it: no consent is asked, no
+  timer is armed, and the kill switch is not turned on. What the answer
+  says is what the lock does, as it does it at every `up` (2.5): the
+  blocks of the lock are in both directions, and what comes in from
+  outside stops with them.
+- 2.4, `dns`. Neither form changes a DNS server. The servers of the
+  adapter are those of the file, and under capture, with none there, the
+  defaults (`Config.Servers`); they go on the adapter when the routes
+  are applied, and go off with capture off, as `setDNS` has it.
+- 2.4, the routes of the local networks. They are made for capture,
+  while the adapter is up: one for each network that the machine is in
+  by a card that is up, read from the addresses of the machine of that
+  family (`GetUnicastIPAddressTable`); not the adapter, not the
+  loopback, not a link-local one. Of IPv6 they are made only when `::/0`
+  is in `routes`, for without it nothing of IPv6 comes to the adapter.
+  The route is made with the metric 0, and under capture the adapter
+  itself has the metric 1 (M6, the preferred metric): its way is smaller
+  than the way of a card, whose metric is larger. Windows follows it
+  (12.1, item 2). Which of them are on the adapter is kept in the engine
+  while it is up, so that exactly those are taken off — at `down` (the
+  routes of the adapter are flushed, and they go with them), at
+  `capture off`, and when the machine goes to another network: the
+  callbacks of Windows say that the table changed (as `netcfg.Bound`
+  asks them), and what is on the adapter is made the same again — a
+  network that is gone is taken off, one that is new is made. A route
+  that cannot be made keeps the capture as it is: the lock stops the
+  local network, and `status` says it as a warning, as a firewall rule
+  that cannot be made is said today.
+- 6, the words. What a person reads says "capture": `status` prints
+  `Capture: on/off` in the place of `Full tunnel: on/off`, and the
+  sentences of `kill-switch` name the capture where they named
+  full-tunnel mode; the window says it in the places where it said
+  full-tunnel mode; the documents follow (Step 4). Of the API, one name
+  changes: `Status.FullTunnel` becomes `Status.Capture`, and its field
+  of JSON `full_tunnel` becomes `capture`. Nothing else changes name:
+  `kill_switch`, `lock`, `dns` and the kinds `tunnel` and `conns` of the
+  events keep theirs, and the control word `tunnel` of a CX instance
+  keeps its, as section 6 says.
+- 6, `status` says which instance decides. `Status` gets `Decider`
+  (`decider`), the name of the instance that decides, and "" when none
+  does: the manager knows the one (`theDecider`), as it knows whether
+  there is one (`AnswerIsDecide`). The traffic of the machine is
+  captured when the routes have a route to everything, as
+  `Status.FullTunnel` said; while the adapter is down the field says
+  what `up` will do, as it did.
+- 6, `cx list`. `CXStatus` gets two fields. `Ports` (`ports`) is the
+  open ports of the instance, as the texts that `@tuntap port list`
+  names them (`tcp:8080->7007`), a list also when it is empty. They are
+  the ports of the process that runs: they go when it ends
+  (`OnEnd`), so the entries that the engine has for the instance are its.
+  `Decides` (`decides`) says that the instance decides now: it has the
+  word `decide`, and its process runs. Nothing in the window or in the
+  CLI opens or closes a port: a program does that.
+- 6, the window. The tab of the traffic shows who decided (`by`) and,
+  for a connection that was forwarded, processed, or that came to an
+  open port, where it went (`to`). The notes under a program name the
+  words `decide`, `forward`, `process` and `ports` as they name `status`
+  and `lists` today, and show the open ports. The sheet that adds a rule
+  takes a protocol and a port after the network (left open in part 2),
+  and the check of an address reads a rule with them. The sheet "This
+  machine" has the row of the capture, with a button that turns it, as
+  the kill switch has; the box that asks before a change asks for it, as
+  for every change of the window.
+- 8: part 5 adds no field to config.json: the routes say the capture, as
+  they did, and the words of the control of an instance are complete
+  since version 14. The version stays 14.
+
+The documents of part 5 are README.md, docs/TUTORIAL.md, docs/USING.md,
+docs/BUILD.md and docs/README.md, and the proposal a version 3
+(playbook, part 5); docs/HISTORY.md tells the milestones, and says
+nothing of the parts. Pictures: the ones of the window are to be taken
+again with the build of part 5, on the hub, without capture, and the
+hub put back after (steps.txt, M6): the tab of the traffic with who
+decided and where a connection went, the notes under a program with
+the new words and its ports, the sheet of a rule with a protocol and a
+port, and the sheet "This machine" with the row of the capture. None
+was taken in the runs of part 5 (12.6): the hub has a console session,
+but a window cannot be started in it from the SSH session, and the
+guest control of VirtualBox is for the client, not the hub. Which
+pictures are missing is in docs/steps.txt.
+
+Part 5 was coded after that, and run on the pair (12.6). What the
+coding changed, or what it needed settled:
+
+- 2.4: `capture on` completes the networks of the adapter. On a
+  machine with an address of IPv6 and no network of that family in
+  `routes`, the file with `::/0` would be refused
+  (validateAdapterNetworks), so the network that is usual for the
+  family is added (`fd00::/64`, as the error of such a file says it),
+  and the same for the address of IPv4. What an administrator wrote
+  beside them stays.
+- 2.4: the routes of the local networks are made with the metric 0,
+  and under capture the adapter itself has the metric 1 (M6, the
+  preferred metric): the way of the adapter is smaller than the way of
+  a card, whose metric is larger. Shown on the pair (12.6, run 2).
+- 2.4: the capture applies on the adapter that is up — the lock on
+  first, then the address, the routes, the DNS servers and the metric
+  of the file on the adapter that is up, then the routes of the local
+  networks — and the adapter is not taken down and up. `capture off`
+  applies the routes first and takes the lock off after them,
+  whatever the kill switch says: the administrator asked, as at
+  `tuntap down`.
+- 6: `cx list` says "decides of the connections the lists do not
+  name" and the ports of the instance in its text, under the
+  instance, as `cxDetails` says the words of the control; `-json` has
+  the fields `decides` and `ports` (a list, also when it is empty).
+- The refusal of a connection of TCP that is being made is a reset
+  with the sequence of the SYN (the commit before this part): the
+  reset of `Complete(true)` carries the sequence 0, and the stack of
+  Windows does not take it (12.6). It is the refusal of part 3, read
+  against the machine.
+
+### 12.6 What the runs showed of part 5 (2026-12-14)
+
+The client (WINDOWS-10-VIRT) was restored from
+`C:\ProgramData\tuntap-demo\mfix3-backup` before the runs (12.5) and
+the build of part 5 was installed as the service, with the network of
+the adapter alone in `routes`, the default deny and no rule, the kill
+switch off, and the adapter up. The client's clock runs about half an
+hour behind the build machine's; the tasks of the runs fired at the
+clock of the client, and every run waited for the machine to answer on
+SSH again before the next one was armed.
+
+**The task that unlocks.** A task as SYSTEM, with two triggers — a set
+minute and the start of Windows — runs `tuntap down` and then the stop
+of the service. It was shown to work by itself once: `capture on`,
+nothing else, the machine stopped answering on SSH (the lock lets
+nothing in from outside, as the answer of the command says), the task
+ran at its set minute (Last Result 0), and the machine answered again.
+The answer of `capture on` was in the file of the run, word for word.
+
+**Run 1, capture on and off.** `allow add 0.0.0.0/0` first, then
+`capture on`: the answer says that the traffic is captured, that
+nothing comes in from outside, and that what the lists let through
+leaves by the card. `status` says `Capture: on`, `Kill switch: off`,
+`Lock: on`, `DNS: 1.1.1.1, 8.8.8.8`, and `Routes:` the route to
+everything next to the network of the adapter. `curl
+https://example.com/` came 200 with 577 bytes in 0.7 s, and `conns`
+has the connections of the page, decided by the allow list, the names
+looked up through the adapter. `capture off`: the routes to everything
+are off, `status` says `Capture: off`, and `route print` has no
+default route left. A first attempt without the allow rule let nothing
+out: the answer said so, and `conns` shows the flows of DNS denied by
+the default — as the answer says, and as the playbook has it.
+
+**Run 2, the local network.** `allow add 192.168.1.0/24`, `capture
+on`: the page of the hub, `192.168.1.138:8099` — inside the network
+that the machine is in by its card — loaded through the adapter: 200,
+21 bytes, in 0.09 s, and `conns` has
+`allow allow 10.10.0.2:63904 -> 192.168.1.138:8099`, the source the
+address of the adapter. `deny add 192.168.1.138/32 tcp 8099`: the same
+page then timed out — dropped, nothing answers; **deny wins**.
+`deny remove`, `capture off`, and `route print` has neither a default
+route nor a route of the local network left. **Windows follows the
+route of the local network into the adapter** (12.1, item 2), and
+exactly the routes that capture made are gone with it.
+
+**Run 3, part 4 under capture.** forward: a connection of the machine
+to `93.184.216.34:80` came out at `192.168.1.138:8099` — the page of
+the hub came back (200, 21 bytes), the hub saw it come from
+`192.168.1.141` (the card), and `conns` says
+`allow forward 10.10.0.2:60794 -> 93.184.216.34:80 to
+192.168.1.138:8099`. process: a connection to the same address was
+answered by the program of the instance (200), and `conns` says
+`allow process ... to 127.0.0.1:60810`. A forward to a place that the
+deny list names is refused —
+`refused answer 1 the deny list names 192.168.1.138:8099` — and the
+connection gets the default: `curl` read "could not connect", and
+`conns` says `deny deny ... to 192.168.1.138:8099`.
+
+**Run 4, cx list and status.** Under the capture, with an instance
+that decides (`examples/decide.cx`) and one that opens a port
+(`examples/port.cx`): `cx list` says under the instances
+"decides of the connections the lists do not name" and
+"ports tcp:8080->62985"; `-json` has `decides` and `ports`. `status`
+says `Capture: on` and `Decides: decider`. A page of the internet
+loaded through the decider (200; it accepts 80 and 443), the open port
+answered at `10.10.0.1:8080` ("hello from cx port", 200), and after
+`cx stop opener` a new connection was refused at once.
+
+**The refusal of a closed port.** The reset of part 4 (14) was read
+with a capture of packets on the adapter (`pktmon`): the reset of the
+sequence 0 that `Complete(true)` sent arrived at the stack of Windows
+under a millisecond after every SYN, and the stack of Windows still
+read its SYN as not answered — five SYNs half a second apart, and
+"refused" at about 2.1 s. The same with the firewall of Windows off.
+The reset that the fix sends, with the sequence of the SYN, arrives as
+fast; the client's stack takes it at its own pace. (The same two
+seconds were in the run of part 3, 12.4, and were read as the budget
+of the retries of Windows there.)
+
+**The tests of Windows, at `-test.cpu=1,2`, one package after
+another:** api, cli, cxmgr (all but the rule C2 of the source tree),
+device, engine (one of the order of the decision failed under the
+fresh copy and passed alone, for Defender was scanning it, as M6
+section 9 says), filter, forward, ipc (with the service stopped),
+lock, netcfg, program, server, sign, state, svc (all but the version
+of cx of the source tree), desktop. tools-build and tools-check want
+the source tree, as in parts 1 to 3.
+
+**What did not run:** the page in a browser under capture, the leak
+test with a capture of packets outside the machine, and the kill
+switch with the server killed — each needs a person at the console,
+and they are left to the owner and the gates. IPv6 under capture (the
+pair has no way to the IPv6 internet). The window on the pair, and the
+pictures of the window (12.5): no picture was taken. A hub of this
+build: the hub ran its program of before, and only the rule of the
+firewall of the page server of the runs and the page server itself
+were on it, and were taken off after.
+
+**At the end both machines are as they were before part 3, by hash**
+(the demo program `38072ab4…`, `config.json` `F1360F40`, and the key
+of 12-07 on the client), and every task, rule, route and folder of the
+runs is gone on both.
+
 What the runs on the pair showed is in 12.1, of part 2 in 12.2, of part 6
-in 12.3, of part 3 in 12.4, and of part 4 in 12.5.
+in 12.3, of part 3 in 12.4, and of part 4 in 12.5, of part 5 in 12.6.

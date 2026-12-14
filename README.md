@@ -1,11 +1,14 @@
 # tuntap
 
 tuntap captures the traffic of a machine: what its programs send comes
-into an adapter (TUN/TAP), and it ends in the program behind the
-adapter, on the same machine. It is not a VPN, and nothing goes to
-another machine. The allow and deny lists say of a connection, by
-address, by protocol and by port, whether tuntap passes it on or drops
-it. Next to the lists, tuntap runs CX programs.
+into an adapter (TUN), and it ends in the program behind the adapter,
+on the same machine. It is not a VPN, and nothing goes to another
+machine. The allow and deny lists say of a connection, by address, by
+protocol and by port, whether tuntap passes it on or drops it; and a
+CX program can be asked about every connection the lists do not name,
+which decides: it accepts or blocks it, forwards it to another place,
+or is the end of it itself. Next to the lists, tuntap runs CX
+programs.
 
 It is one program, `tuntap`: the service, the command line and a window
 in the tray. It is written in Go without cgo. To build it you download
@@ -35,13 +38,14 @@ needed, and from then on no internet connection.
 ## What it does
 
 - **Capture.** The adapter `tuntap` takes what the programs of the
-  machine send. With the route to everything in `config.json`, all
-  traffic of the machine comes into the adapter, and tuntap sends what
-  the lists let through on by the network card, in the name of the
-  machine. An administrator writes those routes by hand today; a
-  command for it comes with a later part. With only the network of the
-  adapter in `routes`, nothing comes to tuntap but what is sent to
-  that network: that is for a test.
+  machine send. With the capture on (`tuntap capture on`), the routes
+  to everything go on the adapter, all traffic of the machine comes
+  into it, and tuntap sends what the lists let through on by the
+  network card, in the name of the machine. A network that the machine
+  is in by a card is decided as everything else is, and still reaches
+  it. With the capture off, nothing comes to tuntap but what is sent
+  to the network of the adapter: that is for a test, and for the ports
+  that a CX program opens.
 - **Allow and deny lists.** A filter sits around the adapter and
   decides for a connection by the address of the other end, and, when
   a rule names them, by the protocol and the port. The deny list wins
@@ -50,19 +54,24 @@ needed, and from then on no internet connection.
   administrator allows something. A change from the command line holds
   at once and is saved. `tuntap conns` shows what passed and what was
   dropped.
-- **Full-tunnel mode and the kill switch.** A route to everything in
-  `routes` is full-tunnel mode: all traffic of the machine comes into
-  the adapter. A network lock in the Windows Filtering Platform stops
-  what would go around it, and lets the program itself through, to
-  send on by the card. The kill switch says what happens when the
-  adapter goes down by itself: with it on, nothing leaves the machine.
+- **The network lock and the kill switch.** While the capture is on,
+  a network lock in the Windows Filtering Platform stops what would go
+  around the adapter, and lets the program itself through, to send on
+  by the card. Nothing comes into the machine from outside while the
+  capture is on, so a session from another machine ends there. The
+  kill switch says what happens when the capture ends by itself, as
+  when the service dies: with it on, nothing leaves the machine until
+  the capture is on again.
 - **CX programs.** The service runs programs of
   [CX](https://github.com/skycoin/skycoin-cx) as separate processes:
   start, stop, restart, logs, a start with the service, a restart after
-  a failure, a limit of memory. No packet goes through a CX program. A
-  program can use the network as every program of the machine does,
-  can be told what happens to the adapter, and can change the lists
-  when an administrator gives it the word.
+  a failure, a limit of memory. A program is asked once about a
+  connection, while its first packet waits, and sees the connection,
+  never a packet. When an administrator gives it the word, it decides
+  of the connections the lists do not name (accept, block, forward,
+  process), opens ports at the address of tuntap, uses the network as
+  every program of the machine does, is told what happens to the
+  adapter, and can change the lists.
 - **A window in the tray.** It shows the state of the adapter, the
   lists, the traffic and the CX programs, and it has every command of
   the command line. It listens on no port.
@@ -159,6 +168,7 @@ is made or asked for.
     Filter:   default deny
     Allow:    (none)
     Deny:     (none)
+    Capture:  off
     Version:  0.0.0
 
 Nothing is passed on: the default of the lists is "deny", and both
@@ -173,25 +183,25 @@ The rule holds at once and is saved in `config.json`. One that was
 shown on a machine: `tuntap deny add 0.0.0.0/0 tcp 80` stops plain
 HTTP for every program of the machine, and HTTPS goes on.
 
-**5. Capture the traffic of the machine.** Open
-`C:\ProgramData\tuntap\config.json` in an editor that runs as
-administrator, and give `routes` the route to everything next to the
-network of the adapter, and `dns` a server outside that network:
+**5. Capture the traffic of the machine.** Say what may pass first,
+then turn the capture on:
 
-    "routes": [
-      "0.0.0.0/0",
-      "10.10.0.0/24"
-    ],
-    "dns": ["1.1.1.1"],
+    tuntap allow add 0.0.0.0/0
+    tuntap capture on
 
-Apply it:
+The answer says it in plain words: the traffic of the machine is
+captured, what the lists let through goes on by the network card, and
+nothing comes into the machine from outside while it is on, so a
+session from another machine ends there. `tuntap status` says
+`Capture: on`, with the network lock and the DNS servers of the
+adapter. `tuntap conns` shows the connections.
 
-    tuntap down
-    tuntap up
+Back off with:
 
-Now everything that the machine sends comes into the adapter, and what
-the lists let through leaves by the network card. With the default
-"deny" and no rule, nothing leaves the machine until you allow it.
+    tuntap capture off
+
+With the default "deny" and no rule, the answer says so, and nothing
+leaves the machine until you allow it.
 
 The whole way, with every step explained and with what to do when a
 step fails, is in the tutorial:
@@ -204,12 +214,13 @@ Every command needs the rights of an administrator.
 
 | Command | What it does |
 |---------|--------------|
-| `tuntap status [-json]` | The state of the adapter, the routes, the lists |
+| `tuntap status [-json]` | The state of the adapter, the capture, the lists, what decides |
 | `tuntap up`, `tuntap down` | Bring the adapter up, take it down |
 | `tuntap allow list`, `allow add`, `allow remove` | What may pass |
 | `tuntap deny list`, `deny add`, `deny remove` | What may not; it wins over the allow list |
 | `tuntap conns [-json]` | What passed and what was dropped |
-| `tuntap kill-switch [on\|off]` | The kill switch of full-tunnel mode |
+| `tuntap capture [on\|off]` | The capture of the traffic of the machine |
+| `tuntap kill-switch [on\|off]` | The kill switch of the capture |
 | `tuntap cx ...` | The CX programs: see below |
 | `tuntap sign-in [on\|off]` | Whether the window opens at sign-in |
 | `tuntap install`, `tuntap uninstall` | The service |
@@ -222,14 +233,17 @@ waits.
 
 The window, its command line and the terminal are described in
 [`docs/USING.md`](docs/USING.md). Every command with its options,
-`config.json` field by field, full-tunnel mode and the kill switch, and
-what each error means, is in the manual:
+`config.json` field by field, the capture, the network lock and the
+kill switch, and what each error means, is in the manual:
 [`docs/BUILD.md`](docs/BUILD.md#running-on-windows).
 
 ## CX programs
 
 The `.cx` files are in `C:\Program Files\tuntap\cx`, where only
-administrators can write. The build puts five examples there.
+administrators can write. The build puts nine examples there, among
+them ones that show the decision (`decide.cx`), a program that is the
+end of a connection (`process.cx`), one that opens a port
+(`port.cx`) and one that forwards (`forward.cx`).
 
     tuntap cx files                             the programs that can be run
     tuntap cx run examples/hello.cx             run one once
@@ -248,6 +262,10 @@ switched on for one instance, by an administrator:
 | `-enable net` | Sockets. What it sends goes into the adapter, as the traffic of every program does, and the lists decide. |
 | `-events tunnel,conns` | A line on its input when the adapter goes up or down, and when a connection is first seen or is gone. |
 | `-control status,lists,tunnel` | It may ask the server for what the words say, as `@tuntap deny add 10.10.0.9`. |
+| `-control decide` | It is asked about every connection the lists do not name, while the first packet waits: it answers accept, block, forward, or process. The deny list stands over it. |
+| `-control decide,process` | With `decide`, its answers may join a connection to a port of its own that it listens on: it is the end of it. |
+| `-control decide,forward` | With `decide`, its answers may send a connection to another address and port. |
+| `-control ports` | It may open up to 16 ports at the address of tuntap, and a program of the machine that connects there reaches the program. No question is asked for what comes to an open port. |
 
 ## Documents
 
@@ -255,7 +273,7 @@ switched on for one instance, by an administrator:
 |----------|---------------|
 | [`docs/TUTORIAL.md`](docs/TUTORIAL.md) | One Windows machine, step by step: build, install, the lists, capture, the window, the kill switch, CX programs |
 | [`docs/USING.md`](docs/USING.md) | The three ways to use tuntap: the window tab by tab, the command line of the window, and the main commands of the terminal |
-| [`docs/BUILD.md`](docs/BUILD.md) | The manual: build, install, every command, `config.json`, what is where on the machine, full-tunnel mode, CX, the window, and what to do when something fails |
+| [`docs/BUILD.md`](docs/BUILD.md) | The manual: build, install, every command, `config.json`, what is where on the machine, the capture, the lock and the kill switch, CX, the window, and what to do when something fails |
 | [`docs/README.md`](docs/README.md) | The list of all documents, with the part of the manual for each task |
 | [`docs/design/`](docs/design) | The design notes: the lists, the CX manager, the window, one program, all traffic, and the next step |
 | [`docs/HISTORY.md`](docs/HISTORY.md) | What was built, milestone by milestone |
@@ -280,8 +298,9 @@ for a decision; none is on the list of work below.
   IPv6 internet, what a program sends there is answered "no route",
   and it takes the address of IPv4 of a site at once.
 - **Some settings are changed in `config.json`,** with an editor: the
-  address, the routes and the DNS servers. They hold after `tuntap
-  down` and `tuntap up`.
+  address and the DNS servers. They hold after `tuntap down` and
+  `tuntap up`. The routes are the command `capture` (the routes of the
+  local networks are made and taken off by tuntap itself).
 - **Everything needs an administrator,** the window too.
 - **No console.** cmd and PowerShell do not wait for a command: the
   prompt is back before the answer. `tuntap status | Out-Host` waits in
@@ -290,9 +309,11 @@ for a decision; none is on the list of work below.
   for all users. Windows 10 and Windows 11 have it.
 - **CX has no graphics.** The `cx.exe` that is shipped is the core of CX
   without its graphics libraries.
-- **A wrong setting of full-tunnel mode can cut a machine off from the
-  network.** At its own keyboard, `tuntap kill-switch off` and `tuntap
-  down` give the network back.
+- **The capture can cut a machine off from the network.** With the
+  default "deny", no rule and no instance that decides, nothing leaves
+  while it is on, and nothing comes in from outside. At its own
+  keyboard, `tuntap capture off` gives the network back; when the
+  service does not run, `tuntap kill-switch off` and `tuntap down` do.
 
 ## Still to come on Windows
 
@@ -304,14 +325,9 @@ This is work that is planned, most of it for the release (M10).
   `wintun.dll` is the official one, signed by WireGuard LLC.
 - **An upgrade test:** install the build before, upgrade, and the state
   is kept. A `config.json` of every older version is read today.
-- **The parts 3 to 5 of M-Fixing.** A CX program will decide about each
-  new connection while its first packet waits: accept, block, forward,
-  or process it. A CX program will handle a connection: it will be the
-  end of one, forward it to another address and port, or open a port.
-  Then `tuntap capture on|off` will turn capture on and off, `tuntap
-  conns` will say who decided for a connection, and `examples/cx` will
-  have programs that show all of it. The design is in
-  [`docs/design/M-Fixing.md`](docs/design/M-Fixing.md).
+- **Pictures of the window as it is now** (each tab, the forms, the
+  menus), taken on a machine with a desktop. The one form that did not
+  change is in this file.
 - **Runs that were not made:** Windows 11 with Memory Integrity on,
   ARM64, and the internet over IPv6.
 - **A user guide, an admin guide, `SECURITY.md`,** and one file with all
