@@ -106,12 +106,18 @@ func testWindowsOwnPortWithChild(t *testing.T) {
 		_ = outW.Close()
 		t.Fatalf("starting helper child in CX job: %v", err)
 	}
-	defer func() {
+	waited := false
+	stopChild := func() {
+		if waited {
+			return
+		}
+		waited = true
 		_ = inW.Close()
 		_ = tree.Kill()
 		_ = tree.Wait()
 		_ = outW.Close()
-	}()
+	}
+	defer stopChild()
 
 	owner, ok := tree.(cxmgr.PortOwner)
 	if !ok {
@@ -121,11 +127,12 @@ func testWindowsOwnPortWithChild(t *testing.T) {
 	lineCh := make(chan string, 1)
 	go func() {
 		sc := bufio.NewScanner(outR)
+		sent := false
 		for sc.Scan() {
 			text := sc.Text()
-			if strings.HasPrefix(text, "PORTS ") {
+			if !sent && strings.HasPrefix(text, "PORTS ") {
 				lineCh <- text
-				return
+				sent = true
 			}
 		}
 	}()
@@ -205,9 +212,7 @@ func testWindowsOwnPortWithChild(t *testing.T) {
 	_ = otherConn.Close()
 
 	// 5. After the child exits and its job closes, checks return false cleanly.
-	_ = inW.Close()
-	_ = tree.Kill()
-	_ = tree.Wait()
+	stopChild()
 	if owned, err := owner.OwnsListener("tcp", uint16(tcpPort)); err != nil || owned {
 		t.Errorf("after exit OwnsListener: got (%v, %v); want (false, nil)", owned, err)
 	}
