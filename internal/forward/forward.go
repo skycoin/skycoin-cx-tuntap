@@ -287,6 +287,13 @@ type Local struct {
 	way6At        time.Time
 	way6LostUntil time.Time
 	held          map[netip.Addr]int // for how many connections the stack owns an address
+	// synMu and syns are the sequences of the SYNs that the stack took,
+	// for refuseRequest (refuse.go): the reset says no with the sequence
+	// of the SYN it answers, which the stacks of the machine take, and
+	// one of the sequence 0 they hold their SYN for the whole budget of
+	// its retries.
+	synMu sync.Mutex
+	syns  map[synKey]uint32
 	// making is how many connections of TCP are being made (beginHandshake).
 	making    int
 	closed    bool
@@ -583,6 +590,9 @@ func (l *Local) toInternet(packet []byte) {
 	if fragment, udp := fragmentOf(packet); fragment && !udp {
 		return
 	}
+	// The sequence of a SYN that the stack takes is kept, for the refusal
+	// of the connection it begins (refuseRequest).
+	l.rememberSYN(packet)
 	if l.inAdapter(dst) {
 		// Inside the network of the adapter (M-Fixing, part 4): tuntap's
 		// own addresses answer open ports (section 5.3), and other non-local
@@ -1270,6 +1280,31 @@ func (l *Local) endUDPWait() {
 	l.mu.Unlock()
 }
 
+// refuseRequest says no to a connection of TCP that is being made, with
+// a reset the program of the machine takes at once. The reset that
+// Complete(true) sends carries the sequence 0, as RFC 793 has it for a
+// reset to a connection that does not exist; the stack of Windows does
+// not take it while its SYN is being made again, and the program waits
+// for the whole budget of its retries (seen on the pair, Step 1 of part
+// 4: two seconds). The request is completed with an endpoint instead:
+// its handshake is answered, and its close, with the linger of zero,
+// sends the reset with the sequence the SYN-ACK carried, which the peer
+// expects. The wait is bounded (refuseWait): a peer that answers nothing
+// is answered by the reset of Complete(true) when its handshake fails,
+// and holds nothing beyond the wait.
+func refuseRequest(l *Local, r *tcp.ForwarderRequest) {
+	if l.refuse(r.ID()) {
+		// The reset went to the adapter, with the sequence of the SYN it
+		// answers. The request leaves the table of what is being made,
+		// without a reset of its own: one reset is what the peer takes.
+		r.Complete(false)
+		return
+	}
+	// The sequence of no SYN is known here: the reset of Complete(true)
+	// is what is left, and the peer makes its SYN again as it did.
+	r.Complete(true) // says no with a reset
+}
+
 // acceptTCP is asked by the stack for every connection a program of the
 // machine tries to make (see tcp.Forwarder), in a goroutine of its own for
 // each. The connection is asked about before the handshake is answered
@@ -1280,7 +1315,7 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 	dst, okDst := addrPort(id.LocalAddress, id.LocalPort)
 	src, okWho := addrPort(id.RemoteAddress, id.RemotePort)
 	if !okDst || !okWho {
-		r.Complete(true) // says no with a reset
+		refuseRequest(l, r) // says no with a reset
 		return
 	}
 	// This is counted until the handshake ends, however it ends: a place
@@ -1293,7 +1328,7 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 	}
 	defer l.endHandshake()
 	if !l.enter() {
-		r.Complete(true) // says no with a reset
+		refuseRequest(l, r) // says no with a reset
 		return
 	}
 	// The connection counts until it ends: in pipe, once it is made, and
@@ -1308,29 +1343,29 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 	inAd := l.inAdapter(dst.Addr())
 	if inAd {
 		if l.isLocal(dst.Addr()) || l.isAdapterBroadcast(dst.Addr()) {
-			r.Complete(true)
+			refuseRequest(l, r)
 			return
 		}
 		if l.opts.Decide == nil && l.opts.OpenPort == nil {
-			r.Complete(true)
+			refuseRequest(l, r)
 			return
 		}
 	} else if l.forbidden(dst.Addr()) {
 		l.limitedLog("forward: %s was asked for, which is not reached by this way", dst)
-		r.Complete(true)
+		refuseRequest(l, r)
 		return
 	}
 	if l.hold(dst.Addr()) != nil {
-		r.Complete(true)
+		refuseRequest(l, r)
 		return
 	}
 	if l.isTuntap(dst.Addr()) {
 		if l.opts.OpenPort == nil {
-			r.Complete(true)
+			refuseRequest(l, r)
 			l.release(dst.Addr())
 			return
 		}
-		closer := &tcpCloser{req: r}
+		closer := &tcpCloser{local: l, req: r}
 		q := Question{
 			ID: l.ids.new(), Proto: ProtoTCP,
 			Src: src.Addr(), SrcPort: src.Port(),
@@ -1349,7 +1384,7 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 	}
 	if l.opts.Decide == nil {
 		if inAd {
-			r.Complete(true)
+			refuseRequest(l, r)
 			l.release(dst.Addr())
 			return
 		}
@@ -1369,7 +1404,7 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 	// The question (section 4.4). The place of the connections being made
 	// is the place of the wait: at most 128 of them wait, and a SYN
 	// beyond that is answered nothing, as it was.
-	closer := &tcpCloser{req: r}
+	closer := &tcpCloser{local: l, req: r}
 	q := Question{
 		ID: l.ids.new(), Proto: ProtoTCP,
 		Src: src.Addr(), SrcPort: src.Port(),
@@ -1557,7 +1592,7 @@ func (l *Local) makeTCP(r *tcp.ForwarderRequest, dst netip.AddrPort,
 	l.release(dst.Addr())
 	if err != nil {
 		if closer == nil || !closer.canceled() {
-			r.Complete(true) // says no with a reset
+			refuseRequest(l, r) // says no with a reset
 		}
 		return nil
 	}

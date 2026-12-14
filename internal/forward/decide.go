@@ -132,7 +132,10 @@ func (i *idOfConnection) new() uint64 { return i.next.Add(1) }
 // once, by the one who keeps the question, and does nothing after the
 // connection ended by itself.
 type tcpCloser struct {
-	mu       sync.Mutex
+	mu sync.Mutex
+	// local is the stack, for refuseRequest: a reset whose sequence the
+	// peer of the machine takes (see refuseRequest).
+	local    *Local
 	req      *tcp.ForwarderRequest
 	conn     *gonet.TCPConn
 	upstream io.Closer
@@ -154,7 +157,7 @@ func (c *tcpCloser) Cancel() {
 		c.upstream.Close()
 	}
 	if c.req != nil {
-		c.req.Complete(true) // says no with a reset
+		refuseRequest(c.local, c.req) // says no with a reset
 		return
 	}
 	if c.conn != nil {
