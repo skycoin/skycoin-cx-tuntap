@@ -497,8 +497,8 @@ func TestTheNotesUnderAProgramSayWhatItMayAsk(t *testing.T) {
 			t.Errorf("app.js does not say %q of the word %q of the control", said, word)
 		}
 	}
-	if len(controlSays) != 3 {
-		t.Errorf("the box knows %d words of the control; want 3", len(controlSays))
+	if len(controlSays) != 7 {
+		t.Errorf("the box knows %d words of the control; want 7", len(controlSays))
 	}
 }
 
@@ -558,8 +558,14 @@ func TestTheSheetOfThisMachineHasTheKillSwitch(t *testing.T) {
 			t.Errorf("the sheet of this machine says %q %d times; want once", want, n)
 		}
 	}
-	if n := strings.Count(sheet, "s.full_tunnel"); n != 2 {
-		t.Errorf("the sheet of this machine asks whether the machine is under the full tunnel %d times; want 2 (DNS, kill switch)", n)
+	if n := strings.Count(sheet, "s.capture"); n != 4 {
+		t.Errorf("the sheet of this machine asks whether the traffic of the machine is captured %d times; want 4 (the row and its button, the DNS, the kill switch)", n)
+	}
+	if !strings.Contains(sheet, "Capture") {
+		t.Error("the sheet of this machine says nothing of the capture")
+	}
+	if !strings.Contains(sheet, "captureSwitch") {
+		t.Error("the sheet of this machine has no button that turns the capture")
 	}
 	if strings.Contains(sheet, "s.peers") || strings.Contains(sheet, "public_key") {
 		t.Error("the sheet of this machine still speaks of the peers or of a public key")
@@ -568,5 +574,8 @@ func TestTheSheetOfThisMachineHasTheKillSwitch(t *testing.T) {
 	// it: the box asks before it, as before every other change.
 	if !strings.Contains(text, "const on = !st().kill_switch;") {
 		t.Error("the button does not turn the switch to what it is not")
+	}
+	if !strings.Contains(text, "const on = !st().capture;") {
+		t.Error("the button of the capture does not turn it to what it is not")
 	}
 }

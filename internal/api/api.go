@@ -17,9 +17,12 @@ const (
 	DownPath   = "/v1/down"
 	// KillSwitchPath is where the kill switch is turned (M6): PUT with
 	// {"on": true} or {"on": false}.
-	KillSwitchPath = "/v1/kill-switch" // AllowPath and DenyPath are the paths of the two lists of the filter.
-	AllowPath      = "/v1/allow"
-	DenyPath       = "/v1/deny"
+	KillSwitchPath = "/v1/kill-switch"
+	// CapturePath is where the capture of the traffic of the machine is
+	// turned (M-Fixing, part 5): PUT with {"on": true} or {"on": false}.
+	CapturePath = "/v1/capture" // AllowPath and DenyPath are the paths of the two lists of the filter.
+	AllowPath   = "/v1/allow"
+	DenyPath    = "/v1/deny"
 	// ConnsPath is the path of the connection table.
 	ConnsPath = "/v1/conns"
 	// CXPath is the path of the CX instances: the list, and registering
@@ -121,9 +124,15 @@ type Status struct {
 	// up, for example a firewall rule that could not be made. "" when there
 	// is none.
 	Warning string `json:"warning"`
-	// FullTunnel says whether all traffic of the machine comes into the
-	// adapter (M6): the routes have a default route.
-	FullTunnel bool `json:"full_tunnel"`
+	// Capture says whether all traffic of the machine comes into the
+	// adapter: the routes have a default route (M-Fixing, part 5). It
+	// was "full_tunnel" of the full-tunnel mode of M6, which said the
+	// same of what the routes had.
+	Capture bool `json:"capture"`
+	// Decider is the name of the CX instance that decides of the
+	// connections the lists do not name, while its process runs, and ""
+	// when none does (M-Fixing, part 5, section 6).
+	Decider string `json:"decider,omitempty"`
 	// KillSwitch is on when the network lock stays as it is when the
 	// adapter goes down by itself, or the server dies (M6): nothing
 	// leaves the machine until the adapter is up again.
@@ -264,6 +273,14 @@ type CXStatus struct {
 	// Restarts is how many times the server started the process again
 	// after it ended by itself.
 	Restarts int `json:"restarts,omitempty"`
+	// Ports are the ports that the program has open at the address of
+	// tuntap, as "@tuntap port list" names them, "tcp:8080->7007": a
+	// list, also when it is empty (M-Fixing, part 4, section 5.3).
+	Ports []string `json:"ports"`
+	// Decides says that the instance decides of the connections now: it
+	// has the word decide, and its process runs (M-Fixing, part 5,
+	// section 6).
+	Decides bool `json:"decides"`
 }
 
 // CXExit is how the process of an instance ended by itself.
@@ -314,6 +331,11 @@ type Backend interface {
 	Down(ctx context.Context) error
 	// SetKillSwitch turns the kill switch on or off (M6).
 	SetKillSwitch(ctx context.Context, on bool) error
+	// Capture turns the capture of the traffic of the machine on or off
+	// (M-Fixing, part 5): it puts the routes to everything into
+	// config.json and applies them, with the network lock when it goes
+	// on.
+	Capture(ctx context.Context, on bool) error
 	// Rules returns one list, as the texts of its rules: what the status
 	// says of the list.
 	Rules(list List) []string

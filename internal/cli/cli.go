@@ -28,6 +28,8 @@
 //	                      on or off
 //	kill-switch [on|off]  say whether the kill switch is on, or turn it on
 //	                      or off
+//	capture [on|off]      say whether the traffic of the machine is
+//	                      captured, or turn the capture on or off
 //
 // It needs administrator rights: only administrators can open the local
 // socket of the server (playbook, section 5.4).
@@ -246,6 +248,12 @@ func prepare(args []string, stdout, stderr io.Writer) (*plan, int) {
 			return nil, 2
 		}
 		rest = nil
+	case "capture":
+		if call = captureCommand(rest, stderr); call == nil {
+			usage(stderr)
+			return nil, 2
+		}
+		rest = nil
 	case "conns":
 		call = connsOf
 		f := flags("conns")
@@ -333,9 +341,9 @@ const (
 	killIsOff = "The kill switch is off."
 	killIsOn  = "The kill switch is on: when the tunnel goes down by itself, " +
 		"nothing leaves this machine until it is up again."
-	killIsIdle = "The kill switch is on, and does nothing until the tunnel is in " +
-		"full-tunnel mode: put 0.0.0.0/0 in \"routes\" in config.json, and " +
-		"\"tuntap up\"."
+	killIsIdle = "The kill switch is on, and does nothing until the traffic of the " +
+		"machine is captured: run \"tuntap capture on\", or put 0.0.0.0/0 in " +
+		"\"routes\" in config.json and \"tuntap up\"."
 	killFreed = "The kill switch is off, and the rules of the network lock are " +
 		"taken off. The service does not run."
 )
@@ -360,7 +368,7 @@ func killSwitchCommand(rest []string, stderr io.Writer) func(*api.Client, contex
 			switch {
 			case !st.KillSwitch:
 				return sentence(killIsOff), nil
-			case !st.FullTunnel:
+			case !st.Capture:
 				return sentence(killIsIdle), nil
 			}
 			return sentence(killIsOn), nil
@@ -385,6 +393,79 @@ func killSwitchCommand(rest []string, stderr io.Writer) func(*api.Client, contex
 	}
 	fmt.Fprintf(stderr, "%s: kill-switch takes \"on\" or \"off\", or nothing to "+
 		"say whether it is on\n", name)
+	return nil
+}
+
+// What "capture" says (M-Fixing, part 5).
+const (
+	captureIsOff = "The traffic of the machine is not captured: what its programs " +
+		"send goes by the network card, and only what is sent to the network " +
+		"of the adapter comes to tuntap."
+	captureIsOn = "The traffic of the machine is captured: what its programs send " +
+		"comes into the adapter, and what the lists let through goes on by " +
+		"the network card."
+	// captureCuts is said with capture on: what the network lock does
+	// while it is on. The answer of this very command may not reach a
+	// session from another machine: it ends with the lock.
+	captureCuts = "Nothing comes into the machine from outside while it is on, so " +
+		"a session from another machine ends there."
+	// captureNothingLeaves is said with capture on, when the lists let
+	// nothing out: with the default deny, no rule, and no instance that
+	// decides, nothing the machine sends is passed on.
+	captureNothingLeaves = "With the default \"deny\" of the lists, no rule and no " +
+		"instance that decides, nothing leaves the machine."
+	captureLeaves = "What the lists let through leaves by the network card."
+)
+
+// captureCommand is the command "capture", with the words after it.
+// Without them it says whether the traffic of the machine is captured;
+// "on" and "off" turn that. It returns what the command asks of the
+// server, and nil when the words after it do not work (they are said on
+// stderr).
+func captureCommand(rest []string, stderr io.Writer) func(*api.Client, context.Context) (answer, error) {
+	switch {
+	case len(rest) == 0:
+		return func(c *api.Client, ctx context.Context) (answer, error) {
+			st, err := c.Status(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if st.Capture {
+				return sentence(captureIsOn), nil
+			}
+			return sentence(captureIsOff), nil
+		}
+	case len(rest) == 1 && (rest[0] == "on" || rest[0] == "off"):
+		on := rest[0] == "on"
+		return func(c *api.Client, ctx context.Context) (answer, error) {
+			st, err := c.Capture(ctx, on)
+			if err != nil {
+				return nil, err
+			}
+			said := ""
+			if on {
+				said = captureIsOn + " " + captureCuts
+				if st.Filter.Default == "deny" && len(st.Filter.Allow) == 0 &&
+					st.Decider == "" {
+					said += " " + captureNothingLeaves
+				} else {
+					said += " " + captureLeaves
+				}
+				if st.State != api.StateUp {
+					said += " The adapter is down: \"tuntap up\" puts the routes on."
+				}
+			} else {
+				said = captureIsOff
+				if st.Lock {
+					said += " The network lock is still on: \"tuntap capture off\" " +
+						"says what went wrong with taking it off."
+				}
+			}
+			return sentence(said), nil
+		}
+	}
+	fmt.Fprintf(stderr, "%s: capture takes \"on\" or \"off\", or nothing to say "+
+		"whether the traffic of the machine is captured\n", name)
 	return nil
 }
 
@@ -584,9 +665,14 @@ func printStatus(w io.Writer, st api.Status) {
 	}
 	printRuleList(w, "Allow:    ", st.Filter.Allow)
 	printRuleList(w, "Deny:     ", st.Filter.Deny)
-	// What full-tunnel mode adds (M6): said when any of it is set.
-	if st.FullTunnel || st.KillSwitch || len(st.DNS) > 0 || st.LockError != "" {
-		fmt.Fprintf(w, "Full tunnel: %s\n", onOrOff(st.FullTunnel))
+	// The capture of the traffic of the machine (M-Fixing, part 5):
+	// whether it is on, and which instance decides.
+	fmt.Fprintf(w, "Capture:  %s\n", onOrOff(st.Capture))
+	if st.Decider != "" {
+		fmt.Fprintf(w, "Decides:  %s\n", st.Decider)
+	}
+	// What the network lock adds (M6): said when any of it is set.
+	if st.KillSwitch || st.Lock || len(st.DNS) > 0 || st.LockError != "" {
 		fmt.Fprintf(w, "Kill switch: %s\n", onOrOff(st.KillSwitch))
 		lock := onOrOff(st.Lock)
 		if st.LockError != "" {
@@ -819,18 +905,28 @@ func Usage(w io.Writer) {
                         on or off
   kill-switch [on|off]  say whether the kill switch is on, or turn it on
                         or off. On, nothing leaves this machine when the
-                        tunnel goes down by itself, until it is up again
+                        capture ends by itself, until it is on again
+  capture [on|off]      say whether the traffic of the machine is captured,
+                        or turn that on or off. On, the routes to
+                        everything go on the adapter, the network lock
+                        stops what would go around it, and what a program
+                        sends to a network the machine is in is decided as
+                        everything else is. Nothing comes into the machine
+                        from outside while it is on, so a session from
+                        another machine ends there. With the default
+                        "deny", no rule and no instance that decides,
+                        nothing leaves
 
 An address in neither list gets the default, which is "deny": nothing
-passes through the tunnel until "allow add" says what may. A rule may say
+passes through the adapter until "allow add" says what may. A rule may say
 a protocol, tcp, udp or icmp, and then a port, which is the one at the
 other end of a connection: "tuntap deny add 0.0.0.0/0 tcp 80" drops plain
 HTTP to every address. Deny wins over allow.
 
-Full-tunnel mode (M6) is a default route in "routes" in config.json, as
-0.0.0.0/0: then all traffic goes through the tunnel, the network lock stops
-what would go around it, and the DNS servers of the adapter are "dns" there
-(docs/BUILD.md).
+The capture (M-Fixing) is the routes to everything in "routes" in
+config.json, as "capture on" writes them: then all traffic of the machine
+comes into the adapter, the network lock stops what would go around it, and
+the DNS servers of the adapter are "dns" there (docs/BUILD.md).
 
 Every command needs administrator rights, like everything that opens the
 local socket of the service.`)

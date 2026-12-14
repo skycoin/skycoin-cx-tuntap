@@ -12,6 +12,7 @@ import (
 
 	"github.com/skycoin/tuntap/internal/api"
 	"github.com/skycoin/tuntap/internal/cxmgr"
+	"github.com/skycoin/tuntap/internal/filter"
 	"github.com/skycoin/tuntap/internal/state"
 )
 
@@ -79,9 +80,31 @@ func (e *Engine) stopCX() error {
 
 // CXList is what "cx list" says: the instances the server has, by name.
 // They are those of config.json when the server started, and what changed
-// through the CLI since: an edit by hand is read at the next start.
+// through the CLI since: an edit by hand is read at the next start. Of
+// each instance it says whether it decides now, and which ports its
+// program has open (M-Fixing, part 5, section 6).
 func (e *Engine) CXList() []api.CXStatus {
-	return cxStatuses(e.cx.List())
+	list := cxStatuses(e.cx.List())
+	e.portsMu.Lock()
+	defer e.portsMu.Unlock()
+	for i := range list {
+		st := &list[i]
+		st.Ports = []string{}
+		st.Decides = st.State == string(cxmgr.StateRunning) &&
+			slices.Contains(st.Control, cxmgr.ControlDecide)
+		if st.State != string(cxmgr.StateRunning) {
+			continue // the ports went with the end of the process (OnEnd)
+		}
+		for k, p := range e.ports {
+			if p.instance != st.Name {
+				continue
+			}
+			st.Ports = append(st.Ports, fmt.Sprintf("%s:%d->%d",
+				filter.ProtocolName(k.proto), k.port, p.ownPort))
+		}
+		slices.Sort(st.Ports)
+	}
+	return list
 }
 
 // CXFiles lists the .cx files that an instance can run, from the folder

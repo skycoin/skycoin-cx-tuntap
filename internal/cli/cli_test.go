@@ -195,6 +195,7 @@ Allow:    1
 Deny:     2
   10.20.0.1/32
   fd00::/8
+Capture:  off
 Version:  1.2.3
 `
 	if stdout != want {
@@ -221,6 +222,7 @@ MTU:      (none)
 Filter:   (none)
 Allow:    (none)
 Deny:     (none)
+Capture:  off
 Error:    making the adapter: the driver is missing
 Version:  
 `

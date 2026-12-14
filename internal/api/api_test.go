@@ -35,6 +35,7 @@ type fakeBackend struct {
 	block         chan struct{} // when not nil, Up waits until it is closed
 	killAsked     []bool        // what SetKillSwitch was asked for
 	killErr       error
+	captureAsked  []bool // what Capture was asked for (part 5)
 
 	cx        []CXStatus // what the CX paths answer
 	cxErr     error      // what every CX path answers that can fail
@@ -83,6 +84,18 @@ func (b *fakeBackend) SetKillSwitch(_ context.Context, on bool) error {
 	b.calls = append(b.calls, "kill-switch")
 	b.killAsked = append(b.killAsked, on)
 	b.status.KillSwitch = on
+	b.status.KillSwitch = on
+	return b.killErr
+}
+
+// Capture turns the capture of the traffic of the machine (M-Fixing,
+// part 5): remembered, and the status follows it.
+func (b *fakeBackend) Capture(_ context.Context, on bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, "capture")
+	b.captureAsked = append(b.captureAsked, on)
+	b.status.Capture = on
 	return b.killErr
 }
 
@@ -246,7 +259,7 @@ func sameStatus(a, b Status) bool {
 	same := a.Version == b.Version && a.State == b.State && a.Busy == b.Busy && a.Adapter == b.Adapter &&
 		a.Address == b.Address && a.MTU == b.MTU && a.Error == b.Error &&
 		a.Warning == b.Warning && a.Filter.Default == b.Filter.Default &&
-		a.FullTunnel == b.FullTunnel && a.KillSwitch == b.KillSwitch &&
+		a.Capture == b.Capture && a.KillSwitch == b.KillSwitch &&
 		a.Lock == b.Lock && a.LockError == b.LockError
 	return same && strings.Join(a.Routes, " ") == strings.Join(b.Routes, " ") &&
 		strings.Join(a.DNS, " ") == strings.Join(b.DNS, " ") &&
@@ -314,8 +327,8 @@ func TestStatusJSONIsWhatTheDocumentSays(t *testing.T) {
 	want := `{"version":"1.2.3","state":"up","busy":false,"adapter":"tuntap","address":"10.10.0.2","routes":["10.10.0.0/24"],"mtu":1420,"error":"",` +
 		`"filter":{"default":"deny","allow":["10.10.0.0/24"],"deny":["10.20.0.1/32","fd00::/8"]},` +
 		`"warning":"",` +
-		// Full-tunnel mode (M6).
-		`"full_tunnel":false,"kill_switch":false,"dns":[],"lock":false}`
+		// The capture of the traffic of the machine (M-Fixing, part 5).
+		`"capture":false,"kill_switch":false,"dns":[],"lock":false}`
 	if string(data) != want {
 		t.Fatalf("the status is sent as:\n%s\nwant:\n%s", data, want)
 	}
@@ -1289,5 +1302,42 @@ func TestAnErrorAnswerThatCannotBeSentIsSaid(t *testing.T) {
 	joined := strings.Join(lines, "\n")
 	if !strings.Contains(joined, "sending the error answer") || !strings.Contains(joined, "the client is gone") {
 		t.Errorf("nothing says that the error answer could not be sent; the log is:\n%s", joined)
+	}
+}
+
+// TestCapturePathGoesThroughTheServer: PUT /v1/capture turns the capture
+// of the traffic of the machine, and answers with the status (M-Fixing,
+// part 5).
+func TestCapturePathGoesThroughTheServer(t *testing.T) {
+	b := &fakeBackend{status: upStatus}
+	s := NewServer(b, t.Logf)
+
+	rec := serve(t, s, http.MethodPut, CapturePath, `{"on":true}`, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("capture on answered %d: %s", rec.Code, rec.Body.String())
+	}
+	var st Status
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.Capture {
+		t.Errorf("after capture on the status says the capture is off: %+v", st)
+	}
+	rec = serve(t, s, http.MethodPut, CapturePath, `{"on":false}`, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("capture off answered %d: %s", rec.Code, rec.Body.String())
+	}
+	if asked := b.captureAsked; len(asked) != 2 || asked[0] != true || asked[1] != false {
+		t.Errorf("the backend was asked for %v, and not for on and then off", asked)
+	}
+	// Another method is not allowed.
+	rec = serve(t, s, http.MethodPost, CapturePath, `{"on":true}`, false)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST capture answered %d; want 405", rec.Code)
+	}
+	// A body that is no switch is refused.
+	rec = serve(t, s, http.MethodPut, CapturePath, `{"maybe":true}`, false)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("capture with a body that is no switch answered %d; want 400", rec.Code)
 	}
 }

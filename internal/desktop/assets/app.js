@@ -137,7 +137,10 @@
   }
 
   function contains(ruleText, ipText) {
-    const r = parseRule(ruleText);
+    // A rule may say a protocol and a port after the network
+    // (M-Fixing, part 2). The check of an address is of the address
+    // alone, so it reads the network, the first word of the rule.
+    const r = parseRule(String(ruleText).trim().split(/\s+/)[0]);
     const ip = parseIP(ipText);
     if (!r.ok || !ip || ip.v !== r.v) return false;
     const shift = BigInt(r.len - r.bits);
@@ -257,9 +260,10 @@
   // ---------- The commands of the CLI ----------
 
   const COMMANDS = [
-    ['status', '', 'show the state of the tunnel'],
+    ['status', '', 'show the state of the adapter and the capture'],
     ['up', '', 'bring the adapter up'],
     ['down', '', 'take the adapter down'],
+    ['capture', '[on|off]', 'say whether the traffic of the machine is captured, or turn that on or off'],
     ['allow list', '', 'list the rules that let traffic pass'],
     ['allow add', '<rule>', 'let the traffic to an address or a network pass'],
     ['allow remove', '<rule>', 'take a rule away'],
@@ -861,11 +865,16 @@
       const r = otherEnd(c);
       const pass = c.verdict === 'allow';
       const what = c.icmp ? `${c.protocol}` : `${c.protocol}${r.port ? ` ${r.port}` : ''}`;
-      const sub = `${c.direction === 'out' ? 'Out' : 'In'}, ${c.icmp ? `${esc(c.icmp)}, ` : ''}${plural(c.packets, 'packet', 'packets')}`;
+      // Who decided, when somebody did (M-Fixing, part 3): a list, the
+      // default, or the name of the instance. Where it went, when it was
+      // forwarded, processed, or came to a port a program opened (part 4).
+      const by = c.by && !['allow', 'deny', 'default'].includes(c.by) ? `, decided by ${esc(c.by)}` : '';
+      const went = c.to ? esc(c.to) : '';
+      const sub = `${c.direction === 'out' ? 'Out' : 'In'}, ${c.icmp ? `${esc(c.icmp)}, ` : ''}${plural(c.packets, 'packet', 'packets')}${by}`;
       const quick = pass ? '' : `<button class="mini r-hover" data-act="sheet" data-arg="addRule" data-id="allow" data-v="${esc(r.addr)}">Allow…</button>`;
       return `<div ${rowAttrs('', '', String(i), 'conn')} aria-label="${pass ? 'Passed' : 'Dropped'} ${esc(r.addr)}">
         ${mark(pass ? 'up' : 'deny')}
-        <span class="r-main"><span class="r-title">${esc(r.addr)}<small>${esc(what)}</small></span><span class="r-sub">${sub}</span></span>
+        <span class="r-main"><span class="r-title">${esc(r.addr)}<small>${esc(what)}</small>${went ? `<small> → ${went}</small>` : ''}</span><span class="r-sub">${sub}</span></span>
         <span class="r-side"><span class="${quick ? 'r-rest ' : ''}r-num${pass ? '' : ' quiet'}">${ago(c.last_seen)}</span>${quick}<span class="r-sub">${bytes(c.bytes)}</span></span>
         ${rowMore('conn', String(i), r.addr)}
       </div>`;
@@ -891,7 +900,7 @@
           'No CX programs yet',
           'A program is a .cx file in the folder of the CX programs, next to tuntap. Add it to keep it, or run it once to try it.',
           `<button class="btn primary" data-act="sheet" data-arg="addProgram" data-fk="empty-act">${icon('plus', 14)} Add program</button><button class="btn" data-act="sheet" data-arg="run">Run once</button>`,
-        ) + `<p class="foot">Programs run outside the tunnel, each in a process of its own. ${cxRights()}</p>`;
+        ) + `<p class="foot">Programs run outside the path of the packets, each in a process of its own. ${cxRights()}</p>`;
       }
       const running = w.cx.filter((i) => i.state === 'running').length;
       return `<div class="bar"><span class="bar-text">${plural(w.cx.length, 'program', 'programs')}, ${running} running</span>
@@ -1002,7 +1011,7 @@
         case 'confirm':
           return dialogConfirm(sh.id);
         case 'about':
-          return dialogWrap(`<h2 id="sh-${uid}">tuntap ${esc(app.w.version)}</h2><p>The window of tuntap. It shows the tunnel that the tuntap service runs, and changes it as the CLI does.</p><p>The service and the tunnel keep running when this window closes.</p><div class="sh-btns"><button class="btn primary" data-act="close" data-fk="dlg-ok">Close</button></div>`);
+          return dialogWrap(`<h2 id="sh-${uid}">tuntap ${esc(app.w.version)}</h2><p>The window of tuntap. It shows the adapter and the capture that the tuntap service runs, and changes them as the CLI does.</p><p>The service and the adapter keep running when this window closes.</p><div class="sh-btns"><button class="btn primary" data-act="close" data-fk="dlg-ok">Close</button></div>`);
         default:
           return '';
       }
@@ -1014,6 +1023,19 @@
       const f = st().filter;
       const p = parseRule(v.text);
       if (!p.ok) return p;
+      // A rule may say a protocol and a port after the network
+      // (M-Fixing, part 2): tcp or udp with a port, icmp with none.
+      const proto = v.proto || '';
+      const port = (v.port || '').trim();
+      if (proto && !['tcp', 'udp', 'icmp'].includes(proto)) return { err: `${proto} is not a protocol: tcp, udp or icmp.` };
+      if (proto === 'icmp' && port) return { err: 'A rule of icmp says no port: a ping has none.' };
+      if (port && !proto) return Object.assign(p, { ok: false, err: 'A port comes with a protocol, tcp or udp.' });
+      if (port) {
+        const m = port.match(/^(\d{1,5})(-(\d{1,5}))?$/);
+        const bad = !m || Number(m[1]) < 1 || Number(m[1]) > 65535 || (m[3] && (Number(m[3]) < Number(m[1]) || Number(m[3]) > 65535));
+        if (bad) return { err: `${port} is not a port, or a first and a last of a row, from 1 to 65535.` };
+      }
+      p.rule = [p.rule, proto, port].filter(Boolean).join(' ');
       const other = v.list === 'allow' ? 'deny' : 'allow';
       if (f[v.list].includes(p.rule)) return Object.assign(p, { ok: false, err: `It is in the ${v.list} list already.` });
       const ip = fmtIP(p.v, p.n);
@@ -1027,10 +1049,12 @@
     function sheetAddRule(v) {
       const p = checkRule(v);
       const deny = v.list === 'deny';
-      let hint = '<p class="hint">One address, as 10.10.0.7, or a network, as 10.10.0.0/24.</p>';
-      if (p.err) hint = `<p class="hint bad">${esc(p.err)}${p.fix ? ` <button class="linkbtn" data-act="fixRule" data-arg="${esc(p.fix)}">Use ${esc(p.fix)}</button>` : ''}</p>`;
+      const proto = v.proto || '';
+      let hint = '<p class="hint">One address, as 10.10.0.7, or a network, as 10.10.0.0/24. With a protocol and a port, the rule is for that alone, as 10.0.0.0/8 tcp 443.</p>';
+      if (p.err) hint = `<p class="hint bad">${esc(p.err)}${p.fix && !v.proto && !v.port ? ` <button class="linkbtn" data-act="fixRule" data-arg="${esc(p.fix)}">Use ${esc(p.fix)}</button>` : ''}</p>`;
       else if (p.ok) hint = `<p class="hint">${esc(p.size)}</p>${p.note ? `<p class="hint bad">${esc(p.note)}</p>` : ''}`;
       const rule = p.ok ? p.rule : v.text.trim() || '<rule>';
+      const seg = (id, label) => `<button data-act="setv" data-arg="proto" data-id="${id}" aria-pressed="${proto === id}" data-fk="seg-proto-${id}">${label}</button>`;
       return sheetWrap(`${sheetHead('Add a rule', 'It applies at once, and is saved in config.json.')}
         <div class="sh-body">
           <div class="seg wide" role="group" aria-label="List">
@@ -1039,21 +1063,29 @@
           </div>
           <label class="lab" for="rt-${uid}">Address or network</label>
           <input class="field sign" id="rt-${uid}" data-in="v.text" data-fk="f-text" value="${esc(v.text)}" placeholder="10.10.0.0/24" spellcheck="false" aria-invalid="${!!p.err}">
+          <label class="lab">Protocol, and the port at the other end</label>
+          <div class="seg wide" role="group" aria-label="Protocol">
+            ${seg('', 'Every protocol')}${seg('tcp', 'tcp')}${seg('udp', 'udp')}${seg('icmp', 'icmp')}
+          </div>${proto && proto !== 'icmp' ? `
+          <input class="field sign" data-in="v.port" data-fk="f-port" value="${esc(v.port || '')}" placeholder="443, or 6881-6999" spellcheck="false">` : ''}
           ${hint}
         </div>
         <div class="sh-foot">${cli(`tuntap ${v.list} add ${rule}`)}<div class="sh-btns"><button class="btn" data-act="close">Cancel</button><button class="btn ${deny ? 'danger' : 'primary'}" data-act="submit" ${p.ok ? '' : 'disabled'}>${deny ? 'Deny' : 'Allow'}${p.ok ? ` ${esc(p.rule)}` : ''}</button></div></div>`);
     }
 
-    // The DNS servers and the kill switch are under full-tunnel mode
-    // only: there is none outside it (M6).
+    // The capture is switched here, with the yes of the administrator as
+    // every change of the window is (M-Fixing, part 5). The DNS servers
+    // and the kill switch are under capture only: there is none outside
+    // it (M6).
     function sheetMachine() {
       const s = st();
       return sheetWrap(`${sheetHead('This machine', 'The adapter of this machine.')}
         <div class="sh-body"><dl class="facts">
           <dt>Address</dt><dd class="sign">${esc(s.address || '—')}</dd>
           <dt>Network</dt><dd class="sign">${esc(s.routes.join(', ') || '—')}</dd>
-          <dt>Adapter</dt><dd>${esc(s.adapter)}, MTU ${s.mtu || '—'}</dd>${s.full_tunnel && s.dns && s.dns.length ? `
-          <dt>DNS</dt><dd class="sign">${esc(s.dns.join(', '))}</dd>` : ''}${s.full_tunnel ? `
+          <dt>Adapter</dt><dd>${esc(s.adapter)}, MTU ${s.mtu || '—'}</dd>
+          <dt>Capture</dt><dd class="with-btn"><span id="capture">${s.capture ? 'on' : 'off'}</span><button class="btn small" data-act="captureSwitch" data-id="capture">${s.capture ? 'Turn off' : 'Turn on'}</button></dd>${s.capture && s.dns && s.dns.length ? `
+          <dt>DNS</dt><dd class="sign">${esc(s.dns.join(', '))}</dd>` : ''}${s.capture ? `
           <dt>Kill switch</dt><dd class="with-btn"><span id="kill-switch">${s.kill_switch ? 'on' : 'off'}</span><button class="btn small" data-act="killSwitch" data-id="kill switch">${s.kill_switch ? 'Turn off' : 'Turn on'}</button></dd>` : ''}
           <dt>Version</dt><dd>${esc(s.version)}</dd>
         </dl></div>
@@ -1073,10 +1105,20 @@
     // What an instance may do for as long as its program runs, as
     // "tuntap cx list" says it: what it may ask of tuntap, and the events
     // it is told.
-    const controlSays = { status: 'read the status', lists: 'change the allow and deny lists', tunnel: 'take the tunnel up and down' };
+    const controlSays = {
+      status: 'read the status',
+      lists: 'change the allow and deny lists',
+      tunnel: 'take the capture up and down',
+      decide: 'decide of the connections the lists do not name',
+      forward: 'forward a connection to another place',
+      process: 'be the end of a connection',
+      ports: 'open ports at the address of tuntap',
+    };
     function cxStanding(i) {
       const notes = [];
       const control = i.control || [], events = i.events || [];
+      if (i.decides) notes.push('Decides of the connections the lists do not name.');
+      if ((i.ports || []).length) notes.push(`Has open ports at the address of tuntap: ${i.ports.map((p) => esc(p)).join(', ')}`);
       if (control.length) notes.push(`May ask tuntap to ${control.map((w) => controlSays[w] || w).join(', ')}`);
       if (events.length) notes.push(`Is told these events: ${events.join(', ')}`);
       return notes;
@@ -1474,8 +1516,16 @@
           ui.menu = null;
           const on = !st().kill_switch;
           doing(change(['kill-switch', on ? 'on' : 'off'], on
-            ? 'The kill switch is on: when the tunnel goes down by itself, nothing leaves this machine until it is up again.'
-            : 'The kill switch is off: when the tunnel goes down by itself, this machine uses the internet as before the tunnel.'));
+            ? 'The kill switch is on: when the capture ends by itself, nothing leaves this machine until it is on again.'
+            : 'The kill switch is off: when the capture ends by itself, this machine uses the internet as before.'));
+          break;
+        }
+        case 'captureSwitch': {
+          ui.menu = null;
+          const on = !st().capture;
+          doing(change(['capture', on ? 'on' : 'off'], on
+            ? 'The traffic of the machine is captured: what its programs send comes into the adapter, and what the lists let through goes on by the network card. Nothing comes into the machine from outside while it is on.'
+            : 'The traffic of the machine is not captured: what its programs send goes by the network card.'));
           break;
         }
         case 'signIn': {

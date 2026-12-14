@@ -35,6 +35,8 @@ type StateStore interface {
 	SetKillSwitch(on bool) error
 	// SetFilter saves the lists of config.json.
 	SetFilter(f state.Filter) error
+	// SetRoutes saves the routes of config.json (capture.go, part 5).
+	SetRoutes(routes []netip.Prefix) error
 	// SetCX saves the CX instances of config.json. Like the setters
 	// before it, it is the one change that the server makes to a config
 	// that exists.
@@ -104,6 +106,11 @@ type Options struct {
 	// what a program sends there goes on without a way to the IPv6
 	// internet (package forward). nil is netcfg.Routes6.
 	Routes6 func() ([]netip.Prefix, error)
+	// Local makes what keeps the routes of the local networks on the
+	// adapter under capture (M-Fixing, part 5, section 2.4). It is asked
+	// with the adapter, at every "up" under capture. nil is
+	// netcfg.NewLocalRoutes.
+	Local func(tunnel uint64) netcfg.LocalRouter
 	// Logger is where the engine logs. nil is log.Default().
 	Logger *log.Logger
 	// AdapterName is the name of the adapter. "" is device.Name.
@@ -255,6 +262,11 @@ type Engine struct {
 	askCount  int
 	askSaidAt time.Time
 
+	// locals keeps the routes of the local networks on the adapter under
+	// capture (capture.go, part 5, section 2.4): nil when the adapter is
+	// down or the capture is off. It has opMu over its own making.
+	locals netcfg.LocalRouter
+
 	// Open ports of CX programs (ports.go, part 4, section 5.3).
 	portsMu sync.Mutex
 	ports   map[portKey]openPort
@@ -280,6 +292,9 @@ func New(opts Options) (*Engine, error) {
 	}
 	if opts.Routes6 == nil {
 		opts.Routes6 = netcfg.Routes6
+	}
+	if opts.Local == nil {
+		opts.Local = netcfg.NewLocalRoutes
 	}
 	if opts.Logger == nil {
 		opts.Logger = log.Default()
@@ -469,6 +484,12 @@ func (e *Engine) cameUp(dev tun.Device, flt *filter.Device,
 	e.mu.Unlock()
 	go e.watch(dev, stack)
 	e.warnOf(e.tunnelRule())
+	// Under capture the routes of the local networks are made, so that
+	// what a program sends to a network it is in is decided as everything
+	// else is (M-Fixing, part 5, section 2.4).
+	if cfg.FullTunnel() {
+		e.localsStart(dev, cfg)
+	}
 }
 
 // watch waits until the stack behind the adapter stops. When it stopped by
@@ -619,18 +640,24 @@ func (e *Engine) Status() api.Status {
 		}
 	}
 	st := api.Status{
-		Version:    version.Version,
-		State:      api.StateDown,
-		Busy:       e.busy,
-		Routes:     []string{},
-		Filter:     filterStatus(cfg.Filter),
-		MTU:        cfg.MTU,
-		Warning:    e.warning,
-		FullTunnel: cfg.FullTunnel(),
+		Version: version.Version,
+		State:   api.StateDown,
+		Busy:    e.busy,
+		Routes:  []string{},
+		Filter:  filterStatus(cfg.Filter),
+		MTU:     cfg.MTU,
+		Warning: e.warning,
+		// The capture of the traffic of the machine is what the routes
+		// say (M-Fixing, part 5, section 6). While the adapter is down it
+		// says what "up" will do.
+		Capture:    cfg.FullTunnel(),
 		KillSwitch: cfg.KillSwitch,
 		DNS:        []string{},
 		Lock:       lock,
 		LockError:  lockError,
+		// Decider is the name of the instance that decides, outside the
+		// mutex of the status: the manager has one of its own.
+		Decider: e.cx.Decider(),
 	}
 	for _, server := range cfg.Servers() {
 		st.DNS = append(st.DNS, server.String())
@@ -1044,6 +1071,9 @@ func (e *Engine) takeDown(leaving bool) error {
 	e.decidedMu.Lock()
 	e.decided, e.tuples = nil, nil
 	e.decidedMu.Unlock()
+	// The routes of the local networks go with the routes of the adapter
+	// (capture.go, part 5).
+	e.localsStop()
 	if dev == nil {
 		if locked && !keep {
 			return e.release()

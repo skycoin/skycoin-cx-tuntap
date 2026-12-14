@@ -228,6 +228,18 @@ func (m *Manager) AnswerIsDecide() bool {
 	return found
 }
 
+// Decider is the name of the instance that decides, while its process
+// runs, and "" when none does (M-Fixing, part 5, section 6): what
+// "status" says of who decides.
+func (m *Manager) Decider() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if inst, found := m.theDecider(); found {
+		return inst.def.Name
+	}
+	return ""
+}
+
 // answered is what the program answered. number is the number of the
 // question, answer what came after "answer <number> ", and long says that
 // the line was longer than a line may be. It is the goroutine of the

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -167,6 +168,22 @@ func (s *Store) SetFilter(f Filter) error {
 	}
 	c.Filter = f
 	return s.save(c) // which checks the rules as it checks every field
+}
+
+// SetRoutes saves the routes. Like SetUp, it is the one change that the
+// server makes to a config that exists: every other field keeps the value
+// that config.json has. The capture of the traffic of the machine goes by
+// it (M-Fixing, part 5): "capture on" and "capture off" write the routes
+// to everything, and leave what else the file has.
+func (s *Store) SetRoutes(routes []netip.Prefix) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.load()
+	if err != nil {
+		return err
+	}
+	c.Routes = routes
+	return s.save(c) // which checks the routes as it checks every field
 }
 
 // SetCX saves the CX instances. Like SetUp, it is the one change that the

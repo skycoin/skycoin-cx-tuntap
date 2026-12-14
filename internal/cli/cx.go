@@ -362,6 +362,12 @@ func cxSince(st api.CXStatus) string {
 // not the default, and what is wrong.
 func cxDetails(st api.CXStatus) []string {
 	var said []string
+	if st.Decides {
+		said = append(said, "decides of the connections the lists do not name")
+	}
+	if len(st.Ports) > 0 {
+		said = append(said, "ports "+printable(strings.Join(st.Ports, ", ")))
+	}
 	if st.Memory != 0 && st.Memory != defaultMemory {
 		said = append(said, "memory "+size(st.Memory))
 	}

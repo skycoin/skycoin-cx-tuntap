@@ -191,7 +191,7 @@ func TestUpPutsTheStackOfTheProgramBehindTheAdapter(t *testing.T) {
 	}
 	st := te.e.Status()
 	if st.State != api.StateUp || st.Adapter != te.e.adapter || st.Address != "10.10.0.2" ||
-		st.MTU != 1420 || st.Lock || st.LockError != "" || st.FullTunnel ||
+		st.MTU != 1420 || st.Lock || st.LockError != "" || st.Capture ||
 		st.Error != "" || st.Warning != "" {
 		t.Errorf("the status is %+v; want up, the address of the machine, no lock", st)
 	}
@@ -391,11 +391,11 @@ func TestCaptureLocksAndLetsTheProgramThrough(t *testing.T) {
 		t.Errorf("the DNS servers of the adapter are %v; want the defaults of IPv4", dns)
 	}
 	st := te.e.Status()
-	if !st.FullTunnel || !st.KillSwitch || !st.Lock || st.LockError != "" ||
+	if !st.Capture || !st.KillSwitch || !st.Lock || st.LockError != "" ||
 		!slices.Equal(st.DNS, []string{"1.1.1.1", "8.8.8.8"}) {
-		t.Errorf("the status says full tunnel %v, kill switch %v, lock %v %q, DNS %v; "+
+		t.Errorf("the status says capture %v, kill switch %v, lock %v %q, DNS %v; "+
 			"want on, on, on, the defaults of IPv4",
-			st.FullTunnel, st.KillSwitch, st.Lock, st.LockError, st.DNS)
+			st.Capture, st.KillSwitch, st.Lock, st.LockError, st.DNS)
 	}
 	// An administrator leaves the tunnel: the lock goes with it.
 	if err := te.e.Down(context.Background()); err != nil {

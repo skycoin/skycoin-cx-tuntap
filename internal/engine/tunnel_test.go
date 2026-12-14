@@ -189,9 +189,9 @@ func TestFullTunnelLocksBeforeTheAdapterAndItsRoutes(t *testing.T) {
 	}
 	// What "status" says of it.
 	st := te.e.Status()
-	if !st.FullTunnel || st.KillSwitch || !st.Lock || !slices.Equal(st.DNS, wantDNS) {
-		t.Errorf("the status says full tunnel %v, kill switch %v, lock %v, DNS %v; want true, false, true, the servers",
-			st.FullTunnel, st.KillSwitch, st.Lock, st.DNS)
+	if !st.Capture || st.KillSwitch || !st.Lock || !slices.Equal(st.DNS, wantDNS) {
+		t.Errorf("the status says capture %v, kill switch %v, lock %v, DNS %v; want true, false, true, the servers",
+			st.Capture, st.KillSwitch, st.Lock, st.DNS)
 	}
 	// It goes on twice: before the adapter is made, without the adapter,
 	// and then with it. (A device of a test has no identifier, so both
@@ -231,8 +231,8 @@ func TestOutsideFullTunnelNothingOfThisIsAsked(t *testing.T) {
 		t.Errorf("the adapter got the DNS servers %v; want none", applied.DNS)
 	}
 	st := te.e.Status()
-	if st.FullTunnel || st.Lock || len(st.DNS) != 0 {
-		t.Errorf("the status says full tunnel %v, lock %v, DNS %v; want false, false, none", st.FullTunnel, st.Lock, st.DNS)
+	if st.Capture || st.Lock || len(st.DNS) != 0 {
+		t.Errorf("the status says capture %v, lock %v, DNS %v; want false, false, none", st.Capture, st.Lock, st.DNS)
 	}
 }
 
@@ -513,8 +513,8 @@ func TestSetKillSwitchOutsideFullTunnelOnlySaves(t *testing.T) {
 	if len(l.on()) != 0 || l.off() != 0 {
 		t.Errorf("the lock was asked on %v and off %d times; want neither outside full-tunnel mode", l.on(), l.off())
 	}
-	if st := te.e.Status(); !st.KillSwitch || st.Lock || st.FullTunnel {
-		t.Errorf("the status says kill switch %v, lock %v, full tunnel %v; want on, off, false", st.KillSwitch, st.Lock, st.FullTunnel)
+	if st := te.e.Status(); !st.KillSwitch || st.Lock || st.Capture {
+		t.Errorf("the status says kill switch %v, lock %v, capture %v; want on, off, false", st.KillSwitch, st.Lock, st.Capture)
 	}
 }
 

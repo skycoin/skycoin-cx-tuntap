@@ -71,6 +71,17 @@ func (c *Client) SetKillSwitch(ctx context.Context, on bool) (Status, error) {
 	return c.status(ctx, http.MethodPut, KillSwitchPath, body)
 }
 
+// Capture asks the server to turn the capture of the traffic of the
+// machine on or off, and answers with the status that follows (M-Fixing,
+// part 5).
+func (c *Client) Capture(ctx context.Context, on bool) (Status, error) {
+	body, err := json.Marshal(Switch{On: on})
+	if err != nil {
+		return Status{}, err
+	}
+	return c.status(ctx, http.MethodPut, CapturePath, body)
+}
+
 // Down asks the server to take the adapter down, and returns the status
 // that follows.
 func (c *Client) Down(ctx context.Context) (Status, error) {

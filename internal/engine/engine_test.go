@@ -87,6 +87,18 @@ func (s *memStore) SetFilter(f state.Filter) error {
 	return nil
 }
 
+// SetRoutes saves the routes, and remembers what was asked for, in
+// order, for the tests of the capture (capture.go, part 5).
+func (s *memStore) SetRoutes(routes []netip.Prefix) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.setErr != nil {
+		return s.setErr
+	}
+	s.cfg.Routes = routes
+	return nil
+}
+
 func (s *memStore) SetCX(instances []state.CXInstance) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -458,6 +470,23 @@ type testEngine struct {
 	asks     []stackAsk
 	sockets  func(*forward.Options)
 	stackErr error
+
+	// local is what keeps the routes of the local networks in the tests
+	// (capture.go, part 5): one for all the engines of the test binary,
+	// reset by newTestEngineCX.
+	local *fakeLocal
+}
+
+// fakeLocal is what the engine gets for the routes of the local networks
+// in the tests: it remembers what was asked of it, and can fail.
+type fakeLocal struct {
+	mu       sync.Mutex
+	starts   int
+	closes   int
+	all4     []bool
+	all6     []bool
+	startErr error
+	made     bool
 }
 
 // stackAsk is what the engine asked for the stack behind the adapter.
@@ -484,6 +513,7 @@ func newTestEngineCX(t testing.TB, cfg state.Config, cx CXOptions) *testEngine {
 		store: newMemStore(t, cfg),
 		net:   &fakeNet{},
 		log:   &syncBuffer{},
+		local: &fakeLocal{},
 	}
 	t.Cleanup(func() {
 		// What is up goes, and no watcher of the stack is left. The CX
@@ -505,6 +535,7 @@ func newTestEngineCX(t testing.TB, cfg state.Config, cx CXOptions) *testEngine {
 		Open:    te.openByName,
 		Network: te.net,
 		Stack:   te.makeStack,
+		Local:   func(uint64) netcfg.LocalRouter { return te.local },
 		Logger:  log.New(te.log, "", 0),
 		CX:      cx,
 	})
@@ -670,7 +701,7 @@ func TestStatusBeforeAnything(t *testing.T) {
 	st := te.e.Status()
 	if st.State != api.StateDown || st.Busy || st.Adapter != "" || st.Error != "" ||
 		st.Warning != "" || st.Address != "" || st.MTU != 0 ||
-		len(st.Routes) != 0 || len(st.DNS) != 0 || st.FullTunnel || st.KillSwitch ||
+		len(st.Routes) != 0 || len(st.DNS) != 0 || st.Capture || st.KillSwitch ||
 		st.Lock || st.LockError != "" || st.Filter.Default != "" ||
 		st.Filter.Allow == nil || st.Filter.Deny == nil ||
 		len(st.Filter.Allow) != 0 || len(st.Filter.Deny) != 0 {
@@ -2160,4 +2191,35 @@ func TestRunLeavesTheAdapterThatCameUpBeforeTheServer(t *testing.T) {
 	if !dev.isClosed() || !stack.isClosed() {
 		t.Error("the adapter that came up before the server is still there after Run returned")
 	}
+}
+
+// Start remembers what the capture asked of the routes of the local
+// networks, and fails when the test says so.
+func (l *fakeLocal) Start(all4, all6 bool, whenError func(error)) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.starts++
+	l.all4 = append(l.all4, all4)
+	l.all6 = append(l.all6, all6)
+	if l.startErr != nil {
+		return l.startErr
+	}
+	l.made = true
+	return nil
+}
+
+// Close ends it.
+func (l *fakeLocal) Close() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closes++
+	l.made = false
+}
+
+// calls is how often the engine started it and closed it, and whether it
+// says that the routes are on it.
+func (l *fakeLocal) calls() (starts, closes int, made bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.starts, l.closes, l.made
 }

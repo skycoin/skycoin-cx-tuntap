@@ -117,8 +117,8 @@ func TestCXStatusJSONIsWhatTheDocumentSays(t *testing.T) {
 		got = append(got, name)
 	}
 	slices.Sort(got)
-	want := []string{"args", "autostart", "control", "enable", "ended_at", "error", "events", "exit",
-		"file", "memory", "name", "pid", "restart", "restart_at", "restarts",
+	want := []string{"args", "autostart", "control", "decides", "enable", "ended_at", "error", "events", "exit",
+		"file", "memory", "name", "pid", "ports", "restart", "restart_at", "restarts",
 		"run", "started_at", "state", "warning"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the fields are %q, want %q", got, want)
@@ -135,7 +135,7 @@ func TestCXStatusJSONIsWhatTheDocumentSays(t *testing.T) {
 	rec = serve(t, s2, http.MethodGet, CXPath, "", false)
 	if strings.TrimSpace(rec.Body.String()) != `[{"name":"quiet","file":"q.cx","args":null,`+
 		`"autostart":false,"restart":"never","memory":268435456,"enable":null,"events":null,`+
-		`"control":null,"state":"stopped","pid":0}]` {
+		`"control":null,"state":"stopped","pid":0,"ports":[],"decides":false}]` {
 		t.Errorf("the answer is %s", rec.Body.String())
 	}
 }

@@ -514,7 +514,7 @@ func changes(argv []string) bool {
 		return false
 	case "allow", "deny":
 		return len(argv) < 2 || argv[1] != "list"
-	case "kill-switch", "sign-in":
+	case "kill-switch", "capture", "sign-in":
 		return len(argv) > 1 // alone it only says whether it is on
 	case "cx":
 		return len(argv) < 2 ||
@@ -656,8 +656,10 @@ type status struct {
 	Error    string   `json:"error"`
 	Filter   filter   `json:"filter"`
 	Warning  string   `json:"warning"`
-	// What full-tunnel mode adds (M6).
-	FullTunnel bool     `json:"full_tunnel"`
+	// The capture of the traffic of the machine (M-Fixing, part 5), and
+	// the instance that decides of the connections.
+	Capture    bool     `json:"capture"`
+	Decider    string   `json:"decider,omitempty"`
 	KillSwitch bool     `json:"kill_switch"`
 	DNS        []string `json:"dns"`
 	Lock       bool     `json:"lock"`
@@ -702,8 +704,13 @@ type cx struct {
 	// What the instance may do for as long as its program runs: the kinds
 	// of events it is told, and the words of what it may ask of tuntap.
 	// The page prints them under the program (CXT-01).
-	Events    []string `json:"events"`
-	Control   []string `json:"control"`
+	Events  []string `json:"events"`
+	Control []string `json:"control"`
+	// Ports are the ports the program has open at the address of tuntap,
+	// and Decides whether it decides of the connections now (M-Fixing,
+	// part 5).
+	Ports     []string `json:"ports"`
+	Decides   bool     `json:"decides"`
 	Run       bool     `json:"run,omitempty"`
 	State     string   `json:"state"`
 	PID       int      `json:"pid"`
@@ -804,7 +811,8 @@ func statusOf(st api.Status) *status {
 		Address6: st.Address6, Address4: st.Address4,
 		Warning: st.Warning, Filter: filter{Default: st.Filter.Default},
 	}
-	out.FullTunnel, out.KillSwitch, out.Lock = st.FullTunnel, st.KillSwitch, st.Lock
+	out.Capture, out.Decider = st.Capture, st.Decider
+	out.KillSwitch, out.Lock = st.KillSwitch, st.Lock
 	out.LockError = st.LockError
 	out.Routes = listOrEmpty(st.Routes)
 	out.DNS = listOrEmpty(st.DNS)
@@ -844,7 +852,8 @@ func cxsOf(list []api.CXStatus) []cx {
 			Autostart: i.Autostart, Restart: i.Restart, Memory: i.Memory,
 			Enable: listOrEmpty(i.Enable), Events: listOrEmpty(i.Events),
 			Control: listOrEmpty(i.Control),
-			Run:     i.Run, State: i.State, PID: i.PID,
+			Ports:   listOrEmpty(i.Ports), Decides: i.Decides,
+			Run: i.Run, State: i.State, PID: i.PID,
 			Error: i.Error, Warning: i.Warning,
 			StartedAt: millis(i.StartedAt), EndedAt: millis(i.EndedAt),
 			RestartAt: millis(i.RestartAt), Restarts: i.Restarts,

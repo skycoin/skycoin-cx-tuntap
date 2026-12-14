@@ -190,11 +190,16 @@ func (b *Bridge) mayAsk(argv []string) string {
 }
 
 // controlSays is what each word of the control lets a program ask, as the
-// box and the page say it (app.js has the same three).
+// box and the page say it (app.js has the same seven; M-Fixing, parts 3
+// to 5 added the words of the decision).
 var controlSays = map[string]string{
-	"status": "read the status",
-	"lists":  "change the allow and deny lists",
-	"tunnel": "take the tunnel up and down",
+	"status":  "read the status",
+	"lists":   "change the allow and deny lists",
+	"tunnel":  "take the capture up and down",
+	"decide":  "decide of the connections the lists do not name",
+	"forward": "forward a connection to another place",
+	"process": "be the end of a connection",
+	"ports":   "open ports at the address of tuntap",
 }
 
 // maxStanding is the most words of one kind that the box names. The

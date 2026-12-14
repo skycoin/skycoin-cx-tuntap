@@ -282,7 +282,7 @@ func TestACXProgramAsksTheServerAndReadsTheAnswer(t *testing.T) {
 	}
 }
 
-// lockedEngine is an engine in a full tunnel, with the adapter up and the
+// lockedEngine is an engine in a capture, with the adapter up and the
 // network lock on, and the lock of the test.
 func lockedEngine(t *testing.T, killSwitch bool) (*testEngine, *fakeLock) {
 	t.Helper()
@@ -292,8 +292,8 @@ func lockedEngine(t *testing.T, killSwitch bool) (*testEngine, *fakeLock) {
 	if err := te.e.Up(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if st := te.e.Status(); !st.Lock || !st.FullTunnel {
-		t.Fatalf("the engine is not locked: lock %v, full tunnel %v", st.Lock, st.FullTunnel)
+	if st := te.e.Status(); !st.Lock || !st.Capture {
+		t.Fatalf("the engine is not locked: lock %v, capture %v", st.Lock, st.Capture)
 	}
 	return te, l
 }

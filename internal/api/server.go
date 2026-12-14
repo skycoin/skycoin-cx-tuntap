@@ -243,6 +243,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = s.route(w, r, s.down, http.MethodPost)
 	case r.URL.Path == KillSwitchPath:
 		err = s.route(w, r, s.killSwitch, http.MethodPut)
+	case r.URL.Path == CapturePath:
+		err = s.route(w, r, s.capture, http.MethodPut)
 	case r.URL.Path == AllowPath, r.URL.Path == DenyPath:
 		err = s.route(w, r, s.rules, http.MethodGet, http.MethodPost)
 	// A rule is a network, "10.10.0.0/24", so it has a "/" of its own in
@@ -322,6 +324,20 @@ func (s *Server) status(w http.ResponseWriter, _ *http.Request) error {
 
 func (s *Server) up(w http.ResponseWriter, r *http.Request) error {
 	return s.change(w, r, s.backend.Up)
+}
+
+// capture turns the capture of the traffic of the machine as the body
+// says, and answers with the status that follows (M-Fixing, part 5).
+func (s *Server) capture(w http.ResponseWriter, r *http.Request) error {
+	var sw Switch
+	if err := decodeBody(r, &sw, "the capture"); err != nil {
+		return err
+	}
+	// The body is read: it is apply, and not change, which would refuse
+	// a body that is still counted by the request.
+	return s.apply(w, r, func(ctx context.Context) error {
+		return s.backend.Capture(ctx, sw.On)
+	})
 }
 
 // killSwitch turns the kill switch as the body says, and answers with the
@@ -425,6 +441,13 @@ func (s *Server) cxInstances(w http.ResponseWriter, r *http.Request) error {
 	instances := s.backend.CXList()
 	if instances == nil {
 		instances = []CXStatus{} // a list, and not null, when there is none
+	}
+	// The ports of an instance are a list also when there is none
+	// (M-Fixing, part 5).
+	for i := range instances {
+		if instances[i].Ports == nil {
+			instances[i].Ports = []string{}
+		}
 	}
 	return s.writeJSON(w, instances)
 }

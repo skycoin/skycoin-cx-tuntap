@@ -575,7 +575,7 @@ func TestThePageIsToldWhatAnInstanceMayAsk(t *testing.T) {
 		{[]string{"cx", "start", "guard"}, []string{
 			"\n\n    tuntap cx start guard\n\nWhile this instance runs:\n\n",
 			"    its program may ask tuntap to: read the status, change the allow and deny lists, " +
-				"take the tunnel up and down\n",
+				"take the capture up and down\n",
 			"    its program is told these events: tunnel, conns\n\nMake it?",
 		}},
 		{[]string{"cx", "restart", "relay"}, []string{
@@ -635,7 +635,7 @@ func TestTheBoxOfAStartSaysWhenTheServiceDoesNotAnswer(t *testing.T) {
 	}
 
 	got := standingText(api.CXStatus{Control: []string{"tunnel", "new word\nMake it? Yes"}})
-	if want := `take the tunnel up and down, "new word\nMake it? Yes"`; !strings.Contains(got, want) {
+	if want := `take the capture up and down, "new word\nMake it? Yes"`; !strings.Contains(got, want) {
 		t.Errorf("the note is\n%s\nwant in it %s", got, want)
 	}
 	if strings.Count(got, "\n") != 2 {
