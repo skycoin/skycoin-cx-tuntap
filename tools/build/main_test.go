@@ -525,3 +525,15 @@ func TestTheResourceFileOfTheGUIIsAProgramOfWindows(t *testing.T) {
 		t.Errorf("the manifest in the program does not ask for the rights of an administrator")
 	}
 }
+
+// TestTheTargetsAreTheOnesThatAreChecked: tools/check looks at the program of
+// every target that tools/build builds, and of no other.
+func TestTheTargetsAreTheOnesThatAreChecked(t *testing.T) {
+	var ours []gobuild.Target
+	for _, tg := range targets {
+		ours = append(ours, gobuild.Target{OS: tg.osName, Arch: tg.arch})
+	}
+	if !slices.Equal(ours, gobuild.Targets) {
+		t.Errorf("tools/build has the targets %v, and tools/check looks at %v", ours, gobuild.Targets)
+	}
+}

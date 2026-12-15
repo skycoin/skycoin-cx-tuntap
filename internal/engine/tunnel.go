@@ -6,11 +6,10 @@ import (
 	"fmt"
 	"time"
 
-	"golang.zx2c4.com/wireguard/tun"
-
 	"github.com/skycoin/tuntap/internal/lock"
 	"github.com/skycoin/tuntap/internal/netcfg"
 	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/tuntap/internal/tun"
 )
 
 // Full-tunnel mode in the engine (playbook, M6, part 2): all traffic of the

@@ -5,7 +5,7 @@ package netcfg
 import (
 	"context"
 
-	"golang.zx2c4.com/wireguard/tun"
+	"github.com/skycoin/tuntap/internal/tun"
 )
 
 // Addresses, routes and DNS of macOS come with M7. Until then Apply and

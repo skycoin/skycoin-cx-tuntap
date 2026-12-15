@@ -14,7 +14,8 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/windows"
-	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
+
+	"github.com/skycoin/tuntap/internal/netcfg/winipcfg"
 )
 
 // The options of Winsock that make a socket leave by one interface

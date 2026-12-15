@@ -2,7 +2,7 @@
 
 package device
 
-import "golang.zx2c4.com/wireguard/tun"
+import "github.com/skycoin/tuntap/internal/tun"
 
 // The adapter of macOS (utun) comes with M7. Until then Open fails with
 // ErrUnsupported.

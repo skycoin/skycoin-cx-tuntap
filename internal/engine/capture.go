@@ -22,10 +22,9 @@ import (
 	"slices"
 	"time"
 
-	"golang.zx2c4.com/wireguard/tun"
-
 	"github.com/skycoin/tuntap/internal/netcfg"
 	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/tuntap/internal/tun"
 )
 
 // Capture turns the capture of the traffic of the machine on or off, and

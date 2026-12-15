@@ -1775,7 +1775,12 @@ The adapter ends in a program, and CX decides
              target; conn for the targets of Linux, because the
              package tun, which stays, imports it there — the
              playbook line was written before that was known, and the
-             note says so.
+             note says so. Since 2026-12-15 the line is stricter, by
+             the owner, and holds for every target: no package with
+             "wireguard" in its path and none of crypto/ssh. The
+             modules of the WireGuard project are out of go.mod and
+             vendor/, what the program needs of them is in internal/,
+             and tools/check holds the line.
            - "The README says in its first lines what tuntap is, and
              says nothing of a tunnel between machines": done in part
              5 (the documents of this part).

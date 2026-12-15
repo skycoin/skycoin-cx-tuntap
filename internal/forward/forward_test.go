@@ -16,9 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"golang.zx2c4.com/wireguard/tun"
-
 	"github.com/skycoin/tuntap/internal/filter"
+	"github.com/skycoin/tuntap/internal/tun"
 )
 
 // The stack on the desk: the adapter of a test stands for the adapter of

@@ -14,10 +14,10 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
-	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/skycoin/tuntap/internal/device"
 	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/tuntap/internal/tun"
 	"github.com/skycoin/tuntap/internal/wintuntest"
 )
 

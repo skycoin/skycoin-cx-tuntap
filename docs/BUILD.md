@@ -144,24 +144,33 @@ runs these checks, in this order, and stops at the first that fails:
 1. `gofmt -l` on our Go files. It must print nothing. `vendor/`,
    `out/`, `testdata/` and `third_party/` are not ours and are not
    checked.
-2. `go vet ./...`
-3. `go vet ./...` again with `GOOS` set for every other target system
+2. `go list -deps ./cmd/tuntap` for each of the seven targets. It must
+   name no package with `wireguard` in its path, and none of
+   `crypto/ssh`: tuntap has nothing to do with either.
+3. `go vet ./...`
+4. `go vet ./...` again with `GOOS` set for every other target system
    (`GOOS=windows GOARCH=amd64`, and so on). Go compiles a file named
    `*_windows.go` only for Windows, so without this step nothing would
    check that code on macOS or Linux. Most of the code for a system is
    in such files (rule C1).
-4. `go vet` with `GOOS=windows GOARCH=amd64` and the tag `production`
+5. `go vet` with `GOOS=windows GOARCH=amd64` and the tag `production`
    on the package of the GUI, as `tools/build` builds it: the file that
    says what a production build is has that tag, and nothing else
    compiles it.
-5. `go tool staticcheck ./...`. staticcheck is a tool in `go.mod` and
+6. `go tool staticcheck ./...`. staticcheck is a tool in `go.mod` and
    comes from `vendor/`.
-6. `staticcheck ./...` with `GOOS` set, as in step 3. `go tool` cannot
+7. `staticcheck ./...` with `GOOS` set, as in step 4. `go tool` cannot
    be used for this: with `GOOS` set it builds staticcheck for that
    system, where it cannot run. `tools/check` builds it once for this
    system instead, out of `vendor/`.
-7. `go test ./...`. The tests of the system that runs the check: a
+8. `go test ./...`. The tests of the system that runs the check: a
    Windows-only test runs only on Windows.
+
+Some code was taken over from others and is kept as it was written
+("Code from others in internal/", below). vet and staticcheck complain
+of fifteen places in it. `tools/check/taken.go` has these complaints,
+word for word and by the line, and the check passes over them and over
+nothing else.
 
 Run it before every commit to the main branch (rule C6).
 
@@ -1385,23 +1394,12 @@ its licence, that it is cgo-free, and that it is still maintained
 What to know:
 
 - `go mod vendor` copies only the packages that our code imports, in
-  any build configuration, and the tools of `go.mod`. wireguard-go
-  lists large modules in its `go.mod` (for example gVisor). They stay
-  out of `vendor/` while we do not import them. Of wireguard-go itself
-  a few packages are vendored, and none of them has the WireGuard
-  protocol in it: `tun`, the library of the adapter (Wintun on
-  Windows, utun on macOS, `/dev/net/tun` on Linux; Tailscale uses it
-  too), with `tun/tuntest`, a helper of our tests; `ipc/namedpipe`,
-  the named pipe of the local API; `conn` and `rwcancel`, which `tun`
-  imports in its files for Linux alone; and `tunnel/winipcfg` of
-  wireguard-windows, addresses and routes on Windows. From M-Fixing,
-  part 6 (2026-12-13) `vendor/` has no `wireguard/device` and no
-  `golang.org/x/crypto`: the tunnel between machines, which alone used
-  them, is gone. `go list -deps ./cmd/tuntap` names no `wireguard/device`
-  and no `crypto/ssh` on any target, and no `wireguard/conn` on the
-  targets of Windows and macOS. (It names `vendor/golang.org/x/crypto/...`
+  any build configuration, and the tools of `go.mod`. A module that one
+  of ours lists in its `go.mod` stays out of `vendor/` while nothing
+  imports it.
+- `go list -deps ./cmd/tuntap` names `vendor/golang.org/x/crypto/...`
   packages on every target: those are the copies in the standard library,
-  which `crypto/tls` uses, and not ours.)
+  which `crypto/tls` uses, and not ours.
 - A module that no package imports is dropped by `go mod tidy` and
   `go mod vendor`. Files of another system count as importing: what a
   `*_windows.go` file imports stays in `go.mod` and in `vendor/` when
@@ -1437,6 +1435,38 @@ message of their own, as D1 wants one):
   v1.6.0 (MIT), because the `go.mod` of Wails requires it. We do not
   import it ourselves; it comes with the tools.
 - `vendor/` grew from 12 MB (1272 files) to 23 MB (2252 files).
+
+## Code from others in `internal/`
+
+Three packages are code that was taken over from others, moved here and
+not rewritten (2026-12-15):
+
+- `internal/tun`, the library of the adapter: Wintun on Windows, utun on
+  macOS, `/dev/net/tun` on Linux. With it `internal/tun/tuntest`, a
+  helper of our tests, and `internal/tun/rwcancel`, for Linux.
+- `internal/ipc/namedpipe`, the named pipe of the local API.
+- `internal/netcfg/winipcfg`, the addresses and the routes of Windows.
+
+`third_party/MANIFEST.txt` has for each file where it comes from, at
+which version, and every line that changed. The licence stands next to
+the files, and each file keeps its copyright line. Such a file is not
+made better here: a fault is fixed, with a line in `MANIFEST.txt` that
+says what changed, and the complaints in `tools/check/taken.go` are
+brought up to date with it.
+
+### What is left of the WireGuard project
+
+tuntap has nothing to do with WireGuard: the program has no package of
+it on any target, and `tools/check` holds that. Two things of the people
+who make it cannot go:
+
+- **The driver of the adapter on Windows is Wintun**: `wintun.dll` in
+  `third_party/`, and its Go package `golang.zx2c4.com/wintun` in
+  `vendor/`. The WireGuard project makes it. It is a TUN driver and no
+  VPN: it gives the machine a network card that ends in a program.
+  Windows has no other one without a driver of our own.
+- **The copyright lines** of the files above. Their licences ask to keep
+  them.
 
 ## Adding or changing a file from others
 

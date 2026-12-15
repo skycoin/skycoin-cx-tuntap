@@ -75,6 +75,10 @@ Dependency rules
   D4. Do not copy code from Eddie or any other GPL project. Read it,
       then write our own. Code from Tailscale (BSD-3) and
       wireguard-go (MIT) may be reused with their licence notices.
+      (2026-12-15, the owner: so may the named pipe that comes with
+      wireguard-go, whose two files are under BSD-3, of the Go
+      Authors and of Microsoft. And code under MIT or BSD-3 may be
+      taken over before the project has a licence of its own.)
   D5. wintun.dll: only the official file from wintun.net, unchanged,
       with its licence text next to it, and used only through its
       API. Its licence allows shipping it under these conditions.
@@ -209,8 +213,8 @@ These parts are fixed early, because every milestone builds on them.
 
   adapter  <->  filter  <->  transport  <->  peers
 
-  - internal/device opens the adapter and returns a wireguard-go
-    tun.Device.
+  - internal/device opens the adapter and returns a tun.Device (of
+    internal/tun; of wireguard-go until 2026-12-15).
   - internal/filter wraps that tun.Device and is a tun.Device itself.
     Read (packets leaving the machine) and Write (packets arriving)
     both pass the lists. A dropped packet is removed from the batch
@@ -966,6 +970,11 @@ Work, in six parts, each a change of its own:
     is the library of the adapter (Wintun, utun, /dev/net/tun) that
     Tailscale uses; its package for the named pipe of the local API;
     and winipcfg, for the addresses and the routes on Windows.
+  - Changed on 2026-12-15, by the owner: the modules of the WireGuard
+    project go out of go.mod, go.sum and vendor/, whole. What the
+    program needs of those three packages is taken over as packages
+    of our own under internal/, as it is, with its licences. Wintun,
+    the driver, stays: Windows has no other one (docs/BUILD.md).
 
 Done when (on Windows 10, 64-bit: one machine, and a capture of
 packets outside it):
@@ -1001,10 +1010,12 @@ packets outside it):
     kill switch on, nothing leaves.
   - A config.json of version 9 is read: what it says of the tunnel
     is left out, and its lists and its CX instances are kept.
-  - No package of the WireGuard protocol and none of SSH is in the
-    program: "go list -deps ./cmd/tuntap" names neither
-    wireguard/device, wireguard/conn nor crypto/ssh, for every
-    target.
+  - No package of the WireGuard project and none of SSH is in the
+    program: for every target, "go list -deps ./cmd/tuntap" names no
+    package with "wireguard" in its path and none of crypto/ssh.
+    tools/check holds it for the seven targets, and so does the CI.
+    (2026-12-15, the owner. Until then the line asked for no
+    wireguard/device, no wireguard/conn and no crypto/ssh.)
   - The README says in its first lines what tuntap is, and says
     nothing of a tunnel between machines.
   - tools/check passes, and so does the proof from the ZIP file with
@@ -1521,6 +1532,9 @@ Open with the boss (proposal, section 14):
     docs/design/CX-and-the-tunnel.md. The other three stay open.
   - Licence of the project. Needed before the first code is reused
     from Tailscale or wireguard-go.
+    2026-12-15, the owner: the packages that the program needs of the
+    WireGuard project were taken over without it, for MIT and BSD-3
+    allow that under any licence. The licence stays open.
   - cgo for the GUI on macOS and Linux (added with M5). Wails v3 needs
     cgo for its window there, and B3 forbids it; its backend without
     cgo is called experimental by Wails itself. Needed before M7 and
@@ -1562,13 +1576,8 @@ Risks:
 
 Libraries we use
 
-  golang.zx2c4.com/wireguard            tun, device, conn,
-  (github.com/WireGuard/wireguard-go)   ipc/namedpipe. MIT
   golang.zx2c4.com/wintun               Go binding for wintun.dll.
-                                        MIT. Comes in with the tun
-                                        package
-  golang.zx2c4.com/wireguard/windows    only the package
-                                        tunnel/winipcfg. MIT
+                                        MIT. internal/tun uses it
   github.com/tailscale/wf               Windows Filtering Platform.
                                         BSD-3. From M6
   golang.org/x/sys                      Windows service, system calls

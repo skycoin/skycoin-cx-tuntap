@@ -10,8 +10,9 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
-	"golang.zx2c4.com/wireguard/tun"
-	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
+
+	"github.com/skycoin/tuntap/internal/netcfg/winipcfg"
+	"github.com/skycoin/tuntap/internal/tun"
 )
 
 // After a boot, Windows needs a few seconds before a new adapter takes its

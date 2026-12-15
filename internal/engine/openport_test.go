@@ -8,10 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"golang.zx2c4.com/wireguard/tun/tuntest"
-
 	"github.com/skycoin/tuntap/internal/cxmgr"
 	"github.com/skycoin/tuntap/internal/forward"
+	"github.com/skycoin/tuntap/internal/tun/tuntest"
 )
 
 // The flows of UDP that came to an open port, and the opening that they

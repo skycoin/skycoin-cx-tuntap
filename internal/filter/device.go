@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.zx2c4.com/wireguard/tun"
+	"github.com/skycoin/tuntap/internal/tun"
 )
 
 // Device is the filter around an adapter, and is a tun.Device itself

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"golang.zx2c4.com/wireguard/tun"
+	"github.com/skycoin/tuntap/internal/tun"
 )
 
 // The tests of the filter around an adapter. The adapter is pipeDev: a

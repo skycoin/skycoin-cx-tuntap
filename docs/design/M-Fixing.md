@@ -582,16 +582,21 @@ parts 1 and 2, which are coded.
   package `ssh` of `golang.org/x/crypto`. Of that module nothing is
   imported any more, so the whole of it left `vendor/`, `go.mod` and
   `go.sum`.
-- **The package `conn` of wireguard-go stays**, against the list of the
-  playbook: the package `tun`, which stays, imports it in its files for
-  Linux (`tun_linux.go`, `offload_linux.go`: `IdealBatchSize`), with
-  `rwcancel`. So `go list -deps ./cmd/tuntap` names `wireguard/conn` for
-  the targets of Linux, and for no other. It was not taken out: what
-  stays uses it.
-- Kept, as the playbook says: the packages `tun` (with `tun/tuntest`, a
-  helper of tests), `ipc/namedpipe`, `conn` and `rwcancel` of
-  wireguard-go, and `winipcfg`. None of them has the WireGuard protocol
-  in it.
+- What the program still took from the two modules of the WireGuard
+  project went on 2026-12-15, by the owner: `go list -deps
+  ./cmd/tuntap` names no package with `wireguard` in its path for any
+  target, and `tools/check` holds it. The modules are in `go.mod`,
+  `go.sum` and `vendor/` no more. What the program needs of them is
+  code of ours now, moved and not rewritten, with its licences:
+  `internal/tun` (the library of the adapter, with `tuntest`, a helper
+  of tests, and `rwcancel`, which its files for Linux use),
+  `internal/ipc/namedpipe` (the pipe of the local API) and
+  `internal/netcfg/winipcfg` (the addresses and the routes of Windows).
+  None of them has the WireGuard protocol in it. From `conn`, which
+  `tun` imported for Linux, nothing was taken: its one constant is ours.
+  Each file, where it comes from and what changed in it, is in
+  `third_party/MANIFEST.txt`; what cannot go is in `docs/BUILD.md`,
+  "What is left of the WireGuard project".
 - The commit before part 6, `6cd3733`, has the tag `with-tunnel`, so
   that the tunnel can be found again.
 - What the coding decided, where section 7 left a choice:
@@ -1533,10 +1538,11 @@ the runs said, the same day:
 Before part 6 was coded, section 7 was read against the code, and 8
 with it. What the code said otherwise, or what part 6 lacked:
 
-- 7: the package `conn` of wireguard-go stays in `vendor/`, against the
-  list of the playbook. The package `tun`, which stays, imports it in its
-  files for Linux (`tun_linux.go`, `offload_linux.go`:
-  `IdealBatchSize`), with `rwcancel`. Of wireguard-go what went is
+- 7: the package `conn` of wireguard-go stayed in `vendor/` with part 6,
+  against the list of the playbook, for the package `tun` imported it in
+  its files for Linux (`tun_linux.go`, `offload_linux.go`:
+  `IdealBatchSize`), with `rwcancel`; since 2026-12-15 it is gone (7). Of
+  wireguard-go what went with part 6 is
   `device`, and what only it needed: `ipc/uapi_*`, `ratelimiter`,
   `replay` and `tai64n`. Of `golang.org/x/crypto` nothing is imported
   any more, so the whole module left `vendor/`, `go.mod` and `go.sum`,

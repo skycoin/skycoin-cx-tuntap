@@ -16,13 +16,12 @@ import (
 	"sync"
 	"testing"
 
-	"golang.zx2c4.com/wireguard/tun"
-
 	"github.com/skycoin/tuntap/internal/api"
 	"github.com/skycoin/tuntap/internal/cxmgr"
 	"github.com/skycoin/tuntap/internal/forward"
 	"github.com/skycoin/tuntap/internal/netcfg"
 	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/tuntap/internal/tun"
 )
 
 // captureConfig is a machine that is not captured: the network of the

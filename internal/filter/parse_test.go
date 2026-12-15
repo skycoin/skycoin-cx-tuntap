@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"golang.zx2c4.com/wireguard/tun/tuntest"
+	"github.com/skycoin/tuntap/internal/tun/tuntest"
 )
 
 // The tests of the parser. The packets are made here byte for byte, as

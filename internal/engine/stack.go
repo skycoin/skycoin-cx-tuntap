@@ -4,11 +4,10 @@ import (
 	"errors"
 	"sync"
 
-	"golang.zx2c4.com/wireguard/tun"
-
 	"github.com/skycoin/tuntap/internal/filter"
 	"github.com/skycoin/tuntap/internal/forward"
 	"github.com/skycoin/tuntap/internal/netcfg"
+	"github.com/skycoin/tuntap/internal/tun"
 )
 
 // What stands behind the adapter: the network stack of the program itself

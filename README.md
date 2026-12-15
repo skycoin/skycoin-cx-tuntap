@@ -380,7 +380,7 @@ no Git, no make, no C compiler, and no internet connection.
 
     go run ./tools/build                           for this system, into out/
     go run ./tools/build -os windows -arch amd64
-    go run ./tools/check                           gofmt, vet, staticcheck, tests
+    go run ./tools/check                           gofmt, dependencies, vet, staticcheck, tests
 
 The ZIP file was built and checked this way with no Git and with the
 network denied to the build: see
@@ -396,7 +396,8 @@ the checks, and how to add a dependency or a file from others are in
     examples/cx/    example programs of CX; the build ships them
     new-app-ui/     the design of the window, with a page of samples
     tools/          build and check, written in Go
-    third_party/    files from others (wintun.dll, cx.exe), with SHA-256 and licence
+    third_party/    files from others (wintun.dll, cx.exe), with SHA-256 and licence,
+                    and the list of the code from others in internal/
     vendor/         the Go dependencies
     docs/           tutorial, manual, design notes, proposal and playbook
 
@@ -407,9 +408,15 @@ operating-system code only in the platform packages.
 ## Licence
 
 The licence of the project is not decided yet (playbook, section 10).
-Until it is, no code is taken from other projects. The programs use
-the `wireguard-go` library of WireGuard (MIT) and the `x/sys` library
-of the Go authors (BSD-3). The window uses
+Code of others is taken over only under MIT or BSD-3, which allow it
+whatever that licence will be, and with its notices. Three packages in
+`internal/` are such code: the library of the adapter and the addresses
+and routes of Windows (WireGuard LLC, MIT), and the named pipe (the Go
+authors and Microsoft, BSD-3). None of it has the WireGuard protocol in
+it, and tuntap has nothing to do with WireGuard:
+[`docs/BUILD.md`](docs/BUILD.md#code-from-others-in-internal) says what
+was taken and what is left. The programs use the `x/sys` library
+of the Go authors (BSD-3) and the Go package of Wintun (MIT). The window uses
 Wails v3 (MIT), which brings `coder/websocket` (ISC),
 `go-ole` (MIT), `purego` (Apache-2.0), `godbus` (BSD-2-Clause) and
 `golang.org/x/term` (BSD-3-Clause) into `vendor/`. The programs ship

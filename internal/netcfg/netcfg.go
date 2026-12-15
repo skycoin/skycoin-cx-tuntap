@@ -6,7 +6,7 @@ import (
 	"net/netip"
 	"time"
 
-	"golang.zx2c4.com/wireguard/tun"
+	"github.com/skycoin/tuntap/internal/tun"
 )
 
 // Config is what goes on the adapter.

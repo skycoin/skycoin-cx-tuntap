@@ -20,9 +20,9 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
-	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/skycoin/tuntap/internal/netcfg"
+	"github.com/skycoin/tuntap/internal/tun"
 	"github.com/skycoin/tuntap/internal/wintuntest"
 )
 
