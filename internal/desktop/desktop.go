@@ -106,7 +106,7 @@ the command line, with every command of tuntap.
   hidden    start in the tray, without the window. The task that starts
             tuntap at sign-in starts it so
 
-Quit is in the menu of the tray; the service and the tunnel go on when
+Quit is in the menu of the tray; the service and the adapter go on when
 the program ends. "%[1]s help" says what else the program does.
 `, Name, Name)
 }

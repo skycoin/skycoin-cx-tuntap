@@ -104,11 +104,24 @@ type Answer struct {
 	// opening end with it and those of the next do not (ForgetUDPPort). 0
 	// for every other connection.
 	Opening uint64
+	// Process is the process that a connection was given to by an answer
+	// "process", for the one who answers: a number that no other process has,
+	// also not the next one of the same instance. The flows of UDP that were
+	// given to it are ended with it, by their Cancel. The stack does nothing
+	// with it. 0 for every other connection, and for one of an open port,
+	// which has its Opening.
+	Process uint64
 	// VerifyListener checks before connecting or sending on an ActionProcess
 	// connection that 127.0.0.1:<ownPort> is owned by the instance's process
-	// tree, and for an open port that this opening of it stands. Required for
+	// tree, and that what the connection came by stands: the opening of the
+	// port, or the process. The system is asked each time. Required for
 	// ActionProcess; nil fails closed.
 	VerifyListener func() bool
+	// VerifyDatagram is VerifyListener for one datagram of a flow of UDP that
+	// is made, in either way. The system may have been asked a moment before,
+	// for this flow or for another to the same port. nil: VerifyListener is
+	// asked for every datagram.
+	VerifyDatagram func() bool
 	// VerifyTCPPeer checks after TCP Dial succeeds and before any byte is
 	// copied that the established peer socket (local 127.0.0.1:<ownPort>,
 	// remote 127.0.0.1:<localPort>) is owned by the instance's process tree

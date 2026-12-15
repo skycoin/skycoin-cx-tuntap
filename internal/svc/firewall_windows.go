@@ -93,7 +93,7 @@ const tunnelRuleName = Name + " tunnel"
 // needs administrator rights.
 func (Firewall) AllowTunnel(adapter string) error {
 	if adapter == "" {
-		return errors.New("the adapter of the tunnel has no name")
+		return errors.New("the adapter has no name")
 	}
 	return withCOM(func() error {
 		return withRules(func(rules *comObject) error {

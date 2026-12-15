@@ -302,6 +302,42 @@ func (t *table) decided(k connKey2, allow bool, by, to string, now time.Time) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.decidedLocked(k, allow, by, to, now)
+}
+
+// denied notes a packet that leaves the machine and that the deny list
+// names: the filter drops it, and nobody behind the filter is asked of its
+// connection, so the filter itself says what became of it. The entry is the
+// one that decided makes for the same connection, and the packet is counted
+// into it, the first one too.
+//
+// The connection may have been open when the rule came: the entry that it has
+// is changed, and the one who decided of it changes it again as the connection
+// is closed. Where it went stays in the entry.
+func (t *table) denied(p *Packet, now time.Time) {
+	if t.max <= 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.sweepLocked(now)
+	k := connKey2{
+		proto: p.Proto, src: p.Src, dst: p.Dst,
+		srcPort: p.SrcPort, dstPort: p.DstPort,
+	}
+	to := ""
+	if e, there := t.live[k]; there {
+		to = e.to
+	}
+	e := t.decidedLocked(k, false, ByDeny, to, now)
+	e.packets++
+	e.bytes += uint64(p.Length)
+}
+
+// decidedLocked is the entry of the connection k with what was decided of
+// it, seen at now. The caller has the mutex, and the table holds at least
+// one entry.
+func (t *table) decidedLocked(k connKey2, allow bool, by, to string, now time.Time) *connEntry {
 	t.sweepLocked(now)
 	e, there := t.live[k]
 	if !there {
@@ -336,8 +372,18 @@ func (t *table) decided(k connKey2, allow bool, by, to string, now time.Time) {
 		srcPort: k.srcPort, dstPort: k.dstPort,
 		icmpType: k.icmpType, icmpCode: k.icmpCode,
 	}
+	// A question of ICMP has no type, for the request and the answer are of
+	// one connection (counted). What is decided of is an echo request: no
+	// other message of ICMP goes on.
+	switch k.proto {
+	case protoICMP:
+		e.key.icmpType = icmpEchoRequest
+	case protoICMPv6:
+		e.key.icmpType = icmpv6EchoRequest
+	}
 	e.last = now
 	t.pushFront(e)
+	return e
 }
 
 // counted counts a packet into the entry of its connection, when there is
@@ -348,8 +394,8 @@ func (t *table) counted(p *Packet, dir Direction, now time.Time) {
 	// A pair of pings is one connection: its request and its answer carry
 	// types of their own, and the entry was decided with the type 0 that
 	// a question of ICMP has. The key of a packet of ICMP says no type,
-	// so that both count into the entry (R-Fixing-16); the display takes
-	// the type of the first packet that was counted.
+	// so that both count into the entry (R-Fixing-16). The entry says that
+	// it is an echo request from the decision on (decidedLocked).
 	icmp := p.Proto == protoICMP || p.Proto == protoICMPv6
 	first := connKey2{
 		proto: p.Proto, src: p.Src, dst: p.Dst,
@@ -371,9 +417,6 @@ func (t *table) counted(p *Packet, dir Direction, now time.Time) {
 	}
 	if !there {
 		return
-	}
-	if icmp && e.key.icmpType == 0 && p.ICMPType != 0 {
-		e.key.icmpType, e.key.icmpCode = p.ICMPType, p.ICMPCode
 	}
 	t.unlink(e)
 	e.last = now

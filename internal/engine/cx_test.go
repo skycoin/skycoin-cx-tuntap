@@ -121,7 +121,10 @@ func standInCX(args []string) int {
 			// to the test's loopback control socket given as its first
 			// argument, forwards every line read from stdin to the test,
 			// and prints every line received from the test to stdout
-			// ("__EXIT__" ends the process with code 0).
+			// ("__EXIT__" ends the process with code 0). "__UDP__" opens
+			// a port of UDP on the loopback: the test is told "UDP" and
+			// its number, and what comes to it is sent back with "one:"
+			// in front.
 			var ctlAddr string
 			for _, arg := range args[n+1:] {
 				if word := strings.TrimPrefix(arg, "++"); word != "" {
@@ -147,8 +150,28 @@ func standInCX(args []string) int {
 			sc := bufio.NewScanner(conn)
 			for sc.Scan() {
 				line := sc.Text()
-				if line == "__EXIT__" {
+				switch line {
+				case "__EXIT__":
 					return 0
+				case "__UDP__":
+					own, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+					if err != nil {
+						fmt.Fprintln(os.Stderr, err)
+						return 2
+					}
+					defer own.Close()
+					go func() {
+						buf := make([]byte, 2048)
+						for {
+							n, from, err := own.ReadFromUDP(buf)
+							if err != nil {
+								return
+							}
+							_, _ = own.WriteToUDP(append([]byte("one:"), buf[:n]...), from)
+						}
+					}()
+					_, _ = fmt.Fprintln(conn, "UDP", own.LocalAddr().(*net.UDPAddr).Port)
+					continue
 				}
 				fmt.Println(line)
 			}

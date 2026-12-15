@@ -579,3 +579,52 @@ func TestTheSheetOfThisMachineHasTheKillSwitch(t *testing.T) {
 		t.Error("the button of the capture does not turn it to what it is not")
 	}
 }
+
+// TestThePageOffersWhatHelpsForADroppedConnection: what a rule of the deny
+// list names is not allowed by a rule of the allow list. The entry of such a
+// connection offers to take that rule out, in its menu and beside it, and
+// every other one that was dropped offers "Allow...".
+func TestThePageOffersWhatHelpsForADroppedConnection(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+	for _, want := range []string{
+		// The rule is looked for by the address, the protocol and the port.
+		"function denies(filter, addr, protocol, port) {",
+		"return filter.deny.find((rule) => {",
+		"if (!contains(rule, addr)) return false;",
+		"if (proto && proto !== (protocol === 'icmpv6' ? 'icmp' : protocol)) return false;",
+		"return !ports || (first <= port && port <= last);",
+		// Beside the entry.
+		"const rule = pass ? '' : denies(st().filter, r.addr, c.protocol, r.port);",
+		"data-act=\"confirm\" data-arg=\"removeRule\" data-id=\"${esc(`deny:${rule}`)}\"",
+		// In its menu.
+		"const rule = c.verdict === 'allow' ? '' : denies(s.filter, r.addr, c.protocol, r.port);",
+		"? item(`Take deny ${rule} out…`, 'confirm', 'removeRule', `deny:${rule}`, { danger: true })",
+		": item(`Allow ${r.addr}…`, 'sheet', 'addRule', 'allow', { v: r.addr }),",
+		// What an entry is.
+		"Each entry is one connection, with the address at the other end.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("app.js has no %q", want)
+		}
+	}
+}
+
+// TestThePageSpeaksOfTheAdapter: there is no tunnel. What is up and down is
+// the adapter. The word stays as the name of a kind of events and of a word
+// of the control, which programs and config.json have.
+func TestThePageSpeaksOfTheAdapter(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n, line := range strings.Split(string(app), "\n") {
+		if said := strings.TrimSpace(line); !strings.HasPrefix(said, "//") &&
+			strings.Contains(strings.ToLower(said), "the tunnel") {
+			t.Errorf("line %d of app.js says %q", n+1, said)
+		}
+	}
+}

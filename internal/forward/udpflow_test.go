@@ -321,22 +321,141 @@ func TestAnOpeningOfAPortEndsItsFlows(t *testing.T) {
 	b.check(t)
 }
 
+// ownerAsks is a port of a CX program in a test: whose it is, as the two
+// checks of an answer say (Answer.VerifyListener, Answer.VerifyDatagram), and
+// how often each was asked.
+type ownerAsks struct {
+	mu                 sync.Mutex
+	listener, owned    bool // what the two checks say
+	listens, datagrams int  // how often they were asked
+}
+
+func (o *ownerAsks) verifyListener() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.listens++
+	return o.listener
+}
+
+func (o *ownerAsks) verifyDatagram() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.datagrams++
+	return o.owned
+}
+
+// say changes what the two checks say from now on.
+func (o *ownerAsks) say(listener, datagram bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.listener, o.owned = listener, datagram
+}
+
+func (o *ownerAsks) asked() (listens, datagrams int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.listens, o.datagrams
+}
+
+// TestThePortIsLookedAtAgainOnceTheSocketIsMade: the port changes its owner
+// between the first check of a flow and its socket. The second check finds
+// it, and no datagram goes to whoever has the port now. The check for each
+// datagram says yes here: it does not stand in for the second one, for it may
+// remember what was so a moment before.
+func TestThePortIsLookedAtAgainOnceTheSocketIsMade(t *testing.T) {
+	r := newRig(t)
+	owner := &ownerAsks{listener: true, owned: true}
+	b := newBook(Answer{Allow: true, Action: ActionProcess, By: "one",
+		Target:         netip.AddrPortFrom(loopbackV4, 7007),
+		VerifyListener: owner.verifyListener, VerifyDatagram: owner.verifyDatagram})
+	b.release()
+	r.startBook(t, b, func(o *Options) {
+		listen := o.ListenPacket
+		o.ListenPacket = func(network string, at *net.UDPAddr, to netip.Addr) (net.PacketConn, error) {
+			if listens, _ := owner.asked(); listens != 1 {
+				t.Errorf("the port was looked at %d times before the socket was made; want once", listens)
+			}
+			owner.say(false, true)
+			return listen(network, at, to)
+		}
+	})
+	r.send(udpSeg(machine, web, 45001, 8081, []byte("hello")))
+	b.waitEnded(t, 1)
+	closesSoon(t, r.l)
+	if sent, _ := r.udp.wrote(); len(sent) != 0 {
+		t.Errorf("%q went to a port that is not the program's", sent)
+	}
+	if listens, datagrams := owner.asked(); listens != 2 || datagrams != 0 {
+		t.Errorf("the port was looked at %d times for the flow and %d times for a datagram; want 2 and 0",
+			listens, datagrams)
+	}
+	if said := r.logged(); len(said) != 0 {
+		t.Errorf("the log says %v; want nothing", said)
+	}
+}
+
+// TestADatagramGoesOnOnlyWhileThePortIsTheProgramsOwn: whose port it is is
+// asked for every datagram that goes to the program, also when the program
+// answers nothing. The one after the port changed its owner is not sent, and
+// the flow ends. An answer without a check for the datagrams is asked the
+// other one each time.
+func TestADatagramGoesOnOnlyWhileThePortIsTheProgramsOwn(t *testing.T) {
+	for _, own := range []bool{true, false} {
+		name := "by the check for a datagram"
+		if !own {
+			name = "by the check for a flow"
+		}
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			owner := &ownerAsks{listener: true, owned: true}
+			answer := Answer{Allow: true, Action: ActionProcess, By: "one",
+				Target: netip.AddrPortFrom(loopbackV4, 7007), VerifyListener: owner.verifyListener}
+			if own {
+				answer.VerifyDatagram = owner.verifyDatagram
+			}
+			b := newBook(answer)
+			b.release()
+			r.startBook(t, b)
+			for n, data := range []string{"one", "two", "three"} {
+				r.send(udpSeg(machine, web, 45001, 8081, []byte(data)))
+				eventually(t, "the datagram to reach the program", func() bool {
+					sent, _ := r.udp.wrote()
+					return len(sent) == n+1
+				})
+			}
+			want := [2]int{2, 3} // the two of the flow, and one for each datagram
+			if !own {
+				want = [2]int{5, 0}
+			}
+			if listens, datagrams := owner.asked(); listens != want[0] || datagrams != want[1] {
+				t.Errorf("the port was looked at %d times for the flow and %d times for a datagram; want %v",
+					listens, datagrams, want)
+			}
+			// The check that is not asked goes on to say yes.
+			owner.say(own, !own)
+			r.send(udpSeg(machine, web, 45001, 8081, []byte("four")))
+			b.waitEnded(t, 1)
+			closesSoon(t, r.l)
+			if sent, _ := r.udp.wrote(); len(sent) != 3 {
+				t.Errorf("to the port went %q; want the three from before", sent)
+			}
+			if said := r.logged(); len(said) != 0 {
+				t.Errorf("the log says %v; want nothing", said)
+			}
+		})
+	}
+}
+
 // TestRepliesStopWhenThePortIsNotTheProgramsAnyMore: the port changed its
 // owner, and nobody said so. The next reply finds it, is not given to the
 // program of the machine, and ends the flow (R-Fixing-17).
 func TestRepliesStopWhenThePortIsNotTheProgramsAnyMore(t *testing.T) {
 	r := newRig(t)
-	b := newBook(Answer{})
-	b.release()
 	own := netip.AddrPortFrom(loopbackV4, 7007)
-	var mu sync.Mutex
-	owned := true
-	b.answer = Answer{Allow: true, Action: ActionProcess, By: "one", Target: own,
-		VerifyListener: func() bool {
-			mu.Lock()
-			defer mu.Unlock()
-			return owned
-		}}
+	owner := &ownerAsks{listener: true, owned: true}
+	b := newBook(Answer{Allow: true, Action: ActionProcess, By: "one", Target: own,
+		VerifyListener: owner.verifyListener, VerifyDatagram: owner.verifyDatagram})
+	b.release()
 	r.startBook(t, b)
 	r.send(udpSeg(machine, web, 45001, 8081, []byte("hello")))
 	if !r.udp.waitWrote() {
@@ -346,9 +465,12 @@ func TestRepliesStopWhenThePortIsNotTheProgramsAnyMore(t *testing.T) {
 	if got := parse(t, r.written(t, 1)[0]); string(got.payload) != "reply-1" {
 		t.Fatalf("the reply is %q; want reply-1", got.payload)
 	}
-	mu.Lock()
-	owned = false
-	mu.Unlock()
+	// The two of the flow, and one for the datagram and one for the reply.
+	if listens, datagrams := owner.asked(); listens != 2 || datagrams != 2 {
+		t.Errorf("the port was looked at %d times for the flow and %d times for a datagram; want 2 and 2",
+			listens, datagrams)
+	}
+	owner.say(true, false)
 	r.udp.given <- reply{from: own, data: []byte("reply-2")}
 	b.waitEnded(t, 1)
 	closesSoon(t, r.l)

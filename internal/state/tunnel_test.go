@@ -94,7 +94,7 @@ func TestADNSServerIsReachedThroughTheAdapter(t *testing.T) {
 	c.DNS = []netip.Addr{netip.MustParseAddr("192.0.2.53")}
 	err := c.Validate()
 	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(),
-		"dns 192.0.2.53 is not reached through the tunnel") {
+		"dns 192.0.2.53 is not reached through the adapter") {
 		t.Errorf("a DNS server outside the tunnel gave %v; want ErrInvalid and the server", err)
 	}
 	for _, bad := range []string{"0.0.0.0", "127.0.0.1", "224.0.0.1", "169.254.1.1", "::1", "fe80::1"} {

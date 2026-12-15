@@ -157,6 +157,20 @@
     return { pass: filter.default === 'allow', list: 'default' };
   }
 
+  // denies is the rule of the deny list that names the other end of a
+  // connection as the lists are now: its address, and the protocol and the
+  // port when the rule says them. While there is one, no rule of the allow
+  // list lets the connection pass.
+  function denies(filter, addr, protocol, port) {
+    return filter.deny.find((rule) => {
+      const [, proto, ports] = String(rule).trim().split(/\s+/);
+      if (!contains(rule, addr)) return false;
+      if (proto && proto !== (protocol === 'icmpv6' ? 'icmp' : protocol)) return false;
+      const [first, last = first] = (ports || '').split('-').map(Number);
+      return !ports || (first <= port && port <= last);
+    });
+  }
+
   // ---------- The names of CX programs ----------
   //
   // The service takes a name of 1 to 32 letters in lower case, digits, "-"
@@ -452,12 +466,12 @@
 
     function goUp() {
       app.ui.going = 'up';
-      return change(['up'], 'The tunnel is up.');
+      return change(['up'], 'The adapter is up.');
     }
 
     function goDown() {
       app.ui.going = 'down';
-      return change(['down'], 'The tunnel is down. Nothing goes through it.');
+      return change(['down'], 'The adapter is down. Nothing goes through it.');
     }
 
     function toggleUp() {
@@ -678,7 +692,7 @@
         tone = 'down';
         m = mark('off-plate', 26);
         title = 'Service not running';
-        body = `<p class="p-text">The tunnel is down, and nothing can be changed until the tuntap service runs again.</p>`;
+        body = `<p class="p-text">The adapter is down, and nothing can be changed until the tuntap service runs again.</p>`;
         acts = `<button class="pbtn solid" data-act="startService" data-fk="plate-act">Start the service</button>`;
       } else if (w.fail) {
         tone = 'info';
@@ -698,7 +712,7 @@
         title = s.going === 'down' ? 'Taking it down' : 'Bringing it up';
         body =
           s.going === 'down'
-            ? `<p class="p-text">The service is closing the tunnel and taking the adapter away.</p>`
+            ? `<p class="p-text">The service is closing the connections and taking the adapter away.</p>`
             : `<p class="p-text">The service is making the adapter. After a restart${app.ui.platform === 'mac' ? '' : ' of Windows'} this can take a minute.</p>` +
               (s.error ? `<p class="p-text p-err">Last try: ${esc(s.error)}</p>` : '');
       } else if (s.state === 'down' && s.error) {
@@ -848,7 +862,7 @@
         ? `<div class="find"><input class="field" type="search" data-in="find" data-fk="find" placeholder="Address, port or protocol" spellcheck="false" value="${esc(tf.find)}" aria-label="Find"></div>`
         : '';
       if (s.state !== 'up' && !all.length) {
-        return bar + empty(mark('off', 30), 'Nothing goes through', 'The tunnel is down, so there is no traffic to show. Bring it up from the sign at the top.', '');
+        return bar + empty(mark('off', 30), 'Nothing goes through', 'The adapter is down, so there is no traffic to show. Bring it up from the sign at the top.', '');
       }
       const q = tf.find.trim().toLowerCase();
       const list = all
@@ -858,7 +872,7 @@
       const rows = list.map(([c, i]) => connRow(c, i)).join('');
       const paused = tf.paused ? `<p class="foot">Paused. New traffic is counted but not shown until you go on.</p>` : '';
       return `${bar}${find}${paused}${rows || empty('', 'Nothing matches', q ? `No entry has “${esc(tf.find)}”.` : 'No entry of this kind right now.', '')}
-        <p class="foot">Each entry is one direction of one connection, with the address at the other end. It goes after 10 minutes without a packet.</p>`;
+        <p class="foot">Each entry is one connection, with the address at the other end. It goes after 10 minutes without a packet.</p>`;
     }
 
     function connRow(c, i) {
@@ -871,7 +885,14 @@
       const by = c.by && !['allow', 'deny', 'default'].includes(c.by) ? `, decided by ${esc(c.by)}` : '';
       const went = c.to ? esc(c.to) : '';
       const sub = `${c.direction === 'out' ? 'Out' : 'In'}, ${c.icmp ? `${esc(c.icmp)}, ` : ''}${plural(c.packets, 'packet', 'packets')}${by}`;
-      const quick = pass ? '' : `<button class="mini r-hover" data-act="sheet" data-arg="addRule" data-id="allow" data-v="${esc(r.addr)}">Allow…</button>`;
+      // What a rule of the deny list names is allowed by taking that rule
+      // out, and by no rule of the allow list.
+      const rule = pass ? '' : denies(st().filter, r.addr, c.protocol, r.port);
+      const quick = pass
+        ? ''
+        : rule
+          ? `<button class="mini r-hover" data-act="confirm" data-arg="removeRule" data-id="${esc(`deny:${rule}`)}" title="${esc(`deny ${rule} drops it`)}">Take rule out…</button>`
+          : `<button class="mini r-hover" data-act="sheet" data-arg="addRule" data-id="allow" data-v="${esc(r.addr)}">Allow…</button>`;
       return `<div ${rowAttrs('', '', String(i), 'conn')} aria-label="${pass ? 'Passed' : 'Dropped'} ${esc(r.addr)}">
         ${mark(pass ? 'up' : 'deny')}
         <span class="r-main"><span class="r-title">${esc(r.addr)}<small>${esc(what)}</small>${went ? `<small> → ${went}</small>` : ''}</span><span class="r-sub">${sub}</span></span>
@@ -907,7 +928,7 @@
           <button class="btn small ghost" data-act="sheet" data-arg="run" data-fk="bar-run">Run once</button>
           <button class="btn small" data-act="sheet" data-arg="addProgram" data-fk="bar-add">${icon('plus', 14)} Add</button></div>
         ${w.cx.map(cxRow).join('')}
-        <p class="foot">Each program runs in a process of its own, outside the packet path, so a program that fails does not touch the tunnel. ${cxRights()}</p>`;
+        <p class="foot">Each program runs in a process of its own, outside the packet path, so a program that fails does not take the adapter down. ${cxRights()}</p>`;
     }
 
     function cxRow(i) {
@@ -932,7 +953,7 @@
       const w = app.w;
       if (w.badconfig) {
         return `<div class="whole"><h3>What to do</h3>
-          <p>The service read config.json at its start and stopped at this line. The tunnel stays down until the file is right.</p>
+          <p>The service read config.json at its start and stopped at this line. The adapter stays down until the file is right.</p>
           <ol><li>Open config.json and correct the line.</li><li>Save it, and choose Read it again.</li></ol>
           <p>The lists and the CX programs come back with the file; nothing in them is lost.</p></div>`;
       }
@@ -940,7 +961,7 @@
         return `<div class="whole"><h3>Why this happens</h3>
           <p>The service was stopped, or it did not start with Windows. Nothing can change until it runs again.</p>
           <p>Start the service does what this does from a command prompt that runs as administrator:</p>${cli('net start tuntap')}
-          <p>tuntap checks every second, and shows the tunnel as soon as the service answers.</p></div>`;
+          <p>tuntap checks every second, and shows the adapter as soon as the service answers.</p></div>`;
       }
       if (w.fail.code === 403) {
         return `<div class="whole"><h3>Why this happens</h3>
@@ -1257,7 +1278,7 @@
             item('Start at sign-in', 'signIn', '', '', { check: app.ui.signIn }),
             sep,
             item('About tuntap', 'sheet', 'about'),
-            item('Quit tuntap', 'quit', '', '', { small: 'The service and the tunnel keep running', key: `${mod()} Q` }),
+            item('Quit tuntap', 'quit', '', '', { small: 'The service and the adapter keep running', key: `${mod()} Q` }),
           ];
         }
         case 'rule': {
@@ -1277,10 +1298,13 @@
           if (!c) return [];
           const r = otherEnd(c);
           const one = r.addr.includes(':') ? `${r.addr}/128` : `${r.addr}/32`;
+          const rule = c.verdict === 'allow' ? '' : denies(s.filter, r.addr, c.protocol, r.port);
           return [
             c.verdict === 'allow'
               ? item(`Deny ${r.addr}…`, 'sheet', 'addRule', 'deny', { v: r.addr })
-              : item(`Allow ${r.addr}…`, 'sheet', 'addRule', 'allow', { v: r.addr }),
+              : rule
+                ? item(`Take deny ${rule} out…`, 'confirm', 'removeRule', `deny:${rule}`, { danger: true })
+                : item(`Allow ${r.addr}…`, 'sheet', 'addRule', 'allow', { v: r.addr }),
             item('Check in the lists', 'checkIn', r.addr),
             item('Copy address', 'copy', r.addr, 'the address'),
             sep,

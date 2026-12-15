@@ -50,19 +50,26 @@ var fuzzRules = []Rules{
 }
 
 // FuzzFilter gives whatever comes through the whole path of a packet: out
-// of the adapter and into it, with both kinds of rule set. Nothing in it
-// may panic, and a packet that is not sound must not reach the adapter or
-// come out of the filter.
+// of the adapter and into it, with both kinds of rule set, judged by packet
+// and by connection. Nothing in it may panic, and a packet that is not sound
+// must not reach the adapter or come out of the filter. By connection, the
+// table has at most one entry of one packet: that of a connection that the
+// deny list names, on its way out.
 func FuzzFilter(f *testing.F) {
 	for _, pkt := range seedPackets() {
 		f.Add(pkt, false, uint8(0))
 		f.Add(pkt, true, uint8(1))
+		f.Add(pkt, false, uint8(2))
 	}
 	f.Fuzz(func(t *testing.T, data []byte, in bool, which uint8) {
 		inner := newPipe(4, 8)
 		d, err := New(inner, fuzzRules[int(which)%len(fuzzRules)])
 		if err != nil {
 			t.Fatal(err)
+		}
+		connections := which&2 != 0
+		if connections {
+			d.DecideConnections()
 		}
 		var passed [][]byte
 		if in {
@@ -78,6 +85,11 @@ func FuzzFilter(f *testing.F) {
 				t.Fatalf("a packet that cannot be parsed passed the filter:\n%x\nof\n%x", pkt, data)
 			}
 		}
-		d.Conns()
+		for _, c := range d.Conns() {
+			if connections && (in || len(passed) != 0 || c.Verdict != Deny || c.By != ByDeny ||
+				c.Direction != Out || c.Fragment || c.Packets != 1) {
+				t.Fatalf("a packet made this entry (in %v, passed %d):\n%x\n%+v", in, len(passed), data, c)
+			}
+		}
 	})
 }

@@ -172,9 +172,9 @@ func (c Config) validateDNS() error {
 			return invalid("dns %s is an address that no DNS server is "+
 				"reached at", server)
 		case !c.Reached(server):
-			return invalid("dns %s is not reached through the tunnel: no "+
-				"route has it. It would be asked outside the tunnel, where "+
-				"nothing is to go in full-tunnel mode", server)
+			return invalid("dns %s is not reached through the adapter: no "+
+				"route has it. It would be asked around the adapter, where "+
+				"nothing is to go under capture", server)
 		}
 	}
 	return nil

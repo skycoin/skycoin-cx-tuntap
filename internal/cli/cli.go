@@ -339,7 +339,7 @@ type sentence string
 // What "kill-switch" says (M6).
 const (
 	killIsOff = "The kill switch is off."
-	killIsOn  = "The kill switch is on: when the tunnel goes down by itself, " +
+	killIsOn  = "The kill switch is on: when the adapter goes down by itself, " +
 		"nothing leaves this machine until it is up again."
 	killIsIdle = "The kill switch is on, and does nothing until the traffic of the " +
 		"machine is captured: run \"tuntap capture on\", or put 0.0.0.0/0 in " +

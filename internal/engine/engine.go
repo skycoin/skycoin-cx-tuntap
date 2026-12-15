@@ -278,6 +278,9 @@ type Engine struct {
 	// instance (section 5.1). nil uses e.cx.OwnsListener / e.cx.OwnsTCPPeer.
 	checkListener func(instance string, procID uint64, proto string, port uint16) (bool, error)
 	checkTCPPeer  func(instance string, procID uint64, ownPort, clientPort uint16) (bool, error)
+	// owners is what is remembered for a moment of whose port it is, for the
+	// datagrams of the flows of UDP (owner.go). It has its own mutex.
+	owners owners
 
 	// atVerdict is asked between the answer to a question and the moment at
 	// which the connection is in the table of what was decided (decide): a
@@ -335,8 +338,9 @@ func New(opts Options) (*Engine, error) {
 		// What a program asks is done here, by what does it for the CLI
 		// (cxcontrol.go).
 		Control: e.control,
-		// Open ports of a CX process close as soon as it ends (ports.go).
-		OnEnd:  e.closeInstancePorts,
+		// What a CX process had ends as soon as it does: its open ports,
+		// and the flows of UDP that were given to it (ports.go).
+		OnEnd:  e.processEnded,
 		Logger: opts.Logger,
 	})
 	if err != nil {
@@ -747,7 +751,7 @@ func (e *Engine) down(ctx context.Context, leaving bool) (stays bool, err error)
 	err = e.takeDown(leaving)
 	if stays {
 		e.log.Printf("down: the network lock stays, as the kill switch says: only an " +
-			"administrator leaves the tunnel")
+			"administrator takes it off")
 	} else if serr := e.opts.Store.SetUp(false); serr != nil {
 		err = errors.Join(err,
 			fmt.Errorf("saving that the adapter should be down: %w", serr))

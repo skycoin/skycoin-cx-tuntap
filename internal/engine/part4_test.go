@@ -78,7 +78,7 @@ func (s *scriptedTree) exitSelf() {
 }
 
 // expectStdin waits until a line on stdin contains substr and returns it.
-func (s *scriptedTree) expectStdin(t *testing.T, substr string, within time.Duration) string {
+func (s *scriptedTree) expectStdin(t testing.TB, substr string, within time.Duration) string {
 	t.Helper()
 	deadline := time.After(within)
 	var seen []string
@@ -100,7 +100,7 @@ func (s *scriptedTree) expectStdin(t *testing.T, substr string, within time.Dura
 }
 
 // waitAsk reads the next "ask <num> ..." line from stdin and returns its question number.
-func (s *scriptedTree) waitAsk(t *testing.T, within time.Duration) uint64 {
+func (s *scriptedTree) waitAsk(t testing.TB, within time.Duration) uint64 {
 	t.Helper()
 	line := s.expectStdin(t, "ask ", within)
 	fields := strings.Fields(line)
@@ -118,14 +118,14 @@ func (s *scriptedTree) waitAsk(t *testing.T, within time.Duration) uint64 {
 // to a per-instance control listener, providing real stdin/stdout pipes and
 // programmable PortOwner checks.
 type scriptedSystem struct {
-	t       *testing.T
+	t       testing.TB
 	base    svc.CXProcesses
 	mu      sync.Mutex
 	trees   map[string][]*scriptedTree
 	onStart func(name string, tree *scriptedTree)
 }
 
-func newScriptedSystem(t *testing.T) *scriptedSystem {
+func newScriptedSystem(t testing.TB) *scriptedSystem {
 	return &scriptedSystem{t: t, trees: map[string][]*scriptedTree{}}
 }
 
@@ -188,7 +188,7 @@ func (s *scriptedSystem) latest(name string) *scriptedTree {
 
 // part4Engine sets up an Engine with the real stack (channel adapter),
 // scriptedSystem, real loopback dialer/listener, and configurable Own/Broadcasts.
-func part4Engine(t *testing.T, cfg state.Config, sys *scriptedSystem) (*testEngine, func()) {
+func part4Engine(t testing.TB, cfg state.Config, sys *scriptedSystem) (*testEngine, func()) {
 	t.Helper()
 	programs := t.TempDir()
 	if err := os.WriteFile(filepath.Join(programs, "part4.cx"), nil, 0o600); err != nil {
@@ -357,7 +357,7 @@ func startEchoUDP(t *testing.T, network string, laddr *net.UDPAddr, prefix strin
 }
 
 // readUDPReply waits for a UDP IPv4 packet from dst:dstPort to src:srcPort.
-func readUDPReply(t *testing.T, adapter *tuntest.ChannelTUN, dst netip.Addr, dstPort, srcPort uint16, within time.Duration) ([]byte, bool) {
+func readUDPReply(t testing.TB, adapter *tuntest.ChannelTUN, dst netip.Addr, dstPort, srcPort uint16, within time.Duration) ([]byte, bool) {
 	t.Helper()
 	deadline := time.After(within)
 	for {

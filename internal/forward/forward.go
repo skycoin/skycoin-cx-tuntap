@@ -2052,6 +2052,9 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 	if isProcess {
 		// Re-check ownership after opening the backend socket and before any
 		// datagram is sent, in case the UDP port changed owner (section 5.1).
+		// What was asked a moment ago is not enough here: the flow is known
+		// to the one who answered since then, and what ended in between ended
+		// nothing of it.
 		if !answer.VerifyListener() || f.over.Load() {
 			return
 		}
@@ -2060,6 +2063,12 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 				answer.OnProcess(localPort)
 			}
 		}
+	}
+
+	// Whose port it is is asked again for every datagram, in both ways.
+	stillOwned := answer.VerifyDatagram
+	if stillOwned == nil {
+		stillOwned = answer.VerifyListener
 	}
 
 	idle := udpIdle
@@ -2101,7 +2110,7 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 		// was cancelled: the lists closed it, and what it had kept is
 		// not sent to the place it is no longer allowed (R-Fixing-05).
 		for dg := range kept {
-			if isProcess && !answer.VerifyListener() {
+			if isProcess && !stillOwned() {
 				// The port is not the program's any more: the flow ends
 				// here, and that is no error.
 				return
@@ -2131,10 +2140,10 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 			if !ok || a.Unmap() != target.Addr().Unmap() || got.Port != int(target.Port()) {
 				continue
 			}
-			// A reply to a flow of an open port is delivered only while
-			// the port is still the program's: the process may have
-			// ended, and the port changed owner (R-Fixing-17).
-			if isProcess && !answer.VerifyListener() {
+			// A reply is delivered only while the port is still the
+			// program's: the process may have ended, and the port changed
+			// owner (R-Fixing-17).
+			if isProcess && !stillOwned() {
 				return
 			}
 			if _, err := client.WriteTo(data, from); err != nil {

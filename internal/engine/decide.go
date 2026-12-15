@@ -68,6 +68,9 @@ type live struct {
 	to      string
 	fwdDst  netip.Addr
 	fwdPort uint16
+	// process is the process that an answer "process" gave the connection
+	// to (forward.Answer.Process), and 0 for every other connection.
+	process uint64
 	// answered says that the question was answered, and that nothing that
 	// comes late says anything any more: the lists may have changed and
 	// closed the connection while the answer of the program was on its
@@ -301,15 +304,21 @@ func (e *Engine) applyProgramAnswer(q forward.Question, flt *filter.Device,
 		if !owned {
 			return reject("refused", protoName+" port "+strconv.Itoa(int(ownPort))+" on 127.0.0.1 is not owned by this instance")
 		}
+		key := ownerKey{instance: name, procID: procID, proto: protoName, port: ownPort}
 		*answer = forward.Answer{
-			Allow:  true,
-			Action: forward.ActionProcess,
-			By:     name,
-			Target: netip.AddrPortFrom(loopbackV4, ownPort),
+			Allow:   true,
+			Action:  forward.ActionProcess,
+			By:      name,
+			Target:  netip.AddrPortFrom(loopbackV4, ownPort),
+			Process: procID,
+			// The connection is known here by its process when this is asked
+			// (took). A process that ended before that ended nothing of it:
+			// it is not there any more, and that is seen now. One that ends
+			// after that ends the flow (endFlowsOf).
 			VerifyListener: func() bool {
-				ok, err := e.ownsListener(name, procID, protoName, ownPort)
-				return err == nil && ok
+				return e.cx.IsProcess(name, procID) && e.ownsNow(key)
 			},
+			VerifyDatagram: func() bool { return e.stillOwns(key) },
 			VerifyTCPPeer: func(localPort uint16) bool {
 				ok, err := e.ownsTCPPeer(name, procID, ownPort, localPort)
 				return err == nil && ok
@@ -351,7 +360,7 @@ func (e *Engine) took(q forward.Question, answer forward.Answer) {
 	}
 	e.decided[q.ID] = &live{
 		q: q, by: answer.By, allow: answer.Allow,
-		to: to, fwdDst: fwdDst, fwdPort: fwdPort,
+		to: to, fwdDst: fwdDst, fwdPort: fwdPort, process: answer.Process,
 	}
 	e.decidedMu.Unlock()
 	if flt := e.filter(); flt != nil {
@@ -375,6 +384,33 @@ func (e *Engine) forgot(q forward.Question) {
 	}
 	delete(e.decided, q.ID)
 	e.decidedMu.Unlock()
+}
+
+// endFlowsOf ends the flows of UDP that an answer "process" gave to the
+// process procID, which ended (section 5.1). They are known by the process:
+// the flows of the next process of the same instance go on. A connection of
+// TCP needs none of it, for it ends with the socket of the program.
+//
+// A flow that is being made and is not noted yet (took) is not found here.
+// It finds that its process is gone, when it looks whose port it is after
+// that (VerifyListener of the answer).
+func (e *Engine) endFlowsOf(procID uint64) {
+	if procID == 0 {
+		return
+	}
+	var cancels []func()
+	e.decidedMu.Lock()
+	for _, one := range e.decided {
+		if one.process == procID && one.q.Proto == forward.ProtoUDP && one.q.Cancel != nil {
+			cancels = append(cancels, one.q.Cancel)
+		}
+	}
+	e.decidedMu.Unlock()
+	// Cancel waits for the datagram that is being sent, and the end of the
+	// flow comes back here (forgot): no mutex is held.
+	for _, cancel := range cancels {
+		cancel()
+	}
 }
 
 // reask asks the open connections of the lists again, after the lists

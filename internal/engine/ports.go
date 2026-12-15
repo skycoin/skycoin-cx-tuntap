@@ -202,6 +202,8 @@ func (e *Engine) portClose(instance string, procID uint64, args []string) (strin
 	}
 	delete(e.ports, key)
 	e.portsMu.Unlock()
+	e.owners.forgetPort(ownerKey{instance: entry.instance, procID: entry.procID,
+		proto: protoName, port: entry.ownPort})
 	if proto == forward.ProtoUDP {
 		e.forgetUDPPort(entry.id)
 	}
@@ -237,9 +239,19 @@ func (e *Engine) portList(instance string, procID uint64) string {
 	return counted(items)
 }
 
+// processEnded takes away what the process procID of the instance had: its
+// open ports with their flows, the flows of UDP that an answer "process" gave
+// to it, and what is remembered of its ports on the loopback. The manager
+// asks for it (cxmgr.Options.OnEnd) before Stop or Restart returns, and
+// whenever a process ends by itself. The manager knows the process no more by
+// then: whoever asks whose port it is from here on is told that it is nobody's.
+func (e *Engine) processEnded(instance string, procID uint64) {
+	e.closeInstancePorts(instance, procID)
+	e.owners.forgetProcess(instance, procID)
+	e.endFlowsOf(procID)
+}
+
 // closeInstancePorts closes every port opened by instance's process procID.
-// Registered as cxmgr.Options.OnEnd so ports close before Stop or Restart
-// returns and whenever a process exits by itself.
 func (e *Engine) closeInstancePorts(instance string, procID uint64) {
 	e.portsMu.Lock()
 	closed := 0
@@ -327,19 +339,15 @@ func (e *Engine) openPort(q forward.Question) forward.Answer {
 		return forward.Answer{Action: forward.ActionBlock}
 	}
 	instName, pid, ownPort := entry.instance, entry.procID, entry.ownPort
+	own := ownerKey{instance: instName, procID: pid, proto: protoName, port: ownPort}
 	ans := forward.Answer{
-		Allow:   true,
-		Action:  forward.ActionProcess,
-		By:      instName,
-		Target:  netip.AddrPortFrom(loopbackV4, ownPort),
-		Opening: entry.id,
-		VerifyListener: func() bool {
-			if !e.stillOpen(key, entry.id) {
-				return false
-			}
-			ok, err := e.ownsListener(instName, pid, protoName, ownPort)
-			return err == nil && ok
-		},
+		Allow:          true,
+		Action:         forward.ActionProcess,
+		By:             instName,
+		Target:         netip.AddrPortFrom(loopbackV4, ownPort),
+		Opening:        entry.id,
+		VerifyListener: func() bool { return e.stillOpen(key, entry.id) && e.ownsNow(own) },
+		VerifyDatagram: func() bool { return e.stillOpen(key, entry.id) && e.stillOwns(own) },
 		VerifyTCPPeer: func(localPort uint16) bool {
 			ok, err := e.ownsTCPPeer(instName, pid, ownPort, localPort)
 			return err == nil && ok

@@ -175,8 +175,9 @@ func cxProgramCommand(sub string, args []string,
 		"what the program may call of the system libraries of cx: a library, as file, or one "+
 			"operation of one, as cipher.HashStateNew, as file,cipher.HashStateNew (none when left out)")
 	f.StringVar(&events, "events", "",
-		"what the program is told of the tunnel, as lines on its standard input: tunnel "+
-			"and conns, as tunnel,conns (nothing when left out)")
+		"what the program is told, as lines on its standard input: tunnel, when the adapter "+
+			"comes up and goes down, and conns, when a connection comes and goes, as "+
+			"tunnel,conns (nothing when left out)")
 	f.StringVar(&control, "control", "",
 		"what the program may ask of the server with a line \"@tuntap <command>\" on its "+
 			"standard output: status, lists and tunnel, as status,lists (nothing when left out)")

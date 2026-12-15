@@ -26,8 +26,10 @@ import (
 // filter asks the deny list alone of every packet; what was decided of a
 // connection is told to it (Decided), the table has one entry for the
 // connection, and the packets of both directions are counted into it
-// (M-Fixing, part 3, sections 4.1 and 4.6). The connection of a packet
-// that was never decided is not in the table: a packet that belongs to no
+// (M-Fixing, part 3, sections 4.1 and 4.6). A connection that the deny list
+// names is dropped here, and nobody behind the filter hears of it: the
+// filter makes its entry itself. The connection of any other packet that
+// was never decided is not in the table: a packet that belongs to no
 // connection that the stack took goes nowhere.
 //
 // A Device is safe for use from more than one goroutine.
@@ -279,7 +281,11 @@ func (d *Device) Write(bufs [][]byte, offset int) (int, error) {
 // By connection (DecideConnections), the deny list alone is asked of the
 // packet, and the packet is counted into the entry of its connection, when
 // there is one: what was decided of the connection is in the table
-// already, and what was decided of no connection is counted nowhere.
+// already, and what was decided of no connection is counted nowhere. A
+// packet that leaves and that the deny list names makes the entry of its
+// connection: the stack does not see it. A later fragment makes none, for
+// it has no port and is of no connection that can be named, and neither does
+// a packet that comes back.
 func (d *Device) passes(p *Packet, packet []byte, dir Direction,
 	set *ruleSet, now time.Time, counted bool) bool {
 	if err := p.Parse(packet); err != nil {
@@ -293,6 +299,9 @@ func (d *Device) passes(p *Packet, packet []byte, dir Direction,
 	}
 	if d.byConnection.Load() {
 		if listed(set.deny, remote, p, endPort(p, dir)) {
+			if dir == Out && !p.Fragment {
+				d.table.denied(p, now)
+			}
 			return false
 		}
 		d.table.counted(p, dir, now)
@@ -317,8 +326,9 @@ func endPort(p *Packet, dir Direction) uint16 {
 	return p.DstPort
 }
 
-// Conns returns the connection table as it is now: one entry for each
-// direction of each connection, the one seen last first (playbook, M3).
+// Conns returns the connection table as it is now, the entry seen last first
+// (playbook, M3): one entry for each connection, or by packet, one for each
+// direction of each connection.
 func (d *Device) Conns() []Conn {
 	return d.table.conns(time.Now())
 }
