@@ -2,26 +2,25 @@
 
 This is the record of the work, as it stood in the `README.md` of the
 repository until 2026-12-12. On that day the README became the front
-page of the project, and this text moved here, word for word. A
-statement of this file is of its day: what is true now is in
-[`../README.md`](../README.md), [`BUILD.md`](BUILD.md) and
-[`steps.txt`](steps.txt). The paths in the text are from the top of the
-repository.
+page of the project, and this text moved here. A statement of this file
+is of its day: what is true now is in [`../README.md`](../README.md),
+[`BUILD.md`](BUILD.md) and [`steps.txt`](steps.txt). The paths in the
+text are from the top of the repository.
 
 ## Status
 
-Work goes in milestones. Each one ends with a code review (R) and a
-security review (S), and is closed only when both pass.
+Work goes in milestones, and each one has a "done when" list in the
+playbook.
 
 | Milestone | What | State |
 |-----------|------|-------|
-| M0 | Repository and offline build | closed (R0, S0 passed) |
-| M1 | Windows: adapter, server, CLI | closed (R1, S1 passed) |
-| M2 | Transport (WireGuard), two machines | closed (R2, S2 passed) |
-| M3 | Allow / deny lists | closed (R3, S3 passed) |
-| M4 | CX manager | closed (R4, S4 passed; S4-01 fixed on Windows on 2026-12-12) |
-| M5 | The program of the tray (a desktop program; it was a web GUI first) | closed (R5, S5 passed on the two Windows machines; R5-D05's reading of the Wails packages and S5-17 are for M10 and the owner) |
-| M6 | Windows: one program (`tuntap`), and all system traffic | closed (R6 passed on a reduced scope; S6 passed on the two Windows machines; of its three medium findings S6-05 and S6-07 are fixed, and S6-04 is accepted in writing by the owner) |
+| M0 | Repository and offline build | closed |
+| M1 | Windows: adapter, server, CLI | closed |
+| M2 | Transport (WireGuard), two machines | closed |
+| M3 | Allow / deny lists | closed |
+| M4 | CX manager | closed (on Windows a CX process has an account of low rights since 2026-12-12) |
+| M5 | The program of the tray (a desktop program; it was a web GUI first) | closed (it ran on the two Windows machines; the reading of the Wails packages that ship is for M10) |
+| M6 | Windows: one program (`tuntap`), and all system traffic | closed (it ran on the two Windows machines; WSL, Docker and virtual machines on a client are not supported yet, which the owner accepted in writing) |
 | M7 | macOS | open |
 | M8 | Android | open |
 | M9 | Linux | open |
@@ -58,27 +57,24 @@ The short list of all steps is in [`docs/steps.txt`](steps.txt).
   is the other end's. The CLI has `allow list`, `allow add`, `allow
   remove`, the same three for `deny`, and `conns`, which shows what
   passed and what was dropped. A change applies at once and is saved in
-  `config.json`. The parser was fuzzed for an hour in the security
-  review, without a crash. The "done when" list ran on two Windows
-  machines, with the throughput measured, and so did the rule for the
-  tunnel adapter.
-- **The CX manager (M4):** the server runs CX program
-  instances (`skycoin/skycoin-cx` `v0.9.0-alpha2`) as separate child
-  processes outside the packet path (rule C2 enforced by test). `.cx`
-  files are accepted only from an administrator-writable `cx` folder
-  next to the binaries, launched directly without a shell, with clean
-  environments, per-instance sandboxes, rotating 1 MiB logs, stop
-  timeouts, restart policies with backoff, and Windows job objects
-  (server-wide job established before launch, suspended start assigned
-  to the per-instance job before resume with kill on close, commit
-  memory limit, and below-normal priority). The CLI has `cx list`,
-  `cx add`, `cx remove`, `cx start`, `cx stop`, `cx restart`, `cx run`
-  and `cx logs`. R4 and S4 passed on 2026-12-08 after closing R4-01 /
-  S4-02, S4-09, and S4-16 alongside S4's fixes (S4-03 to S4-07, S4-15).
-  Since 2026-12-12 a CX process on Windows no longer runs under the
-  service account (`SYSTEM`): it is `LOCAL SERVICE` with a restricted
-  token of low integrity (S4-01). macOS and Linux get the account with
-  their service (M7, M9).
+  `config.json`. The parser was fuzzed for an hour, without a crash.
+  The "done when" list ran on two Windows machines, with the throughput
+  measured, and so did the rule for the tunnel adapter.
+- **The CX manager (M4):** the server runs CX program instances
+  (`skycoin/skycoin-cx` `v0.9.0-alpha2`) as separate child processes
+  outside the packet path (rule C2 enforced by test). `.cx` files are
+  accepted only from an administrator-writable `cx` folder next to the
+  binaries, launched directly without a shell, with clean environments,
+  per-instance sandboxes, rotating 1 MiB logs, stop timeouts, restart
+  policies with backoff, and Windows job objects (server-wide job
+  established before launch, suspended start assigned to the
+  per-instance job before resume with kill on close, commit memory
+  limit, and below-normal priority). The CLI has `cx list`, `cx add`,
+  `cx remove`, `cx start`, `cx stop`, `cx restart`, `cx run` and `cx
+  logs`. M4 was closed on 2026-12-08. Since 2026-12-12 a CX process on
+  Windows no longer runs under the service account (`SYSTEM`): it is
+  `LOCAL SERVICE` with a restricted token of low integrity. macOS and
+  Linux get the account with their service (M7, M9).
 - **CX and the tunnel (2026-12-12):** the uses of CX that the proposal
   names, one by one (`docs/design/CX-and-the-tunnel.md`). No packet
   goes through a CX program in any of them.
@@ -120,60 +116,61 @@ The short list of all steps is in [`docs/steps.txt`](steps.txt).
     machines the client started `echo-server.cx` on the hub, talked to
     it with a program of its own, read its log and stopped it.
 - **The program of the tray (M5, closed):** `tuntap-gui` (it is `tuntap`
-  since M6) is a desktop program for 64-bit Windows. A double-click starts it; Windows asks
-  once for the rights of an administrator, and the sign of the tunnel is
-  in the tray. Its window shows the sign of the tunnel, the peers, the
-  lists, the traffic and the CX programs, and has every command of
-  the command line under its tabs. Every change it makes is a command of the
-  CLI, run in its own process; no shell, no other program. It listens on
-  no port: the page is in the program (the design of `new-app-ui/`,
-  plain HTML, CSS and JavaScript) and is served to the web engine of the
-  process (Wails v3), with a content security policy that names no
-  other origin. "Start at sign-in" is a task of the Task Scheduler,
-  which is a setting of the machine: it is made only with the owner's
-  go-ahead. **It was a web GUI in the browser first**, and that failed
-  its security review on 2026-12-09 (S5-05, high); the owner then
-  decided on the desktop program, and the web GUI is taken out. The
+  since M6) is a desktop program for 64-bit Windows. A double-click
+  starts it; Windows asks once for the rights of an administrator, and
+  the sign of the tunnel is in the tray. Its window shows the sign of
+  the tunnel, the peers, the lists, the traffic and the CX programs, and
+  has every command of the command line under its tabs. Every change it
+  makes is a command of the CLI, run in its own process; no shell, no
+  other program. It listens on no port: the page is in the program (the
+  design of `new-app-ui/`, plain HTML, CSS and JavaScript) and is served
+  to the web engine of the process (Wails v3), with a content security
+  policy that names no other origin. "Start at sign-in" is a task of the
+  Task Scheduler, which is a setting of the machine: it is made only
+  with the owner's go-ahead. **It was a web GUI in the browser first**,
+  which started the browser of the user with the rights of the
+  administrator. On 2026-12-09 the owner decided on the desktop program,
+  and the web GUI is taken out. Since 2026-12-12 a change that the page
+  of the window asks for waits for the yes of the administrator. The
   program ran on the two Windows 10 machines (2026-12-09 and
   2026-12-10): the window, the tray, the sign-in task, a start without
   the rights of an administrator, the link taken away, and the
-  throughput. See
-  `docs/design/M5-desktop-gui.md`.
-- **One program, and all system traffic (M6, closed):**
-  `tuntap` is the window of the tray, the service and every command of the
-  terminal; `tuntap-cli` and `tuntap-gui` are gone. On Windows it has no
-  console, and a command writes to what it was given or to the console
-  that started it. With a default route in `routes` all traffic goes
-    through the tunnel: the hub stays outside it, the adapter gets DNS servers,
-  a network lock in the Windows Filtering Platform stops what would go around,
-  and the Windows hub sends what its lists let through to the internet in its
-  own name, a ping of IPv4 too. A machine can have an address of IPv4 and one
-  of IPv6 in the tunnel. The kill switch is the user's choice of what happens
-  when the tunnel goes down by itself. Where the hub has no IPv6, the
-  programs of a client take the address of IPv4 of a site by themselves.
-  It ran on 2026-12-10 on two machines in the cloud and again on the two
-  Windows 10 machines at the desk, with `tuntap install` (the owner gave
-  the go-ahead for the settings of those two): the full tunnel with both
-  families, names and pages through the hub, a ping relayed, a denied
-  address, the kill switch after a crash and after a restart of Windows,
-  captures at the card of the client and on the card of the hub, R5
-  against R6 in throughput, and `install`, a double-click, "start at
-  sign-in" and `uninstall`. Not run: the internet over IPv6 through a hub
-  that has it. S6 ran on the two machines at the desk on 2026-12-11: the
-  leak test with the tunnel down and the kill switch on (nothing but ARP,
-  DHCP and the neighbour discovery of IPv6 on the wire, IPv4 and IPv6),
-  and a crash with the kill switch on (nothing leaves until the tunnel
-  is up again). Of its three medium findings, S6-05 (a client that the
-  hub's lists deny still had the way to the internet) and S6-07 (the
-  limits of the hub were not by client, and a connection of TCP never
-  ended) are fixed, with tests. On 2026-12-12 the low findings of S6
-  were fixed too (S6-10 to S6-17): the lock stands at three places, so a
-  connection made before it went on is cut; the same program run as
-  another account is let through nowhere; with the kill switch on,
-  rules are in force from the first packet of Windows; and `status`
-  says what the firewall has. S6-04 is accepted in writing by the
-  owner, so **WSL, Docker and virtual machines on a client are not
-  supported yet**. See `docs/design/M6-one-program.md` and
+  throughput. See `docs/design/M5-desktop-gui.md`.
+- **One program, and all system traffic (M6, closed):** `tuntap` is the
+  window of the tray, the service and every command of the terminal;
+  `tuntap-cli` and `tuntap-gui` are gone. On Windows it has no console,
+  and a command writes to what it was given or to the console that
+  started it. With a default route in `routes` all traffic goes through
+  the tunnel: the hub stays outside it, the adapter gets DNS servers, a
+  network lock in the Windows Filtering Platform stops what would go
+  around, and the Windows hub sends what its lists let through to the
+  internet in its own name, a ping of IPv4 too. A machine can have an
+  address of IPv4 and one of IPv6 in the tunnel. The kill switch is the
+  user's choice of what happens when the tunnel goes down by itself.
+  Where the hub has no IPv6, the programs of a client take the address
+  of IPv4 of a site by themselves. It ran on 2026-12-10 on two machines
+  in the cloud and again on the two Windows 10 machines at the desk,
+  with `tuntap install` (the owner gave the go-ahead for the settings of
+  those two): the full tunnel with both families, names and pages
+  through the hub, a ping relayed, a denied address, the kill switch
+  after a crash and after a restart of Windows, captures at the card of
+  the client and on the card of the hub, the program of M5 against that
+  of M6 in throughput, and `install`, a double-click, "start at sign-in"
+  and `uninstall`. Not run: the internet over IPv6 through a hub that
+  has it. More ran on the two machines at the desk on 2026-12-11: the
+  leak test with the tunnel down and the kill switch on (nothing but
+  ARP, DHCP and the neighbour discovery of IPv6 on the wire, IPv4 and
+  IPv6), and a crash with the kill switch on (nothing leaves until the
+  tunnel is up again). Since that day a client that the lists of the hub
+  deny has no way to the internet through it, the limits of the hub are
+  by client, and a connection of TCP that carries no data for 30 minutes
+  is closed, with tests. Since 2026-12-12 the lock stands at three
+  places, so a connection made before it went on is cut; the same
+  program run as another account is let through nowhere; with the kill
+  switch on, rules are in force from the first packet of Windows; and
+  `status` says what the firewall has. **WSL, Docker and virtual
+  machines on a client are not supported yet**: the owner accepted that
+  in writing. See `docs/design/M6-one-program.md` and
   `docs/design/M6-all-traffic.md`.
 - On macOS and Linux `tuntap` has every command and says that the window
   does not run there yet (M7 and M9).

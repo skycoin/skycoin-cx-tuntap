@@ -50,7 +50,7 @@ Build rules (self-contained, offline, dependencies in the repo)
 
   B1. One Go version, fixed in go.mod ("go" and "toolchain" lines).
       The current release is Go 1.27.5 (from 2026-12-13; 1.27.4 before,
-      changed with the fix of SSH-08 of docs/reviews/S-SSH.md).
+      whose standard library had known faults).
   B2. All Go dependencies are in vendor/ and committed.
   B3. Every build runs with:
         GOFLAGS=-mod=vendor     use only vendor/
@@ -137,12 +137,11 @@ Code rules
     docs/
       proposal, playbook, BUILD.md, SECURITY.md
       design/           short design notes (section 7)
-      reviews/          review records: R<n>.md and S<n>.md
-                        (2026-12-13, the owner: the records of the
-                        reviews are not kept in the repository. This
-                        folder is on the owner's machine only. Where
-                        this file names a file in it, the record is
-                        there.)
+                        (The records of the reviews are kept outside
+                        the repository, on the owner's machine: the
+                        owner, 2026-12-13. Where an older note of this
+                        file names a file in docs/reviews, the record
+                        is there.)
     go.mod, go.sum
 
 
@@ -1221,8 +1220,8 @@ When:
   Design note     Before M3, M4, M6 and M8: one page in docs/design/,
                   reviewed before coding starts.
   R<n>            At the end of milestone M<n>: go through the
-                  checklist below. Write the result to
-                  docs/reviews/R<n>.md.
+                  checklist below. Write the result to the record
+                  R<n>, which is kept outside the repository.
 
 Checklist:
 
@@ -1262,7 +1261,7 @@ Checklist:
     [ ] docs/BUILD.md and the CLI help match the code.
     [ ] New settings and API paths are described.
 
-Review record (docs/reviews/R<n>.md):
+Review record (R<n>, kept outside the repository):
 
   date, commit, reviewer
   checklist result
@@ -1463,7 +1462,7 @@ S<n> is the security review gate of milestone M<n>.
       branch as a second opinion.
     - If possible, the reviewer is not the person who wrote the code.
 
-  Record (docs/reviews/S<n>.md)
+  Record (S<n>, kept outside the repository)
     date, commit, reviewer, areas checked, attacks tried, findings,
     decision: pass / fail
 

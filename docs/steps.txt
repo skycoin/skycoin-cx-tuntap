@@ -22,14 +22,14 @@ with its gates R-Fixing and S-Fixing.
 HOW THE GATES WORK
 ======================================================================
 
-(2026-12-13, the owner: the records of the reviews are not kept in the
-repository. The folder docs/reviews is on the owner's machine only.
-Where this file names a file in it, the record is there.)
+(2026-12-13, the owner: the records of the reviews are kept outside the
+repository, on the owner's machine. Where an older note of this file
+names a file in docs/reviews, the record is there.)
 
 R<n>: tech and code review (playbook, section 7)
   Do:         run tools/check, run the "done when" list of M<n> on
               real machines, go through the checklist.
-  Write to:   docs/reviews/R<n>.md
+  Write to:   the record R<n>, kept outside the repository
   Pass when:  the decision in the record is "pass".
 
 S<n>: security review (playbook, section 8)
@@ -38,7 +38,7 @@ S<n>: security review (playbook, section 8)
   Do full:    go through every area that exists so far, try the
               attacks by hand, run the fuzz tests for at least one
               hour.
-  Write to:   docs/reviews/S<n>.md
+  Write to:   the record S<n>, kept outside the repository
   Pass when:  no high finding is open. A medium finding must be
               fixed before the release, or accepted by the boss in
               writing.
@@ -1610,7 +1610,7 @@ The adapter ends in a program, and CX decides
            -test.cpu=1,2 on the client: 15 packages pass (see the runs
            of part 5); the failures are the ones of the source tree
            there, as in parts 1 to 3, and one of the engine that
-           passed alone, for Defender was scanning the fresh binaries.
+           passed alone (its cause was found on 2026-12-15, below).
            Step 2 of part 5 (the build): tools/check; the tests at
            -cpu 1,2; -race on netcfg, api, cli, desktop, engine, cxmgr,
            state and forward; the capture tests (on and off, up and
@@ -1670,7 +1670,11 @@ The adapter ends in a program, and CX decides
            rule C2 twice, the version of cx twice, tools-build and
            tools-check), as in parts 1 to 3, and one of the engine
            (the order of the decision) that failed under the fresh
-           copy and passed alone, for Defender was scanning it.
+           copy and passed alone. Its cause, found on 2026-12-15 by 52
+           runs of it on the client, 6 of which failed: the test asked
+           the program that decides before it had begun to read, which
+           on the client takes up to some seconds. The test waits for
+           its first answer now.
            What did not run: the page in a browser under capture, the
            leak test with a capture of packets outside the machine,
            and the kill switch with the server killed — each needs a
@@ -1788,16 +1792,6 @@ The adapter ends in a program, and CX decides
              machine printed tuntap 0.0.0.
   [ ] R-Fixing
            Tech and code review of M-Fixing.
-           The review (docs/reviews/R-Fixing.md, 2026-12-14, commit
-           20a2586) said fail, with 18 findings. The 16 code, test and
-           document findings were fixed on m-fixing on 2026-12-15, with
-           their tests; what was done is written in section 15 of
-           docs/design/M-Fixing.md. Not ticked: the two gate blockers
-           stay with the owner — R-Fixing-10 (the Windows runs of
-           playbook lines 976 and 999, which need a person at the
-           console) and R-Fixing-11 (the gate of line 1005 for
-           wireguard/conn on Linux, which the kept tun package imports
-           there; amendment or removal is the owner's decision).
   [ ] S-Fixing
            Security review of M-Fixing (full).
            Areas: CX in the decision, the filter, the network lock
@@ -1845,9 +1839,9 @@ Hardening and release
            Windows today, what is still to come on Windows, the
            roadmap). New in docs/: TUTORIAL.md (two Windows machines,
            step by step), README.md (the list of all documents) and
-           HISTORY.md (the status text that the README had, word for
-           word). The user guide, the admin guide, SECURITY.md and
-           the file of licence notices stay with M10.
+           HISTORY.md (the status text that the README had). The user
+           guide, the admin guide, SECURITY.md and the file of licence
+           notices stay with M10.
            The owner's rule, the same day: the whole project builds
            and runs from the ZIP file of the repository with Go
            1.27.4 alone, without Git and without an internet

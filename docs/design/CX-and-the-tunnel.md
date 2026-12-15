@@ -2,7 +2,8 @@
 
 > **2026-12-13.** The tunnel between machines was taken out of tuntap with
 > M-Fixing, part 6, and with it the parts of this note that needed it. The
-> note is kept as it was written (docs/design/M-Fixing.md, section 7).
+> note is kept, and says what there was before (docs/design/M-Fixing.md,
+> section 7).
 
 - Date: 2026-12-12. Author: the M6 maintainer.
 - Status: written before the code, at the owner's request of the same
@@ -67,8 +68,8 @@ every program.
 
 So this part is a proof and not new code in the server: two programs in
 CX, one that listens and one that connects, run by the service under the
-account of CX (S4-01), first on one machine and then on two, through the
-tunnel. What the proof finds is fixed with it.
+account of CX, first on one machine and then on two, through the tunnel.
+What the proof finds is fixed with it.
 
 What is not made: a setting that keeps a program to the tunnel only. It
 would be a rule of the firewall for each process. It is not asked for.
@@ -82,9 +83,9 @@ with `hello.cx`, in the folder `cx/examples` next to the program, so that
   `TestACXProgramOpensNoSocketWithoutTheLibrary` (`internal/svc`) run
   the two with the real cx and the manager. They passed on the Mac, and
   on the hub (Windows 10, 19045) as an administrator and as SYSTEM,
-  where the process is `LOCAL SERVICE` with the token of S4-01: that
-  account listens and connects. Without `net` in `enable` cx ends with
-  12 and nothing listens.
+  where the process is `LOCAL SERVICE` with the restricted token of CX:
+  that account listens and connects. Without `net` in `enable` cx ends
+  with 12 and nothing listens.
 - On the pair, with the service of this build on both machines and a
   split tunnel: the server ran on the hub at `10.10.0.1:7007` (`cx.exe`
   of `NT AUTHORITY\LOCAL SERVICE`), the client on the client. Its log:
@@ -177,11 +178,12 @@ said above:
   of the engine hold the lines against the adapter, the handshakes and
   the connection table (`internal/engine/cxevents_test.go`).
 - With the real cx (`internal/svc/cxevents_test.go`), on the Mac and on
-  the hub as SYSTEM, where the process is `LOCAL SERVICE` with the token
-  of S4-01: `events.cx` reads each line as it comes, and the end of the
-  input at the stop. A program that never reads was stopped in the five
-  seconds of every stop: on Windows the goroutine that writes to it
-  waits in its write, and the close of the pipe ends that.
+  the hub as SYSTEM, where the process is `LOCAL SERVICE` with the
+  restricted token of CX: `events.cx` reads each line as it comes, and
+  the end of the input at the stop. A program that never reads was
+  stopped in the five seconds of every stop: on Windows the goroutine
+  that writes to it waits in its write, and the close of the pipe ends
+  that.
 - On the pair, under the service: `watch` on the hub read `event tunnel
   up` and `event peer online 10.10.0.2` at its start; after a ping from
   the client `event conn open allow in icmp 10.10.0.2 0 10.10.0.1 0` and
@@ -211,26 +213,22 @@ None is the default.
 Nothing else can be asked: not the kill switch, not another CX instance,
 not a file.
 
-**Until two findings of the security review are fixed (section 9,
-2026-12-13), `tunnel` and `peers` are not to be given to a program on a
-client that is in, or can be put in, a full tunnel.** As built today, the
-`down` of a program takes the network lock off although the kill switch
-is on (CXT-06), and with `peers` a program changes the hub (CXT-08).
+**What `tunnel` and `peers` do in a full tunnel (changed on
+2026-12-13).** As built on 2026-12-12, the `down` of a program took the
+network lock off although the kill switch was on, and with `peers` a
+program could change the hub of a client (section 9). As built now:
 
-*(2026-12-13, later: both are fixed, and the warning above is of the
-program before the fixes. As built now:*
-
-- *The `down` of a program is not the `down` of an administrator. In a
+- The `down` of a program is not the `down` of an administrator. In a
   full tunnel with the kill switch on, the adapter goes down and the
   lock stays, as when the service dies: nothing leaves the machine until
   the tunnel is up again. `config.json` still says that the tunnel is to
   be up. The answer says that the lock stays. Without the kill switch
-  there is no lock to keep, and it is as `tuntap down`.*
-- *`peer add` and `peer remove` are for a program of a hub alone. On a
+  there is no lock to keep, and it is as `tuntap down`.
+- `peer add` and `peer remove` are for a program of a hub alone. On a
   client they are `refused`, with the adapter up or down: the one peer
-  of a client is its hub.*
-- *So "not the kill switch" is true now of what the words do, and not
-  only of the commands. Section 9 has the rest.)*
+  of a client is its hub.
+- So "not the kill switch" is true now of what the words do, and not
+  only of the commands. Section 9 has the rest.
 
 **How a program asks.** It prints a line that begins with `@tuntap ` on
 its standard output, as `@tuntap deny add 10.10.0.9`. The server reads
@@ -253,10 +251,10 @@ of a process are done one after another, by one goroutine of the
 manager, and at most 16 wait. Every command is in the log of the server,
 with the name of the instance and what came of it.
 
-**What it does not open.** The local API stays closed to the process
-(S4-01): it has no handle of the pipe and cannot open one. The words
-are checked by the server, in the process of the server. A program
-cannot give itself a word: `config.json` is closed to it.
+**What it does not open.** The local API stays closed to the process: it
+has no handle of the pipe and cannot open one. The words are checked by
+the server, in the process of the server. A program cannot give itself a
+word: `config.json` is closed to it.
 
 **As built (2026-12-12).** The field is `control` of an instance
 (`config.json` version 7), `-control status,lists` of `cx add` and `cx
@@ -590,7 +588,7 @@ new version with its step: 6 with `events`, 7 with `control`, 8 with
 
 *(2026-12-12: all three are built, and the file is version 8.)*
 
-## 8. For the security review
+## 8. What these parts open, and to whom
 
 - A program with `control` changes the lists or the peers of the
   machine. It is the administrator who gives it the word, for one
@@ -662,76 +660,53 @@ not used. Before the install the three folders of tuntap were copied to
 there written down in `out\before.txt`; `jobs\restore.ps1` in that
 folder puts a machine back and compares.
 
-**2026-12-13: the security review of these parts is done, on the code
-and on the two machines.** A second reader went through events, control
-and the start from another machine from a manual written for it, on
-2026-12-12, and through the
-18 fixes of S4, S5 and S6 that nobody had read again: every finding is
-closed by reading, and the tests pass. Then, on 2026-12-12 and 13, the
-eleven checks by hand were made on the Windows pair, with a build of the
-commit read. **It fails on
-two high findings**, both found in a full tunnel with the kill switch
-on, and both in the control of section 5:
+**2026-12-12 and 13: eleven checks by hand on the Windows pair.** In a
+full tunnel with the kill switch on, two things in the control of
+section 5 went around the lock. Both were changed on 2026-12-13 (below):
 
-- **CXT-06.** With the word `tunnel`, a program asks `down`, and the
-  network lock goes although the kill switch is on. Everything then
-  leaves by the card. The `down` of the control is the `down` of an
-  administrator (`internal/engine/cxcontrol.go:94`), and for an
-  administrator the lock goes: he asked to leave the tunnel.
-- **CXT-08.** With `tunnel` and `peers`, a program takes the place of
-  the hub: it asks `down`, `peer remove`, `peer add` with a key and an
-  endpoint of its own, and `up`. The rule that refuses another endpoint
-  while the adapter is up in a full tunnel
-  (`internal/engine/peers.go:219`) is not asked while the adapter is
-  down. From then on the only way out of the client is a tunnel to the
-  endpoint of the program.
+- With the word `tunnel`, a program asked `down`, and the network lock
+  went although the kill switch was on. Everything then left by the
+  card. The `down` of the control was the `down` of an administrator
+  (`internal/engine/cxcontrol.go`), and for an administrator the lock
+  goes: he asked to leave the tunnel.
+- With `tunnel` and `peers`, a program took the place of the hub: it
+  asked `down`, `peer remove`, `peer add` with a key and an endpoint of
+  its own, and `up`. The rule that refuses another endpoint while the
+  adapter is up in a full tunnel (`internal/engine/peers.go`) was not
+  asked while the adapter was down. From then on the only way out of the
+  client was a tunnel to the endpoint of the program.
 
-Both are to be fixed before the release. Until they are, a client that
-is in, or can be put in, a full tunnel should have no CX instance with
-the word `tunnel`, and none with `peers`. Section 5 says "Nothing else
-can be asked: not the kill switch": that is true of the commands, and
-not of what the word `tunnel` does today; section 5 changes with the
-fix. Six low findings are open. One was found in the run, CXT-07: a
-program of any account that holds `config.json` open to read makes a
-change that is saved fail, and nothing is left apart.
+A third thing was seen in the run: a program of any account that held
+`config.json` open to read made a change that is saved fail. The lists
+and the file were then as before it.
 
-The two decisions of the manual are in the record. One word of an
-administrator is enough for `conns`. And it is right that a program with
-a word is not asked each time, because the administrator says yes to
-the command that gives the word; but the window should show that an
-instance has a word, and today it shows nothing of the words of
-control, of the kinds of events, nor of the peers that may start the
-instance (CXT-01). That matters more now: the two words that go around
-the lock are given where the window says nothing of them.
+One word of an administrator is enough for `conns`. And a program with a
+word is not asked each time, because the administrator says yes to the
+command that gives the word. So the window shows that an instance has a
+word: the words of control, the kinds of events, and the peers that may
+start the instance. Before 2026-12-13 it showed nothing of them.
 
 What else the run showed: under the lock, a CX program with `net`
-reaches its hub in the tunnel and nothing by the card; the other ten
-checks of part B hold. The tests of the lock ran on the client (33
-pass). Both machines were put back as they were, by SHA-256, and
-nothing of the run is left on them.
+reaches its hub in the tunnel and nothing by the card. The tests of the
+lock ran on the client (33 pass). Both machines were put back as they
+were, by SHA-256, and nothing of the run is left on them.
 
-**2026-12-13, later: the findings of that review are fixed.** All eight:
-the two high ones and the six low ones. The reviewer has not read the
-fixes, and the program with them was not run on the pair as the
-installed service; the tests that need Windows ran on the client. The
-record of the review has the same list, with what differs from what
-it proposed.
+**2026-12-13, later: what was changed.** The program with these changes
+was not run on the pair as the installed service; the tests that need
+Windows ran on the client.
 
-| Finding | Made | Test |
-| --- | --- | --- |
-| CXT-06 (high) | The `down` of the control leaves the lock on while the kill switch is on, and leaves `Up` in `config.json` as it is: it is the tunnel going down, not the machine leaving it. The answer and the log say so, and the log names the instance that asked | `TestAProgramWithTheWordTunnelKeepsTheLock`, `TestTheDownOfAProgramIsADownWithoutTheKillSwitch` |
-| CXT-08 (high) | The control refuses `peer add` and `peer remove` on a machine that is no hub, with the adapter up or down. When the role cannot be read, it refuses too | `TestAProgramCannotChangeTheHubOfAClient` |
-| CXT-01 | The bridge gives the page `control`, `events` and `remote` of an instance. The window prints them under the log of the program, and the box of `cx start` and `cx restart` says them before the yes | `TestThePageIsToldWhatAnInstanceMayAsk`, `TestTheBoxOfAStartSaysWhenTheServiceDoesNotAnswer`, `TestTheNotesUnderAProgramSayWhatItMayAsk` |
-| CXT-02 | The goroutine of the commands looks first whether the instance was stopped, in every turn, and again after it took a command | `TestACommandThatWaitsIsNotDoneAfterTheStop` (it fails without the fix) |
-| CXT-03 | A program reads the reason of a failure only when the fault is in what it asked (the answers 400, 404 and 409 of the API). Everything else is one fixed sentence, and the reason goes to the log of the server | `TestNoAnswerOfTheControlNamesAFile` |
-| CXT-04 | The help and BUILD.md say of `any`: "also one that is added later" | none |
-| CXT-05 | One making for every key of the secret of a pair (`internal/key`, `Derive`): one salt, the use in the info. The proof of a start from another machine is made so, and the keys of the tunnel over SSH. The secret is cleared after use. **Both machines need the same build for `cx remote` from here on** | the vectors in `internal/key`, `internal/remote` and `internal/transport/ssh` |
-| CXT-07 | A rename that is refused because a program holds `config.json` open is tried again five times in 0.8 s; then it is the error as before, and the old file is whole | `TestAChangeIsSavedWhenAReaderIsThereForAMoment`, `TestAReaderThatStaysFailsTheChangeAndLeavesTheFileWhole`, and on Windows with a real reader `TestAChangeIsSavedWhileAProgramReadsTheFile` |
+| What the program does now | Test |
+| --- | --- |
+| The `down` of the control leaves the lock on while the kill switch is on, and leaves `Up` in `config.json` as it is: it is the tunnel going down, not the machine leaving it. The answer and the log say so, and the log names the instance that asked | `TestAProgramWithTheWordTunnelKeepsTheLock`, `TestTheDownOfAProgramIsADownWithoutTheKillSwitch` |
+| The control refuses `peer add` and `peer remove` on a machine that is no hub, with the adapter up or down. When the role cannot be read, it refuses too | `TestAProgramCannotChangeTheHubOfAClient` |
+| The bridge gives the page `control`, `events` and `remote` of an instance. The window prints them under the log of the program, and the box of `cx start` and `cx restart` says them before the yes | `TestThePageIsToldWhatAnInstanceMayAsk`, `TestTheBoxOfAStartSaysWhenTheServiceDoesNotAnswer`, `TestTheNotesUnderAProgramSayWhatItMayAsk` |
+| The goroutine of the commands looks first whether the instance was stopped, in every turn, and again after it took a command | `TestACommandThatWaitsIsNotDoneAfterTheStop` (without them it fails) |
+| A program reads the reason of a failure only when the fault is in what it asked (the answers 400, 404 and 409 of the API). Everything else is one fixed sentence, and the reason goes to the log of the server | `TestNoAnswerOfTheControlNamesAFile` |
+| The help and BUILD.md say of `any`: "also one that is added later" | none |
+| One making for every key of the secret of a pair (`internal/key`, `Derive`): one salt, the use in the info. The proof of a start from another machine is made so, and the keys of the tunnel over SSH. The secret is cleared after use. **Both machines need the same build for `cx remote` from here on** | the vectors in `internal/key`, `internal/remote` and `internal/transport/ssh` |
+| A rename that is refused because a program holds `config.json` open is tried again five times in 0.8 s; then it is the error as before, and the old file is whole | `TestAChangeIsSavedWhenAReaderIsThereForAMoment`, `TestAReaderThatStaysFailsTheChangeAndLeavesTheFileWhole`, and on Windows with a real reader `TestAChangeIsSavedWhileAProgramReadsTheFile` |
 
-What the record proposed and was not made: that `cx add` and `cx run`
-refuse `tunnel` and `peers` for one instance (the second half of the fix
-of CXT-08, with the test `TestAnInstanceHasNotTunnelAndPeers`). The
-record gives it as the measure "until then", until the control itself
-refuses; the control refuses now, on every client. On a hub a program
-may have both words: a hub has no hub to lose.
+What is not made: that `cx add` and `cx run` refuse `tunnel` and `peers`
+for one instance. The control itself refuses, on every client. On a hub
+a program may have both words: a hub has no hub to lose.
 

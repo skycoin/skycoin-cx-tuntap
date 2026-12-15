@@ -1,11 +1,8 @@
 # M3 — Allow / deny lists: design note
 
 - Date: 2026-12-08. Author: the M3 maintainer.
-- Status: written before the code of M3, but reviewed after it, in R3
-  (R3-03): not in the order in which the playbook asks (section 7,
-  "Design note"). The design stands as reviewed, with the sign-off of
-  the owner when M3 was closed. What R3 and S3 changed is in the text,
-  with the number of the finding.
+- Status: written before the code of M3. The owner signed the design
+  off when M3 was closed. What changed while M3 was made is in the text.
 
 ## 1. Where the filter sits
 
@@ -40,7 +37,7 @@ rule matches IPv4 packets only, an IPv6 rule IPv6 packets. In a packet,
 an address in the IPv6 form of an IPv4 one (`::ffff:10.0.0.1`) is read
 as the IPv4 address, so the rule `10.0.0.1` covers it. In a rule, that
 form is refused and the message gives the IPv4 spelling: a rule is
-written in one way only (R3-02).
+written in one way only.
 
 ## 4. A rule
 
@@ -71,7 +68,7 @@ packet. A fuzz test covers it.
 - An entry is one way of a connection: the direction with the
   protocol, source, destination and ports (for ICMP the type and the
   code). The other way is an entry of its own, whatever its addresses,
-  so each entry has one verdict (R3-01).
+  so each entry has one verdict.
 - Each says first seen, last seen, packets, bytes and the verdict.
 - At most 4096 entries. When the table is full, the entry not seen for
   the longest goes. An entry that nothing was seen of for 10 minutes
@@ -95,13 +92,12 @@ The CLI commands give the change to the filter at once and then save
 it. The whole rule set is swapped in one step, so no packet sees half
 of a change. When the save fails, the filter gets back what it had.
 
-The filter and the file are told apart (S3-01). The default is changed
-by hand in config.json, like the address, and so may be a list: a hand
-edit applies at the next "up", and a change through the CLI does not
-apply it. The rule goes to the lists the filter has, which keep the
-default they were made with, and to the lists of the file, each as it
-is. "status" says what the filter has. So the two can differ until
-"up".
+The filter and the file are told apart. The default is changed by hand
+in config.json, like the address, and so may be a list: a hand edit
+applies at the next "up", and a change through the CLI does not apply
+it. The rule goes to the lists the filter has, which keep the default
+they were made with, and to the lists of the file, each as it is.
+"status" says what the filter has. So the two can differ until "up".
 
 When the lists cannot be read, nothing passes: from down, the adapter
 does not come up, and while it is up it keeps the lists it has. Either
@@ -121,25 +117,23 @@ there already is 409, one that is not there is 404, and what is no
 rule is 400. The CLI has `allow` and `deny` with `list`, `add` and
 `remove`, and `conns`, in the form the proposal gives (section 7).
 
-## 9. What was left to the reviewer
+## 9. What the owner signed off
 
 - The three numbers: 1024 rules in a list, 4096 entries, 10 minutes.
 - The step of config.json to version 2.
 - That the table is empty after every "up".
 
-R3 found all three right for this tunnel, and the owner signed them
-off when M3 was closed. They stay as they are.
+The owner signed these off when M3 was closed. They stay as they are.
 
-## 10. The tunnel adapter and Windows Firewall (R2-02)
+## 10. The tunnel adapter and Windows Firewall
 
 Windows Firewall lets nothing come in on the adapter `tuntap` that has
 no rule, as on any other network of the machine. Without a rule an
-allowed address is not reachable. Of the three ways in the record of R2,
-this is the first: the program makes one inbound rule for the interface
-`tuntap`, named `tuntap tunnel`, when the adapter comes up, and
-`uninstall` takes it away. By then the filter stands before the
-adapter: what comes in there has passed WireGuard and the lists, so
-Windows Firewall is the second gate and not the only one.
+allowed address is not reachable. So the program makes one inbound rule
+for the interface `tuntap`, named `tuntap tunnel`, when the adapter
+comes up, and `uninstall` takes it away. By then the filter stands
+before the adapter: what comes in there has passed WireGuard and the
+lists, so Windows Firewall is the second check and not the only one.
 
 The rule is for that adapter only, and for every protocol: on another
 network of the machine the firewall stays as it is, and no filter of
@@ -148,16 +142,15 @@ When the rule cannot be made, the adapter is up all the same and
 "status" carries a warning, as for the rule of a hub. The firewall has
 to know the adapter when the rule is made, and it does as soon as the
 adapter is made: the rule was made right after the adapter on two
-machines with Windows 10 and on a runner, eight times out of eight
-(R2-02).
+machines with Windows 10 and on a runner, eight times out of eight.
 
 **On a hub the lists are shown as what they say there (2026-12-12).**
-Since M6 a hub forwards for its clients, and since S6-05 its lists say
-two things: what the clients may reach through it, and which clients may
-use it (a client that the deny list names is forwarded nothing). `allow
-list` and `deny list` print the rules as on every machine and, on a hub,
-both things under them, with each client and whether it is online now.
-With `-json` they print the rules alone, as before. The words of what is
-shown come from the lists that the filter has (`Rules.Why` and
+Since M6 a hub forwards for its clients, and since 2026-12-11 its lists
+say two things: what the clients may reach through it, and which clients
+may use it (a client that the deny list names is forwarded nothing).
+`allow list` and `deny list` print the rules as on every machine and, on
+a hub, both things under them, with each client and whether it is online
+now. With `-json` they print the rules alone, as before. The words of
+what is shown come from the lists that the filter has (`Rules.Why` and
 `Rules.DeniedBy`), and a test holds them to what a packet gets. It is in
 `docs/design/M6-all-traffic.md`, sections 7 and 11.

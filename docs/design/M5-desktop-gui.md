@@ -20,13 +20,13 @@ macOS and on Linux `tuntap-gui` starts and says that it does not run
 there yet.
 
 The GUI in the browser (`internal/webui`), with its listener, its login
-ticket and its session, is taken out. Its findings S5-01 to S5-05 go
-with the design: nothing of them is left to exploit, as there is no
-address to open and no browser to start. S5-05, the start of the user's
-`http` handler with the token of the administrator, has one descendant
-that is still needed: the window can open the folder of the CX programs
-in Explorer, and Explorer is started with the token of the desktop's
-user, never with ours (section 8).
+ticket and its session, is taken out. What a program could attack there
+went with it: there is no address to open and no browser to start. The
+GUI in the browser started the `http` handler of the user with the token
+of the administrator. One start of that kind is still needed: the window
+can open the folder of the CX programs in Explorer, and Explorer is
+started with the token of the desktop's user, never with ours
+(section 8).
 
 ## 2. Where it sits
 
@@ -88,19 +88,18 @@ not stop the top-level page from being navigated. What keeps the page
 where it is is the page itself: it has no link, no form that acts, no
 window to open and no script that goes to an address. A page that was
 navigated away would be outside the page of this program, and the bridge
-would still ask for the word of the run. The review records the missing
-filter as a low finding (S5-11).
+would still ask for the word of the run. The filter is still missing.
 
 **On a hub the page shows what the lists say there (2026-12-12).** The
 world carries, for every peer, `online` and, on a hub, `use`, as the
-service sends them (S6-05; `docs/design/M6-all-traffic.md`, section 11).
-On a hub the Lists tab has a part "On this hub": what the clients may
-reach through the hub and which clients may use it, in words, and a row
-for each client with "online" or "offline" and whether the hub forwards
-for it, with the rules under the row. The row of a client in the Peers
-tab says when the deny list names it. The page does not work this out
-from the rules: it shows what the service said. On a client the tabs are
-as before.
+service sends them (`docs/design/M6-all-traffic.md`, section 11). On a
+hub the Lists tab has a part "On this hub": what the clients may reach
+through the hub and which clients may use it, in words, and a row for
+each client with "online" or "offline" and whether the hub forwards for
+it, with the rules under the row. The row of a client in the Peers tab
+says when the deny list names it. The page does not work this out from
+the rules: it shows what the service said. On a client the tabs are as
+before.
 
 ## 4. The bridge
 
@@ -131,20 +130,20 @@ with the fields of the call and no others.
 That is all. There is no name that starts a program, reads a file the
 service does not name, or opens an address.
 
-**A change waits for the administrator (S5-17, 2026-12-12).** The word
-of the run keeps out what comes through the page. It does not keep out a
+**A change waits for the administrator (2026-12-12).** The word of the
+run keeps out what comes through the page. It does not keep out a
 program of the signed-in user: the web engine runs below the
 administrator, and such a program can read the word in its processes. So
 the page is not trusted with a change. `cli` with a command that is more
 than a reading, `startService`, `openConfig` and `setSignIn` are made
-after the administrator said yes in a box of the program
-(`consent.go`). The box shows the change as it is run. It is a window of
-the program, which runs as administrator, so Windows takes no answer for
-it from a program below. No is the button that Enter reaches; a yes in
-under a second is not taken; one box at a time; after a no the window is
-quiet for a while. The other names only read, or are of the window alone, and are
-answered as before. The menu of the tray is the program's own and is not
-asked (`Bridge.Tray`).
+after the administrator said yes in a box of the program (`consent.go`).
+The box shows the change as it is run. It is a window of the program,
+which runs as administrator, so Windows takes no answer for it from a
+program below. No is the button that Enter reaches; a yes in under a
+second is not taken; one box at a time; after a no the window is quiet
+for a while. The other names only read, or are of the window alone, and
+are answered as before. The menu of the tray is the program's own and is
+not asked (`Bridge.Tray`).
 
 *What is no command (2026-12-12, later).* The command of `cli` is read
 before anything is asked (`cli.Parse`), and what was read is what is run
@@ -157,8 +156,8 @@ in the command line of the window brought the box, and a no to it kept
 the window quiet for a while. A command that the CLI runs and that the
 bridge does not know as a reading is asked about, as before.
 
-A call has a longest size (S5-16): its arguments are 3 MiB at most; the
-page looks at 4 logs at most, each by a name that a program can have; a
+A call has a longest size: its arguments are 3 MiB at most; the page
+looks at 4 logs at most, each by a name that a program can have; a
 command of the CLI is 64 KiB at most, all its words together; a text for
 the clipboard is 512 KiB at most, which is what one call of the page can
 carry. The page cuts a longer text to its end before it asks.
@@ -208,16 +207,15 @@ bridge, which asks for the word of the run.
 
 - **The files of the web engine.** They are in
   `%LOCALAPPDATA%\tuntap-gui\webview`, the local data of the user the
-  program runs as, and not in the folder of the program (section 9).
-  The browser process runs below the administrator, with the rights of
-  that user. In a folder that only SYSTEM and Administrators reach it
-  cannot make its own, and the window has no page (S5-07, seen on
-  Windows on 2026-12-09). That a program of the user can change what is
-  kept there is accepted by the owner (2026-12-09): the engine has the
-  rights of that user, so nothing is gained that such a program does not
-  have (S5-17). Microsoft's guidance for an elevated host is a
-  separate, de-elevated helper for the web content; the owner did not
-  choose it.
+  program runs as, and not in the folder of the program (section 9). The
+  browser process runs below the administrator, with the rights of that
+  user. In a folder that only SYSTEM and Administrators reach it cannot
+  make its own, and the window has no page (seen on Windows on
+  2026-12-09). That a program of the user can change what is kept there
+  is accepted by the owner (2026-12-09): the engine has the rights of
+  that user, so nothing is gained that such a program does not have.
+  Microsoft's guidance for an elevated host is a separate, de-elevated
+  helper for the web content; the owner did not choose it.
 - **The page is the only surface.** It is ours, it loads nothing else
   (section 3), and it reaches Go through one method with a word of this
   run (section 4).
@@ -229,15 +227,16 @@ bridge, which asks for the word of the run.
   hand, with `go build`) writes in its log that it is one.
 - **No way in from outside.** No port, no cookie, no address: nothing
   from another machine or from a browser reaches the page. A program of
-  the same user can reach the processes of the engine; that is S5-17.
-  Since 2026-12-12 it changes nothing that way without the yes of the
-  administrator (section 4). It still reads what the page reads, and it
-  can put a window over the box: it cannot press its buttons.
+  the same user can reach the processes of the engine, and read the word
+  of the run there. Since 2026-12-12 it changes nothing that way without
+  the yes of the administrator (section 4). It still reads what the page
+  reads, and it can put a window over the box: it cannot press its
+  buttons.
 - **What the window starts.** The folder of the CX programs is opened by
-  Explorer with the token of the desktop's user (the code that closed
-  S5-05). `config.json` is opened in Notepad from System32, with our
-  token, because only an administrator can save that file. Nothing else
-  is started.
+  Explorer with the token of the desktop's user (section 8).
+  `config.json` is opened in Notepad from System32, with our token,
+  because only an administrator can save that file. Nothing else is
+  started.
 - **The CLI's powers are in the window.** Whoever sits at the window of
   an administrator can change the lists and the peers. That is what the
   owner asked for (the commands of `tuntap-cli` in the program), and the
@@ -297,9 +296,9 @@ what to install.
   when `tuntap-server` was not installed on this machine, and the reason
   when it did not come up in 30 seconds.
 - **Open the CX folder.** Explorer is started with the token of the
-  desktop's shell (`internal/svc/shelltoken_windows.go`), the code that
-  closed S5-05. Without a shell to borrow the token from (an SSH
-  session), the window says why and opens nothing.
+  desktop's shell (`internal/svc/shelltoken_windows.go`). Without a
+  shell to borrow the token from (an SSH session), the window says why
+  and opens nothing.
 - **Open config.json.** Notepad, from System32, with the token of the
   program: the file is saved by it.
 - **Start at sign-in.** Section 9.
@@ -324,19 +323,18 @@ place.
 The task starts the program with the rights of an administrator without
 asking. So it is made only when `tuntap-gui` is in
 `C:\Program Files\tuntap`, where only administrators can change the
-files (`ErrNotInProgramFolder` anywhere else). A task with the name of
-ours that starts another program is an error: it is not ours to change.
-It is neither taken away nor written over. What a task starts is the
-command of its one action, read from the XML of the task; a task that
-names our program anywhere else, or that does more than start it, is not
-ours (S5-14).
+files (`ErrNotInProgramFolder` anywhere else). A task with the name of ours
+that starts another program is an error: it is not ours to change. It is
+neither taken away nor written over. What a task starts is the command
+of its one action, read from the XML of the task; a task that names our
+program anywhere else, or that does more than start it, is not ours.
 `tuntap-server uninstall` takes the task away with the service.
 
 **This changes a setting of the machine.** The owner agreed to the
 design of it; making the task on a machine is to be done only with the
 owner's go-ahead for that machine. It was not made anywhere while this
 was written. It was made on the hub on 2026-12-09, read and started by
-the real Task Scheduler, and taken away after (S5.md).
+the real Task Scheduler, and taken away after.
 
 The folder of the program is `%ProgramData%\tuntap-gui`, next to the
 state folder and not below it (the server gives everything below the
@@ -396,10 +394,10 @@ In `internal/desktop`, on every system:
   `index.html` and nowhere else, nothing else served, GET and HEAD only;
 - what the page must not have (section 3); the command line cut into
   words; the texts of the tray; `Main`;
-- the yes of the administrator (S5-17): every call that changes
-  something, with a no and with a yes; what only reads; the menu of the
-  tray; the text of the box; a yes that comes too fast; one box at a
-  time; the quiet time after a no.
+- the yes of the administrator: every call that changes something, with
+  a no and with a yes; what only reads; the menu of the tray; the text
+  of the box; a yes that comes too fast; one box at a time; the quiet
+  time after a no.
 
 On Windows (in `internal/desktop`, `internal/svc`, `internal/state`),
 only on a Windows machine: `splitLine` against `CommandLineToArgvW`;
@@ -415,13 +413,13 @@ every state of the plate.
 
 **Not run when this was written:** everything that needs a Windows
 desktop; the two Windows machines were off. It ran on 2026-12-09 and
-2026-12-10 on the two Windows machines, and what is still not run is in
-the last section of S5.md. The list as it was:
-the Windows-only tests above; the program itself, started by a
-double-click and by the task; the flyout and the window that stays; the
-icon and the menu of the tray; the folder opened as the desktop's user;
-`schtasks` with the real Task Scheduler; `tuntap-cli cx files` and the
-new route; and a start without the rights of an administrator, which
-must end with error 740. On Windows 11, Notepad is a program of the
-Store: that it opens `config.json` with the rights of the program is to
-be looked at there.
+2026-12-10 on the two Windows machines. Still not run after that: a
+machine that has a WebView2 Runtime for one user only, and Windows 11
+with its Notepad. The list as it was: the Windows-only tests above; the
+program itself, started by a double-click and by the task; the flyout
+and the window that stays; the icon and the menu of the tray; the folder
+opened as the desktop's user; `schtasks` with the real Task Scheduler;
+`tuntap-cli cx files` and the new route; and a start without the rights
+of an administrator, which must end with error 740. On Windows 11,
+Notepad is a program of the Store: that it opens `config.json` with the
+rights of the program is to be looked at there.

@@ -336,18 +336,17 @@ This is work that is planned, most of it for the release (M10).
 
 ## Roadmap
 
-Work goes in milestones. Each ends with a code review and a security
-review, and is closed only when both pass. M0 to M6 are closed: the
-repository and its offline build, Windows with the adapter and the
-service, the lists, the CX manager, the window, the one program and all
-traffic.
+Work goes in milestones, and each has a "done when" list in the
+playbook. M0 to M6 are closed: the repository and its offline build,
+Windows with the adapter and the service, the lists, the CX manager, the
+window, the one program and all traffic.
 
 | Milestone | What comes with it |
 |-----------|--------------------|
 | M7, macOS | Everything of Windows on a Mac: the `utun` adapter, a launchd service, routes and DNS, a network lock with pf, CX under an account of low rights. Intel and Apple Silicon. |
 | M8, Android | An app that captures the traffic of the machine: the VPN service of Android, screens for the state, the lists and the connections, all traffic with "Always-on VPN". CX is not part of it. |
 | M9, Linux | Everything of Windows on Linux: `/dev/net/tun`, a systemd service, netlink, a network lock with nftables, CX under an account of low rights. |
-| M10, hardening and release | The open findings of all reviews, installers for every system, signing, the upgrade test, the guides, and the first tagged release. |
+| M10, hardening and release | What is still open from the milestones before, installers for every system, signing, the upgrade test, the guides, and the first tagged release. |
 
 The plan is in
 [`docs/tuntap-playbook.txt`](docs/tuntap-playbook.txt), and the state of

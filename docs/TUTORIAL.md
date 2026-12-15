@@ -70,7 +70,7 @@ Nothing is downloaded: everything the build takes is in the folder
     tuntap.exe        the program
     wintun.dll        the driver of the adapter, from WireGuard LLC
     cx.exe            the program that runs CX programs
-    cx\examples\      five example programs of CX
+    cx\examples\      nine example programs of CX
     LICENSE.txt, LICENSE-cx.txt
 
 Manual: [Build](BUILD.md#build).
@@ -83,6 +83,10 @@ Manual: [Build](BUILD.md#build).
 2. In a terminal that runs as administrator:
 
        "C:\Program Files\tuntap\tuntap.exe" install
+
+   In PowerShell a program whose path is in quotes is started with `&`:
+
+       & "C:\Program Files\tuntap\tuntap.exe" install | Out-Host
 
    The answer begins with:
 
@@ -136,19 +140,20 @@ when you name them, a protocol (`tcp`, `udp` or `icmp`) and a port, as
 `10.0.0.0/8 tcp 443` or `0.0.0.0/0 udp 6881-6999`. A rule without a
 protocol is for every protocol and every port.
 
-One that was shown on a machine: stop plain HTTP for every program of
-the machine, and let HTTPS go on.
+A rule that stops plain HTTP to every address, and says nothing of
+HTTPS:
 
     tuntap deny add 0.0.0.0/0 tcp 80
+    tuntap deny list
 
-The rule holds at once, and it is saved in `config.json`. A page over
-`http://` does not load; the same page over `https://` does. `ping`
-goes on: it is not tcp. Take the rule away again:
+    0.0.0.0/0 tcp 80
+
+The rule holds at once for what comes into the adapter, and it is saved
+in `config.json`. Today that is the network of the adapter alone; the
+next part brings all traffic of the machine there, and the rule shows
+what it does. Take it away again:
 
     tuntap deny remove 0.0.0.0/0 tcp 80
-
-    tuntap allow list
-    tuntap deny list
 
 The deny list wins over the allow list: what one rule of the deny list
 names is dropped, whatever the allow list says.
@@ -201,13 +206,22 @@ adapter. With the default "deny" and no rule, the answer says so, and
 nothing leaves: allow what should pass, as in part 4 of the tutorial,
 or change the default in `config.json`.
 
+Now the rule of part 4 does what it says. Put it on, and a page over
+`http://` does not load, while the same page over `https://` does.
+`ping` goes on: it is not tcp.
+
+    tuntap deny add 0.0.0.0/0 tcp 80
+    tuntap deny remove 0.0.0.0/0 tcp 80
+
 **What passed, and what was dropped, and who decided.** `tuntap conns`
 shows it, the newest first: the addresses, the ports, when a packet
 was seen first and last, and how many there were. Never what was in a
-packet. The first column says who decided: a rule of the lists
-(`allow`, `deny`), the default, or the name of the CX instance. For a
+packet. The first column is the verdict, `allow` or `deny`. Alone, it
+is the one of the list with that name. When somebody else decided, the
+name is behind it: `deny (default)` for the default of `config.json`,
+and `allow (decide)` for the CX instance `decide` (part 9). For a
 connection that was forwarded or processed, or that came to a port a
-program opened, it says where it went after the destination, as
+program opened, the column of the destination says where it went, as
 `192.168.1.138:8099 -> 127.0.0.1:7007`.
 
 To go back to the network of the adapter alone:
@@ -269,15 +283,19 @@ Manual: [The capture, and the kill switch](BUILD.md#the-capture-and-the-kill-swi
 tuntap runs programs of [CX](https://github.com/skycoin/skycoin-cx)
 next to the adapter, each in a process of its own. The `.cx` files are
 in `C:\Program Files\tuntap\cx`, where only administrators can write,
-and the build put five examples there.
+and the build put nine examples there.
 
     tuntap cx files
 
     examples/control.cx
+    examples/decide.cx
     examples/echo-client.cx
     examples/echo-server.cx
     examples/events.cx
+    examples/forward.cx
     examples/hello.cx
+    examples/port.cx
+    examples/process.cx
 
 Run one once, and read what it printed:
 
@@ -317,13 +335,16 @@ list stands over it: what a rule of the deny list names is dropped
 whatever the program says.
 
 The example decides by the port at the other end: a ping, a name, and
-the ports 80 and 443 are accepted, everything else is blocked. The
-decider is asked about what the lists do not name: if the catch-all
-allow of part 5 is still in the file, nothing is ever asked, so take it
-out first, unless the lists name something of their own.
+the ports 80 and 443 are accepted, everything else is blocked.
+
+It is asked only about what the lists do not name. The rule of part 5
+allows everything, and with it no question is asked: take it out. Then
+start the program, and turn the capture on again, so that there is
+something to decide:
 
     tuntap allow remove 0.0.0.0/0
     tuntap cx run -control decide examples/decide.cx
+    tuntap capture on
     tuntap cx list
 
     CX instances: 1
@@ -332,26 +353,32 @@ out first, unless the lists name something of their own.
                                                         decides of the connections the lists do not name
                                                         control decide
 
-`tuntap status` says `Decides: decide`. While the capture is on, a
-page loads (the program accepted it), a connection to another port is
-refused at once, and `tuntap conns` says who decided:
+`tuntap status` says `Decides: decide`. A page loads (the program
+accepted it), a connection to another port is refused at once, and
+`tuntap conns` says who decided:
 
     tuntap conns
 
     Verdict         Dir  Protocol  Source            Destination              First seen  Last seen  Packets  Bytes
     allow (decide)  out  tcp       10.10.0.2:52970   104.20.23.154:443        1s ago      now        10       837 B
-    deny (default)  out  tcp       10.10.0.2:53000   192.0.2.9:25             4s ago      2s ago     6        312 B
+    deny (decide)   out  tcp       10.10.0.2:53000   192.0.2.9:25             4s ago      2s ago     6        276 B
 
-The rule of the lists stands over the program: with
+The deny list stands over the program: with
 `tuntap deny add 0.0.0.0/0 tcp 80` on, a page over plain HTTP does not
 load although the program would accept it.
 
-Only one instance decides at a time: stop `decide` before starting
-another decider in the parts that follow (`tuntap cx stop decide && tuntap cx remove decide`).
-A program that answers nothing
-within the time limit (2 seconds, `cx.ask_ms` in `config.json`) leaves
-the connection to the default, which is "deny": a program that is slow,
-stuck or dead holds nothing.
+A program that answers nothing within the time limit (2 seconds,
+`cx.ask_ms` in `config.json`) leaves the connection to the default,
+which is "deny": a program that is slow, stuck or dead holds nothing.
+
+Only one instance decides at a time, and the next part has another one.
+So turn the capture off, and take this one away:
+
+    tuntap capture off
+    tuntap cx stop decide
+    tuntap cx remove decide
+
+The rule of part 5 stays out: nothing that follows needs it.
 
 Manual: [CX programs](BUILD.md#cx-programs), "A program that decides".
 
@@ -362,8 +389,6 @@ with `process <its own port>`: tuntap joins the connection to the
 program listening there, and the program is the end of it. The example
 answers every connection with a short page.
 
-    tuntap cx stop decide
-    tuntap cx remove decide
     tuntap cx run -enable net -control decide,process examples/process.cx
     tuntap cx logs process
 
@@ -374,7 +399,7 @@ adapter that is not the address of tuntap, as `10.10.0.9:8080`. The
 program decides, tuntap joins the connection to the CX program, and
 `conns` says where it went:
 
-    curl -s http://10.10.0.9:8080/
+    curl.exe -s http://10.10.0.9:8080/
     hello from cx process
 
     tuntap conns
@@ -383,7 +408,10 @@ program decides, tuntap joins the connection to the CX program, and
 
 The port of the program is checked: only a listener of the instance's
 own process is taken, and one that another program of the machine
-holds is refused.
+holds is refused. Take the program away again:
+
+    tuntap cx stop process
+    tuntap cx remove process
 
 Manual: [CX programs](BUILD.md#cx-programs), "A program that is the
 end of a connection".
@@ -398,7 +426,7 @@ reaches the CX program, with no question each time. The example opens
     tuntap cx add -enable net -control ports opener examples/port.cx 8080
     tuntap cx start opener
 
-    curl -s http://10.10.0.1:8080/
+    curl.exe -s http://10.10.0.1:8080/
     hello from cx port
 
     tuntap cx list
@@ -412,6 +440,9 @@ The port closes when the program is stopped, and when it ends by
 itself. What the deny list names is dropped before the port is asked.
 An instance holds at most 16 ports.
 
+    tuntap cx stop opener
+    tuntap cx remove opener
+
 Manual: [CX programs](BUILD.md#cx-programs), "A program that opens
 ports".
 
@@ -420,12 +451,11 @@ ports".
 With the words `decide,forward`, the program can answer with
 `forward <address> <port>`: tuntap sends the connection to another
 place, of the machine or of the network, and keeps the protocol. The
-example forwards everything to one place (stop the `process` decider
-first, since only one instance decides at a time):
+example forwards everything to one place. Give it the address and the
+port of a server that you can reach, in place of these:
 
-    tuntap cx stop process
-    tuntap cx remove process
     tuntap cx run -control decide,forward examples/forward.cx 192.0.2.7 8443
+    curl.exe -s http://10.10.0.9:8080/
 
 A connection of the machine is decided by the program and comes out
 where the program said, from a socket of tuntap bound to the network
@@ -433,6 +463,9 @@ card, in the name of the machine. `conns` says the place after the
 destination, as `... -> 192.0.2.7:8443`. What the deny list names,
 by the place it was going to or by the place the program said, is
 refused: the connection gets the default.
+
+    tuntap cx stop forward
+    tuntap cx remove forward
 
 Manual: [CX programs](BUILD.md#cx-programs), "A program that forwards".
 
@@ -457,6 +490,7 @@ program that reads too slowly loses lines: it reads
 `event lost <n>` where they are missing.
 
     tuntap cx logs events
+    tuntap cx stop events
 
 Manual: [CX programs](BUILD.md#cx-programs), "A program that is told
 what happens".
@@ -489,10 +523,13 @@ changes nothing:
     @tuntap deny add 0.0.0.0/0 tcp 80
     answer: refused the instance may not ask "deny add": its control has not the word lists
 
-With `-control lists` the same program puts the rule on, and plain
-HTTP stops, as in part 4 of the tutorial:
+With `-control lists` the same program puts the rule on, as you did in
+part 4 of the tutorial:
 
     tuntap cx run -control lists examples/control.cx deny add 0.0.0.0/0 tcp 80
+    tuntap deny list
+
+    0.0.0.0/0 tcp 80
 
 Take the rule away with `tuntap deny remove 0.0.0.0/0 tcp 80`.
 
@@ -505,10 +542,9 @@ server".
 
 ## 15. Capture off, and take it off again
 
-Before the uninstall, the capture off — and any rule of part 5 that
-stayed, with it:
+Before the uninstall, the capture off. It says the same when it was off
+already:
 
-    tuntap allow remove 0.0.0.0/0
     tuntap capture off
 
     The traffic of the machine is not captured: what its programs send

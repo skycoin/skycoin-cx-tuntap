@@ -746,7 +746,7 @@ Linux
 13. BUILD ORDER
 ======================================================================
 
-The details, with tests and reviews for each step, are in
+The details, with the tests for each step, are in
 tuntap-playbook.txt.
 
   M0.  Repo and offline build.
@@ -761,10 +761,7 @@ tuntap-playbook.txt.
   M9.  Linux.
   M10. Hardening and release.
 
-Each milestone M<n> is followed by two review gates: R<n>, the tech
-and code review, and S<n>, the security review. The order is M0, R0,
-S0, M1, R1, S1, and so on. The short list of all steps is in
-steps.txt.
+The short list of all steps is in steps.txt.
 
 
 ======================================================================

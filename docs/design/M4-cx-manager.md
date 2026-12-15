@@ -2,12 +2,11 @@
 
 - Date: 2026-12-08. Author: the M4 maintainer.
 - Status: written before the code of M4, updated for what the Windows
-  runs found, reviewed after the code in R4 (R4-02), and signed off by
-  the owner when M4 closed. The boss's long-term answers on CX remain
-  open for later milestones (playbook, section 10: tunnel use, graphics
-  libraries, source vs. binaries in our repo). The note starts from
-  "supervised only" (proposal, section 10, use 1) and the core of the
-  official release.
+  runs found, and signed off by the owner when M4 closed. The boss's
+  long-term answers on CX remain open for later milestones (playbook,
+  section 10: tunnel use, graphics libraries, source vs. binaries in our
+  repo). The note starts from "supervised only" (proposal, section 10,
+  use 1) and the core of the official release.
 - 2026-12-12: the owner asked for the other three uses, and for a start
   of a program from another machine. They are in
   `docs/design/CX-and-the-tunnel.md`.
@@ -49,11 +48,11 @@ output matches the official Windows release byte for byte
 (`C:\Program Files\tuntap\cx`), writable only by administrators. Paths
 are relative to that folder; absolute paths, `..`, backslashes, colons,
 Windows device names (as `CON` or `NUL`), names that end with a dot or a
-space, and symlinks escaping the folder are refused (`os.OpenRoot`).
-The manager keeps the file open from that look until `cx` is started,
-and immediately before the start it looks at what the path leads to:
-that must be the open file, or the start is refused (S4-10). `cx` opens
-the path by itself after that.
+space, and symlinks escaping the folder are refused (`os.OpenRoot`). The
+manager keeps the file open from that look until `cx` is started, and
+immediately before the start it looks at what the path leads to: that
+must be the open file, or the start is refused. `cx` opens the path by
+itself after that.
 
 ## 3. Instances and states
 
@@ -66,13 +65,13 @@ or NUL), `autostart` (default false), `restart`
 256 MiB), and `enable` (up to 16 libraries like `file` or single
 operations like `cipher.HashStateNew`; default none).
 
-`cx remove` leaves the old log and sandbox folder on disk for inspection,
-and adding a new instance (or starting a `cx run`) with a previously used
-name wipes any leftover log and sandbox folder so the new definition
-starts fresh (S4-09). `cx run` starts a program once without saving it in
-`config.json`: named after its file without `.cx`, `autostart: false`,
-`restart: never`. Running the same file again after it ended replaces the
-old run and removes its log and sandbox folder.
+`cx remove` leaves the old log and sandbox folder on disk for
+inspection, and adding a new instance (or starting a `cx run`) with a
+previously used name wipes any leftover log and sandbox folder so the
+new definition starts fresh. `cx run` starts a program once without
+saving it in `config.json`: named after its file without `.cx`,
+`autostart: false`, `restart: never`. Running the same file again after
+it ended replaces the old run and removes its log and sandbox folder.
 
 States: `stopped` (never started, stopped, or failed to start with
 `error`), `running` (`pid` set), `stopping` (waiting up to 5 s), and
@@ -104,31 +103,30 @@ Windows — and `signal` on Unix). An external kill moves the instance to
   `SYSTEMROOT` on Windows; `PATH`, `HOME`, `TMPDIR` on Unix),
   per-instance sandbox folder, only stdin / stdout / stderr inherited.
 - **Limits and priority:** up to 64 instances, the runs of `cx run`
-  included (S4-04); per-instance rotating log of 1 MiB + `.1` (default
-  50 lines, max 1000 in `cx logs`);
-  Windows job object per instance with `KILL_ON_JOB_CLOSE`, commit
-  memory limit (`JOB_OBJECT_LIMIT_JOB_MEMORY`), and
-  `BELOW_NORMAL_PRIORITY_CLASS` (`JOB_OBJECT_LIMIT_PRIORITY_CLASS`),
-  plus a server-wide `KILL_ON_JOB_CLOSE` job established before any CX
-  child is launched so no CX process survives a server crash. Each child
-  is created suspended (`CREATE_SUSPENDED`), assigned to its per-instance
-  job before its main thread is resumed, and terminated with an error
-  from `Start` if job setup or assignment fails (R4-01, S4-02).
-  Below-normal priority (and `nice +10` on Unix) lets
-  CX use idle CPU without starving the tunnel under full load.
+  included; per-instance rotating log of 1 MiB + `.1` (default 50 lines,
+  max 1000 in `cx logs`); Windows job object per instance with
+  `KILL_ON_JOB_CLOSE`, commit memory limit
+  (`JOB_OBJECT_LIMIT_JOB_MEMORY`), and `BELOW_NORMAL_PRIORITY_CLASS`
+  (`JOB_OBJECT_LIMIT_PRIORITY_CLASS`), plus a server-wide
+  `KILL_ON_JOB_CLOSE` job established before any CX child is launched so
+  no CX process survives a server crash. Each child is created suspended
+  (`CREATE_SUSPENDED`), assigned to its per-instance job before its main
+  thread is resumed, and terminated with an error from `Start` if job
+  setup or assignment fails. Below-normal priority (and `nice +10` on
+  Unix) lets CX use idle CPU without starving the tunnel under full
+  load.
 
 ## 5. Which account runs CX
 
 Not ready in M4: CX processes run as the server account (`SYSTEM` on
-Windows). This is recorded as an open finding for S4, as the playbook
-allows, and must be closed before S10 (a dedicated low-privilege local
-account created by `install` on Windows, and service accounts in M7/M9).
+Windows). The playbook allows that for M4, and not for the release (a
+dedicated low-privilege local account created by `install` on Windows,
+and service accounts in M7/M9).
 
-Since 2026-12-12 it is ready on Windows (S4-01), and not by an account
-that `install` makes: such an
-account shows on the machine, has a password to make and keep, and must
-be taken away again. The server makes a token for each process
-(`internal/svc/cxtoken_windows.go`):
+Since 2026-12-12 it is ready on Windows, and not by an account that
+`install` makes: such an account shows on the machine, has a password to
+make and keep, and must be taken away again. The server makes a token
+for each process (`internal/svc/cxtoken_windows.go`):
 
 - the account is `LOCAL SERVICE`, by a logon that SYSTEM may ask for
   without a password. A server that is not SYSTEM uses its own account;
@@ -155,9 +153,9 @@ server start). Local API: `GET/POST /v1/cx`, `POST /v1/cx/run`,
 `POST /v1/cx/{name}/{start,stop,restart}`, `GET /v1/cx/{name}/logs`,
 `DELETE /v1/cx/{name}`. CLI: `tuntap-cli cx list|add|remove|start|stop|restart|run|logs`.
 
-Open for R4 / the boss:
+Open for the boss:
 - Default limits (5 s, 1 s..1 min, 256 MiB, 50 lines, 64 instances).
 - Shipping two `cx.exe` binaries (13.1 MB + 11.9 MB) in `third_party/`
   vs. vendoring/building CX source vs. operator-supplied binary.
 - Per-system process code in `internal/svc` alongside the firewall
-  (R2-07 is still open for the boss; closed on 2026-12-12).
+  (closed on 2026-12-12).

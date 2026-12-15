@@ -123,7 +123,7 @@ Every build runs with these variables (rule B3, and `GOWORK`):
 `GOWORK=off` is not in rule B3, but it keeps B2 true. Go looks for a
 `go.work` file in every folder above the repository. If it finds one
 with a `vendor/` next to it, it takes the dependencies from that
-`vendor/` and not from ours, and says nothing (finding S0-01).
+`vendor/` and not from ours, and says nothing.
 
 `tools/build` and `tools/check` set them for everything they start.
 For a go command that you give by hand, set them in the shell first.
@@ -187,9 +187,9 @@ every run of the tests goes through it, with the seeds.
     govulncheck ./...
 
 Needs the online vulnerability database. Run it on a machine with
-internet before each security review (`S<n>`). It looks only at the
-files of the system it runs on, so run it once with `GOOS` set for
-every other target system, as in step 3 of the check:
+internet, at the end of each milestone and before a release. It looks
+only at the files of the system it runs on, so run it once with `GOOS`
+set for every other target system, as in step 3 of the check:
 
     GOOS=windows govulncheck ./...
 
@@ -278,7 +278,7 @@ macOS (M7) and Linux (M9) do not run yet; the program says so.
    Edge for the window, installed for all users; Windows 10 and Windows 11
    have it. A copy that one user installed is refused: the program runs
    as administrator, and it must not load the runtime from a folder that
-   user can change (S5-06).
+   user can change.
 2. Copy that folder, with what is in it, to `C:\Program Files\tuntap`.
    It must be this one
    folder: only administrators can change what is in Program Files,
@@ -428,8 +428,7 @@ manifest, as a double-click does, and does not start without them.
 of the sign-in away with the service, and the rules of the network lock
 that stayed (M6). The driver stays in the driver store of
 Windows, since another program on the machine may use it, as one did on
-a test machine (R2-04). To remove
-everything, delete the three folders. Take the driver away only when no
+a test machine. To remove everything, delete the three folders. Take the driver away only when no
 other program uses Wintun:
 
     pnputil /enum-drivers
@@ -466,9 +465,9 @@ window (M5) runs the CLI in its own process. Every path starts with `/v1`:
 
 A body has at most 1 MiB, and a field that the API does not know is an
 error. A body that turns something on or off must say the switch:
-`{}`, `null` and `{"on": null}` are refused (R-Fixing-13). `GET /v1/cx/{name}/logs` caps its JSON answer to 2 MiB (keeping
-the newest lines), so even a control-character flood fits inside the
-client's 4 MiB response limit.
+`{}`, `null` and `{"on": null}` are refused. `GET /v1/cx/{name}/logs`
+caps its JSON answer to 2 MiB (keeping the newest lines), so even a
+control-character flood fits inside the client's 4 MiB response limit.
 
 Every error has one form, `{"error": "..."}`, with its code: 400 for
 what cannot be used, 404 for what is not there, 405 for a method that
@@ -487,12 +486,20 @@ There is no field for a key.
 `GET /v1/conns` returns a list of connection objects (`verdict`,
 optional `by` and `to`, `direction`, `protocol`, `src`, `dst`, optional
 `src_port`, `dst_port`, `fragment`, `icmp`, `first_seen`, `last_seen`,
-`packets` and `bytes`). `GET /v1/cx` and the CX mutation paths return
-instances (`name`, `file`, `args`, `autostart`, `restart`, `memory`,
-`libraries`, `events`, `control`, `state`, `pid`, `since`, `exit_code`,
-`error`, `decides` and `ports`); there is no `remote` field.
-`tuntap conns -json` and `tuntap cx list -json` print those objects as
-the API sends them.
+`packets` and `bytes`).
+
+`GET /v1/cx` returns a list of instances, and a command for one instance
+returns that instance. An instance has always `name`, `file`, `args`,
+`autostart`, `restart`, `memory` (in bytes), `enable`, `events`,
+`control`, `state` (`stopped`, `running`, `stopping` or `exited`), `pid`
+(0 when no process runs), `ports` and `decides`. Where there is something
+to say it has these too: `run` (started with `cx run`, and not in
+`config.json`), `started_at`, `ended_at` and `restart_at` (the times of
+the last start, of the last end and of the start that waits, in RFC
+3339), `exit` (how the process ended by itself: an object with `code`,
+and `signal` when a signal ended it), `restarts` (how often the server
+started it again), `error` and `warning`. `tuntap conns -json` and
+`tuntap cx list -json` print those objects as the API sends them.
 
 ### What is where
 
@@ -531,10 +538,10 @@ another user can change it. In it is `tuntap-gui.log` (two files of 1
 MiB at most). The files of the web engine are not there. The browser
 process of WebView2 runs below the administrator, with the rights of
 the user, and cannot write in a folder that only SYSTEM and
-Administrators reach (S5-07). They are in
-`%LOCALAPPDATA%\tuntap-gui\webview`. A program of the same user can
-change them: the owner accepted that on 2026-12-09, because the engine
-has the rights of that user and nothing more (S5-17).
+Administrators reach. They are in `%LOCALAPPDATA%\tuntap-gui\webview`.
+A program of the same user can change them: the owner accepted that on
+2026-12-09, because the engine has the rights of that user and nothing
+more.
 
 ### config.json
 
@@ -676,9 +683,11 @@ If Windows reports an address conflict, choose a different address in
 
 ### The lists
 
-The filter sits around the adapter. Every packet that leaves the
-machine and every packet that arrives passes it. What cannot be parsed
-is dropped, and the deny list is asked of every packet, by the address
+The filter sits around the adapter. Every packet that the programs of the
+machine send into the adapter passes it, and every packet that the
+adapter gives them. What goes by another network card does not: while
+the capture is off, that is all that has no route into the adapter. What
+cannot be parsed is dropped, and the deny list is asked of every packet, by the address
 of the other end, its protocol and its port: the destination of a
 packet that leaves, the source of a packet that arrives. What the deny
 list does not name goes to the connection that the stack is making, and
@@ -734,10 +743,13 @@ the filter keeps what it had. While the adapter is down there is no
 filter: a change goes into `config.json` only, `status` shows it, and
 `up` applies it.
 
-`tuntap conns` shows what the filter saw: for each connection, in
-each direction, whether its packets passed or were dropped, the
-addresses and ports, when a packet was seen first and last, and how
-many there were. The entry seen last comes first. The table holds at
+`tuntap conns` shows what the filter saw: whether the packets passed or
+were dropped and who said so, the addresses and ports, when a packet was
+seen first and last, and how many there were. A connection that was
+decided is one entry for both directions: it says who began it, and
+counts the packets of both. A packet that belongs to no connection, as
+one that was dropped before it was decided, is counted by its own
+direction. The entry seen last comes first. The table holds at
 most 4096 entries, and an entry goes when nothing was seen of it for
 ten minutes. It is empty after every `up`. It holds addresses, ports
 and counts, never the contents of a packet, and none of it is in the
@@ -799,8 +811,6 @@ What happens then:
   taken down and up. While it is down, the routes go into
   `config.json`, and `tuntap up` puts them on, with the lock.
 - **DNS.** The adapter gets the servers of `dns`. Names are looked up
-  through the adapter.
-- **DNS.** The adapter gets the servers of `dns`. Names are looked up
   through the adapter. With none named, the capture takes the defaults
   that the routes reach: 1.1.1.1, 8.8.8.8, 2606:4700:4700::1111 and
   2001:4860:4860::8888. `capture off` takes the servers of the adapter
@@ -821,16 +831,21 @@ What happens then:
   or a WSL behind this machine (the Default Switch of Hyper-V, WSL in
   NAT mode, Docker, the sharing of a connection), and one that is
   bridged goes by the network with its own address, around the
-  adapter: the lock has no rule at the link layer (S6-04; the owner
+  adapter: the lock has no rule at the link layer (the owner
   accepted it in writing on 2026-12-11). The rules go on before the
   adapter is made, and before the routes, so that nothing goes around
   the adapter while they are made, and nothing of Windows' own leaves
   the machine when the adapter appears. With the kill switch on, some
   of the rules have a twin that is in force from the first packet of
-  Windows, until the firewall has loaded the rules that stay (S6-14).
+  Windows, until the firewall has loaded the rules that stay.
   A lock that cannot go on fails what was asked: `capture on` puts
   `config.json` back to the routes it had, and the machine is not
-  captured; `tuntap up` fails, and the adapter is not made. A change
+  captured; `tuntap up` fails, and the adapter is not made. When the
+  routes cannot go on the adapter, or not off it, the adapter gets back
+  what it had, and the command says what went wrong. When that fails
+  too, a part of the capture may be on the adapter, and **the lock
+  stays on**: `tuntap capture off` tries it again, and `tuntap down`
+  takes the adapter and the lock away. A change
   of the rules is one change of the firewall, so a server that dies in
   it leaves the rules as they were before it. `tuntap status` shows
   `Capture: on` and `Lock: on` as the firewall has them: the server asks
@@ -908,7 +923,7 @@ instruction runs; if job setup or assignment fails, the process is
 terminated and `cx start` fails.
 
 On Windows a CX process does not run as the service, which is `SYSTEM`
-(S4-01, fixed on 2026-12-12). It runs as `LOCAL SERVICE` with a token
+(since 2026-12-12). It runs as `LOCAL SERVICE` with a token
 that the server makes for it: without privileges, restricted to a SID of
 its instance, and of low integrity. It can read what every user of the
 machine can read, which takes in its program, and it can write only in
@@ -1041,7 +1056,7 @@ every connection with a short page:
 
     tuntap cx add -enable net -control ports opener examples/port.cx 8080
     tuntap cx start opener
-    curl -s http://10.10.0.1:8080/
+    curl.exe -s http://10.10.0.1:8080/
     hello from cx port
 
 **A program that forwards.** With the word `forward` next to
@@ -1105,8 +1120,8 @@ what it may answer with ("A program that decides"). `forward` and
 `process` need `decide`.
 
 Each command does what the command of `tuntap` with the same words
-does, and `config.json` is written as for it. One thing is apart (from
-2026-12-13, the fixes of the security review):
+does, and `config.json` is written as for it. One thing is apart (since
+2026-12-13):
 
 - **The `down` of a program is not the `down` of an administrator.**
   Under the capture with the kill switch on, the adapter goes down and
@@ -1209,8 +1224,7 @@ What to know:
   not close when the focus goes elsewhere. Its title bar has the way
   back to the tray.
 - "Open the CX folder" starts Explorer with the rights of the desktop's
-  user, never with those of the administrator (the fix of S5-05). Where
-  there is no desktop shell whose token can be borrowed, the window
+  user, never with those of the administrator. Where there is no desktop shell whose token can be borrowed, the window
   says why and opens nothing.
 - "Open config.json" opens the file in Notepad, with the rights of the
   program, because only an administrator can save it.
