@@ -1912,6 +1912,16 @@ The adapter ends in a program, and CX decides
            4f198584, config.json c302217b), the service stopped, and
            the task, the programs and the folder of the pictures are
            gone. The hub was not touched.
+           The name, the same day, by the owner, after a talk with
+           the boss (who wrote on 2026-12-13: a repository of its own,
+           "skycoin-cx-tuntap"): the repository on GitHub is
+           skycoin/skycoin-cx-tuntap, and GitHub leads the old address
+           to it. README.md, docs/README.md, the tutorial and the
+           manual name the project, the address of a clone and the ZIP
+           file so. The program, its command, its service and its
+           adapter keep the name tuntap. Not changed: the module path
+           of Go, github.com/skycoin/tuntap, in go.mod and in the
+           imports of the code.
   [x] R-Fixing
            Tech and code review of M-Fixing.
            2026-12-15: passed, with the commit 8a1efef. Open, both

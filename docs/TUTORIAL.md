@@ -50,7 +50,8 @@ build says so when it is another one.
 
 Get the source: download the repository as a ZIP file (on GitHub:
 "Code", then "Download ZIP") and unpack it. Git is not needed; with Git,
-`git clone https://github.com/skycoin/tuntap.git` gives the same files.
+`git clone https://github.com/skycoin/skycoin-cx-tuntap.git` gives the
+same files.
 From here on the machine needs no internet connection.
 
 In the folder of the source, on macOS or Linux:

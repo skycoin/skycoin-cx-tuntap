@@ -1315,8 +1315,8 @@ ZIP") builds as a clone does, with Go and nothing else. It has no
 `vcs.modified` are not in them. Everything else is the same. The folder
 in the ZIP has the name of the repository and of the branch.
 
-    unzip tuntap-main.zip
-    cd tuntap-main
+    unzip skycoin-cx-tuntap-main.zip
+    cd skycoin-cx-tuntap-main
     export GOFLAGS=-mod=vendor GOPROXY=off GOTOOLCHAIN=local CGO_ENABLED=0 GOWORK=off
     export GOMODCACHE=$(mktemp -d) GOCACHE=$(mktemp -d)
     go run ./tools/build -os windows -arch amd64

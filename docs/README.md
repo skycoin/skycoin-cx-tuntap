@@ -1,6 +1,7 @@
-# The documents of tuntap
+# The documents of skycoin-cx-tuntap
 
-Start with the tutorial. The manual has everything else.
+The program of this repository is named `tuntap`, and the documents
+call it so. Start with the tutorial. The manual has everything else.
 
 ## To use tuntap
 

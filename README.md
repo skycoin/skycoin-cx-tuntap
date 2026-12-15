@@ -1,4 +1,10 @@
-# tuntap
+# skycoin-cx-tuntap
+
+skycoin-cx-tuntap is tuntap for
+[CX](https://github.com/skycoin/skycoin-cx): an adapter whose traffic
+CX programs decide about. The project and its repository have this
+name. Its program is named `tuntap`, and so are its command, its
+service and its adapter; the documents say "tuntap" for the program.
 
 tuntap captures the traffic of a machine: what its programs send comes
 into an adapter (TUN), and it ends in the program behind the adapter,
@@ -140,7 +146,8 @@ internet connection.
 
 **1. Get the source and build.** Download the repository as a ZIP file
 (on GitHub: "Code", then "Download ZIP") and unpack it, or clone it with
-Git. In its folder:
+Git (`git clone https://github.com/skycoin/skycoin-cx-tuntap.git`). In
+its folder:
 
     export GOFLAGS=-mod=vendor GOPROXY=off GOTOOLCHAIN=local CGO_ENABLED=0 GOWORK=off
     go run ./tools/build -os windows -arch amd64
