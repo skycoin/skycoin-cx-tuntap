@@ -487,6 +487,10 @@ type fakeLocal struct {
 	all6     []bool
 	startErr error
 	made     bool
+	// leaves is what Close says it could not take off, and given what each
+	// Start was given of it.
+	leaves []netip.Prefix
+	given  [][]netip.Prefix
 }
 
 // stackAsk is what the engine asked for the stack behind the adapter.
@@ -2195,12 +2199,13 @@ func TestRunLeavesTheAdapterThatCameUpBeforeTheServer(t *testing.T) {
 
 // Start remembers what the capture asked of the routes of the local
 // networks, and fails when the test says so.
-func (l *fakeLocal) Start(all4, all6 bool, whenError func(error)) error {
+func (l *fakeLocal) Start(all4, all6 bool, left []netip.Prefix, whenError func(error)) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.starts++
 	l.all4 = append(l.all4, all4)
 	l.all6 = append(l.all6, all6)
+	l.given = append(l.given, left)
 	if l.startErr != nil {
 		return l.startErr
 	}
@@ -2208,12 +2213,16 @@ func (l *fakeLocal) Start(all4, all6 bool, whenError func(error)) error {
 	return nil
 }
 
-// Close ends it.
-func (l *fakeLocal) Close() {
+// Close ends it, and gives what the test says is left.
+func (l *fakeLocal) Close() ([]netip.Prefix, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.closes++
 	l.made = false
+	if len(l.leaves) > 0 {
+		return l.leaves, errors.New("Windows says no")
+	}
+	return nil, nil
 }
 
 // calls is how often the engine started it and closed it, and whether it

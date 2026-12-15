@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/skycoin/tuntap/internal/api"
+	"github.com/skycoin/tuntap/internal/cxmgr"
 	"github.com/skycoin/tuntap/internal/filter"
 	"github.com/skycoin/tuntap/internal/forward"
 	"github.com/skycoin/tuntap/internal/state"
@@ -29,8 +30,10 @@ import (
 
 // deciderOf runs the engine with the real stack and an instance that
 // decides, whose program answers as what says: "accept", "block", "deaf",
-// "slow" or "forward". The adapter is down; the test says which sockets it
-// has, and brings it up.
+// "slow" or "forward". The program has answered one question when this comes
+// back: a process that is started does not read yet, on Windows sometimes not
+// for seconds, and what is asked in that time is a question to nobody. The
+// adapter is down; the test says which sockets it has, and brings it up.
 func deciderOf(t *testing.T, what string, change ...func(*state.Config)) *testEngine {
 	t.Helper()
 	programs := t.TempDir()
@@ -60,6 +63,18 @@ func deciderOf(t *testing.T, what string, change ...func(*state.Config)) *testEn
 			list[0].State == api.CXStateRunning
 	})
 	t.Cleanup(func() { _ = stop() })
+	name, _, _, answers := te.e.cx.Ask("out udp 10.10.0.2 53000 203.0.113.5 53")
+	if name == "" {
+		t.Fatal("the program that decides runs, and cannot be asked")
+	}
+	select {
+	case said, ok := <-answers:
+		if !ok || said != "accept" {
+			t.Fatalf("the program that decides answered its first question with %q, %v", said, ok)
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("the program that decides did not answer its first question in a minute")
+	}
 	return te
 }
 
@@ -271,7 +286,7 @@ func TestTheOrderOfTheDecision(t *testing.T) {
 
 	t.Run("a full queue", func(t *testing.T) {
 		te := deciderOf(t, "deaf")
-		// The program reads nothing, so the questions pile up: in the
+		// The program reads nothing more, so the questions pile up: in the
 		// queue of the questions, and in the pipe to the program behind
 		// it. What asks while the queue is full gets the default at once,
 		// and it is not counted as a lost event (section 4.4). The exact
@@ -705,51 +720,211 @@ func TestFilterVisibleBeforeStackStarts(t *testing.T) {
 	}
 }
 
-// TestDecideRechecksRemovedAllowAtHandoff: if an allow rule is removed
-// between initial lookup and registration in decided, the post-registration
-// re-check denies the connection instead of letting it slip past both
-// decide and reask (R-Fixing-05).
-func TestDecideRechecksRemovedAllowAtHandoff(t *testing.T) {
-	cfg := downConfig()
-	rule, err := filter.ParseRule("203.0.113.5")
+// TestAChangeOfTheListsAtTheMomentOfTheDecision: the lists change after the
+// connection was judged, and before it is in the table of what was decided.
+// The change finds no connection to close then, and the decision finds the
+// change: nothing of the connection goes on (R-Fixing-05).
+func TestAChangeOfTheListsAtTheMomentOfTheDecision(t *testing.T) {
+	web := netip.MustParseAddr("203.0.113.5")
+	rule, err := filter.ParseRule(web.String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Filter.Allow = []state.Rule{state.Rule(rule)}
-	te := newRealEngine(t, cfg)
+	for _, tc := range []struct {
+		name   string
+		change func(te *testEngine) error
+	}{
+		{"the allow rule is taken away", func(te *testEngine) error {
+			return te.e.RemoveRule(context.Background(), api.ListAllow, web.String())
+		}},
+		{"a deny rule comes", func(te *testEngine) error {
+			return te.e.AddRule(context.Background(), api.ListDeny, web.String())
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := downConfig()
+			cfg.Filter.Allow = []state.Rule{state.Rule(rule)}
+			te := newRealEngine(t, cfg)
+			sock := udpSockets(te)
+			changed := make(chan error, 1)
+			te.e.atVerdict = func(forward.Question) { changed <- tc.change(te) }
+			if err := te.e.Up(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			adapter := te.adapter()
+			adapter.Outbound <- udpTo(web, me, 40001, 53, []byte("question"))
+			if err := <-changed; err != nil {
+				t.Fatalf("changing the lists: %v", err)
+			}
+			nothingCrosses(t, sock, adapter)
+			waitConns(t, te, 2*time.Second, "deny udp")
+		})
+	}
+}
+
+// TestTheFilterIsClearedAfterAStartThatFailed: the filter is there for the
+// decisions before the stack starts, and is there no more when the adapter
+// did not come up, whatever failed. The engine may wait for minutes before
+// it tries again (R-Fixing-05).
+func TestTheFilterIsClearedAfterAStartThatFailed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail func(te *testEngine, l *fakeLock)
+	}{
+		{"the lock with the adapter", func(te *testEngine, l *fakeLock) {
+			// The first lock, without the adapter, goes on.
+			l.tellOrder = func(what string) {
+				if what == "lock on" && len(l.enabled) == 1 {
+					l.err = errNoLock
+				}
+			}
+		}},
+		{"the routes", func(te *testEngine, _ *fakeLock) { te.net.applyErr = errors.New("Windows says no") }},
+		{"the making of the stack", func(te *testEngine, _ *fakeLock) { te.stackErr = errors.New("no stack") }},
+		{"the start of the stack", func(te *testEngine, _ *fakeLock) { te.startErr = errors.New("no start") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			te := newTestEngine(t, fullTunnel(false))
+			l := &fakeLock{}
+			wire(te, l)
+			tc.fail(te, l)
+			te.e.opMu.Lock()
+			_, flt, _, err := te.e.makeAdapter(context.Background(), fullTunnel(false))
+			te.e.opMu.Unlock()
+			if err == nil || flt != nil {
+				t.Fatalf("the adapter came up (%v); want an error", flt)
+			}
+			if te.lastDev() == nil {
+				t.Fatalf("no adapter was made, so there was no filter: %v", err)
+			}
+			if te.e.filter() != nil {
+				t.Errorf("the filter of the adapter that did not come up is still there, after: %v", err)
+			}
+		})
+	}
+}
+
+// deciderThatWaits is an engine with an instance that decides, whose
+// program reads every question and answers when the test says so.
+func deciderThatWaits(t *testing.T, askMs int) (*testEngine, *scriptedTree) {
+	t.Helper()
+	sys := newScriptedSystem(t)
+	cfg := downConfig()
+	cfg.CX.AskMs = askMs
+	cfg.CX.Instances = []state.CXInstance{
+		cxInstance("dec", "part4.cx", func(i *state.CXInstance) {
+			i.Control = []string{cxmgr.ControlDecide}
+			i.Autostart = true
+		}),
+	}
+	te, stop := part4Engine(t, cfg, sys)
+	t.Cleanup(stop)
+	waitFor(t, "the instance that decides to run", func() bool {
+		return sys.latest("dec") != nil && te.e.cx.Decider() == "dec"
+	})
+	return te, sys.latest("dec")
+}
+
+// questionOf is a question of a connection of TCP, with the number n.
+func questionOf(n uint64) forward.Question {
+	return forward.Question{ID: n, Proto: forward.ProtoTCP,
+		Src: me, SrcPort: uint16(40000 + n),
+		Dst: netip.MustParseAddr("203.0.113.5"), DstPort: 443}
+}
+
+// TestTheEngineTakesBackWhatItDoesNotWaitForAnyMore: a program that reads
+// and does not answer. Every question runs into the time limit, one round
+// after another, and none of them is remembered after it; an answer that
+// comes late is one to a question that no one waits for, and the program is
+// told so (R-Fixing-04).
+func TestTheEngineTakesBackWhatItDoesNotWaitForAnyMore(t *testing.T) {
+	te, tree := deciderThatWaits(t, 100)
+	const rounds, atOnce = 5, 20
+	for round := range rounds {
+		var asked sync.WaitGroup
+		for n := range atOnce {
+			asked.Add(1)
+			go func() {
+				defer asked.Done()
+				q := questionOf(uint64(round*atOnce + n + 1))
+				if a := te.e.decide(q); a.By != byDefault {
+					t.Errorf("a question that was not answered was decided by %q; want the default", a.By)
+				}
+				te.e.forgot(q)
+			}()
+		}
+		asked.Wait()
+	}
+	if t.Failed() {
+		return
+	}
+	// The numbers of the manager are from 1 on, one for each question.
+	tree.say("@tuntap answer 1 accept")
+	tree.expectStdin(t, "error answer 1 no question of that number waits", 5*time.Second)
+	for n := uint64(1); n <= rounds*atOnce; n++ {
+		if te.e.cx.RetireQuestion("dec", 0, n) {
+			t.Errorf("question %d is still waited for after its time limit", n)
+		}
+	}
+}
+
+// TestAQuestionEndsWithTheStackThatAsked: the stack is being closed while a
+// program thinks. The question is taken back at once, and not at the time
+// limit, and nothing is noted of it (R-Fixing-09).
+func TestAQuestionEndsWithTheStackThatAsked(t *testing.T) {
+	te, tree := deciderThatWaits(t, 10000)
+	over := make(chan struct{})
+	q := questionOf(1)
+	q.Done = over
+	answered := make(chan forward.Answer, 1)
+	go func() { answered <- te.e.decide(q) }()
+	number := tree.waitAsk(t, 5*time.Second)
+	close(over)
+	select {
+	case a := <-answered:
+		if a.Allow || a.Action != forward.ActionBlock {
+			t.Errorf("the answer is %+v; want one that allows nothing", a)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the question is still waited for, three seconds after the stack ended")
+	}
+	if te.e.cx.RetireQuestion("dec", 0, number) {
+		t.Error("the manager still waits for the answer")
+	}
+	te.e.decidedMu.Lock()
+	defer te.e.decidedMu.Unlock()
+	if len(te.e.decided) != 0 {
+		t.Errorf("%d connections are noted as decided; want none", len(te.e.decided))
+	}
+}
+
+// TestDownDoesNotWaitForTheProgramThatDecides: "down" while the program
+// thinks of a connection of TCP, of a flow of UDP and of a ping, with the
+// longest time limit there is (R-Fixing-09).
+func TestDownDoesNotWaitForTheProgramThatDecides(t *testing.T) {
+	te, tree := deciderThatWaits(t, 10000)
+	te.mu.Lock()
+	sockets := te.sockets
+	te.sockets = func(o *forward.Options) {
+		sockets(o)
+		o.ListenEcho = func(string, string) (net.PacketConn, error) { return newRawWays(), nil }
+	}
+	te.mu.Unlock()
 	if err := te.e.Up(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = te.e.Down(context.Background()) })
-
-	// Remove the allow rule before the question finishes so fltNow sees it gone.
-	// First check initial allow match succeeds when rule is present, then test
-	// the race directly via decide + RemoveRule.
-	flt := te.e.filter()
-	if flt == nil {
-		t.Fatal("filter is nil after Up")
+	web := netip.MustParseAddr("203.0.113.5")
+	te.adapter().Outbound <- segment(me, web, 41001, 443, 1000, 0, 0x02, nil)
+	te.adapter().Outbound <- udpTo(web, me, 41002, 53, []byte("question"))
+	te.adapter().Outbound <- echoOfMachine(me, web, 7, 1)
+	for range 3 {
+		tree.waitAsk(t, 5*time.Second)
 	}
-	q := forward.Question{
-		ID:      9001,
-		Proto:   forward.ProtoTCP,
-		Src:     netip.MustParseAddr("10.10.0.2"),
-		SrcPort: 40000,
-		Dst:     netip.MustParseAddr("203.0.113.5"),
-		DstPort: 80,
-	}
-	ans := te.e.decide(q)
-	if !ans.Allow || ans.By != byAllow {
-		t.Fatalf("with allow rule present: got %+v; want Allow by allow", ans)
-	}
-	te.e.forgot(q)
-
-	// Now remove the rule; a subsequent decide sees neither allow nor stale live entry.
-	if err := te.e.RemoveRule(context.Background(), api.ListAllow, "203.0.113.5"); err != nil {
+	started := time.Now()
+	if err := te.e.Down(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	q.ID = 9002
-	ans = te.e.decide(q)
-	if ans.Allow || ans.Action != forward.ActionBlock {
-		t.Fatalf("after allow removal: got %+v; want blocked", ans)
+	if took := time.Since(started); took > 3*time.Second {
+		t.Errorf("down took %v; want it not to wait for the program", took.Round(time.Millisecond))
 	}
 }

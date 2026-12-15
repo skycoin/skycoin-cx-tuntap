@@ -13,11 +13,15 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+
+	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/skycoin/tuntap/internal/api"
 	"github.com/skycoin/tuntap/internal/cxmgr"
 	"github.com/skycoin/tuntap/internal/forward"
+	"github.com/skycoin/tuntap/internal/netcfg"
 	"github.com/skycoin/tuntap/internal/state"
 )
 
@@ -616,74 +620,304 @@ func TestCaptureOnWithAnAdapterOfIPv6Alone(t *testing.T) {
 	}
 }
 
-// TestCaptureOnThatFailsPutsTheLockOff: the routes could not be applied,
-// and the lock that went on first goes off again, whatever the kill
-// switch says of an up that failed: the machine is not left locked while
-// status says the capture is off (R-Fixing-08).
-func TestCaptureOnThatFailsPutsTheLockOff(t *testing.T) {
-	te := newTestEngine(t, captureConfig(false))
+// adapterOfTest is the routes of the adapter as the system has them: a
+// change puts them on before it fails, for what failed came after them (the
+// address, the metric or the DNS servers). fails is what the next changes
+// give, one after another; after them every change holds. As the one of
+// Windows, a change does nothing when its context ended.
+type adapterOfTest struct {
+	mu      sync.Mutex
+	routes  []netip.Prefix
+	fails   []error
+	applies int
+	// during is asked while a change is made, with its number from 1.
+	during func(n int)
+	// limited says of each change whether its context has a time limit.
+	limited []bool
+}
+
+func (a *adapterOfTest) Apply(ctx context.Context, _ tun.Device, cfg netcfg.Config) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.applies++
+	_, limit := ctx.Deadline()
+	a.limited = append(a.limited, limit)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if a.during != nil {
+		a.during(a.applies)
+	}
+	var err error
+	if len(a.fails) > 0 {
+		err, a.fails = a.fails[0], a.fails[1:]
+	}
+	a.routes = slices.Clone(cfg.Routes)
+	return err
+}
+
+func (a *adapterOfTest) Reset(tun.Device, netcfg.Config) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.routes = nil
+	return nil
+}
+
+// failing makes the next changes give errs.
+func (a *adapterOfTest) failing(errs ...error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.fails = errs
+}
+
+func (a *adapterOfTest) has() []netip.Prefix {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.routes)
+}
+
+// captureRig is an engine with the adapter up, not captured, with an
+// address of IPv6 that has no route, over an adapterOfTest.
+func captureRig(t *testing.T) (*testEngine, *adapterOfTest, *fakeLock) {
+	t.Helper()
+	te := newTestEngine(t, captureConfig(true))
 	l := &fakeLock{}
 	wire(te, l)
+	on := &adapterOfTest{}
+	te.e.opts.Network = on
 	if err := te.e.Up(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	te.net.mu.Lock()
-	te.net.applyErr = errors.New("Windows says no")
-	te.net.mu.Unlock()
-	if err := te.e.Capture(context.Background(), true); err == nil {
-		t.Fatal("capture on with the routes refused went; want an error")
-	}
-	te.net.mu.Lock()
-	te.net.applyErr = nil
-	te.net.mu.Unlock()
-	// The lock went off: the kill switch keeps it only when the adapter
-	// goes down by itself, and not when the capture that was asked for
-	// failed.
-	if got := l.off(); got != 1 {
-		t.Errorf("the lock was taken off %d times; want once", got)
-	}
-	if st := te.e.Status(); st.Capture || st.Lock {
-		t.Errorf("the status says capture %v, lock %v; want off, off", st.Capture, st.Lock)
+	return te, on, l
+}
+
+var errRoutes = errors.New("the system says no")
+
+// checkCapture checks what is on the adapter, what the file says, and what
+// "status" says of the capture and of the lock.
+func checkCapture(t *testing.T, te *testEngine, on *adapterOfTest,
+	routes, file []netip.Prefix, capture, locked bool) {
+	t.Helper()
+	if got := on.has(); !slices.Equal(got, routes) {
+		t.Errorf("the routes of the adapter are %v; want %v", got, routes)
 	}
 	saved, err := te.store.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(saved.Routes, []netip.Prefix{netip.MustParsePrefix("10.10.0.0/24")}) {
-		t.Errorf("the routes of the file are %v; want what they were", saved.Routes)
+	if !slices.Equal(saved.Routes, file) {
+		t.Errorf("the routes of the file are %v; want %v", saved.Routes, file)
+	}
+	if st := te.e.Status(); st.Capture != capture || st.Lock != locked {
+		t.Errorf("the status says capture %v, lock %v; want %v, %v", st.Capture, st.Lock, capture, locked)
 	}
 }
 
-// TestCaptureOffThatFailsStaysCaptured: the routes could not be taken
-// off, and the capture stays as it was — the file says the routes of the
-// capture again, and the routes of the local networks are watched again
+var adapterAlone = []netip.Prefix{netip.MustParsePrefix("10.10.0.0/24")}
+
+// TestCaptureOnThatFailsPutsTheLockOff: the routes could not be applied, and
+// what the adapter had is put back on it. The lock that went on first goes
+// off again, whatever the kill switch says of an up that failed: the machine
+// is not left locked while status says the capture is off (R-Fixing-08).
+func TestCaptureOnThatFailsPutsTheLockOff(t *testing.T) {
+	te, on, l := captureRig(t)
+	on.failing(errRoutes)
+	if err := te.e.Capture(context.Background(), true); !errors.Is(err, errRoutes) {
+		t.Fatalf("capture on with the routes refused gave %v; want why", err)
+	}
+	checkCapture(t, te, on, adapterAlone, adapterAlone, false, false)
+	if got := l.off(); got != 1 {
+		t.Errorf("the lock was taken off %d times; want once", got)
+	}
+	if starts, _, _ := te.local.calls(); starts != 0 {
+		t.Errorf("the routes of the local networks were started %d times; want none", starts)
+	}
+}
+
+// TestCaptureOnWithALockThatIsNotAsAskedPutsItOff: the lock went on, and not
+// as it was asked for, so the capture does not go on. The lock that is on goes
+// off again (R-Fixing-08).
+func TestCaptureOnWithALockThatIsNotAsAskedPutsItOff(t *testing.T) {
+	te, on, l := captureRig(t)
+	l.mu.Lock()
+	l.behind = errNoLock
+	l.mu.Unlock()
+	if err := te.e.Capture(context.Background(), true); !errors.Is(err, errLock) {
+		t.Fatalf("capture on gave %v; want what is wrong with the lock", err)
+	}
+	checkCapture(t, te, on, adapterAlone, adapterAlone, false, false)
+	if got := l.off(); got != 1 {
+		t.Errorf("the lock was taken off %d times; want once", got)
+	}
+}
+
+// TestCaptureOnThatCannotBePutBackKeepsTheLock: the routes could not be
+// applied, and could not be put back either. A part of the capture may be on
+// the adapter, so the lock stays on, and the error says what takes both off.
+// "capture off" does (R-Fixing-08).
+func TestCaptureOnThatCannotBePutBackKeepsTheLock(t *testing.T) {
+	te, on, l := captureRig(t)
+	on.failing(errRoutes, errRoutes)
+	err := te.e.Capture(context.Background(), true)
+	if !errors.Is(err, errRoutes) || !strings.Contains(err.Error(), "the network lock stays on") ||
+		!strings.Contains(err.Error(), "capture off") {
+		t.Fatalf("capture on gave %v; want that the lock stays on, and what takes it off", err)
+	}
+	// What is on the adapter is what the second change left there.
+	checkCapture(t, te, on, adapterAlone, adapterAlone, false, true)
+	if got := l.off(); got != 0 {
+		t.Errorf("the lock was taken off %d times; want none", got)
+	}
+	if err := te.e.Capture(context.Background(), false); err != nil {
+		t.Fatalf("capture off after that: %v", err)
+	}
+	checkCapture(t, te, on, captureOffRoutes, captureOffRoutes, false, false)
+}
+
+// captureOffRoutes is what "capture off" writes for captureConfig(true): the
+// network of each address of the adapter.
+var captureOffRoutes = []netip.Prefix{
+	netip.MustParsePrefix("10.10.0.0/24"),
+	netip.MustParsePrefix("fd00::/64"),
+}
+
+// TestCaptureOffThatFailsStaysCaptured: the routes could not be taken off,
+// and the capture stays as it was, with the lock: what the adapter had is
+// put back, and the routes of the local networks are watched again. So it is
+// when the way back failed too, and when the file could not be written
 // (R-Fixing-08).
 func TestCaptureOffThatFailsStaysCaptured(t *testing.T) {
-	te := newTestEngine(t, captureConfig(false))
-	l := &fakeLock{}
-	wire(te, l)
-	if err := te.e.Up(context.Background()); err != nil {
-		t.Fatal(err)
+	captured := captureRoutes(true, state.Config{})
+	for _, tc := range []struct {
+		name  string
+		fails []error
+		disk  error // the file cannot be put back
+		file  []netip.Prefix
+		says  string
+	}{
+		{"the way back holds", []error{errRoutes}, nil, captured, "taking the routes to everything off"},
+		{"the way back fails too", []error{errRoutes, errRoutes}, nil, captured, "the network lock stays on"},
+		{"the file cannot be put back", []error{errRoutes}, errDisk, captureOffRoutes, "config.json could not be put back"},
+		{"neither can be put back", []error{errRoutes, errRoutes}, errDisk, captureOffRoutes, "the network lock stays on"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			te, on, l := captureRig(t)
+			if err := te.e.Capture(context.Background(), true); err != nil {
+				t.Fatalf("capture on: %v", err)
+			}
+			on.failing(tc.fails...)
+			if tc.disk != nil {
+				// The file was written once, for "off", when the first
+				// change is made, and cannot be from then on.
+				on.during = func(int) {
+					te.store.mu.Lock()
+					te.store.setErr = tc.disk
+					te.store.mu.Unlock()
+				}
+			}
+			err := te.e.Capture(context.Background(), false)
+			if !errors.Is(err, errRoutes) || !strings.Contains(err.Error(), tc.says) {
+				t.Fatalf("capture off gave %v; want %q in it", err, tc.says)
+			}
+			checkCapture(t, te, on, captured, tc.file, true, true)
+			if got := l.off(); got != 0 {
+				t.Errorf("the lock was taken off %d times; want none", got)
+			}
+			if starts, closes, made := te.local.calls(); starts != 2 || closes != 1 || !made {
+				t.Errorf("the routes of the local networks were started %d times, closed %d, made %v; "+
+					"want started again", starts, closes, made)
+			}
+
+			// The next one goes, and leaves nothing.
+			on.mu.Lock()
+			on.during = nil
+			on.mu.Unlock()
+			te.store.mu.Lock()
+			te.store.setErr = nil
+			te.store.mu.Unlock()
+			if err := te.e.Capture(context.Background(), false); err != nil {
+				t.Fatalf("capture off again: %v", err)
+			}
+			checkCapture(t, te, on, captureOffRoutes, captureOffRoutes, false, false)
+		})
 	}
+}
+
+// TestTheWayBackDoesNotEndWithTheRequest: the request ended while the
+// routes were set, which is why that failed. What the adapter had is put
+// back all the same, in a time of its own (R-Fixing-08).
+func TestTheWayBackDoesNotEndWithTheRequest(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		t.Run("capture "+onOrOff(on), func(t *testing.T) {
+			te, adapter, _ := captureRig(t)
+			routes, locked := adapterAlone, false
+			if !on {
+				if err := te.e.Capture(context.Background(), true); err != nil {
+					t.Fatalf("capture on: %v", err)
+				}
+				routes, locked = captureRoutes(true, state.Config{}), true
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			adapter.mu.Lock()
+			first := adapter.applies + 1
+			adapter.during = func(n int) {
+				if n == first {
+					cancel()
+				}
+			}
+			adapter.mu.Unlock()
+			adapter.failing(errRoutes)
+			if err := te.e.Capture(ctx, on); !errors.Is(err, errRoutes) {
+				t.Fatalf("it gave %v; want why", err)
+			}
+			checkCapture(t, te, adapter, routes, routes, locked, locked)
+			if len(adapter.limited) != first+1 || !adapter.limited[first] {
+				t.Errorf("the changes had a time limit of their own: %v; want one for the way back",
+					adapter.limited)
+			}
+		})
+	}
+}
+
+// TestWhatTheWatcherLeftGoesToTheNextOne: a route of a local network that
+// could not be taken off is given to what keeps them next, and forgotten
+// once the routes of the adapter were set anew or the adapter is gone
+// (R-Fixing-14).
+func TestWhatTheWatcherLeftGoesToTheNextOne(t *testing.T) {
+	left := []netip.Prefix{netip.MustParsePrefix("192.168.71.0/24")}
+	te, on, _ := captureRig(t)
 	if err := te.e.Capture(context.Background(), true); err != nil {
 		t.Fatalf("capture on: %v", err)
 	}
-	te.net.mu.Lock()
-	te.net.applyErr = errors.New("Windows says no")
-	te.net.mu.Unlock()
+	te.local.mu.Lock()
+	te.local.leaves = left
+	te.local.mu.Unlock()
+	on.failing(errRoutes, errRoutes)
 	if err := te.e.Capture(context.Background(), false); err == nil {
 		t.Fatal("capture off with the routes refused went; want an error")
 	}
-	te.net.mu.Lock()
-	te.net.applyErr = nil
-	te.net.mu.Unlock()
-	starts, closes, made := te.local.calls()
-	if starts != 2 || closes != 1 || !made {
-		t.Fatalf("the routes of the local networks were started %d times, closed %d, made %v; want started again",
-			starts, closes, made)
+	// This one goes, and sets the routes of the adapter anew.
+	if err := te.e.Capture(context.Background(), false); err != nil {
+		t.Fatalf("capture off: %v", err)
 	}
-	if st := te.e.Status(); !st.Capture || !st.Lock {
-		t.Errorf("the status says capture %v, lock %v; want on, on", st.Capture, st.Lock)
+	if err := te.e.Capture(context.Background(), true); err != nil {
+		t.Fatalf("capture on again: %v", err)
+	}
+	if err := te.e.Down(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := te.e.Capture(context.Background(), true); err != nil {
+		t.Fatalf("capture on while down: %v", err)
+	}
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	te.local.mu.Lock()
+	defer te.local.mu.Unlock()
+	want := [][]netip.Prefix{nil, left, nil, nil}
+	if !slices.EqualFunc(te.local.given, want, slices.Equal[[]netip.Prefix]) {
+		t.Errorf("the ones that keep the routes were given %v; want %v", te.local.given, want)
 	}
 }
 

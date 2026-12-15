@@ -141,7 +141,7 @@ func TestHelpSaysTheWindowTheServiceAndEveryCommand(t *testing.T) {
 	// repeat what the usage of the commands ends with.
 	for _, once := range []string{
 		"Every command needs administrator rights", "In cmd, a program without a console",
-		"An address in neither list gets the default", "Usage: tuntap",
+		"The deny list is asked first, and then the allow list.", "Usage: tuntap",
 	} {
 		if n := strings.Count(said, once); n != 1 {
 			t.Errorf("help says %q %d times, want once:\n%s", once, n, said)

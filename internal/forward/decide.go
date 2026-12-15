@@ -78,6 +78,10 @@ type Question struct {
 	// calls when the lists changed and the connection is not allowed any
 	// more (section 4.1).
 	Cancel func()
+	// Done is closed when the stack waits for the answer no more: it is
+	// being closed, and whatever is answered then says nothing. Who waits
+	// for a program to answer stops waiting. nil is never closed.
+	Done <-chan struct{}
 }
 
 // Answer is what was decided of a connection.
@@ -94,9 +98,16 @@ type Answer struct {
 	// Target is where the connection goes for ActionForward or ActionProcess.
 	// For ActionProcess it is 127.0.0.1:<ownPort>.
 	Target netip.AddrPort
+	// Opening is the opening of the port that the connection came to, for a
+	// port that a CX program opened (section 5.3): a number that no other
+	// opening has, of this port or of another, so that the flows of one
+	// opening end with it and those of the next do not (ForgetUDPPort). 0
+	// for every other connection.
+	Opening uint64
 	// VerifyListener checks before connecting or sending on an ActionProcess
 	// connection that 127.0.0.1:<ownPort> is owned by the instance's process
-	// tree. Required for ActionProcess; nil fails closed.
+	// tree, and for an open port that this opening of it stands. Required for
+	// ActionProcess; nil fails closed.
 	VerifyListener func() bool
 	// VerifyTCPPeer checks after TCP Dial succeeds and before any byte is
 	// copied that the established peer socket (local 127.0.0.1:<ownPort>,

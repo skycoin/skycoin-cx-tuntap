@@ -801,11 +801,14 @@ func TestAProcessThatEndedIsExitedWhileWhatItStartedHeldTheOutput(t *testing.T) 
 		t.Errorf("the process ended %s, want with the code 0", st.Exit)
 	}
 	noProcessLeft(t, child)
-	// What both printed is in the log, to the last line.
+	// What both printed is in the log, to the last line. They are two
+	// processes that write at the same time: neither line is the first by
+	// right.
 	log := ct.logs("spawner")
-	if len(log) != 2 || log[0] != fmt.Sprintf("child %d", child) || log[1] != "leaf here" {
-		t.Errorf("the log is %q, want the line of the process and the line of what it started",
-			log)
+	slices.Sort(log)
+	if want := []string{fmt.Sprintf("child %d", child), "leaf here"}; !slices.Equal(log, want) {
+		t.Errorf("the log is %q, want the line of the process and the line of what it started: %q",
+			log, want)
 	}
 }
 

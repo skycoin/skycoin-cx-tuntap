@@ -41,8 +41,13 @@ type portKey struct {
 	port  uint16
 }
 
-// openPort is one open port owned by a running CX process.
+// openPort is one open port owned by a running CX process. id is this
+// opening of it: no other opening has it, of this port or of another, also
+// not the next one of the same port by the same program. What belongs to an
+// opening is known by it, and not by the number of the port, which is free
+// for anybody the moment the port is closed.
 type openPort struct {
+	id       uint64
 	instance string
 	procID   uint64
 	ownPort  uint16
@@ -169,7 +174,8 @@ func (e *Engine) portOpen(instance string, procID uint64, args []string) (string
 		return "", refused("this instance already has %d ports open, and at most %d are allowed",
 			count, maxPortsPerInstance)
 	}
-	e.ports[key] = openPort{instance: instance, procID: procID, ownPort: ownPort}
+	e.nextOpening++
+	e.ports[key] = openPort{id: e.nextOpening, instance: instance, procID: procID, ownPort: ownPort}
 	e.log.Printf("cx %s: opened port %s %d -> 127.0.0.1:%d", instance, protoName, port, ownPort)
 	return "", nil
 }
@@ -197,7 +203,7 @@ func (e *Engine) portClose(instance string, procID uint64, args []string) (strin
 	delete(e.ports, key)
 	e.portsMu.Unlock()
 	if proto == forward.ProtoUDP {
-		e.forgetUDPPort(port)
+		e.forgetUDPPort(entry.id)
 	}
 	e.log.Printf("cx %s: closed port %s %d", instance, protoName, port)
 	return "", nil
@@ -237,13 +243,13 @@ func (e *Engine) portList(instance string, procID uint64) string {
 func (e *Engine) closeInstancePorts(instance string, procID uint64) {
 	e.portsMu.Lock()
 	closed := 0
-	var closedUDPPorts []uint16
+	var closedUDP []uint64
 	for k, p := range e.ports {
 		if p.instance == instance && (procID == 0 || p.procID == procID) {
 			delete(e.ports, k)
 			closed++
 			if k.proto == forward.ProtoUDP {
-				closedUDPPorts = append(closedUDPPorts, k.port)
+				closedUDP = append(closedUDP, p.id)
 			}
 		}
 	}
@@ -255,12 +261,26 @@ func (e *Engine) closeInstancePorts(instance string, procID uint64) {
 	// the port may change owner, and the replies of a flow that goes on
 	// would be delivered to what is not the program's any more
 	// (R-Fixing-17).
-	for _, port := range closedUDPPorts {
-		e.forgetUDPPort(port)
+	for _, opening := range closedUDP {
+		e.forgetUDPPort(opening)
 	}
 }
 
-func (e *Engine) forgetUDPPort(port uint16) {
+// stillOpen says whether the port is still open by this opening of it.
+func (e *Engine) stillOpen(key portKey, opening uint64) bool {
+	e.portsMu.Lock()
+	defer e.portsMu.Unlock()
+	now, found := e.ports[key]
+	return found && now.id == opening
+}
+
+// forgetUDPPort ends the flows of UDP that came to a port by this opening
+// of it, which is in the table of the ports no more. Another instance may
+// have the port already, with flows of its own: they are of another opening
+// and go on. A flow that the stack takes at the same moment, and does not
+// know of yet, finds that its opening is gone when it asks who owns the
+// port (VerifyListener of openPort).
+func (e *Engine) forgetUDPPort(opening uint64) {
 	e.mu.Lock()
 	stack := e.stack
 	e.mu.Unlock()
@@ -268,9 +288,9 @@ func (e *Engine) forgetUDPPort(port uint16) {
 		return
 	}
 	if f, ok := stack.(interface {
-		ForgetUDPPort(port uint16)
+		ForgetUDPPort(opening uint64)
 	}); ok {
-		f.ForgetUDPPort(port)
+		f.ForgetUDPPort(opening)
 	}
 }
 
@@ -282,8 +302,9 @@ func (e *Engine) openPort(q forward.Question) forward.Answer {
 	if q.Proto != forward.ProtoTCP && q.Proto != forward.ProtoUDP {
 		return forward.Answer{Action: forward.ActionBlock}
 	}
+	key := portKey{proto: q.Proto, port: q.DstPort}
 	e.portsMu.Lock()
-	entry, found := e.ports[portKey{proto: q.Proto, port: q.DstPort}]
+	entry, found := e.ports[key]
 	e.portsMu.Unlock()
 	if !found {
 		return forward.Answer{Action: forward.ActionBlock}
@@ -307,11 +328,15 @@ func (e *Engine) openPort(q forward.Question) forward.Answer {
 	}
 	instName, pid, ownPort := entry.instance, entry.procID, entry.ownPort
 	ans := forward.Answer{
-		Allow:  true,
-		Action: forward.ActionProcess,
-		By:     instName,
-		Target: netip.AddrPortFrom(loopbackV4, ownPort),
+		Allow:   true,
+		Action:  forward.ActionProcess,
+		By:      instName,
+		Target:  netip.AddrPortFrom(loopbackV4, ownPort),
+		Opening: entry.id,
 		VerifyListener: func() bool {
+			if !e.stillOpen(key, entry.id) {
+				return false
+			}
 			ok, err := e.ownsListener(instName, pid, protoName, ownPort)
 			return err == nil && ok
 		},

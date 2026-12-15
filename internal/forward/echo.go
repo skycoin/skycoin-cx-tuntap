@@ -70,9 +70,12 @@ type echoFlow struct {
 	// canceled says that the connection was closed by who decided: the
 	// requests and the answers of the flow are dropped from here on.
 	canceled bool
-	// ended says that the engine was told that the connection ended, so
-	// that it is said once.
-	ended bool
+	// answered says that the question of the flow was answered, and ended
+	// that the engine was told that the connection ended. The end is said
+	// once, and after the answer: one that ended while it was asked about
+	// would be noted as open by the answer that comes after (takeEnded).
+	answered bool
+	ended    bool
 	// q is the question of the flow. ID is 0 for a stack that decides of
 	// nothing.
 	q Question
@@ -180,10 +183,6 @@ func (l *Local) echoRequest(packet []byte) {
 		return
 	}
 	q := flow.q
-	// The question is numbered by the allocator of the connections, and
-	// not by the id of the wire: both name a question to the engine, and
-	// two questions of one number are one too many (R-Fixing-07).
-	q.ID = l.ids.new()
 	// The goroutine is counted with the workers, so that Close waits for
 	// a decision that is still being made (R-Fixing-09).
 	l.workers.Add(1)
@@ -231,7 +230,7 @@ func (l *Local) echoDecided(flow *echoFlow, answer Answer) {
 		flow.waiting = false
 		l.waitingEcho--
 	}
-	flow.asking = false
+	flow.asking, flow.answered = false, true
 	if flow.canceled {
 		// The connection was closed while the answer was on its way: what
 		// comes late says nothing.
@@ -246,14 +245,13 @@ func (l *Local) echoDecided(flow *echoFlow, answer Answer) {
 	}
 }
 
-// echoEnded says the engine that the connection of the flow ended, once.
+// echoEnded says the engine that the connection of the flow ended
+// (takeEnded).
 func (l *Local) echoEnded(flow *echoFlow) {
 	l.mu.Lock()
-	said := flow.q.ID != 0 && !flow.ended
-	flow.ended = true
-	q := flow.q
+	q, say := l.takeEnded(flow)
 	l.mu.Unlock()
-	if said {
+	if say {
 		l.sayEnded(q)
 	}
 }
@@ -268,7 +266,8 @@ func (l *Local) echoSocketIfOpen() net.PacketConn {
 }
 
 // cancelEcho closes the flow for who decided: its requests and its answers
-// are dropped from here on, and the engine is told that it ended.
+// are dropped from here on, and the engine is told that it ended: at once,
+// or when the question that still waits is answered (echoDecided).
 func (l *Local) cancelEcho(flow *echoFlow) {
 	l.mu.Lock()
 	if flow.canceled {
@@ -279,10 +278,6 @@ func (l *Local) cancelEcho(flow *echoFlow) {
 	if flow.waiting {
 		flow.waiting = false
 		l.waitingEcho--
-	}
-	if flow.asking {
-		// The answer is still on its way; it says nothing then.
-		flow.asking = false
 	}
 	l.mu.Unlock()
 	l.echoEnded(flow)
@@ -410,11 +405,17 @@ func (l *Local) rememberEcho(client netip.Addr, id uint16, dst netip.Addr) (ours
 			flow := &echoFlow{client: client, id: id, dst: dst, at: time.Now()}
 			if l.opts.Decide != nil {
 				flow.asking = true
+				// The number is of the allocator of the connections, and
+				// not the id of the wire: both name a question to the
+				// engine, and two questions of one number are one too
+				// many (R-Fixing-07). It is kept with the flow, so that
+				// the end is of the question that was asked (R-Fixing-20).
 				flow.q = Question{
-					ID:    uint64(ours),
+					ID:    l.ids.new(),
 					Proto: ProtoICMP,
 					Src:   client, SrcPort: 0,
 					Dst: dst, DstPort: 0,
+					Done: l.ctx.Done(),
 				}
 				// At most 16 pings wait (section 4.5). Without a place,
 				// the question is asked bounded, and is answered at once.
@@ -442,17 +443,22 @@ func (l *Local) rememberEcho(client netip.Addr, id uint16, dst netip.Addr) (ours
 	return 0, nil, false
 }
 
-// takeEnded says that a flow that is forgotten ended, and gives its
-// question for the engine to be told. The second is false when the engine
-// is to be told nothing. The mutex is held.
+// takeEnded says that a flow ended, and gives its question for the engine to
+// be told. The second is false when the engine is to be told nothing: it was
+// told already, the flow had no question, or the question still waits for
+// its answer. The flow takes nothing from here on, so the one who is
+// answered says the end then (echoDecided). The mutex is held.
 func (l *Local) takeEnded(flow *echoFlow) (Question, bool) {
-	said := flow.q.ID != 0 && !flow.ended
-	flow.ended = true
+	flow.canceled = true
 	if flow.waiting {
 		flow.waiting = false
 		l.waitingEcho--
 	}
-	return flow.q, said
+	if flow.q.ID == 0 || !flow.answered || flow.ended {
+		return Question{}, false
+	}
+	flow.ended = true
+	return flow.q, true
 }
 
 // pingOf is the ping that an answer with the id ours is for, when the
@@ -507,6 +513,25 @@ func (l *Local) closeEcho() {
 		// It ends the one that reads it. Closing it again is no failure,
 		// and neither is a socket that the system took already.
 		_ = socket.Close()
+	}
+}
+
+// endEchoes forgets every ping, and says the engine of each that had a
+// question that it ended, for Close: the end is said for every question that
+// was asked (Options.Ended). It is asked when no worker runs any more, so
+// that no answer comes after the end.
+func (l *Local) endEchoes() {
+	l.mu.Lock()
+	var said []Question
+	for _, flow := range l.echo.flows {
+		if q, say := l.takeEnded(flow); say {
+			said = append(said, q)
+		}
+	}
+	l.echo.flows, l.echo.ids = nil, nil
+	l.mu.Unlock()
+	for _, q := range said {
+		l.sayEnded(q)
 	}
 }
 

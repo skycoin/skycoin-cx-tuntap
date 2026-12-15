@@ -44,72 +44,55 @@ func apply(ctx context.Context, dev tun.Device, cfg Config) error {
 const preferredMetric = 1
 
 // configure sets the routes, the address, the MTU and the DNS servers of
-// each address family that cfg has something for. The routes come first,
-// as WireGuard for Windows does it.
-//
-// The family of each address is set: a machine with two addresses, one of
-// IPv4 and one of IPv6, gets both (R6-02).
+// each address family that cfg has something for (setFamilies).
 func configure(luid winipcfg.LUID, cfg Config) error {
-	address4, address6 := cfg.ByFamily()
-	all4, all6 := routesAll(cfg.Routes)
-	var routes4, routes6 []*winipcfg.RouteData
-	for _, route := range cfg.Routes {
-		entry := &winipcfg.RouteData{Destination: route.Masked(), Metric: 0}
-		if route.Addr().Is4() {
-			entry.NextHop = netip.IPv4Unspecified()
-			routes4 = append(routes4, entry)
-		} else {
-			entry.NextHop = netip.IPv6Unspecified()
-			routes6 = append(routes6, entry)
-		}
-	}
+	return setFamilies(windowsAdapter{luid}, cfg)
+}
 
-	if address4.IsValid() || len(routes4) > 0 {
-		if err := setRoutes(luid, windows.AF_INET, routes4); err != nil {
-			return err
-		}
-		if address4.IsValid() {
-			if err := setAddresses(luid, windows.AF_INET, address4); err != nil {
-				return err
-			}
-		}
-		if err := setInterface(luid, windows.AF_INET, cfg.MTU, all4); err != nil {
-			return err
-		}
-		if err := setDNS(luid, windows.AF_INET, ofFamily(cfg.DNS, true)); err != nil {
-			return err
-		}
+// windowsAdapter is the adapter with the LUID in Windows (onAdapter).
+type windowsAdapter struct{ luid winipcfg.LUID }
+
+// familyOf is the family as Windows names it.
+func familyOf(ipv4 bool) winipcfg.AddressFamily {
+	if ipv4 {
+		return windows.AF_INET
 	}
-	if address6.IsValid() || len(routes6) > 0 {
-		if err := setRoutes(luid, windows.AF_INET6, routes6); err != nil {
-			return err
+	return windows.AF_INET6
+}
+
+// SetRoutes makes routes the routes of the interface for one family: what
+// was there is replaced, and with none every route of the family goes.
+func (w windowsAdapter) SetRoutes(ipv4 bool, routes []netip.Prefix) error {
+	if len(routes) == 0 {
+		if err := flushRoutes(w.luid, familyOf(ipv4)); err != nil {
+			return fmt.Errorf("taking the routes off: %w", err)
 		}
-		if address6.IsValid() {
-			if err := setAddresses(luid, windows.AF_INET6, address6); err != nil {
-				return err
-			}
-		}
-		if err := setInterface(luid, windows.AF_INET6, cfg.MTU, all6); err != nil {
-			return err
-		}
-		if err := setDNS(luid, windows.AF_INET6, ofFamily(cfg.DNS, false)); err != nil {
-			return err
-		}
+		return nil
+	}
+	entries := make([]*winipcfg.RouteData, 0, len(routes))
+	for _, route := range routes {
+		entries = append(entries, &winipcfg.RouteData{
+			Destination: route, NextHop: nowhere(route), Metric: 0})
+	}
+	if err := w.luid.SetRoutesForFamily(familyOf(ipv4), entries); err != nil {
+		return fmt.Errorf("setting the routes: %w", err)
 	}
 	return nil
 }
 
-// setRoutes makes routes the routes of the interface for one family: what
-// was there is replaced.
-func setRoutes(luid winipcfg.LUID, family winipcfg.AddressFamily,
-	routes []*winipcfg.RouteData) error {
-	if len(routes) == 0 {
-		return nil
-	}
-	if err := luid.SetRoutesForFamily(family, routes); err != nil {
-		return fmt.Errorf("setting the routes: %w", err)
-	}
-	return nil
+// SetAddress gives the interface its address.
+func (w windowsAdapter) SetAddress(ipv4 bool, address netip.Prefix) error {
+	return setAddresses(w.luid, familyOf(ipv4), address)
+}
+
+// SetInterface sets the MTU and the metric.
+func (w windowsAdapter) SetInterface(ipv4 bool, mtu uint32, preferred bool) error {
+	return setInterface(w.luid, familyOf(ipv4), mtu, preferred)
+}
+
+// SetDNS gives the adapter its DNS servers.
+func (w windowsAdapter) SetDNS(ipv4 bool, servers []netip.Addr) error {
+	return setDNS(w.luid, familyOf(ipv4), servers)
 }
 
 // setAddresses gives the interface its address without changing any other adapter.

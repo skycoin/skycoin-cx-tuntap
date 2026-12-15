@@ -1,12 +1,18 @@
 package forward
 
 import (
+	"context"
 	"encoding/binary"
+	"net"
 	"net/netip"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
 )
 
 // The wait for the answer of a connection (M-Fixing, part 3, sections 4.1
@@ -506,241 +512,361 @@ func TestARefusedFlowLeavesNoPlaceBehind(t *testing.T) {
 	l.leave()
 }
 
-// TestTheReaderOfARefusedFlowEnds: a flow whose process is refused after
-// the decision ends its reader with the relay — the reader does not wait
-// for a send that has no receiver, and Close of the stack does not hang
-// on it (R-Fixing-03).
-func TestTheReaderOfARefusedFlowEnds(t *testing.T) {
-	r := newRig(t)
-	r.lists = &lists{Device: r.adapt}
-	decider := newDecider()
-	// The program of the instance holds no listener, so the process is
-	// refused after the decision, where decided is said already.
-	decider.answer = Answer{Allow: true, By: "test",
-		Action: ActionProcess, Target: netip.AddrPortFrom(loopbackV4, 7007),
-		VerifyListener: func() bool { return false }}
-	r.startDecide(t, decider)
-
-	r.send(udpSeg(machine, other, 53001, 8080, []byte("first")))
-	if sent, _ := r.udp.wrote(); len(sent) != 0 {
-		t.Fatalf("%d datagrams went to the internet; want none", len(sent))
-	}
-	// More datagrams come while the flow is over: the reader takes them
-	// and ends, instead of waiting for room in kept for good.
-	for range 20 {
-		r.send(udpSeg(machine, other, 53001, 8080, []byte("more")))
-	}
-	// The answer goes out, the process is refused at its socket, and the
-	// flow ends: the reader ends with it (R-Fixing-03).
-	decider.release()
-	stop := make(chan struct{})
-	go func() {
-		r.l.Close()
-		close(stop)
-	}()
-	select {
-	case <-stop:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Close of the stack did not come back; the reader holds a worker")
+// answerTo waits for a segment of TCP that the stack sent to the port of the
+// machine, and that has every one of the flags.
+func (r *rig) answerTo(t *testing.T, port uint16, flags byte) packet {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		for _, raw := range r.lists.toAdapter() {
+			if seg := parseOf(raw); len(raw) > 9 && raw[9] == 6 && seg.dstPort == port && seg.flags&flags == flags {
+				return seg
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no segment with the flags %#x came to port %d", flags, port)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
-// TestTheListsCancelWhileTheHandshakeIsMade: a connection whose handshake
-// is being made is cancelled from the answer's side, again and again, and
-// the stack takes every end of it — the request is completed once, by the
-// maker that claimed it, and no second Complete panics (R-Fixing-01).
+// overTo waits until the stack said to the port of the machine that the
+// connection is over: with a reset, or with the end of what it sends.
+func (r *rig) overTo(t *testing.T, port uint16) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		for _, raw := range r.lists.toAdapter() {
+			if seg := parseOf(raw); len(raw) > 9 && raw[9] == 6 && seg.dstPort == port && seg.flags&(rst|fin) != 0 {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the connection of port %d did not end", port)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// nothingHeld waits until the stack holds no address for the moment.
+func (r *rig) nothingHeld(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		r.l.mu.Lock()
+		held := len(r.l.held)
+		r.l.mu.Unlock()
+		if held == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the stack still holds %d addresses for connections that ended", held)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// TestTheListsCancelWhileTheHandshakeIsMade: a connection is cancelled by
+// the one who decided while its handshake is being made. The request has one
+// maker, who completes it once; the stack panics on a second time
+// (R-Fixing-01). However the two ends meet, the connection ends, the engine
+// is told once, and nothing is dialed for what was cancelled before it was
+// made.
 func TestTheListsCancelWhileTheHandshakeIsMade(t *testing.T) {
 	r := newRig(t)
 	r.lists = &lists{Device: r.adapt}
-	decider := newDecider()
-	decider.answer = Answer{Allow: true, By: "test"}
-	r.startDecide(t, decider)
+	b := newBook(Answer{Allow: true, By: "test"})
+	b.release()
+	r.startBook(t, b)
 
-	// The answers go out at once: makeTCP makes the handshake of every
-	// round, and the Cancel of the question is asked while the machine's
-	// ACK is still on its way — the window that completed the request
-	// twice before (R-Fixing-01).
-	decider.release()
-	for round := 0; round < 50; round++ {
-		seq := uint32(5000 + round*100)
-		port := uint16(40000 + round)
-		r.send(tcpSeg(machine, web, port, 80, seq, 0, syn, nil))
-		asked := decider.waitQuestions(t, round+1)
-		id := asked[len(asked)-1].ID
-		// The SYN-ACK goes to the adapter: wait for it, cancel the
-		// question while the machine's ACK is still on its way, and send
-		// the ACK besides — both ends meet in makeTCP.
-		synAck := func() bool {
-			r.lists.mu.Lock()
-			defer r.lists.mu.Unlock()
-			for _, raw := range r.lists.written {
-				if seg := parseOf(raw); seg.src == web && seg.flags&syn != 0 && seg.flags&ack != 0 {
-					return true
+	const each = 10
+	for round := range 3 * each {
+		// Each round has ports of its own, at both ends: nothing of another
+		// round is taken for it.
+		from, to, seq := uint16(40000+round), uint16(80+round), uint32(5000+round*100)
+		r.send(tcpSeg(machine, web, from, to, seq, 0, syn, nil))
+		synAck := r.answerTo(t, from, syn|ack)
+		if synAck.ack != seq+1 {
+			t.Fatalf("round %d: the SYN-ACK acknowledges %d; want %d", round, synAck.ack, seq+1)
+		}
+		asked := b.questionFrom(t, from)
+		made := tcpSeg(machine, web, from, to, seq+1, synAck.seq+1, ack, nil)
+		dialed := func() bool {
+			return slices.Contains(r.dialed(), netip.AddrPortFrom(web, to))
+		}
+		switch round % 3 {
+		case 0:
+			// Cancelled, and then made: the handshake goes on under the
+			// maker, who finds that it was cancelled.
+			asked.Cancel()
+			r.send(made)
+			r.overTo(t, from)
+			b.waitEnded(t, asked.ID)
+			if dialed() {
+				t.Errorf("round %d: the internet was dialed for a connection that was cancelled", round)
+			}
+		case 1:
+			// Made, and then cancelled.
+			r.send(made)
+			eventually(t, "the internet to be dialed", dialed)
+			asked.Cancel()
+			r.overTo(t, from)
+		case 2:
+			// Both at the same moment.
+			cancelled := make(chan struct{})
+			go func() {
+				defer close(cancelled)
+				asked.Cancel()
+			}()
+			r.send(made)
+			<-cancelled
+			r.overTo(t, from)
+		}
+		b.waitEnded(t, asked.ID)
+	}
+	r.nothingHeld(t)
+	closesSoon(t, r.l)
+	b.check(t)
+}
+
+// TestACancelBeforeTheClaimReleasesTheAddress: the connection is cancelled
+// between the last look at that and the moment the maker takes the request.
+// The address of its destination is the stack's no more after it
+// (R-Fixing-21).
+func TestACancelBeforeTheClaimReleasesTheAddress(t *testing.T) {
+	t.Run("accept", func(t *testing.T) {
+		r := newRig(t)
+		r.lists = &lists{Device: r.adapt}
+		b := newBook(Answer{Allow: true, By: "test"})
+		r.startBook(t, b, func(o *Options) {
+			// The addresses of the machine are asked for again between
+			// the answer and the handshake (forbidden): the connection is
+			// cancelled there.
+			own := o.Own
+			o.Own = func() ([]netip.Addr, error) {
+				if asked := b.questions(); len(asked) > 0 {
+					asked[0].Cancel()
+				}
+				return own()
+			}
+		})
+		r.send(tcpSeg(machine, web, 40000, 80, seqOne, 0, syn, nil))
+		b.questionFrom(t, 40000)
+		r.l.mu.Lock()
+		r.l.ownAt = time.Time{}
+		r.l.mu.Unlock()
+		b.release()
+		r.answerTo(t, 40000, rst)
+		b.waitEnded(t, b.questions()[0].ID)
+		r.nothingHeld(t)
+	})
+	t.Run("process", func(t *testing.T) {
+		r := newRig(t)
+		r.lists = &lists{Device: r.adapt}
+		yes := func() bool { return true }
+		b := newBook(Answer{})
+		b.answer = Answer{Allow: true, By: "test", Action: ActionProcess,
+			Target: netip.AddrPortFrom(loopbackV4, 7007), VerifyListener: yes,
+			VerifyTCPPeer: func(uint16) bool { return true },
+			// The program is told right before the handshake.
+			OnProcess: func(uint16) { b.questions()[0].Cancel() }}
+		b.release()
+		r.startBook(t, b, func(o *Options) {
+			o.Dial = func(context.Context, string, netip.AddrPort) (net.Conn, error) {
+				here, there := net.Pipe()
+				t.Cleanup(func() { there.Close() })
+				return portedConn{here}, nil
+			}
+		})
+		r.send(tcpSeg(machine, web, 40000, 80, seqOne, 0, syn, nil))
+		r.answerTo(t, 40000, rst)
+		b.waitEnded(t, b.questionFrom(t, 40000).ID)
+		r.nothingHeld(t)
+	})
+}
+
+// portedConn is a connection of a test with a port of its own.
+type portedConn struct{ net.Conn }
+
+func (portedConn) LocalAddr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 5007} }
+
+// TestAnAddressThatCouldNotBeHeldIsNotCounted: the stack could not take the
+// address, so nobody releases it. The next connection to it tries again, and
+// is made.
+func TestAnAddressThatCouldNotBeHeldIsNotCounted(t *testing.T) {
+	r := makeLocalRig(t, nil)
+	// The address is on the stack already, and so it cannot be added.
+	address := tcpip.AddrFromSlice(web.AsSlice())
+	if err := r.l.st.AddProtocolAddress(nicID, tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber,
+		AddressWithPrefix: address.WithPrefix()}, stack.AddressProperties{}); err != nil {
+		t.Fatal(err)
+	}
+	r.send(tcpSeg(machine, web, 40000, 80, seqOne, 0, syn, nil))
+	r.answerTo(t, 40000, rst)
+	r.nothingHeld(t)
+	if err := r.l.st.RemoveAddress(nicID, address); err != nil {
+		t.Fatal(err)
+	}
+	r.send(tcpSeg(machine, web, 40001, 80, seqOne, 0, syn, nil))
+	r.answerTo(t, 40001, syn|ack)
+}
+
+// TestAFullStackCountsNothingOfWhatItRefuses: connections of TCP and flows
+// of UDP come while every place is taken. They are refused and take none,
+// and a place that is given back is one for the next (R-Fixing-06).
+func TestAFullStackCountsNothingOfWhatItRefuses(t *testing.T) {
+	r := makeLocalRig(t, nil)
+	r.l.flows.Store(maxFlows)
+	for n := range uint16(20) {
+		r.send(tcpSeg(machine, web, 40000+n, 80, seqOne, 0, syn, nil))
+		r.answerTo(t, 40000+n, rst)
+		r.send(udpSeg(machine, dns, 53000+n, 53, []byte("query?")))
+	}
+	// What came after the last datagram was taken after it.
+	r.send(tcpSeg(machine, web, 40100, 80, seqOne, 0, syn, nil))
+	r.answerTo(t, 40100, rst)
+	if got := r.l.flows.Load(); got != maxFlows {
+		t.Fatalf("%d places are taken after the refusals; want the %d that were", got, maxFlows)
+	}
+	if sent, _ := r.udp.wrote(); len(sent) != 0 {
+		t.Fatalf("%d datagrams went on from a stack that is full", len(sent))
+	}
+
+	// One place comes free, and the next one gets it: of TCP, and of UDP.
+	r.l.leave()
+	r.send(tcpSeg(machine, web, 40200, 80, seqOne, 0, syn, nil))
+	r.answerTo(t, 40200, syn|ack)
+	if got := r.l.flows.Load(); got != maxFlows {
+		t.Fatalf("%d places are taken; want all %d", got, maxFlows)
+	}
+	r.send(tcpSeg(machine, web, 40201, 80, seqOne, 0, syn, nil))
+	r.answerTo(t, 40201, rst)
+	r.l.leave()
+	r.send(udpSeg(machine, dns, 53100, 53, []byte("query?")))
+	if !r.udp.waitWrote() {
+		t.Fatal("the datagram that found a place did not go on")
+	}
+	if got := r.l.flows.Load(); got != maxFlows {
+		t.Fatalf("%d places are taken; want all %d", got, maxFlows)
+	}
+}
+
+// TestAPingHasOneNumber: the question of a ping is numbered by the allocator
+// that numbers those of TCP and of UDP, and not by the id of the wire
+// (R-Fixing-07). The end is of the same number as the question, it is said
+// once, and after the answer: whatever became of the ping, and also of one
+// beyond the pings that may wait (R-Fixing-20).
+func TestAPingHasOneNumber(t *testing.T) {
+	const wire = 0x1234
+	payload := []byte("abcdefghijklmnopqrstuvwabcdefghi")
+	// old makes every ping one that asked nothing for the whole time, and
+	// another ping then finds them so.
+	old := func(r *rig) {
+		r.l.mu.Lock()
+		for _, flow := range r.l.echo.flows {
+			flow.at = flow.at.Add(-2 * echoIdle)
+		}
+		r.l.mu.Unlock()
+		r.send(pingPacket(machine, dns, 0x4321, 1, payload))
+	}
+	for _, tc := range []struct {
+		name   string
+		answer Answer
+		// pings is how many are sent, with ids of the wire from wire on.
+		pings int
+		// then ends the first of them; it answers the questions too.
+		then func(t *testing.T, r *rig, b *book, first Question)
+		// ended says that the end is there before Close.
+		ended bool
+	}{
+		{"it goes on until Close", Answer{Allow: true}, 1,
+			func(t *testing.T, r *rig, b *book, _ Question) {
+				b.release()
+				if !r.raw.waitSent(1) {
+					t.Fatal("the ping was not sent on")
+				}
+			}, false},
+		{"it is blocked", Answer{}, 1,
+			func(_ *testing.T, _ *rig, b *book, _ Question) { b.release() }, true},
+		{"it is cancelled while its question waits", Answer{Allow: true}, 1,
+			func(_ *testing.T, _ *rig, b *book, first Question) { first.Cancel(); b.release() }, true},
+		{"it is cancelled after it went on", Answer{Allow: true}, 1,
+			func(t *testing.T, r *rig, b *book, first Question) {
+				b.release()
+				if !r.raw.waitSent(1) {
+					t.Fatal("the ping was not sent on")
+				}
+				first.Cancel()
+			}, true},
+		{"it ran out", Answer{Allow: true}, 1,
+			func(t *testing.T, r *rig, b *book, _ Question) {
+				b.release()
+				if !r.raw.waitSent(1) {
+					t.Fatal("the ping was not sent on")
+				}
+				old(r)
+			}, true},
+		{"it ran out while its question waits", Answer{Allow: true}, 1,
+			func(t *testing.T, r *rig, b *book, _ Question) {
+				old(r)
+				b.questionsOf(t, 2)
+				b.release()
+			}, true},
+		{"it is beyond the limit, and goes on", Answer{Allow: true}, maxWaitingEcho + 1,
+			func(_ *testing.T, _ *rig, b *book, _ Question) { b.release() }, false},
+		{"it is beyond the limit, and is blocked", Answer{}, maxWaitingEcho + 1,
+			func(_ *testing.T, _ *rig, b *book, _ Question) { b.release() }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.lists = &lists{Device: r.adapt}
+			b := newBook(tc.answer)
+			r.startBook(t, b)
+			for n := range tc.pings {
+				r.send(pingPacket(machine, web, uint16(wire+n), 1, payload))
+			}
+			asked := b.questionsOf(t, tc.pings)
+			bounded := 0
+			for _, q := range asked {
+				if q.Bounded {
+					bounded++
+				}
+				// The numbers are those of the allocator, from 1 on.
+				if q.ID == 0 || q.ID > uint64(tc.pings) {
+					t.Errorf("a ping has the number %d; want one from 1 to %d", q.ID, tc.pings)
 				}
 			}
-			return false
-		}
-		deadline := time.After(time.Second)
-		for !synAck() {
-			select {
-			case <-deadline:
-				t.Fatal("no SYN-ACK for the connection that is being made")
-			case <-time.After(time.Millisecond):
+			if want := max(0, tc.pings-maxWaitingEcho); bounded != want {
+				t.Errorf("%d questions were bounded; want %d", bounded, want)
 			}
-		}
-		decider.cancel(id)
-		r.send(tcpSeg(machine, web, port, 80, seq, 0, ack, nil))
-		// However the ends met, the connection is over: nothing more is
-		// asked of the decider.
-	}
-	// Close waits for the workers of the decisions, and comes back.
-	done := make(chan struct{})
-	go func() {
-		r.l.Close()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Close of the stack did not come back")
+			tc.then(t, r, b, asked[0])
+			if tc.ended {
+				b.waitEnded(t, asked[0].ID)
+			}
+			closesSoon(t, r.l)
+			b.check(t)
+		})
 	}
 }
 
-// TestTheQuestionsAreNumberedByOneAllocator: the question of a ping is
-// numbered like the questions of TCP and UDP are, by the allocator of the
-// stack, and not by the id of the wire — two questions of one number are
-// one too many in what the engine remembers of them (R-Fixing-07).
-func TestTheQuestionsAreNumberedByOneAllocator(t *testing.T) {
+// TestTheQuestionsOfEveryKindHaveOneRowOfNumbers: a ping, a connection of
+// TCP and a flow of UDP at the same time (R-Fixing-07).
+func TestTheQuestionsOfEveryKindHaveOneRowOfNumbers(t *testing.T) {
 	r := newRig(t)
 	r.lists = &lists{Device: r.adapt}
-	decider := newDecider()
-	decider.answer = Answer{Allow: true, By: "test"}
-	r.startDecide(t, decider)
-
-	// A ping with the id of the wire 0x1234: its question is numbered 1,
-	// and not 4660.
-	r.send(pingPacket(machine, web, 0x1234, 1, []byte("ping")))
-	asked := decider.waitQuestions(t, 1)
-	if asked[0].ID == 0x1234 {
-		t.Fatal("the question of the ping carries the id of the wire; want one of the allocator")
-	}
-	// A connection of TCP that follows is numbered after it, and not with
-	// a number that a ping could carry.
+	b := newBook(Answer{Allow: true, By: "test"})
+	r.startBook(t, b)
+	r.send(pingPacket(machine, web, 1, 1, []byte("ping")))
+	b.questionsOf(t, 1)
 	r.send(tcpSeg(machine, web, 40000, 80, seqOne, 0, syn, nil))
-	asked = decider.waitQuestions(t, 2)
-	if asked[1].ID == asked[0].ID {
-		t.Fatal("two questions of one number")
-	}
-	if asked[1].ID != asked[0].ID+1 {
-		t.Fatalf("the questions are numbered %d and %d; want the next after it",
-			asked[0].ID, asked[1].ID)
-	}
-	decider.release()
-}
-
-// TestCloseWaitsForDecisionWorkers: Close waits for pending TCP and ping
-// decision workers before returning, and never lets a worker outlive Close
-// (R-Fixing-09).
-func TestCloseWaitsForDecisionWorkers(t *testing.T) {
-	r := newRig(t)
-	r.lists = &lists{Device: r.adapt}
-	started := make(chan struct{}, 2)
-	gate := make(chan struct{})
-	opts := r.options(nil)
-	opts.Adapter = adapterNet
-	opts.Decide = func(q Question) Answer {
-		started <- struct{}{}
-		<-gate
-		return Answer{Allow: false, By: "test"}
-	}
-	l, err := New(r.lists, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := l.Start(); err != nil {
-		t.Fatal(err)
-	}
-	r.own(t, l)
-
-	r.send(tcpSeg(machine, web, 40000, 80, seqOne, 0, syn, nil))
-	r.send(pingPacket(machine, web, 0x1234, 1, []byte("ping")))
-	<-started
-	<-started
-
-	closed := make(chan struct{})
-	go func() {
-		_ = l.Close()
-		close(closed)
-	}()
-	select {
-	case <-closed:
-		t.Fatal("Close returned while TCP and ping decision workers were still waiting")
-	case <-time.After(150 * time.Millisecond):
-	}
-	close(gate)
-	select {
-	case <-closed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Close did not return after decision workers finished")
-	}
-}
-
-// TestUDPRepliesStopWhenProcessPortOwnershipEnds: an established UDP open-port
-// flow stops delivering replies and exits when ForgetUDPPort or reply-side
-// ownership loss triggers (R-Fixing-17).
-func TestUDPRepliesStopWhenProcessPortOwnershipEnds(t *testing.T) {
-	r := newRig(t)
-	r.lists = &lists{Device: r.adapt}
-	var owned sync.Mutex
-	isOwned := true
-	opts := r.options(nil)
-	opts.Local = []netip.Addr{machine}
-	opts.Adapter = adapterNet
-	opts.Tuntap = []netip.Addr{netip.MustParseAddr("10.10.0.1")}
-	opts.OpenPort = func(q Question) Answer {
-		return Answer{
-			Allow:  true,
-			Action: ActionProcess,
-			By:     "p1",
-			Target: netip.AddrPortFrom(loopbackV4, 7007),
-			VerifyListener: func() bool {
-				owned.Lock()
-				defer owned.Unlock()
-				return isOwned
-			},
+	b.questionsOf(t, 2)
+	r.send(udpSeg(machine, dns, 53001, 53, []byte("query?")))
+	for n, q := range b.questionsOf(t, 3) {
+		if q.ID != uint64(n+1) {
+			t.Errorf("question %d, of protocol %d, has the number %d", n+1, q.Proto, q.ID)
 		}
 	}
-	l, err := New(r.lists, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := l.Start(); err != nil {
-		t.Fatal(err)
-	}
-	r.own(t, l)
-
-	tuntapAddr := netip.MustParseAddr("10.10.0.1")
-	r.send(udpSeg(machine, tuntapAddr, 45001, 8081, []byte("hello")))
-	if !r.udp.waitWrote() {
-		t.Fatal("open-port UDP request did not reach backend")
-	}
-
-	// First reply arrives while owned -> delivered to client.
-	r.udp.given <- reply{from: netip.AddrPortFrom(loopbackV4, 7007), data: []byte("reply-1")}
-	got := r.written(t, 1)
-	if len(got) != 1 || !slices.Contains([]string{string(got[0][len(got[0])-7:])}, "reply-1") {
-		t.Fatalf("first reply was not delivered: % x", got)
-	}
-
-	// Port loses ownership -> subsequent reply is NOT delivered, and ForgetUDPPort
-	// terminates the flow cleanly.
-	owned.Lock()
-	isOwned = false
-	owned.Unlock()
-	r.udp.given <- reply{from: netip.AddrPortFrom(loopbackV4, 7007), data: []byte("reply-2")}
-	time.Sleep(150 * time.Millisecond)
-	if gotAfter := r.lists.toAdapter(); len(gotAfter) != 1 {
-		t.Fatalf("delivered %d packets after port lost ownership; want still 1", len(gotAfter))
-	}
-	l.ForgetUDPPort(8081)
+	b.release()
+	closesSoon(t, r.l)
+	b.check(t)
 }

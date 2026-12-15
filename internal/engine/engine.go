@@ -266,14 +266,24 @@ type Engine struct {
 	// capture (capture.go, part 5, section 2.4): nil when the adapter is
 	// down or the capture is off. It has opMu over its own making.
 	locals netcfg.LocalRouter
+	// localsLeft is the routes of the local networks that the last one
+	// could not take off: the next one takes them over (localsStart).
+	localsLeft []netip.Prefix
 
 	// Open ports of CX programs (ports.go, part 4, section 5.3).
-	portsMu sync.Mutex
-	ports   map[portKey]openPort
+	// nextOpening numbers the openings of a port (openPort.id).
+	portsMu     sync.Mutex
+	ports       map[portKey]openPort
+	nextOpening uint64
 	// checkListener and checkTCPPeer check loopback port ownership for an
 	// instance (section 5.1). nil uses e.cx.OwnsListener / e.cx.OwnsTCPPeer.
 	checkListener func(instance string, procID uint64, proto string, port uint16) (bool, error)
 	checkTCPPeer  func(instance string, procID uint64, ownPort, clientPort uint16) (bool, error)
+
+	// atVerdict is asked between the answer to a question and the moment at
+	// which the connection is in the table of what was decided (decide): a
+	// test changes the lists there. nil outside of the tests.
+	atVerdict func(forward.Question)
 }
 
 // New returns the engine of opts.
@@ -1101,6 +1111,7 @@ func (e *Engine) takeDown(leaving bool) error {
 		return nil
 	}
 	err := takeAway(dev, cfg, stack, e.opts.Network, !stopped(stack))
+	e.forgetLeftLocals() // the adapter is gone, and every route of it
 	// The rule of the adapter goes with it (S4-12).
 	err = errors.Join(err, e.tunnelRuleAway())
 	if locked && !keep {

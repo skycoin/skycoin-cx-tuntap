@@ -8,8 +8,8 @@ import (
 	"io"
 	"net"
 	"os"
-	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -57,12 +57,6 @@ func runPortHelper() int {
 	return 0
 }
 
-// TestWindowsOwnPortVerification tests the real Windows job-object and
-// GetExtendedTcpTable / GetExtendedUdpTable port ownership checks (section 5.1).
-func TestWindowsOwnPortVerification(t *testing.T) {
-	testWindowsOwnPortWithChild(t)
-}
-
 // TestWindowsPortHelperChild is invoked as a child process by
 // TestWindowsOwnPortVerification; it does nothing when run normally.
 func TestWindowsPortHelperChild(t *testing.T) {
@@ -72,7 +66,17 @@ func TestWindowsPortHelperChild(t *testing.T) {
 	os.Exit(runPortHelper())
 }
 
-func testWindowsOwnPortWithChild(t *testing.T) {
+// portChild is a process of a CX instance that has a port of TCP and one of
+// UDP on the loopback, and a port of TCP on every address.
+type portChild struct {
+	owner          cxmgr.PortOwner
+	tcp, udp, wild uint16
+	stop           func()
+}
+
+// startPortChild starts it, as the manager starts a CX program. stop ends it,
+// once; the test ends it in any case.
+func startPortChild(t testing.TB) *portChild {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -82,20 +86,17 @@ func testWindowsOwnPortWithChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer inW.Close()
 	outR, outW, err := os.Pipe()
 	if err != nil {
 		inR.Close()
+		inW.Close()
 		t.Fatal(err)
 	}
-	defer outR.Close()
-
-	dir := t.TempDir()
 	tree, err := (CXProcesses{}).Start(cxmgr.Run{
 		Name:    "portcheck-test",
 		Program: exe,
 		Args:    []string{"-test.run=^TestWindowsPortHelperChild$"},
-		Dir:     dir,
+		Dir:     t.TempDir(),
 		Stdin:   inR,
 		Stdout:  outW,
 		Stderr:  outW,
@@ -103,27 +104,27 @@ func testWindowsOwnPortWithChild(t *testing.T) {
 	})
 	_ = inR.Close()
 	if err != nil {
+		_ = inW.Close()
 		_ = outW.Close()
+		_ = outR.Close()
 		t.Fatalf("starting helper child in CX job: %v", err)
 	}
-	waited := false
-	stopChild := func() {
-		if waited {
-			return
-		}
-		waited = true
-		_ = inW.Close()
-		_ = tree.Kill()
-		_ = tree.Wait()
-		_ = outW.Close()
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			_ = inW.Close()
+			_ = tree.Kill()
+			_ = tree.Wait()
+			_ = outW.Close()
+			_ = outR.Close()
+		})
 	}
-	defer stopChild()
+	t.Cleanup(stop)
 
 	owner, ok := tree.(cxmgr.PortOwner)
 	if !ok {
 		t.Fatal("Windows cxTree does not implement cxmgr.PortOwner")
 	}
-
 	lineCh := make(chan string, 1)
 	go func() {
 		sc := bufio.NewScanner(outR)
@@ -136,30 +137,64 @@ func testWindowsOwnPortWithChild(t *testing.T) {
 			}
 		}
 	}()
-	var portsLine string
+	child := &portChild{owner: owner, stop: stop}
 	select {
-	case portsLine = <-lineCh:
+	case line := <-lineCh:
+		if _, err := fmt.Sscanf(line, "PORTS %d %d %d", &child.tcp, &child.udp, &child.wild); err != nil {
+			t.Fatalf("unexpected helper output: %q: %v", line, err)
+		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("helper child did not report its listening ports")
 	}
-	fields := strings.Fields(portsLine)
-	if len(fields) != 4 {
-		t.Fatalf("unexpected helper output: %q", portsLine)
+	return child
+}
+
+// BenchmarkOwnsListener is what one look at the owner of a port costs. The
+// stack looks for every datagram that crosses to or from a program, so the
+// time of one is what such a flow can carry at most. "busy" is a machine
+// with a thousand more sockets in the table that Windows gives.
+func BenchmarkOwnsListener(b *testing.B) {
+	child := startPortChild(b)
+	look := func(b *testing.B) {
+		for b.Loop() {
+			if owned, err := child.owner.OwnsListener("udp", child.udp); err != nil || !owned {
+				b.Fatalf("the port of the child is not its own: %v, %v", owned, err)
+			}
+		}
 	}
-	tcpPort, _ := strconv.Atoi(fields[1])
-	udpPort, _ := strconv.Atoi(fields[2])
-	wildPort, _ := strconv.Atoi(fields[3])
+	b.Run("udp", look)
+	var more []net.PacketConn
+	defer func() {
+		for _, c := range more {
+			c.Close()
+		}
+	}()
+	for range 1000 {
+		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			b.Fatal(err)
+		}
+		more = append(more, c)
+	}
+	b.Run("udp busy", look)
+}
+
+// TestWindowsOwnPortVerification tests the real Windows job-object and
+// GetExtendedTcpTable / GetExtendedUdpTable port ownership checks (section 5.1).
+func TestWindowsOwnPortVerification(t *testing.T) {
+	child := startPortChild(t)
+	owner, tcpPort, udpPort, wildPort := child.owner, child.tcp, child.udp, child.wild
 
 	// 1. Own loopback TCP and UDP ports are accepted.
-	if owned, err := owner.OwnsListener("tcp", uint16(tcpPort)); err != nil || !owned {
+	if owned, err := owner.OwnsListener("tcp", tcpPort); err != nil || !owned {
 		t.Errorf("own loopback TCP port %d: got (%v, %v); want (true, nil)", tcpPort, owned, err)
 	}
-	if owned, err := owner.OwnsListener("udp", uint16(udpPort)); err != nil || !owned {
+	if owned, err := owner.OwnsListener("udp", udpPort); err != nil || !owned {
 		t.Errorf("own loopback UDP port %d: got (%v, %v); want (true, nil)", udpPort, owned, err)
 	}
 
 	// 2. Wildcard 0.0.0.0 listener owned by the child is REFUSED.
-	if owned, err := owner.OwnsListener("tcp", uint16(wildPort)); err != nil || owned {
+	if owned, err := owner.OwnsListener("tcp", wildPort); err != nil || owned {
 		t.Errorf("wildcard 0.0.0.0 TCP port %d: got (%v, %v); want (false, nil)", wildPort, owned, err)
 	}
 
@@ -169,7 +204,7 @@ func testWindowsOwnPortWithChild(t *testing.T) {
 		t.Fatalf("dialing child TCP port %d: %v", tcpPort, err)
 	}
 	localPort := uint16(conn.LocalAddr().(*net.TCPAddr).Port)
-	if owned, err := owner.OwnsTCPPeer(uint16(tcpPort), localPort); err != nil || !owned {
+	if owned, err := owner.OwnsTCPPeer(tcpPort, localPort); err != nil || !owned {
 		t.Errorf("OwnsTCPPeer(%d, %d) for child: got (%v, %v); want (true, nil)", tcpPort, localPort, owned, err)
 	}
 	_ = conn.Close()
@@ -212,8 +247,8 @@ func testWindowsOwnPortWithChild(t *testing.T) {
 	_ = otherConn.Close()
 
 	// 5. After the child exits and its job closes, checks return false cleanly.
-	stopChild()
-	if owned, err := owner.OwnsListener("tcp", uint16(tcpPort)); err != nil || owned {
+	child.stop()
+	if owned, err := owner.OwnsListener("tcp", tcpPort); err != nil || owned {
 		t.Errorf("after exit OwnsListener: got (%v, %v); want (false, nil)", owned, err)
 	}
 }

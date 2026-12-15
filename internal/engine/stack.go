@@ -116,16 +116,16 @@ func (t *adapterStack) Start(dev tun.Device) error {
 	return nil
 }
 
-// ForgetUDPPort ends every UDP flow that came to the open port of the
-// port (R-Fixing-17): the engine asks for it when the process that
-// opened the port ended, so that the flow does not go on to its replies
+// ForgetUDPPort ends every UDP flow that came to a port by this opening of
+// it (R-Fixing-17): the engine asks for it when the program closed the port
+// or its process ended, so that the flow does not go on to its replies
 // after the port changed owner.
-func (t *adapterStack) ForgetUDPPort(port uint16) {
+func (t *adapterStack) ForgetUDPPort(opening uint64) {
 	t.mu.Lock()
 	local := t.local
 	t.mu.Unlock()
 	if local != nil {
-		local.ForgetUDPPort(port)
+		local.ForgetUDPPort(opening)
 	}
 }
 

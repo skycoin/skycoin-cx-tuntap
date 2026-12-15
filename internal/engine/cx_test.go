@@ -77,7 +77,10 @@ func standInCX(args []string) int {
 			// The instance that decides, for the tests of part 3. Its
 			// first argument says what it answers: "accept", "block",
 			// "deaf" (nothing, and it does not read), "slow" (accept,
-			// after a moment), "forward" (a place that is refused).
+			// after a moment), "forward" (a place that is refused). The
+			// first question gets "accept" at once whatever the argument
+			// says: by that the test knows that the program runs, and
+			// "deaf" does not read from there on.
 			what := "accept"
 			for _, arg := range args[n+1:] {
 				if word := strings.TrimPrefix(arg, "++"); word != "" {
@@ -85,16 +88,22 @@ func standInCX(args []string) int {
 				}
 			}
 			lines := bufio.NewScanner(os.Stdin)
+			first := true
 			for lines.Scan() {
 				line := lines.Text()
 				if !strings.HasPrefix(line, "ask ") {
 					continue
 				}
 				number, _, _ := strings.Cut(line[len("ask "):], " ")
+				if first {
+					first = false
+					fmt.Printf("@tuntap answer %s accept\n", number)
+					if what == "deaf" {
+						time.Sleep(time.Hour)
+					}
+					continue
+				}
 				switch what {
-				case "deaf":
-					// Nothing, and nothing any more: it does not read on.
-					time.Sleep(time.Hour)
 				case "slow":
 					time.Sleep(500 * time.Millisecond)
 					fmt.Printf("@tuntap answer %s accept\n", number)

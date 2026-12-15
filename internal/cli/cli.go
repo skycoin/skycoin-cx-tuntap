@@ -925,11 +925,13 @@ func Usage(w io.Writer) {
                         "deny", no rule and no instance that decides,
                         nothing leaves
 
-An address in neither list gets the default, which is "deny": nothing
-passes through the adapter until "allow add" says what may. A rule may say
-a protocol, tcp, udp or icmp, and then a port, which is the one at the
-other end of a connection: "tuntap deny add 0.0.0.0/0 tcp 80" drops plain
-HTTP to every address. Deny wins over allow.
+The deny list is asked first, and then the allow list. A connection that
+neither names is for the CX program that decides, when one runs (cx add
+with "-control decide"). Without one, or without its answer in time, it
+gets the default, which is "deny": nothing passes through the adapter until
+"allow add" or a program says what may. A rule may say a protocol, tcp, udp
+or icmp, and then a port, which is the one at the other end of a connection:
+"tuntap deny add 0.0.0.0/0 tcp 80" drops plain HTTP to every address.
 
 The capture (M-Fixing) is the routes to everything in "routes" in
 config.json, as "capture on" writes them: then all traffic of the machine

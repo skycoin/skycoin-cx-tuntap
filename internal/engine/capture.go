@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
 
@@ -46,8 +47,11 @@ import (
 //
 // Neither form changes the kill switch: it says what happens when the
 // adapter goes down by itself, and capture says nothing of it. When the
-// lock or the routes could not follow, config.json is put back to what it
-// said, and nothing is changed. The error says it.
+// lock or the routes could not follow, config.json and the adapter are put
+// back to what they had, and nothing is changed. The error says it. When the
+// adapter could not be put back either, what is on it is not known: the
+// network lock stays on then, whatever was asked, so that nothing goes
+// around the adapter, and the error says what takes it off.
 func (e *Engine) Capture(ctx context.Context, on bool) error {
 	e.log.Printf("capture %v: asked %s", onOrOff(on), asker(ctx))
 	e.opMu.Lock()
@@ -113,26 +117,27 @@ func (e *Engine) Capture(ctx context.Context, on bool) error {
 	// off. The watcher of the local networks ends first: it makes no
 	// route anew while the routes of the adapter are changed under it.
 	e.localsStop()
-	prev := networkOf(cfg)
-	prev.DNS = cfg.Servers()
 	if err := e.opts.Network.Apply(ctx, dev, networkOf(applied)); err != nil {
-		// The capture stays as it was: the routes of the adapter are put back
-		// to what they were (in case Apply partly changed them), the file says
-		// them again, and the routes of the local networks are watched again
-		// (R-Fixing-08).
+		// The capture stays as it was, and the lock with it: the routes of
+		// the adapter are put back to what they were (in case Apply changed
+		// a part of them), the file says them again, and the routes of the
+		// local networks are watched again, whatever of the two went wrong:
+		// what the adapter has is the capture (R-Fixing-08).
 		err = fmt.Errorf("taking the routes to everything off the adapter: %w", err)
-		if rerr := e.opts.Network.Apply(ctx, dev, prev); rerr != nil {
-			err = errors.Join(err, fmt.Errorf("putting the routes of the capture back on the adapter: %w", rerr))
+		if back := e.wayBack(ctx, dev, cfg); back != nil {
+			err = errors.Join(err, back, errors.New("the network lock stays on: "+
+				"\"tuntap capture off\" tries it again, and \"tuntap down\" takes "+
+				"the adapter and the lock away"))
 		}
 		if back := e.opts.Store.SetRoutes(cfg.Routes); back != nil {
 			err = errors.Join(err, fmt.Errorf("config.json could not be put back "+
 				"to the routes %v it had: %w", cfg.Routes, back))
-		} else {
-			e.localsStart(dev, cfg)
 		}
+		e.localsStart(dev, cfg)
 		e.log.Printf("capture off: %v", err)
 		return err
 	}
+	e.forgetLeftLocals()
 	if err := e.release(); err != nil {
 		// The routes are off, and the lock could not follow: the error is
 		// said, and not read as a success (R-Fixing-08). status says what
@@ -151,19 +156,41 @@ func (e *Engine) Capture(ctx context.Context, on bool) error {
 	return nil
 }
 
+// wayBackWithin is how long the way back to what the adapter had may take:
+// longer than Apply tries while Windows is not ready for it.
+const wayBackWithin = 20 * time.Second
+
+// wayBack puts the address, the routes, the DNS servers and the metric of
+// cfg back on the adapter, after a change of them that failed. It has a time
+// of its own, and does not end with the request: a request that ended is one
+// of the reasons why the change failed, and the way back is needed then too
+// (R-Fixing-08). The caller has opMu.
+func (e *Engine) wayBack(ctx context.Context, dev tun.Device, cfg state.Config) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wayBackWithin)
+	defer cancel()
+	network := networkOf(cfg)
+	network.DNS = cfg.Servers()
+	if err := e.opts.Network.Apply(ctx, dev, network); err != nil {
+		return fmt.Errorf("putting the routes %v back on the adapter: %w", cfg.Routes, err)
+	}
+	e.forgetLeftLocals()
+	return nil
+}
+
 // applyCapture puts the capture on the adapter that is up: the lock goes
 // on first, then the address, the routes, the DNS servers and the metric
 // from the file, and then the routes of the local networks. When the lock
 // or the routes could not follow, the adapter and config.json are put back
 // to what they had, and the lock goes off again (when it was not on before):
-// the machine is not left locked or half-configured while status says
-// capture is off (R-Fixing-08). The caller has opMu.
+// the machine is not left locked while status says capture is off
+// (R-Fixing-08). When the adapter could not be put back, a part of the
+// capture may be on it, and the lock stays on. The caller has opMu.
 func (e *Engine) applyCapture(ctx context.Context, dev tun.Device, applied,
 	before state.Config) error {
 	wasLocked := e.lockedOn()
 	if err := e.lockOn(applied, dev); err != nil {
 		err = e.captureBack(fmt.Errorf("the network lock could not go on: %w", err),
-			applied, before)
+			before)
 		if !wasLocked {
 			if rerr := e.release(); rerr != nil {
 				err = errors.Join(err, fmt.Errorf("taking the network lock back off: %w", rerr))
@@ -175,19 +202,21 @@ func (e *Engine) applyCapture(ctx context.Context, dev tun.Device, applied,
 	network.DNS = applied.Servers()
 	if err := e.opts.Network.Apply(ctx, dev, network); err != nil {
 		err = fmt.Errorf("setting the routes to everything on the adapter: %w", err)
-		prev := networkOf(before)
-		prev.DNS = before.Servers()
-		if rerr := e.opts.Network.Apply(ctx, dev, prev); rerr != nil {
-			err = errors.Join(err, fmt.Errorf("putting the routes %v back on the adapter: %w", before.Routes, rerr))
+		back := e.wayBack(ctx, dev, before)
+		if back != nil {
+			err = errors.Join(err, back, errors.New("the network lock stays on, for a "+
+				"part of the capture may be on the adapter: \"tuntap capture off\" "+
+				"takes both off, and so does \"tuntap down\""))
 		}
-		err = e.captureBack(err, applied, before)
-		if !wasLocked {
+		err = e.captureBack(err, before)
+		if back == nil && !wasLocked {
 			if rerr := e.release(); rerr != nil {
 				err = errors.Join(err, fmt.Errorf("taking the network lock back off: %w", rerr))
 			}
 		}
 		return err
 	}
+	e.forgetLeftLocals()
 	e.localsStart(dev, applied)
 	return nil
 }
@@ -195,7 +224,7 @@ func (e *Engine) applyCapture(ctx context.Context, dev tun.Device, applied,
 // captureBack puts config.json back to the routes it had, when the
 // capture could not be put on the adapter that is up: what the file says
 // is what the adapter has. The caller has opMu.
-func (e *Engine) captureBack(err error, applied, before state.Config) error {
+func (e *Engine) captureBack(err error, before state.Config) error {
 	if back := e.opts.Store.SetRoutes(before.Routes); back != nil {
 		err = errors.Join(err, fmt.Errorf("config.json could not be put back "+
 			"to the routes %v it had: %w", before.Routes, back))
@@ -295,22 +324,24 @@ func withAdapterNetworks(routes []netip.Prefix, cfg state.Config) []netip.Prefix
 }
 
 // localsStart starts the routes of the local networks on the adapter that
-// is up under capture. What went wrong is a warning: the capture stays
-// on, and the network lock stops the local network (section 2.4). The
+// is up under capture, and gives the one that keeps them what the one
+// before could not take off. What went wrong is a warning: the capture
+// stays on, and the network lock stops the local network (section 2.4). The
 // caller has opMu.
 func (e *Engine) localsStart(dev tun.Device, cfg state.Config) {
 	e.localsStop()
+	e.mu.Lock()
+	left := e.localsLeft
+	e.localsLeft = nil
+	e.mu.Unlock()
 	locals := e.opts.Local(netcfg.TunnelID(dev))
 	err := locals.Start(cfg.RoutesAll(netip.IPv4Unspecified()),
-		cfg.RoutesAll(netip.IPv6Unspecified()),
+		cfg.RoutesAll(netip.IPv6Unspecified()), left,
 		func(err error) { e.warnOf(err) })
 	if err != nil {
 		e.warnOf(fmt.Errorf("the routes of the local networks could not be made: %w. "+
 			"The capture stays on, and the network lock stops the local network", err))
-		locals.Close()
-		e.mu.Lock()
-		e.locals = nil
-		e.mu.Unlock()
+		e.localsClose(locals)
 		return
 	}
 	e.mu.Lock()
@@ -326,6 +357,29 @@ func (e *Engine) localsStop() {
 	e.locals = nil
 	e.mu.Unlock()
 	if locals != nil {
-		locals.Close()
+		e.localsClose(locals)
 	}
+}
+
+// localsClose closes what kept the routes of the local networks, and keeps
+// what it could not take off, for the next one (localsStart). It is said in
+// the log, and is no warning of "status": what comes after it takes those
+// routes off, or says that it could not. That is the new routes of the
+// adapter, the end of the adapter, or the next one.
+func (e *Engine) localsClose(locals netcfg.LocalRouter) {
+	left, err := locals.Close()
+	if err != nil {
+		e.log.Printf("ending the routes of the local networks: %v", err)
+	}
+	e.mu.Lock()
+	e.localsLeft = left
+	e.mu.Unlock()
+}
+
+// forgetLeftLocals says that no route of the local networks is left on the
+// adapter: its routes were all set anew, or it is gone.
+func (e *Engine) forgetLeftLocals() {
+	e.mu.Lock()
+	e.localsLeft = nil
+	e.mu.Unlock()
 }

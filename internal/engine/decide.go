@@ -100,6 +100,14 @@ func (e *Engine) decide(q forward.Question) forward.Answer {
 			e.applyDefault(flt, &answer)
 		}
 	}
+	if isOver(q) {
+		// The stack is being closed, and takes no answer any more: nothing
+		// was decided, and nothing is noted.
+		return forward.Answer{Allow: false, Action: forward.ActionBlock, By: answer.By}
+	}
+	if e.atVerdict != nil {
+		e.atVerdict(q)
+	}
 	// What the lists closed while the answer waited says nothing: the
 	// connection was closed, and is closed still (section 4.1).
 	if !e.answerStands(q) {
@@ -135,6 +143,17 @@ func (e *Engine) decide(q forward.Question) forward.Answer {
 		}
 	}
 	return answer
+}
+
+// isOver says whether the stack that asked waits for the answer no more
+// (Question.Done).
+func isOver(q forward.Question) bool {
+	select {
+	case <-q.Done:
+		return true
+	default:
+		return false
+	}
 }
 
 // applyDefault sets answer to the default verdict of the lists.
@@ -184,6 +203,11 @@ func (e *Engine) askProgram(q forward.Question, flt *filter.Device, answer *forw
 		// of that number that no one waits for (R-Fixing-04).
 		e.cx.RetireQuestion(name, procID, number)
 		e.limitedAskLog("questions", "were not answered in "+waitString(wait))
+		return false
+	case <-q.Done:
+		// The stack is being closed: nobody waits for the answer any more,
+		// and the time limit is not waited out (R-Fixing-09).
+		e.cx.RetireQuestion(name, procID, number)
 		return false
 	case said, ok := <-answers:
 		if !ok {

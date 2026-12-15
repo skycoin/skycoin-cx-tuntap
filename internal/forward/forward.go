@@ -288,10 +288,11 @@ type Local struct {
 	way6LostUntil time.Time
 	held          map[netip.Addr]int // for how many connections the stack owns an address
 	// openPortMu and openPortFlows are the UDP flows that came to a port
-	// a CX program opened, by that port, with what ends each of them
-	// (R-Fixing-17). The engine says ForgetUDPPort when the process ends.
+	// a CX program opened, by that opening of the port (Answer.Opening),
+	// with what ends each of them (R-Fixing-17). The engine says
+	// ForgetUDPPort when the opening ends.
 	openPortMu    sync.Mutex
-	openPortFlows map[uint16]map[uint64]func()
+	openPortFlows map[uint64]map[uint64]func()
 	openPortFlow  uint64
 
 	// synMu and syns are the sequences of the SYNs that the stack took,
@@ -302,7 +303,25 @@ type Local struct {
 	synMu sync.Mutex
 	syns  map[synKey]uint32
 	// making is how many connections of TCP are being made (beginHandshake).
-	making    int
+	making int
+	// shaking is how many handshakes the stack makes now, under mu, and
+	// shaken says that one of them ended, for the one who ends them
+	// (endHandshakes).
+	shaking int
+	shaken  chan struct{}
+
+	// tcp is what the stack gives the connections of TCP to that nobody has
+	// yet, and requests are those that it took and that are not completed
+	// (handleTCP, complete). Under reqMu they are what tcp has itself.
+	tcp      *tcp.Forwarder
+	reqMu    sync.Mutex
+	requests map[stack.TransportEndpointID]struct{}
+
+	// atTest is where a test stops the stack at a moment that it cannot
+	// reach from outside (see the moments). nil outside of the tests.
+	atTest func(moment)
+
+	// closed says that Close was asked: nothing new begins from then on.
 	closed    bool
 	workers   sync.WaitGroup
 	closeOnce sync.Once
@@ -335,6 +354,8 @@ func New(dev tun.Device, o Options) (*Local, error) {
 		lists: dev, opts: o, ctx: ctx, cancel: cancel,
 		back: make(chan []byte, queueSize), lost: make(chan struct{}),
 		upstreams: map[io.Closer]struct{}{},
+		shaken:    make(chan struct{}, 1),
+		requests:  map[stack.TransportEndpointID]struct{}{},
 	}
 	if l.opts.Dial == nil {
 		l.opts.Dial = dialOfTheSystem
@@ -411,8 +432,8 @@ func New(dev tun.Device, o Options) (*Local, error) {
 			return nil, fmt.Errorf("the size of the buffers of TCP: %v", err)
 		}
 	}
-	tcpForwarder := tcp.NewForwarder(l.st, rcvBuf, maxInFlight, l.trackedTCP)
-	l.st.SetTransportProtocolHandler(tcp.ProtocolNumber, tcpForwarder.HandlePacket)
+	l.tcp = tcp.NewForwarder(l.st, rcvBuf, maxInFlight, l.tcpRequested)
+	l.st.SetTransportProtocolHandler(tcp.ProtocolNumber, l.handleTCP)
 	udpForwarder := udp.NewForwarder(l.st, l.acceptUDP)
 	l.st.SetTransportProtocolHandler(udp.ProtocolNumber, udpForwarder.HandlePacket)
 	return l, nil
@@ -669,11 +690,11 @@ func addrPort(a tcpip.Address, port uint16) (netip.AddrPort, bool) {
 	return netip.AddrPortFrom(addr.Unmap(), port), true
 }
 
-// enter counts a connection or a flow, and says whether there is room,
-// for all together (maxFlows). leave gives the place back.
-// enter counts a flow, and says whether there is room. A refusal counts
-// nothing: what is refused leaves no place behind, or the refused flows
-// of a busy moment would take the places for good (R-Fixing-06).
+// enter counts a connection of TCP or a flow of UDP, and says whether there
+// is room, for all together (maxFlows). leave gives the place back. A
+// refusal counts nothing: what is refused leaves no place behind, or the
+// refused flows of a busy moment would take the places for good
+// (R-Fixing-06).
 func (l *Local) enter() bool {
 	for {
 		n := l.flows.Load()
@@ -1225,7 +1246,7 @@ func (l *Local) limitedLog(format string, args ...any) {
 
 // hold makes the stack own a for the moment: it answers for an address
 // only while the address is one of its own, however many packets it takes
-// (promiscuous). Every hold ends with a release.
+// (promiscuous). Every hold that gave no error ends with a release.
 func (l *Local) hold(a netip.Addr) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -1241,10 +1262,16 @@ func (l *Local) hold(a netip.Addr) error {
 		protocol = ipv6.ProtocolNumber
 	}
 	address := tcpip.AddrFromSlice(a.AsSlice())
-	return said(l.st.AddProtocolAddress(nicID, tcpip.ProtocolAddress{
+	err := said(l.st.AddProtocolAddress(nicID, tcpip.ProtocolAddress{
 		Protocol:          protocol,
 		AddressWithPrefix: address.WithPrefix(),
 	}, stack.AddressProperties{PEB: stack.CanBePrimaryEndpoint, ConfigType: stack.AddressConfigStatic}))
+	if err != nil {
+		// Nothing is held, and nobody releases it: the next one that asks
+		// for the address tries again.
+		delete(l.held, a)
+	}
+	return err
 }
 
 // said is an error of the stack as Go has them: the stack's errors are
@@ -1315,25 +1342,79 @@ func refuseRequest(l *Local, r *tcp.ForwarderRequest) {
 		// The reset went to the adapter, with the sequence of the SYN it
 		// answers. The request leaves the table of what is being made,
 		// without a reset of its own: one reset is what the peer takes.
-		r.Complete(false)
+		l.complete(r, false)
 		return
 	}
 	// The sequence of no SYN is known here: the reset of Complete(true)
 	// is what is left, and the peer makes its SYN again as it did.
-	r.Complete(true) // says no with a reset
+	l.complete(r, true) // says no with a reset
 }
 
-// trackedTCP is what the forwarder of TCP is given: it says the worker
-// that asks about the connection and carries it, so that Close waits for
-// it (R-Fixing-09). The stack spawns a goroutine of its own for the call
-// of this one, and that one ends at once; the decision and all that
-// follows happen in the goroutine that is counted here.
-func (l *Local) trackedTCP(r *tcp.ForwarderRequest) {
+// handleTCP is what the stack gives a segment of TCP to that is for no
+// connection it has: the first of a new one, in what matters here. It is
+// asked where a packet is read from the adapter (pump).
+//
+// The forwarder of the stack begins a goroutine for a connection it takes,
+// and says nothing of it. That goroutine is one of the workers, and it is
+// counted here, before it can run: counted in the goroutine itself, Close
+// could be through its wait before the system let it run (R-Fixing-09).
+// Whether the forwarder begins one is known from the requests that it has:
+// it passes over a SYN of a request it has already, and one beyond its
+// limit.
+func (l *Local) handleTCP(id stack.TransportEndpointID, pkt *stack.PacketBuffer) bool {
+	if l.isClosed() {
+		return true // turned away: the stack is being closed
+	}
+	l.reqMu.Lock()
+	defer l.reqMu.Unlock()
+	_, there := l.requests[id]
+	full := len(l.requests) >= maxInFlight
 	l.workers.Add(1)
-	go func() {
-		defer l.workers.Done()
-		l.acceptTCP(r)
-	}()
+	taken := l.tcp.HandlePacket(id, pkt)
+	if !taken || there || full {
+		l.workers.Done() // nothing was begun
+		return taken
+	}
+	l.requests[id] = struct{}{}
+	return true
+}
+
+// tcpRequested is what the forwarder begins a goroutine with, for a
+// connection that it took. handleTCP counted the goroutine.
+func (l *Local) tcpRequested(r *tcp.ForwarderRequest) {
+	defer l.workers.Done()
+	l.at(tcpBegins)
+	l.acceptTCP(r)
+}
+
+// complete gives a request of TCP back to the forwarder, once, with a reset
+// for the program when it is asked for. The mutex is held for both, so that
+// the requests are what the forwarder has at any time (handleTCP).
+func (l *Local) complete(r *tcp.ForwarderRequest, reset bool) {
+	id := r.ID()
+	l.reqMu.Lock()
+	defer l.reqMu.Unlock()
+	r.Complete(reset)
+	delete(l.requests, id)
+}
+
+// moment is a moment of the stack that a test stops it at (Local.atTest).
+type moment int
+
+const (
+	// tcpBegins is the first thing that the goroutine of a connection of
+	// TCP does: until then it has done nothing.
+	tcpBegins moment = iota
+	// handshakeBegins is right before the handshake of a connection of TCP
+	// is begun: it is counted, and the stack knows nothing of it yet.
+	handshakeBegins
+)
+
+// at stops the stack at a moment, for a test.
+func (l *Local) at(m moment) {
+	if l.atTest != nil {
+		l.atTest(m)
+	}
 }
 
 // acceptTCP is asked by the stack for every connection a program of the
@@ -1342,6 +1423,10 @@ func (l *Local) trackedTCP(r *tcp.ForwarderRequest) {
 // (section 4.1): the repeats of its SYN are passed over while the answer
 // waits, and the answer is kept with the connection.
 func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
+	if l.isClosed() {
+		l.complete(r, false) // turned away: the stack is being closed
+		return
+	}
 	id := r.ID()
 	dst, okDst := addrPort(id.LocalAddress, id.LocalPort)
 	src, okWho := addrPort(id.RemoteAddress, id.RemotePort)
@@ -1354,7 +1439,7 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 	if !l.beginHandshake() {
 		// Not answered, and not refused either: the program sends its
 		// SYN again, and gets a place when one is free.
-		r.Complete(false)
+		l.complete(r, false)
 		return
 	}
 	defer l.endHandshake()
@@ -1390,10 +1475,14 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 		refuseRequest(l, r)
 		return
 	}
+	// The address is the stack's until the handshake ended, or the
+	// connection was refused: the socket that was made for it keeps it
+	// after that. This is the one release of it, for every return below
+	// (R-Fixing-21).
+	defer l.release(dst.Addr())
 	if l.isTuntap(dst.Addr()) {
 		if l.opts.OpenPort == nil {
 			refuseRequest(l, r)
-			l.release(dst.Addr())
 			return
 		}
 		closer := &tcpCloser{local: l, req: r}
@@ -1401,12 +1490,11 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 			ID: l.ids.new(), Proto: ProtoTCP,
 			Src: src.Addr(), SrcPort: src.Port(),
 			Dst: dst.Addr(), DstPort: dst.Port(),
-			Cancel: closer.Cancel,
+			Cancel: closer.Cancel, Done: l.ctx.Done(),
 		}
 		answer := l.opts.OpenPort(q)
-		if answer.action() != ActionProcess || closer.canceled() {
+		if answer.action() != ActionProcess || closer.canceled() || l.isClosed() {
 			closer.Cancel()
-			l.release(dst.Addr())
 			l.sayEnded(q)
 			return
 		}
@@ -1416,10 +1504,9 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 	if l.opts.Decide == nil {
 		if inAd {
 			refuseRequest(l, r)
-			l.release(dst.Addr())
 			return
 		}
-		client := l.makeTCP(r, dst, nil)
+		client := l.makeTCP(r, nil)
 		if client == nil {
 			return
 		}
@@ -1441,17 +1528,16 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 		Src: src.Addr(), SrcPort: src.Port(),
 		Dst: dst.Addr(), DstPort: dst.Port(),
 		CanForward: l.canForward,
-		Cancel:     closer.Cancel,
+		Cancel:     closer.Cancel, Done: l.ctx.Done(),
 	}
 	answer := l.opts.Decide(q)
 	act := answer.action()
-	if act == ActionBlock || closer.canceled() {
+	if act == ActionBlock || closer.canceled() || l.isClosed() {
 		// Blocked, or the lists changed while the answer was on its way,
 		// and the connection was closed: it says no with a reset, so that
 		// the program of the machine reads "refused" at once (section
-		// 4.6).
+		// 4.6). Or the stack is being closed, and the answer says nothing.
 		closer.Cancel()
-		l.release(dst.Addr())
 		l.sayEnded(q)
 		return
 	}
@@ -1461,7 +1547,6 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 		if inAd || l.forbidden(dst.Addr()) {
 			l.limitedLog("forward: %s is in the network of the adapter; accept has nowhere to go", dst)
 			closer.Cancel()
-			l.release(dst.Addr())
 			l.sayEnded(q)
 			return
 		}
@@ -1470,7 +1555,6 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 		if !answer.Target.IsValid() || answer.Target.Port() == 0 || l.forbiddenForward(answer.Target.Addr()) {
 			l.limitedLog("forward: refusing forward target %s", answer.Target)
 			closer.Cancel()
-			l.release(dst.Addr())
 			l.sayEnded(q)
 			return
 		}
@@ -1480,11 +1564,10 @@ func (l *Local) acceptTCP(r *tcp.ForwarderRequest) {
 		return
 	default:
 		closer.Cancel()
-		l.release(dst.Addr())
 		l.sayEnded(q)
 		return
 	}
-	client := l.makeTCP(r, dst, closer)
+	client := l.makeTCP(r, closer)
 	if client == nil {
 		l.sayEnded(q)
 		return
@@ -1515,13 +1598,11 @@ func (l *Local) connectProcessTCP(r *tcp.ForwarderRequest, dst netip.AddrPort,
 	if !answer.Target.IsValid() || answer.Target.Addr().Unmap() != loopbackV4 ||
 		answer.Target.Port() == 0 || answer.VerifyListener == nil || answer.VerifyTCPPeer == nil {
 		closer.Cancel()
-		l.release(dst.Addr())
 		l.sayEnded(q)
 		return false
 	}
 	if !answer.VerifyListener() || closer.canceled() {
 		closer.Cancel()
-		l.release(dst.Addr())
 		l.sayEnded(q)
 		return false
 	}
@@ -1536,7 +1617,6 @@ func (l *Local) connectProcessTCP(r *tcp.ForwarderRequest, dst netip.AddrPort,
 			l.limitedLog("forward: could not reach CX listener %s: %v", answer.Target, err)
 		}
 		closer.Cancel()
-		l.release(dst.Addr())
 		l.sayEnded(q)
 		return false
 	}
@@ -1545,7 +1625,6 @@ func (l *Local) connectProcessTCP(r *tcp.ForwarderRequest, dst netip.AddrPort,
 		l.limitedLog("forward: refusing process to %s: port owner changed or not verified", answer.Target)
 		upstream.Close()
 		closer.Cancel()
-		l.release(dst.Addr())
 		l.sayEnded(q)
 		return false
 	}
@@ -1553,14 +1632,13 @@ func (l *Local) connectProcessTCP(r *tcp.ForwarderRequest, dst netip.AddrPort,
 	if closer.canceled() || !l.track(upstream) {
 		upstream.Close()
 		closer.Cancel()
-		l.release(dst.Addr())
 		l.sayEnded(q)
 		return false
 	}
 	if answer.OnProcess != nil {
 		answer.OnProcess(localPort)
 	}
-	client := l.makeTCP(r, dst, closer)
+	client := l.makeTCP(r, closer)
 	if client == nil {
 		l.untrack(upstream)
 		upstream.Close()
@@ -1609,9 +1687,9 @@ func localPortOf(addr net.Addr) (uint16, bool) {
 // it: the handshake and all that follow come to the socket, whether or not
 // the address is still the stack's. closer is what closes the connection
 // from outside, once it is made; nil is none. nil is the client when the
-// connection could not be made, and the request was completed then.
-func (l *Local) makeTCP(r *tcp.ForwarderRequest, dst netip.AddrPort,
-	closer *tcpCloser) *gonet.TCPConn {
+// connection could not be made, and the request was completed then. The
+// caller holds the address, and releases it after.
+func (l *Local) makeTCP(r *tcp.ForwarderRequest, closer *tcpCloser) *gonet.TCPConn {
 	// The request is this maker's from here on: whatever its handshake
 	// ends with, the maker completes it, and Cancel leaves it alone
 	// (R-Fixing-01). A connection that was cancelled before is refused
@@ -1619,20 +1697,22 @@ func (l *Local) makeTCP(r *tcp.ForwarderRequest, dst netip.AddrPort,
 	if closer != nil && !closer.claim() {
 		return nil
 	}
+	if !l.beginShaking() {
+		l.complete(r, false) // turned away: the stack is being closed
+		return nil
+	}
+	l.at(handshakeBegins)
 	var wq waiter.Queue
 	// This ends when the program has made the connection (three
 	// segments): the internet is dialed only for a connection that is
-	// made.
+	// made. Close of the stack ends it too (endHandshakes).
 	ep, err := r.CreateEndpoint(&wq)
-	// The socket is made for the address and keeps it: the handshake and
-	// all that follows come to the socket, whether or not the address is
-	// still the stack's.
-	l.release(dst.Addr())
+	l.endShaking()
 	if err != nil {
 		refuseRequest(l, r) // says no with a reset
 		return nil
 	}
-	r.Complete(false)
+	l.complete(r, false)
 	client := gonet.NewTCPConn(&wq, ep)
 	if closer != nil {
 		closer.made(client)
@@ -1644,6 +1724,60 @@ func (l *Local) makeTCP(r *tcp.ForwarderRequest, dst netip.AddrPort,
 		}
 	}
 	return client
+}
+
+// beginShaking counts a handshake that the stack makes, and says whether it
+// may be made: not once the stack is being closed. endShaking says that it
+// ended.
+func (l *Local) beginShaking() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return false
+	}
+	l.shaking++
+	return true
+}
+
+func (l *Local) endShaking() {
+	l.mu.Lock()
+	l.shaking--
+	l.mu.Unlock()
+	select {
+	case l.shaken <- struct{}{}:
+	default:
+	}
+}
+
+// shakingAgain is how soon the sockets of the stack are closed again for a
+// handshake that still goes on (endHandshakes).
+const shakingAgain = time.Millisecond
+
+// endHandshakes closes the sockets of the stack until no handshake is being
+// made, for Close: closed is said already, so none begins from here on.
+//
+// The stack sends its SYN-ACK again and again for two minutes when nobody
+// answers it, and nobody does once the adapter goes: a handshake that the
+// destruction of the stack does not see holds Close for all that time
+// (R-Fixing-25). It sees those that have their socket. One that was
+// counted and has none yet gets it a moment later, so the sockets are
+// looked at again until the last handshake ended.
+func (l *Local) endHandshakes() {
+	for {
+		l.mu.Lock()
+		shaking := l.shaking
+		l.mu.Unlock()
+		if shaking == 0 {
+			return
+		}
+		for _, ep := range l.st.RegisteredEndpoints() {
+			ep.Abort()
+		}
+		select {
+		case <-l.shaken:
+		case <-time.After(shakingAgain):
+		}
+	}
 }
 
 // pipe joins the connection of the program (the client end) to one to
@@ -1751,7 +1885,7 @@ func (l *Local) acceptUDP(r *udp.ForwarderRequest) bool {
 	id := r.ID()
 	dst, okDst := addrPort(id.LocalAddress, id.LocalPort)
 	src, okSrc := addrPort(id.RemoteAddress, id.RemotePort)
-	if !okDst || !okSrc || !l.enter() {
+	if !okDst || !okSrc || l.isClosed() || !l.enter() {
 		return true
 	}
 	if l.inAdapter(dst.Addr()) {
@@ -1798,23 +1932,19 @@ func (l *Local) acceptUDP(r *udp.ForwarderRequest) bool {
 // comes beyond is dropped; the queue of the endpoint holds what waits behind
 // them (section 4.5).
 func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
-	defer client.Close()
-	// The reader of the flow ends with the relay, whatever became of it:
-	// a send into kept with no receiver would hold a worker for good
-	// (R-Fixing-03).
-	flowDone := make(chan struct{})
-	defer close(flowDone)
-	// The reader of the flow, and what was decided of it. Until the
-	// answer is there, the reader keeps at most keptDatagrams of the
-	// datagrams in kept, and drops what comes beyond; after, it hands
-	// every one over, and waits when the relay is slower than the flow.
-	// It is nil for a stack that decides of nothing: the relay reads the
-	// client itself then, as it did before part 3.
+	f := newFlowOfUDP(l, client, src, dst)
+	// Both ends are closed however the relay ends, and the reader of the
+	// flow ends with them: the relay waits for it, so that nothing of the
+	// flow is left when its place and its address are given back.
+	defer func() {
+		f.end()
+		f.reader.Wait()
+	}()
+	// What the reader of the flow keeps while the question waits, and hands
+	// over after it. It is nil for a stack that decides of nothing: the
+	// relay reads the client itself then, as it did before part 3.
 	var (
 		kept      chan datagramOfFlow
-		decided   atomic.Bool
-		canceled  atomic.Bool
-		asked     Question
 		answer    Answer
 		target    = dst
 		isProcess bool
@@ -1824,51 +1954,36 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 		if l.opts.OpenPort == nil {
 			return
 		}
-		kept = make(chan datagramOfFlow, keptDatagrams)
-		l.workers.Add(1)
-		go func() {
-			defer l.workers.Done()
-			l.readFlow(client, kept, &decided, flowDone)
-		}()
-		cancelFlow := sync.OnceFunc(func() {
-			canceled.Store(true)
-			client.Close()
-		})
-		flowID := l.rememberUDPPort(dst.Port(), cancelFlow)
-		defer l.forgetUDPPort(dst.Port(), flowID)
-		asked = Question{
+		kept = f.keep()
+		asked := Question{
 			ID: l.ids.new(), Proto: ProtoUDP,
 			Src: src.Addr(), SrcPort: src.Port(),
 			Dst: dst.Addr(), DstPort: dst.Port(),
-			Cancel: cancelFlow,
+			Cancel: f.cancel, Done: l.ctx.Done(),
 		}
+		defer l.sayEnded(asked)
 		answer = l.opts.OpenPort(asked)
-		if answer.action() != ActionProcess || canceled.Load() {
-			l.sayEnded(asked)
+		if answer.action() != ActionProcess || f.over.Load() || l.isClosed() {
 			return
 		}
+		// The flow is of this opening of the port, and ends with it
+		// (ForgetUDPPort). One that closed while the answer was on its way
+		// is told by VerifyListener, which is asked below, after the flow
+		// is known here.
+		id := l.rememberUDPPort(answer.Opening, f.cancel)
+		defer l.forgetUDPFlow(answer.Opening, id)
 		target = answer.Target
 		isProcess = true
-		decided.Store(true)
-		defer l.sayEnded(asked)
 	} else if l.opts.Decide != nil {
-		kept = make(chan datagramOfFlow, keptDatagrams)
-		l.workers.Add(1)
-		go func() {
-			defer l.workers.Done()
-			l.readFlow(client, kept, &decided, flowDone)
-		}()
-
-		asked = Question{
+		kept = f.keep()
+		asked := Question{
 			ID: l.ids.new(), Proto: ProtoUDP,
 			Src: src.Addr(), SrcPort: src.Port(),
 			Dst: dst.Addr(), DstPort: dst.Port(),
 			CanForward: l.canForward,
-			Cancel: sync.OnceFunc(func() {
-				canceled.Store(true)
-				client.Close()
-			}),
+			Cancel:     f.cancel, Done: l.ctx.Done(),
 		}
+		defer l.sayEnded(asked)
 		// At most 64 flows wait (section 4.5). Without a place, the
 		// question is asked bounded, and is answered at once.
 		asked.Bounded = !l.beginUDPWait()
@@ -1876,21 +1991,16 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 		if !asked.Bounded {
 			l.endUDPWait()
 		}
-		act := answer.action()
-		if canceled.Load() || act == ActionBlock {
-			l.sayEnded(asked)
-			return // the close of the client ends the reader
+		if f.over.Load() || l.isClosed() {
+			return
 		}
-		switch act {
+		switch answer.action() {
 		case ActionAccept:
 			if inAd || l.forbidden(dst.Addr()) {
-				l.sayEnded(asked)
 				return
 			}
-			target = dst
 		case ActionForward:
 			if !answer.Target.IsValid() || answer.Target.Port() == 0 || l.forbiddenForward(answer.Target.Addr()) {
-				l.sayEnded(asked)
 				return
 			}
 			target = answer.Target
@@ -1898,14 +2008,12 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 			target = answer.Target
 			isProcess = true
 		default:
-			l.sayEnded(asked)
-			return
+			return // blocked
 		}
-		decided.Store(true)
-		defer l.sayEnded(asked)
 	} else if inAd {
 		return
 	}
+	f.decided.Store(true)
 
 	if isProcess {
 		if !target.IsValid() || target.Addr().Unmap() != loopbackV4 || target.Port() == 0 ||
@@ -1934,11 +2042,16 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 		l.limitedLog("forward: no socket for the UDP flow from %s to %s: %v", src, target, err)
 		return
 	}
+	// From here on the flow closes the socket, with its other end. Close of
+	// the stack closes it too.
+	if !f.use(backend) || !l.track(backend) {
+		return
+	}
+	defer l.untrack(backend)
 	if isProcess {
 		// Re-check ownership after opening the backend socket and before any
 		// datagram is sent, in case the UDP port changed owner (section 5.1).
-		if canceled.Load() || !answer.VerifyListener() {
-			backend.Close()
+		if !answer.VerifyListener() || f.over.Load() {
 			return
 		}
 		if answer.OnProcess != nil {
@@ -1947,43 +2060,36 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 			}
 		}
 	}
-	if !l.track(backend) {
-		return
-	}
-	defer l.untrack(backend)
-	defer backend.Close()
 
 	idle := udpIdle
 	if dst.Port() == 53 || target.Port() == 53 {
 		idle = dnsIdle
 	}
 	// A packet in either way starts the time anew.
-	timer := time.AfterFunc(idle, func() {
-		client.SetDeadline(time.Now())
-		backend.SetDeadline(time.Now())
-	})
+	timer := time.AfterFunc(idle, f.end)
 	defer timer.Stop()
 	extend := func() { timer.Reset(idle) }
 
 	to := net.UDPAddrFromAddrPort(target)
 	from := net.UDPAddrFromAddrPort(src)
-	done := make(chan struct{}, 2)
+	var ways sync.WaitGroup
+	ways.Add(2)
 	// Each way reads into a buffer of its own (S6-09): with one for both,
 	// what one way read could be written over by the other before it was
-	// sent. Each is small at first (see udpLeast).
+	// sent. Each is small at first (see udpLeast). The way that ends first
+	// ends the flow, and with it the other.
 	go func() {
-		defer func() {
-			backend.SetDeadline(time.Now())
-			done <- struct{}{}
-		}()
+		defer ways.Done()
+		defer f.end()
 		if kept == nil {
 			fromClient := datagrams{conn: client, buf: make([]byte, udpLeast)}
 			for {
 				data, _, err := fromClient.read()
 				if err != nil {
+					f.failed("reading what the program sends", err)
 					return
 				}
-				if _, err := backend.WriteTo(data, to); err != nil {
+				if !f.send(data, to) {
 					return
 				}
 				extend()
@@ -1994,29 +2100,25 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 		// was cancelled: the lists closed it, and what it had kept is
 		// not sent to the place it is no longer allowed (R-Fixing-05).
 		for dg := range kept {
-			if canceled.Load() {
-				return
-			}
 			if isProcess && !answer.VerifyListener() {
-				// Port changed owner mid-flow: stop sending immediately.
-				client.Close()
+				// The port is not the program's any more: the flow ends
+				// here, and that is no error.
 				return
 			}
-			if _, err := backend.WriteTo(dg.data, to); err != nil {
+			if !f.send(dg.data, to) {
 				return
 			}
 			extend()
 		}
 	}()
 	go func() {
-		defer func() {
-			client.SetDeadline(time.Now())
-			done <- struct{}{}
-		}()
+		defer ways.Done()
+		defer f.end()
 		fromInternet := datagrams{conn: backend, buf: make([]byte, udpLeast)}
 		for {
 			data, addr, err := fromInternet.read()
 			if err != nil {
+				f.failed("reading what comes back", err)
 				return
 			}
 			// Only what the flow was made to comes back.
@@ -2035,97 +2137,55 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 				return
 			}
 			if _, err := client.WriteTo(data, from); err != nil {
+				f.failed("giving the program what came back", err)
 				return
 			}
 			extend()
 		}
 	}()
-	<-done
-	<-done
+	ways.Wait()
 }
 
-// rememberUDPPort and forgetUDPPort keep and take the flows that came to
-// a port a CX program opened (R-Fixing-17): when the process of the
-// program ends, the engine says ForgetUDPPort, and every flow of that
-// port is ended, instead of going on to its replies after the port
-// changed owner.
-func (l *Local) rememberUDPPort(port uint16, cancel func()) uint64 {
+// rememberUDPPort and forgetUDPFlow keep and take the flows that came to
+// a port a CX program opened (R-Fixing-17), by the opening of the port
+// (Answer.Opening) and not by its number: the number may be another
+// program's a moment after it was closed, and the flows of the next opening
+// are not those of this one.
+func (l *Local) rememberUDPPort(opening uint64, cancel func()) uint64 {
 	l.openPortMu.Lock()
 	defer l.openPortMu.Unlock()
 	if l.openPortFlows == nil {
-		l.openPortFlows = map[uint16]map[uint64]func(){}
+		l.openPortFlows = map[uint64]map[uint64]func(){}
 	}
-	if l.openPortFlows[port] == nil {
-		l.openPortFlows[port] = map[uint64]func(){}
+	if l.openPortFlows[opening] == nil {
+		l.openPortFlows[opening] = map[uint64]func(){}
 	}
 	l.openPortFlow++
-	l.openPortFlows[port][l.openPortFlow] = cancel
+	l.openPortFlows[opening][l.openPortFlow] = cancel
 	return l.openPortFlow
 }
 
-func (l *Local) forgetUDPPort(port uint16, id uint64) {
+func (l *Local) forgetUDPFlow(opening, id uint64) {
 	l.openPortMu.Lock()
 	defer l.openPortMu.Unlock()
-	delete(l.openPortFlows[port], id)
-	if len(l.openPortFlows[port]) == 0 {
-		delete(l.openPortFlows, port)
+	delete(l.openPortFlows[opening], id)
+	if len(l.openPortFlows[opening]) == 0 {
+		delete(l.openPortFlows, opening)
 	}
 }
 
-// ForgetUDPPort ends every UDP flow that came to the open port of the
-// port, for the engine, when the process that opened the port ended. It
-// is what the Stack of the engine may be asked through (adapterStack).
-func (l *Local) ForgetUDPPort(port uint16) {
+// ForgetUDPPort ends every UDP flow that came to a port a CX program opened,
+// for the engine, when that opening ended: the program closed the port, or
+// its process ended. opening is the one that the engine gave the flows
+// (Answer.Opening). It is what the Stack of the engine may be asked through
+// (adapterStack).
+func (l *Local) ForgetUDPPort(opening uint64) {
 	l.openPortMu.Lock()
-	cancels := l.openPortFlows[port]
-	delete(l.openPortFlows, port)
+	cancels := l.openPortFlows[opening]
+	delete(l.openPortFlows, opening)
 	l.openPortMu.Unlock()
 	for _, cancel := range cancels {
-		if cancel != nil {
-			cancel()
-		}
-	}
-}
-
-// readFlow reads what the program sends into a flow of UDP, and hands it
-// over in kept. Until decided is said, it keeps at most what kept takes,
-// and drops what comes beyond; after, it waits for room, as the relay is
-// the one that takes then. It ends when the endpoint does, and kept is
-// closed with it.
-func (l *Local) readFlow(client *gonet.UDPConn, kept chan datagramOfFlow,
-	decided *atomic.Bool, done <-chan struct{}) {
-	buf := make([]byte, udpMost)
-	for {
-		n, addr, err := client.ReadFrom(buf)
-		if err != nil {
-			close(kept)
-			return
-		}
-		// The buffer of the read is used again: the datagram is copied.
-		data := make([]byte, n)
-		copy(data, buf[:n])
-		dg := datagramOfFlow{data: data, addr: addr}
-		if decided.Load() {
-			// The relay takes from kept; when it never starts (the flow
-			// was refused, or its socket failed), done says so here, so
-			// that this reader does not wait for a send that has no
-			// receiver, and holds a place of the workers for nothing
-			// (R-Fixing-03).
-			select {
-			case kept <- dg:
-			case <-done:
-				return
-			}
-			continue
-		}
-		select {
-		case kept <- dg:
-		case <-done:
-			return
-		default:
-			// What comes beyond the kept datagrams is dropped, while the
-			// question waits (section 4.5).
-		}
+		cancel()
 	}
 }
 
@@ -2155,13 +2215,20 @@ func (d *datagrams) read() ([]byte, net.Addr, error) {
 
 // Close ends the stack: every connection and flow, the stack, and the two
 // ways to and from the adapter. Then it closes the adapter. Nothing of the
-// stack runs after it (rule C3).
+// stack runs after it (rule C3), and it waits for nobody outside: who waits
+// for an answer is told that it is not waited for (Question.Done), and a
+// handshake that the other end does not answer is ended.
 func (l *Local) Close() error {
 	l.closeOnce.Do(func() {
+		// Who waits for an answer, for a dial or for room on the way to the
+		// adapter waits no more, and nothing new begins from here on.
 		l.cancel()
-		l.st.Destroy() // ends every socket of the stack, and with it every copy
 		l.mu.Lock()
 		l.closed = true
+		l.mu.Unlock()
+		l.endHandshakes()
+		l.st.Destroy() // ends every socket of the stack, and with it every copy
+		l.mu.Lock()
 		upstreams := make([]io.Closer, 0, len(l.upstreams))
 		for c := range l.upstreams {
 			upstreams = append(upstreams, c)
@@ -2177,6 +2244,7 @@ func (l *Local) Close() error {
 		l.closeErr = l.closeLists()
 	})
 	l.workers.Wait()
+	l.endEchoes() // no question of a ping is being asked any more
 	// The adapter was closed once, by pump or above: what that gave is
 	// what Close gives.
 	l.mu.Lock()
