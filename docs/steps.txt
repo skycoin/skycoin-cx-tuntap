@@ -1677,9 +1677,8 @@ The adapter ends in a program, and CX decides
            its first answer now.
            What did not run: the page in a browser under capture, the
            leak test with a capture of packets outside the machine,
-           and the kill switch with the server killed — each needs a
-           person at the console, and they are left to the owner and
-           the gates (the owner said so for this session). IPv6 under
+           and the kill switch with the server killed (they ran on
+           2026-12-15, below). IPv6 under
            capture (the pair has no way to the IPv6 internet). The
            window on the pair, and the pictures of the window: none
            was taken — the hub has a console session, but a window
@@ -1795,6 +1794,53 @@ The adapter ends in a program, and CX decides
              says), tools/check ended with "all checks passed", the
              module cache held no file after, and the program for this
              machine printed tuntap 0.0.0.
+           The runs of 2026-12-15 on the pair, with the program of
+           the commit 9ab38b1 (tuntap.exe a156f864), all on the
+           client, the hub as the other end and as the place of the
+           capture of packets; the capture never on on the hub. The
+           details and the times: docs/design/M-Fixing.md, 12.7.
+           - The task that unlocks was shown to work by itself with
+             the kill switch off and with it on, before any other
+             run, and was armed for every run under capture.
+           - A page in a browser under capture: Edge, started by a
+             task of the user in the session of the user, loaded
+             https://example.com/; conns has its three connections,
+             and the capture on the hub the same three, from the
+             address of the client.
+           - The leak test, 58.0 s from "capture on" to "capture
+             off" with the lock on: 380 packets to what conns has
+             with "allow", and 2 requests of ARP. Nothing of what
+             was sent around the adapter left, 300 marked datagrams
+             among it; the 30 that were sent before and after are
+             all in the capture.
+           - The server killed with the kill switch on: in the 36.4 s
+             until it was started again, one reset of TCP of 40 bytes
+             0.1 s after the kill, with which Windows ended a
+             connection of the dead program, and 2 requests of ARP.
+             The adapter was there again 21 s after the start: the
+             first try to make it fails while the old one is there.
+           - The program that decides stopped, and one with an
+             endless loop in its place: the connection that the first
+             accepted went on (298 lines there and back in 67 s); new
+             ones got the default after 2001 to 2070 ms, with
+             cx.ask_ms at 2000.
+           - Two files config.json of version 9, written by the
+             program of that version, one of a client and one of a
+             hub with three peers: the log says once what was left
+             out, and the lists and the instances are there, in the
+             program and in the file of version 14 that was saved.
+           - The tutorial from its first command to its last, from a
+             machine without tuntap to the uninstall. It was
+             corrected where the program says something else.
+           - The test of the order of the decision, 458 runs: none
+             failed.
+           What did not run: IPv6 to the internet under capture (the
+           pair has no way to it); Windows 11; a picture of the page
+           in the window of the browser (the screen of the virtual
+           machine shows the page white, with the capture off too).
+           At the end both machines are as they were, by hash, and
+           every task, rule, route, program and folder of the runs is
+           gone on both.
   [ ] R-Fixing
            Tech and code review of M-Fixing.
   [ ] S-Fixing

@@ -464,7 +464,10 @@ it. A ping has one entry too, and its requests and its answers are
 counted into it. The entry is there from the decision on: the first packet of the
 connection crossed before it, and is not counted; a packet that belongs
 to no connection that the stack took is counted nowhere; a later
-fragment has no port, and is counted nowhere. The entry stays as the
+fragment has no port, and is counted nowhere. So a new connection that
+the deny list names has no entry: the filter drops its packets (4.1),
+and the stack does not see them. The deny list is named in an entry when
+the lists changed and closed a connection that was open. The entry stays as the
 entry of every connection of the table does: it goes when nothing was
 seen of the connection for the timeout of the table. So a connection
 that was blocked is in the table for a while, and `conns` says who
@@ -2134,8 +2137,7 @@ the source tree, as in parts 1 to 3.
 
 **What did not run:** the page in a browser under capture, the leak
 test with a capture of packets outside the machine, and the kill
-switch with the server killed — each needs a person at the console,
-and they are left to the owner and the gates. IPv6 under capture (the
+switch with the server killed. They ran on 2026-12-15 (12.7). IPv6 under capture (the
 pair has no way to the IPv6 internet). The window on the pair, and the
 pictures of the window (12.5): no picture was taken. A hub of this
 build: the hub ran its program of before, and only the rule of the
@@ -2177,3 +2179,95 @@ Windows gives the whole table each time
 flow that a program processes, carries at most some 4700 datagrams a
 second one way, and on a machine with very many sockets about 180. For
 questions of DNS that is enough; for a stream it is not.
+
+**The runs on the pair.** The program was built from the ZIP file of the
+commit 9ab38b1, for windows/amd64: `tuntap.exe` has the SHA-256
+`a156f86455448b49aeaec3b730b30a35392c7941b8fc4ae2739cdc148642e9c1`.
+Everything ran on the client, a virtual machine on the hub with Windows
+10 (build 19045), in the network 192.168.71.0/24: the client is
+192.168.71.165, the hub 192.168.71.164. The capture was never on on the
+hub. The times are those of the client on 2026-12-15; its clock was
+1.57 s ahead of the one of the hub.
+
+The packets were captured on the hub with pktmon, at two places: at its
+Wi-Fi card, which carries what the client sends to the network, and at
+its IP stack, for what the client sends to the hub itself does not go
+over the card. Before and after each run the client sent 15 marked
+datagrams past tuntap, to the hub, to the gateway and to 1.1.1.1, and
+the capture had to show all of them: 30 of 30 in both runs below. So
+what is not in the capture was not sent.
+
+- **The task that unlocks**, as SYSTEM, for a set minute and for the
+  start of Windows. It was shown to work by itself with the kill switch
+  off (the client did not answer on SSH from 13:29:37 to 13:32:19) and
+  with it on (13:33:07 to 13:35:53), before any other run. It was armed
+  for every run under capture, and after each of them the machine
+  answered on SSH before the next one began.
+- **A page in a browser under capture** (13:39:21 to 13:40:05). Edge was
+  started by a task of the user in the session of the user, and opened
+  https://example.com/. The title of its window was "Example Domain", and
+  its log has the answer 200. `conns` had three connections to
+  172.66.147.243:443, `allow`, from 10.10.0.2, ports 54929, 54938 and
+  54959. The capture on the hub has the same three, from 192.168.71.165,
+  ports 54941, 54946 and 54960, each with the name example.com in its
+  first packet with data, and with the bytes that `conns` counted. In the
+  picture of the window the body of the page is white; it is the same
+  with the capture off, so it is the screen of the virtual machine. A
+  second Edge without a window drew the whole page under capture.
+- **The leak test** (13:52:54 to 13:53:52, with the lock on). In the 58.0
+  seconds from "capture on" to "capture off" the hub saw 382 packets of
+  the client: 380 of TCP, UDP and ping, every one to an address and a
+  port that `conns` has with `allow`, and 2 requests of ARP. In that time
+  pages were loaded, also by Edge, and these tried to leave around the
+  adapter, from the address of the card: two connections, three rows of
+  pings, 300 marked datagrams, a ping and a question of DNS by a route of
+  their own to 8.8.4.4, and pings of IPv6 to the hub and to every machine
+  of the link. None of them is in the capture.
+- **The kill switch** (13:54:22 to 13:55:33). The server was killed with
+  the switch on at 13:54:29.9, and was kept from starting. In the 36.4
+  seconds until it was started again the hub saw one packet of TCP, a
+  reset of 40 bytes 0.1 s after the kill, with which Windows ended a
+  connection that the dead program had open, and two requests of ARP.
+  Nothing is in it of the pages, the pings and the 360 marked datagrams
+  that were tried. After the start the adapter needed 21 s, and until
+  then nothing left but ARP: the first try to make it failed, for the
+  adapter of the dead program was still there ("Cannot create a file when
+  that file already exists"), and the next one, a second later, made it.
+  Then a page loaded again.
+- **The program that decides is put aside** (13:57:20 to 13:58:38, under
+  capture, with no rule that names the hub). `decide.cx` accepted a
+  connection to a server on the hub, 192.168.71.164:443, which sends back
+  every line. The client sent a line every 200 ms. The program was
+  stopped at 13:57:29, and an endless loop was started in its place at
+  13:57:34, which used one processor. The connection went on: 298 lines
+  went there and back in 67 s, the slowest in 104 ms, and the hub has
+  them on one connection. While no program ran, a new connection got the
+  default, "deny", in 0.5 to 10 ms. While the endless loop was asked, 20
+  tries of new connections got it after 2001 to 2070 ms, 2006 ms on
+  average, with `cx.ask_ms` at 2000. Windows tries four times, so the
+  program of the machine read "refused" after 9.5 s.
+- **A `config.json` of version 9**, written by the program of the commit
+  f30e26f, the last one of that version. The first began as the file that
+  the client had: the role client, one peer, three rules in the allow
+  list, one in the deny list, and a CX instance that starts with the
+  server. The second began as the file of the hub: the role hub, three
+  peers, two rules and one, and two CX instances. The log said once, at
+  the first start, what was left out: "role ("hub"), port (51820),
+  transport ("wireguard"), peers (3), "remote" of 2 CX instances". The
+  lists and the instances were there, the one with autostart ran, and the
+  file that was saved is of version 14, with the lists and the instances
+  and nothing of the rest. The next start said nothing of it.
+- **The tutorial**, from its first command to its last, on the client
+  with tuntap taken off before: install, the lists, the capture, the kill
+  switch, the window, each of the CX programs, uninstall. Every command
+  did what the tutorial says. What was corrected in it: what `conns`
+  shows of a connection that the deny list names, the "(run)" in the list
+  of the instances, the two seconds until a program reads "refused", and
+  the programs of `cx run` that stay in the list until they are removed.
+- **The test of the order of the decision**, as it is now: 458 runs on
+  the client, 200 at one processor and 258 at two, and none failed.
+
+**What did not run:** IPv6 to the internet under capture, for the pair
+has no way to it; Windows 11; a picture of the page in the window of the
+browser, which needs a screen that is not the one of this virtual
+machine.

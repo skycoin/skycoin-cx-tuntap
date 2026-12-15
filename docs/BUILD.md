@@ -421,9 +421,8 @@ when they are given, a protocol and a port: `10.0.0.0/8 tcp 443`, or
 `0.0.0.0/0 udp 6881-6999` for a row of ports. `allow add` and `deny
 add` give the rule to the filter at once and save it in `config.json`;
 `allow remove` and `deny remove` take it away in the same way. `conns`
-shows what passed and what the filter dropped, and who decided of a
-connection: a rule of the lists, the default, or the name of the CX
-instance; and, for a connection that was forwarded or processed, or
+shows the connections that were decided, and who decided: the lists,
+the default, or the name of the CX instance; and, for a connection that was forwarded or processed, or
 that came to a port a program opened, where it went. See "The lists"
 and "CX programs".
 
@@ -752,13 +751,18 @@ the filter keeps what it had. While the adapter is down there is no
 filter: a change goes into `config.json` only, `status` shows it, and
 `up` applies it.
 
-`tuntap conns` shows what the filter saw: whether the packets passed or
-were dropped and who said so, the addresses and ports, when a packet was
-seen first and last, and how many there were. A connection that was
-decided is one entry for both directions: it says who began it, and
-counts the packets of both. A packet that belongs to no connection, as
-one that was dropped before it was decided, is counted by its own
-direction. The entry seen last comes first. The table holds at
+`tuntap conns` shows the connections that were decided: whether each
+passed or not and who said so, the addresses and ports, when a packet was
+seen first and last, and how many there were. A connection is one entry
+for both directions: it says who began it, and counts the packets of
+both. `deny` without a name behind it is a connection that was open when
+the lists changed, and that they closed. `deny (allow)` is one that the
+allow list names and that has nowhere to go: an address of the network
+of the adapter at which no program answers. Two things have no entry. A new
+connection that a rule of the deny list names is dropped before there is
+anything to decide: `tuntap deny list` shows the rule. And a packet that
+belongs to no connection, as one to a multicast group, goes nowhere and
+is counted nowhere. The entry seen last comes first. The table holds at
 most 4096 entries, and an entry goes when nothing was seen of it for
 ten minutes. It is empty after every `up`. It holds addresses, ports
 and counts, never the contents of a packet, and none of it is in the
@@ -766,10 +770,9 @@ log.
 
 Windows sends packets of its own into the adapter: to resolve names
 (LLMNR, UDP 5355) and to say which multicast groups it is in (IGMP, and
-MLD of IPv6). Under the default deny `conns` shows them as dropped.
-That is the filter at work, and not a fault. What has to be allowed
-for IPv6, whose neighbour discovery is among them, is not decided: the
-runs of 2026-12-13 were of IPv4.
+MLD of IPv6). They go nowhere, whatever the lists say, and `conns` does
+not show them. What has to be allowed for IPv6, whose neighbour
+discovery is among them, is not decided: the runs were of IPv4.
 
 **Windows Firewall and the adapter.** Windows Firewall counts the
 adapter `tuntap` as a network of the Public profile, and lets nothing
@@ -1013,8 +1016,7 @@ gets the default of the lists. The time limit is `cx.ask_ms` of
 `config.json`: 2 seconds, from 100 ms to 10 s. After it, and when no
 instance decides, or its questions are full, the connection gets the
 default too. The deny list is asked first, and stands over every
-answer. `tuntap conns` says who decided: `allow`, `deny`, `default`,
-or the name of the instance, and where a forwarded or processed
+answer. `tuntap conns` says who decided, and where a forwarded or processed
 connection went.
 
 The example `examples/decide.cx` decides by the port: a ping, a name
@@ -1098,8 +1100,9 @@ The first lines after a start say how things are: the adapter up or
 down. What is open already is not told again. After that a line comes
 for each change, up to a second after the fact. A connection is what
 `tuntap conns` shows: a line names addresses and ports, and never what
-was in a packet. A port is 0 where the protocol has none. The server
-does not wait for a program: one that reads too slowly loses lines,
+was in a packet. A port is 0 where the protocol has none.
+`<verdict>` is who decided: `allow`, `deny`, `default`, or the name of
+the instance. The server does not wait for a program: one that reads too slowly loses lines,
 and reads `event lost <n>` where they are missing. A stop is the end
 of the input, which `os.InputLineRead` gives as -1.
 
@@ -1614,10 +1617,10 @@ it brings the adapter up, which is what both asked for: ask `status`.
 **"Request timed out." from a ping or a connection that goes through
 the adapter, while `status` shows it up.** Two things drop a packet
 without a word: the lists of the filter and Windows Firewall. `tuntap
-conns` says which. An entry with `deny`: the filter drops the
-address, since it is in the deny list, or in neither list while the
-default is "deny". `tuntap status` shows the lists, and
-`tuntap allow add <rule>` lets the address pass. An entry with `allow`
+conns` says which. An entry with `deny (default)`: the address is in
+neither list, and the default is "deny"; `tuntap allow add <rule>` lets
+it pass. No entry: a rule of the deny list may name it, and
+`tuntap status` shows the lists. An entry with `allow`
 and no answer: Windows Firewall did not let the answer come in. The
 rule `tuntap tunnel` could not be made, and `status` shows a warning
 (next entry); or a block rule stops it; or the rule `tuntap tunnel` is

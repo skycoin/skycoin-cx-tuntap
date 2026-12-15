@@ -213,13 +213,17 @@ Now the rule of part 4 does what it says. Put it on, and a page over
     tuntap deny add 0.0.0.0/0 tcp 80
     tuntap deny remove 0.0.0.0/0 tcp 80
 
-**What passed, and what was dropped, and who decided.** `tuntap conns`
+**What was decided of a connection, and who decided.** `tuntap conns`
 shows it, the newest first: the addresses, the ports, when a packet
 was seen first and last, and how many there were. Never what was in a
-packet. The first column is the verdict, `allow` or `deny`. Alone, it
-is the one of the list with that name. When somebody else decided, the
-name is behind it: `deny (default)` for the default of `config.json`,
-and `allow (decide)` for the CX instance `decide` (part 9). For a
+packet. The first column is the verdict, `allow` or `deny`. `allow`
+alone is the allow list. When somebody else decided, the name is behind
+it: `deny (default)` for the default of `config.json`, and
+`allow (decide)` for the CX instance `decide` (part 9). `deny` alone is
+a connection that was open when the lists changed, and that they
+closed. The page over `http://` that did not load has no line: what a
+rule of the deny list names is dropped before there is a connection to
+decide, and `tuntap deny list` shows the rule. For a
 connection that was forwarded or processed, or that came to a port a
 program opened, the column of the destination says where it went, as
 `192.168.1.138:8099 -> 127.0.0.1:7007`.
@@ -304,7 +308,12 @@ Run one once, and read what it printed:
 
     Hello World!
 
-A run is named after its file. To keep a program, save it as an
+A run is named after its file, and stays in `tuntap cx list` when it
+has ended, until it is taken away:
+
+    tuntap cx remove hello
+
+To keep a program, save it as an
 instance with a name. An instance is in `config.json`, and it can
 start with the service and start again after a failure:
 
@@ -348,20 +357,22 @@ something to decide:
     tuntap cx list
 
     CX instances: 1
-    Name     State    Process   Since   Autostart  Restart  File
-    decide   running  pid 1234  2s ago  no         never    examples/decide.cx
-                                                        decides of the connections the lists do not name
-                                                        control decide
+    Name    State    Process   Since   Autostart  Restart  File
+    decide  running  pid 1234  2s ago  no         never    examples/decide.cx (run)
+                                                           decides of the connections the lists do not name
+                                                           control decide
 
 `tuntap status` says `Decides: decide`. A page loads (the program
-accepted it), a connection to another port is refused at once, and
-`tuntap conns` says who decided:
+accepted it), and a connection to another port is refused. Each try of
+it is refused at once, but Windows tries again some times before it
+tells the program, so that takes about two seconds. `tuntap conns` says
+who decided:
 
     tuntap conns
 
     Verdict         Dir  Protocol  Source            Destination              First seen  Last seen  Packets  Bytes
     allow (decide)  out  tcp       10.10.0.2:52970   104.20.23.154:443        1s ago      now        10       837 B
-    deny (decide)   out  tcp       10.10.0.2:53000   192.0.2.9:25             4s ago      2s ago     6        276 B
+    deny (decide)   out  tcp       10.10.0.2:53000   192.0.2.9:25             4s ago      2s ago     9        408 B
 
 The deny list stands over the program: with
 `tuntap deny add 0.0.0.0/0 tcp 80` on, a page over plain HTTP does not
@@ -481,7 +492,7 @@ It prints `waiting for events`, and then a line for each event:
 | Kind | The program is told |
 |------|---------------------|
 | `tunnel` | `event tunnel up` or `event tunnel down`, for the adapter |
-| `conns` | `event conn open ...` and `event conn close ...`, for a connection that is first seen, or is gone: the verdict, the direction, the protocol, and the two ends with their ports, as `event conn open allow out tcp 10.10.0.2 52970 104.20.23.154 443`. Never what was in a packet |
+| `conns` | `event conn open ...` and `event conn close ...`, for a connection that is first seen, or is gone: who decided (`allow`, `deny`, `default`, or the name of the instance), the direction, the protocol, and the two ends with their ports, as `event conn open allow out tcp 10.10.0.2 52970 104.20.23.154 443`. Never what was in a packet |
 
 A program that is started is first told how things are: the adapter
 up or down. What is open already is not told again. The lines come up
@@ -491,6 +502,7 @@ program that reads too slowly loses lines: it reads
 
     tuntap cx logs events
     tuntap cx stop events
+    tuntap cx remove events
 
 Manual: [CX programs](BUILD.md#cx-programs), "A program that is told
 what happens".
@@ -531,7 +543,10 @@ part 4 of the tutorial:
 
     0.0.0.0/0 tcp 80
 
-Take the rule away with `tuntap deny remove 0.0.0.0/0 tcp 80`.
+Take the rule and the program away:
+
+    tuntap deny remove 0.0.0.0/0 tcp 80
+    tuntap cx remove control
 
 Events and control together make a program that watches the traffic
 and decides who may pass. Give a word as you would give the command:
@@ -571,7 +586,7 @@ store of Windows, since another program may use it.
 | `The tuntap service is not running` | `tuntap service start`, or `tuntap install` when it was never installed. |
 | No answer to a command in PowerShell | End the command with `\| Out-Host`. |
 | `tuntap status` shows an error of `config.json` | The file has a mistake, and the message names it. Correct it, then `tuntap up`. |
-| A page does not load under capture | The lists. `tuntap conns` shows the connection with `deny` where it is dropped; `tuntap allow add <rule>` there, or change the default in `config.json`. |
+| A page does not load under capture | The lists. `tuntap conns` shows the connection with `deny (default)`, or with the name of the instance that refused it: `tuntap allow add <rule>`, or change the default in `config.json`. A connection without a line may be one that a rule of `tuntap deny list` names. |
 | `wintun.dll was not found` | The file must be next to `tuntap.exe`: copy it from the build output. |
 | The network is gone under the capture | At the keyboard of the machine: `tuntap capture off`. When the service does not run: `tuntap kill-switch off`, then `tuntap down`. |
 

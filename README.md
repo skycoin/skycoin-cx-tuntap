@@ -52,8 +52,8 @@ needed, and from then on no internet connection.
   over the allow list, and a connection in neither gets the default,
   which is "deny": a new installation passes nothing until an
   administrator allows something. A change from the command line holds
-  at once and is saved. `tuntap conns` shows what passed and what was
-  dropped.
+  at once and is saved. `tuntap conns` shows what was decided of each
+  connection, and who decided.
 - **The network lock and the kill switch.** While the capture is on,
   a network lock in the Windows Filtering Platform stops what would go
   around the adapter, and lets the program itself through, to send on
@@ -218,7 +218,7 @@ Every command needs the rights of an administrator.
 | `tuntap up`, `tuntap down` | Bring the adapter up, take it down |
 | `tuntap allow list`, `allow add`, `allow remove` | What may pass |
 | `tuntap deny list`, `deny add`, `deny remove` | What may not; it wins over the allow list |
-| `tuntap conns [-json]` | What passed and what was dropped |
+| `tuntap conns [-json]` | The connections: what was decided of each, and who decided |
 | `tuntap capture [on\|off]` | The capture of the traffic of the machine |
 | `tuntap kill-switch [on\|off]` | The kill switch of the capture |
 | `tuntap cx ...` | The CX programs: see below |
