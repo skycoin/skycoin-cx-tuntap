@@ -2104,7 +2104,10 @@ port, and the sheet "This machine" with the row of the capture. None
 was taken in the runs of part 5 (12.6): the hub has a console session,
 but a window cannot be started in it from the SSH session, and the
 guest control of VirtualBox is for the client, not the hub. Which
-pictures are missing is in docs/steps.txt.
+pictures are missing is in docs/steps.txt. They were taken on
+2026-12-16, at the end of M-Fixing: on the client, without capture, in
+the session of its desktop, and docs/USING.md shows them. The window
+while the capture is on is in no picture.
 
 Part 5 was coded after that, and run on the pair (12.6). What the
 coding changed, or what it needed settled:

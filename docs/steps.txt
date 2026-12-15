@@ -1879,6 +1879,39 @@ The adapter ends in a program, and CX decides
            every task, program and folder of the runs is gone.
            2026-12-16: M-Fixing is closed. R-Fixing and S-Fixing
            passed, both with the commit 8a1efef.
+           The pictures, the same day: 17 pictures in docs/images/,
+           of the window (each tab, the check of an address, the
+           forms, the menu, the sheet "This machine", the box that
+           asks before a change), of its command line (Ctrl+K) and of
+           the terminal. The README shows three of them, the
+           tutorial one, and docs/USING.md all of them, with what to
+           do in each. They were taken on the client of the test
+           pair, in the session of its desktop, with the adapter up
+           and the capture off: of the window of tuntap alone, and of
+           one PowerShell window that the helper opened and closed.
+           Not in a picture: the window while the capture is on (the
+           sheet "This machine" with the DNS servers and the kill
+           switch, and the traffic of the whole machine). That needs
+           a run that locks the client, and none was made for the
+           pictures.
+           Two faults of the page of a program were seen in the
+           pictures and fixed, with a test: an open port read
+           "tcp:8080-&gt;7007" for "tcp:8080->7007", and the note of
+           the program that decides ended with two full stops. The
+           pictures are of the build with the fix.
+           Seen while the pictures were taken, and not changed: the
+           check of an address and the hint of the sheet of a rule
+           read the network of a rule alone, so a rule with a
+           protocol is named for every address of its network
+           (docs/USING.md says so); a flow of UDP that the program
+           blocked at its first datagram has 0 packets in "conns";
+           examples/decide.cx reads the line that tuntap answers to a
+           refused answer as a question, and answers it with "block".
+           These three are open.
+           At the end the client is as it was, by hash (tuntap.exe
+           4f198584, config.json c302217b), the service stopped, and
+           the task, the programs and the folder of the pictures are
+           gone. The hub was not touched.
   [x] R-Fixing
            Tech and code review of M-Fixing.
            2026-12-15: passed, with the commit 8a1efef. Open, both

@@ -271,8 +271,10 @@ adapter is in the tray.
 
 Closing the window does not stop the adapter: the service runs on.
 
-Each tab, each form and the command line of the window are described in
-[`USING.md`](USING.md).
+<img src="images/window-lists.png" width="340" alt="The window of tuntap: the adapter is up, and the tab Lists shows the check of an address, the deny list and the allow list">
+
+Each tab, each form and the command line of the window are shown in
+pictures in [`USING.md`](USING.md).
 
 Manual: [The program of the tray](BUILD.md#the-program-of-the-tray).
 

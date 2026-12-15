@@ -276,8 +276,8 @@ adapter, the network lock and the kill switch (part 2). M-Fixing ends
 the connections of the machine in the program itself: the stack behind
 the adapter takes what a program sends, decides by the lists, and
 sends what passes on by the network card; a rule of the lists says a
-protocol and a port (parts 1 and 2). See "Full-tunnel mode and the
-kill switch", `docs/design/M6-one-program.md`,
+protocol and a port (parts 1 and 2). See "The capture, and the kill
+switch", `docs/design/M6-one-program.md`,
 `docs/design/M6-all-traffic.md` and `docs/design/M-Fixing.md`.
 macOS (M7) and Linux (M9) do not run yet; the program says so.
 
@@ -1189,8 +1189,9 @@ The design of the events and of the control is in
 
 Everything of M-Fixing is built; what is in this manual is what the
 program does today. The pictures of the window as it is now (each tab,
-the forms, the menus) are to be taken again on a machine with a
-desktop. The design is in `docs/design/M-Fixing.md`.
+the forms, the menu) are in [`USING.md`](USING.md). They are of a
+machine whose traffic is not captured: the window while the capture is
+on is in no picture yet. The design is in `docs/design/M-Fixing.md`.
 
 ### The program of the tray
 

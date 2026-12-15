@@ -13,10 +13,9 @@ Everything needs the rights of an administrator. Nothing in the window
 is done in another way than by a command: every form shows the command
 that it runs, so the window also teaches the commands.
 
-The picture here was taken on 2026-12-12 on Windows 10. The other
-pictures were taken out on 2026-12-13, with M-Fixing, part 6: they showed
-the window as it was while tuntap still had a tunnel between machines.
-They are to be taken again with the window as it is now.
+The pictures were taken on 2026-12-16 on Windows 10. The adapter is up,
+and the traffic of the machine is not captured: the connections in the
+pictures are those of the network of the adapter (`10.10.0.0/24`).
 
 - [1. The window](#1-the-window)
 - [2. The command line of the window](#2-the-command-line-of-the-window)
@@ -39,38 +38,73 @@ Under the sign are three tabs.
 
 ### Lists
 
+<img src="images/window-lists.png" width="340" alt="The window of tuntap: the adapter is up, and the tab Lists shows the check of an address, the deny list with one address and one rule with a protocol and a port, and the allow list with one network">
+
 The tab shows the three things that decide for a connection, in the
 order in which they are asked: the deny list, the allow list, and the
 default for everything else. Each list has "Add".
 
+The default is at the end of the tab. When a CX program that decides
+runs, it is asked of a connection that neither list names, and the
+default is for what it does not answer.
+
+<img src="images/window-lists-default.png" width="340" alt="The end of the tab Lists: under the allow list, Everything else is dropped, the default, set in config.json">
+
 **Check an address.** Type an address at the top of the tab, and the
 window says which rule decides for it.
 
+<img src="images/window-check.png" width="340" alt="Check an address: 10.10.0.9 is dropped by the rule 10.10.0.9/32 of the deny list, and deny wins over allow">
+
+The check is of the address alone. A rule that says a protocol and a
+port is named for every address of its network, and holds for that
+protocol and that port alone: with `0.0.0.0/0 tcp 80` in the deny list,
+the check says of every address that this rule drops it.
+
 **Add a rule.** Choose "Allow" or "Deny", and give one address or a
-network, and, when you want, a protocol and a port. The rule applies
+network, and, when you want, a protocol and a port. The port is the
+one at the other end of a connection: one port, as `80`, or a row of
+ports, as `6881-6999`. A rule of `icmp` says no port. The rule applies
 at once and is saved.
+
+**More for one rule:** right-click its line, or click its "...". The
+menu has "Copy", "Move to the allow list" (or to the deny list), and
+"Take it out...".
+
+<img src="images/window-add-rule.png" width="340" alt="The form Add a rule: Deny is chosen, with the network 0.0.0.0/0, the protocol tcp and the port 80, and under it the command tuntap deny add 0.0.0.0/0 tcp 80">
 
 ### Traffic
 
-Each entry is one connection that was decided: the address at the other end, the
-protocol and the port, in or out, the packets and the bytes, and when
-it was last seen. A blue arrow is traffic that passed, a red sign is
-traffic that was dropped. "All", "Passed" and "Dropped" choose what is
-shown; the glass searches, and the two bars pause the table. An entry
-that was dropped has "Allow..." to let its address pass. When a rule of
-the deny list drops it, no rule of the allow list helps, and the entry
-has "Take rule out..." in its place, which takes that rule out of the
-deny list. An entry goes after 10 minutes without a packet.
+<img src="images/window-traffic.png" width="340" alt="The tab Traffic: two connections to the port 8080 at the address of tuntap passed, decided by the program opener, and went to 127.0.0.1:64816; two connections to 10.10.0.7 were dropped, decided by the program decide; one to 10.10.0.9 was dropped by the deny list">
 
-Who decided is said with the entry: the allow list (`allow`), the
-deny list (`deny`), the default, or the name of the CX instance that
-decided or opened the port. `deny` is a new connection that a rule of
-the deny list names, with every packet of it that was dropped, or one
-that was open when the lists changed, and that they closed. Where a
-forwarded or processed connection went, or where a connection to an open
-port went, is said after the destination, as `→ 192.0.2.7:8443`.
+Each entry is one connection that was decided: the address at the other
+end, the protocol and the port, in or out, the packets and the bytes,
+and when it was last seen. A blue arrow is traffic that passed, a red
+sign is traffic that was dropped. "All", "Passed" and "Dropped" choose
+what is shown; the glass searches, and the two bars pause the table. An
+entry that was dropped shows "Allow..." when the mouse is over it, to
+let its address pass. When a rule of the deny list drops it, no rule of
+the allow list helps, and the entry has "Take rule out..." in its place,
+which takes that rule out of the deny list. An entry goes after 10
+minutes without a packet.
+
+**More for one entry:** right-click it, or click its "...". The menu
+has the same change for the address ("Deny ..." for an entry that
+passed), "Check in the lists" and "Copy address", and it says both ends
+of the connection and when it was first seen.
+
+When a CX instance decided, or opened the port, the entry says so:
+"decided by decide". An entry without these words was decided by the
+lists: by the allow list when it passed, by the deny list or by the
+default when it was dropped. `tuntap conns` says which of them (section
+3). A connection that a rule of the deny list names has an entry, with
+every packet of it that was dropped; so has one that was open when the
+lists changed, and that they closed. Where a forwarded or processed
+connection went, or where a connection to an open port went, is said
+after the destination, as `→ 192.0.2.7:8443`.
 
 ### Programs
+
+<img src="images/window-programs.png" width="340" alt="The tab Programs: four CX programs; decide, opener and watch are running, each with its file and its process, and hello has ended with the code 0">
 
 The tab lists the CX programs that are saved on this machine, each with
 its state. "Add" saves a program, and "Run once" runs one without
@@ -84,30 +118,40 @@ and open network connections, and whether it starts with the service.
 Two options are given only at a command line (the one of the window,
 or the terminal): `-events`, and `-control`.
 
-Under a program the page says what it may do for as long as it runs,
-as `tuntap cx list` says it: the words of the control by what they
-mean — it decides of the connections, it may forward, it may be the
-end of a connection, it may open ports — the ports it has open at the
-address of tuntap, as `tcp:8080->7007`, and the events it is told of.
-
 **A click on a program** opens its log, with "Stop", "Restart" and
 "Follow". A right-click on it has "Stop" or "Start", "Restart", "Show
 the log" and "Remove".
 
+<img src="images/window-program-log.png" width="340" alt="The log of the program opener, with Stop, Restart and Follow; under the log, what the program may do: it may use the net library, it has the port tcp:8080->64816 open at the address of tuntap, and it may ask tuntap to open ports; and the command tuntap cx logs opener">
+
+Under the log the page says what the program may do for as long as it
+runs, as `tuntap cx list` says it: the words of the control by what
+they mean — it decides of the connections, it may forward, it may be
+the end of a connection, it may open ports — the ports it has open at
+the address of tuntap, as `tcp:8080->7007`, and the events it is told
+of.
+
 ### The menu "..."
+
+<img src="images/window-menu.png" width="340" alt="The menu of the window: This machine, Copy my address, Open config.json, Open the CX folder, Keep open as a window, Start at sign-in, About tuntap, Quit tuntap">
 
 "..." at the top has the rest: the details of this machine and its
 address, `config.json` and the folder of the CX programs, "Keep open as
 a window" (the window then stays open and has a button in the taskbar),
-"Start at sign-in", and "Quit tuntap". Quitting ends the window only:
-the service and the adapter keep running.
+"Start at sign-in", "About tuntap" with the version, and "Quit tuntap".
+Quitting ends the window only: the service and the adapter keep
+running.
 
 "This machine..." shows what tuntap is on this machine: its address on
-the adapter, the adapter and the version. It has the capture of the
-traffic of the machine, with a button that turns it; under the capture
-it has also the DNS servers of the adapter and the kill switch, with a
-button that turns it. Like every change of the window, the capture is
-asked about in the box first.
+the adapter, the network of the adapter, the adapter and the version.
+It has the capture of the traffic of the machine, with a button that
+turns it. While the capture is on, the sheet has also the DNS servers
+of the adapter, when `config.json` names some, and the kill switch,
+with a button that turns it. The picture is of a machine whose traffic
+is not captured. Like every change of the window, the capture is asked
+about in the box first.
+
+<img src="images/window-machine.png" width="340" alt="The sheet This machine: address 10.10.0.2, network 10.10.0.0/24, adapter tuntap with MTU 1420, the capture off with the button Turn on, the version, and under it the command tuntap status">
 
 ### Before a change, tuntap asks
 
@@ -115,6 +159,8 @@ When the window is about to change something, a box of Windows comes
 first: "tuntap asks before a change", with the command that would run.
 "Yes" makes the change, "No" does not. What only shows something is not
 asked about. Answer "No" to a change that you did not ask for.
+
+<img src="images/window-ask.png" width="340" alt="The box tuntap asks before a change: the window of tuntap asks for the change tuntap allow add 10.10.0.7, with Yes and No">
 
 A line that is no command, as a mistyped word, is not asked about
 either: the window says how the command is used, as a terminal does.
@@ -128,13 +174,19 @@ Under the tabs is a line that says "Type a command". Click it, or press
 `Ctrl+K`. It is the command palette of the window: every command of the
 terminal, typed inside the window.
 
+<img src="images/palette-commands.png" width="340" alt="The command line of the window, open: the list of the commands of tuntap, each with what it does: status, up, down, capture, allow list, allow add, allow remove, deny list, deny add, deny remove">
+
 - **It lists the commands,** each with its options and with what it
   does. This is also the quickest way to see what tuntap can do.
 - **Type, and the list gets shorter.** The arrow keys choose a command,
   Tab fills it in, and Enter runs it.
 
+  <img src="images/palette.png" width="340" alt="The word capture is typed, and the list shows the command capture alone, with what it does">
+
 - **The answer is shown above the list,** word for word as the terminal
   would print it.
+
+  <img src="images/palette-answer.png" width="340" alt="The command capture was run, and its answer is shown above the list: the traffic of the machine is not captured">
 
 - **The commands are those of the terminal** without the word `tuntap`:
   `allow add 10.10.0.7`, `cx start worker`, `status`.
@@ -149,6 +201,8 @@ window: the service, the adapter, the lists, the traffic and the CX
 programs. A machine without a desktop and a script need nothing else.
 
     tuntap <command>
+
+<img src="images/cli-help.png" width="760" alt="tuntap help in PowerShell, its first page: the usage, the commands of the service, and status, up, down, allow and deny with their options">
 
 `tuntap help` prints every command with its options. These are the main
 ones:
@@ -169,13 +223,17 @@ ones:
 
 The lists and the tables have `-json`, for a script.
 
+<img src="images/cli-status.png" width="760" alt="Three commands in PowerShell: tuntap status, with the lists, Capture off and Decides decide; tuntap deny list; and tuntap conns, with what was decided of each connection and who decided">
+
+<img src="images/cli-commands.png" width="760" alt="Two commands in PowerShell: tuntap cx list, with four instances and what each may do, and tuntap cx logs opener, the log of one program">
+
 **How to type a command.** The terminal must run as administrator.
 `tuntap.exe` has no console of its own, so that a double-click opens no
 black window. For the terminal this means:
 
 - In PowerShell, end a command with `| Out-Host`, as in `tuntap status
   | Out-Host`. PowerShell then waits for the answer, and `$LASTEXITCODE`
-  has the exit code.
+  has the exit code. `tuntap help | more` shows the help page by page.
 - In cmd the answer is on the screen, and the prompt comes back before
   it. `start /wait tuntap up` waits, and gives the exit code.
 

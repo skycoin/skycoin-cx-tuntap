@@ -94,15 +94,17 @@ they ask the same service.
 <table>
 <tr>
 <td width="50%" align="center" valign="top">
-<img src="docs/images/window-add-program.png" width="300" alt="A form of the window of tuntap: Add a CX program"><br>
-<b>1. The window.</b> In the tray, with buttons and forms: the state of the adapter, the lists, the traffic and the CX programs. The picture shows one of its forms.
+<img src="docs/images/window-traffic.png" width="330" alt="The window of tuntap: the adapter is up, and the tab Traffic shows connections that passed and connections that were dropped, with the CX program that decided of each"><br>
+<b>1. The window.</b> In the tray, with buttons and forms: the state of the adapter, the lists, the traffic and the CX programs.
 </td>
-<td width="50%" align="center" valign="middle">
+<td width="50%" align="center" valign="top">
+<img src="docs/images/palette-commands.png" width="330" alt="The command line of the window, open: the list of the commands of tuntap, each with what it does"><br>
 <b>2. The command line of the window.</b> Press <code>Ctrl+K</code> and type a command inside the window. It lists every command and shows the answer.
 </td>
 </tr>
 <tr>
 <td colspan="2" align="center">
+<img src="docs/images/cli-help.png" width="720" alt="tuntap help in PowerShell, its first page: the usage, the commands of the service, and status, up, down, allow and deny with their options"><br>
 <b>3. The terminal.</b> <code>tuntap &lt;command&gt;</code> in a command prompt, in PowerShell or in a script.
 </td>
 </tr>
