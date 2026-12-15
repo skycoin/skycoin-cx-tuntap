@@ -446,3 +446,43 @@ func mustRule(text string) Rule {
 	}
 	return Rule(r)
 }
+
+// FuzzParseConfig: whatever the bytes of a file, ParseConfig either reads
+// a config or says what is wrong, and never panics (R-Fixing-16). The
+// seeds are the files of the versions that the program reads, and a few
+// of the shapes an administrator writes by mistake.
+func FuzzParseConfig(f *testing.F) {
+	for _, seed := range []string{
+		`{"version":14}`,
+		`{"version":14,"address":"10.10.0.2","routes":["10.10.0.0/24"],"mtu":1420}`,
+		`{"version":13,"address":"10.10.0.2","cx":{"ask_ms":500,"instances":[]}}`,
+		`{"version":12,"address":"10.10.0.2","cx":{"instances":[{"name":"w","file":"w.cx","control":["decide"]}]}}`,
+		`{"version":11,"role":"hub","port":51820,"peers":[],"address":"10.10.0.2"}`,
+		`{"version":8,"role":"client","port":51820,"peers":[{"public_key":"ab"}],"address":"10.10.0.2","filter":{"default":"deny","allow":[],"deny":[]}}`,
+		`{"version":14,"address":"fd00::2","address4":"10.10.0.2","routes":["fd00::/64","0.0.0.0/0"]}`,
+		`{"version":14,"routes":["0.0.0.0/0"]}`,
+		`{"version":14,"dns":["10.10.0.1"],"address":"10.10.0.2","routes":["10.10.0.0/24"]}`,
+		`{"version":1}`,
+		`{"version":99}`,
+		`{"version":" fourteen "}`,
+		``,
+	} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		cfg, err := ParseConfig(data)
+		if err != nil {
+			return
+		}
+		// What was read is written whole: the file that the server saves
+		// is read again, and says the same.
+		out, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatalf("the config that was read cannot be written: %v", err)
+		}
+		if _, err := ParseConfig(out); err != nil {
+			t.Fatalf("the config that was read cannot be read again: %v (from %s)",
+				err, out)
+		}
+	})
+}

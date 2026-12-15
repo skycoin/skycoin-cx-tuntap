@@ -113,15 +113,22 @@ func (e *Engine) decide(q forward.Question) forward.Answer {
 		answer.Action = forward.ActionBlock
 	}
 	e.took(q, answer)
-	// Re-check the deny list after q.ID is visible to reask() so a list
-	// update racing with the decision cannot slip past both checks.
+	// Re-check the lists after q.ID is visible to reask() so a list
+	// update racing with the decision cannot slip past: a new deny
+	// closes, and an allow rule that was taken away in the window
+	// between the verdict and this registration closes too — reask
+	// cannot see a connection that is not registered yet (R-Fixing-05).
 	if answer.Allow {
 		if fltNow := e.filter(); fltNow != nil {
-			denied, _ := fltNow.Verdicts(q.Dst, q.Proto, q.DstPort)
+			denied, allowed := fltNow.Verdicts(q.Dst, q.Proto, q.DstPort)
 			if !denied && answer.Action == forward.ActionForward && answer.Target.IsValid() {
 				denied, _ = fltNow.Verdicts(answer.Target.Addr(), q.Proto, answer.Target.Port())
 			}
-			if denied {
+			lost := denied
+			if !lost && answer.By == byAllow && !allowed {
+				lost = true
+			}
+			if lost {
 				answer = forward.Answer{Allow: false, Action: forward.ActionBlock, By: byDeny}
 				e.took(q, answer)
 			}
@@ -172,6 +179,10 @@ func (e *Engine) askProgram(q forward.Question, flt *filter.Device, answer *forw
 	defer timer.Stop()
 	select {
 	case <-timer.C:
+		// The question is taken back: what waits is bounded by what the
+		// engine still waits for, and a late answer is one to a question
+		// of that number that no one waits for (R-Fixing-04).
+		e.cx.RetireQuestion(name, procID, number)
 		e.limitedAskLog("questions", "were not answered in "+waitString(wait))
 		return false
 	case said, ok := <-answers:

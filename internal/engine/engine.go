@@ -938,6 +938,22 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 		err = fmt.Errorf("making the filter: %w", err)
 		return nil, nil, nil, errors.Join(err, dev.Close(), e.releaseUnlessStaying(cfg))
 	}
+	// The filter is what the decisions see, from the first packet the
+	// stack takes: it is published before the stack is started, so that
+	// no decision is made without it (R-Fixing-05). If bringing the
+	// adapter up fails from here on, e.flt is cleared back to nil so no
+	// abandoned filter stays visible. cameUp says the rest of what status
+	// shows.
+	e.mu.Lock()
+	e.flt = flt
+	e.mu.Unlock()
+	clearFilter := func() {
+		e.mu.Lock()
+		if e.flt == flt {
+			e.flt = nil
+		}
+		e.mu.Unlock()
+	}
 	network := networkOf(cfg)
 	// The DNS servers of the adapter are those of the file, and under
 	// capture with none there, the defaults.
@@ -949,6 +965,7 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 		// traffic would go through the adapter by the routes, and nothing
 		// would stop what goes around it.
 		if err := e.lockOn(cfg, dev); err != nil {
+			clearFilter()
 			return nil, nil, nil, errors.Join(err, dev.Close(),
 				e.releaseUnlessStaying(cfg))
 		}
@@ -956,6 +973,7 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 	if err := e.opts.Network.Apply(ctx, dev, network); err != nil {
 		// Nothing stands behind the adapter yet, so it is still the one
 		// of the engine to close.
+		clearFilter()
 		err = fmt.Errorf("setting the address, the routes and the DNS "+
 			"servers: %w", err)
 		return nil, nil, nil, errors.Join(err, dev.Close(),
@@ -966,6 +984,7 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 	// adapter over when they look for the way out.
 	behind, err := e.opts.Stack(netcfg.TunnelID(dev), e.stackOptions(cfg))
 	if err != nil {
+		clearFilter()
 		err = fmt.Errorf("making the stack behind the adapter: %w", err)
 		return nil, nil, nil, errors.Join(err, dev.Close(),
 			e.releaseUnlessStaying(cfg))
@@ -978,6 +997,7 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 			err = errors.Join(err,
 				fmt.Errorf("closing it after that: %w", cerr))
 		}
+		clearFilter()
 		return nil, nil, nil, errors.Join(err, e.releaseUnlessStaying(cfg))
 	}
 	return dev, flt, behind, nil

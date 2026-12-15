@@ -287,6 +287,13 @@ type Local struct {
 	way6At        time.Time
 	way6LostUntil time.Time
 	held          map[netip.Addr]int // for how many connections the stack owns an address
+	// openPortMu and openPortFlows are the UDP flows that came to a port
+	// a CX program opened, by that port, with what ends each of them
+	// (R-Fixing-17). The engine says ForgetUDPPort when the process ends.
+	openPortMu    sync.Mutex
+	openPortFlows map[uint16]map[uint64]func()
+	openPortFlow  uint64
+
 	// synMu and syns are the sequences of the SYNs that the stack took,
 	// for refuseRequest (refuse.go): the reset says no with the sequence
 	// of the SYN it answers, which the stacks of the machine take, and
@@ -404,7 +411,7 @@ func New(dev tun.Device, o Options) (*Local, error) {
 			return nil, fmt.Errorf("the size of the buffers of TCP: %v", err)
 		}
 	}
-	tcpForwarder := tcp.NewForwarder(l.st, rcvBuf, maxInFlight, l.acceptTCP)
+	tcpForwarder := tcp.NewForwarder(l.st, rcvBuf, maxInFlight, l.trackedTCP)
 	l.st.SetTransportProtocolHandler(tcp.ProtocolNumber, tcpForwarder.HandlePacket)
 	udpForwarder := udp.NewForwarder(l.st, l.acceptUDP)
 	l.st.SetTransportProtocolHandler(udp.ProtocolNumber, udpForwarder.HandlePacket)
@@ -664,8 +671,19 @@ func addrPort(a tcpip.Address, port uint16) (netip.AddrPort, bool) {
 
 // enter counts a connection or a flow, and says whether there is room,
 // for all together (maxFlows). leave gives the place back.
+// enter counts a flow, and says whether there is room. A refusal counts
+// nothing: what is refused leaves no place behind, or the refused flows
+// of a busy moment would take the places for good (R-Fixing-06).
 func (l *Local) enter() bool {
-	return l.flows.Add(1) <= maxFlows
+	for {
+		n := l.flows.Load()
+		if n >= maxFlows {
+			return false
+		}
+		if l.flows.CompareAndSwap(n, n+1) {
+			return true
+		}
+	}
 }
 
 func (l *Local) leave() { l.flows.Add(-1) }
@@ -1305,6 +1323,19 @@ func refuseRequest(l *Local, r *tcp.ForwarderRequest) {
 	r.Complete(true) // says no with a reset
 }
 
+// trackedTCP is what the forwarder of TCP is given: it says the worker
+// that asks about the connection and carries it, so that Close waits for
+// it (R-Fixing-09). The stack spawns a goroutine of its own for the call
+// of this one, and that one ends at once; the decision and all that
+// follows happen in the goroutine that is counted here.
+func (l *Local) trackedTCP(r *tcp.ForwarderRequest) {
+	l.workers.Add(1)
+	go func() {
+		defer l.workers.Done()
+		l.acceptTCP(r)
+	}()
+}
+
 // acceptTCP is asked by the stack for every connection a program of the
 // machine tries to make (see tcp.Forwarder), in a goroutine of its own for
 // each. The connection is asked about before the handshake is answered
@@ -1581,6 +1612,13 @@ func localPortOf(addr net.Addr) (uint16, bool) {
 // connection could not be made, and the request was completed then.
 func (l *Local) makeTCP(r *tcp.ForwarderRequest, dst netip.AddrPort,
 	closer *tcpCloser) *gonet.TCPConn {
+	// The request is this maker's from here on: whatever its handshake
+	// ends with, the maker completes it, and Cancel leaves it alone
+	// (R-Fixing-01). A connection that was cancelled before is refused
+	// already, and this maker touches nothing.
+	if closer != nil && !closer.claim() {
+		return nil
+	}
 	var wq waiter.Queue
 	// This ends when the program has made the connection (three
 	// segments): the internet is dialed only for a connection that is
@@ -1591,15 +1629,19 @@ func (l *Local) makeTCP(r *tcp.ForwarderRequest, dst netip.AddrPort,
 	// still the stack's.
 	l.release(dst.Addr())
 	if err != nil {
-		if closer == nil || !closer.canceled() {
-			refuseRequest(l, r) // says no with a reset
-		}
+		refuseRequest(l, r) // says no with a reset
 		return nil
 	}
 	r.Complete(false)
 	client := gonet.NewTCPConn(&wq, ep)
 	if closer != nil {
 		closer.made(client)
+		// The connection was cancelled while its handshake was being
+		// made: it is made now, and ends at once (R-Fixing-01).
+		if closer.canceled() {
+			client.Close()
+			return nil
+		}
 	}
 	return client
 }
@@ -1757,7 +1799,11 @@ func (l *Local) acceptUDP(r *udp.ForwarderRequest) bool {
 // them (section 4.5).
 func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 	defer client.Close()
-
+	// The reader of the flow ends with the relay, whatever became of it:
+	// a send into kept with no receiver would hold a worker for good
+	// (R-Fixing-03).
+	flowDone := make(chan struct{})
+	defer close(flowDone)
 	// The reader of the flow, and what was decided of it. Until the
 	// answer is there, the reader keeps at most keptDatagrams of the
 	// datagrams in kept, and drops what comes beyond; after, it hands
@@ -1782,16 +1828,19 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 		l.workers.Add(1)
 		go func() {
 			defer l.workers.Done()
-			l.readFlow(client, kept, &decided)
+			l.readFlow(client, kept, &decided, flowDone)
 		}()
+		cancelFlow := sync.OnceFunc(func() {
+			canceled.Store(true)
+			client.Close()
+		})
+		flowID := l.rememberUDPPort(dst.Port(), cancelFlow)
+		defer l.forgetUDPPort(dst.Port(), flowID)
 		asked = Question{
 			ID: l.ids.new(), Proto: ProtoUDP,
 			Src: src.Addr(), SrcPort: src.Port(),
 			Dst: dst.Addr(), DstPort: dst.Port(),
-			Cancel: sync.OnceFunc(func() {
-				canceled.Store(true)
-				client.Close()
-			}),
+			Cancel: cancelFlow,
 		}
 		answer = l.opts.OpenPort(asked)
 		if answer.action() != ActionProcess || canceled.Load() {
@@ -1807,7 +1856,7 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 		l.workers.Add(1)
 		go func() {
 			defer l.workers.Done()
-			l.readFlow(client, kept, &decided)
+			l.readFlow(client, kept, &decided, flowDone)
 		}()
 
 		asked = Question{
@@ -1941,8 +1990,13 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 			}
 		}
 		// What was kept while the question waited goes on first, and what
-		// the reader hands over after it.
+		// the reader hands over after it. Nothing goes on once the flow
+		// was cancelled: the lists closed it, and what it had kept is
+		// not sent to the place it is no longer allowed (R-Fixing-05).
 		for dg := range kept {
+			if canceled.Load() {
+				return
+			}
 			if isProcess && !answer.VerifyListener() {
 				// Port changed owner mid-flow: stop sending immediately.
 				client.Close()
@@ -1974,6 +2028,12 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 			if !ok || a.Unmap() != target.Addr().Unmap() || got.Port != int(target.Port()) {
 				continue
 			}
+			// A reply to a flow of an open port is delivered only while
+			// the port is still the program's: the process may have
+			// ended, and the port changed owner (R-Fixing-17).
+			if isProcess && !answer.VerifyListener() {
+				return
+			}
 			if _, err := client.WriteTo(data, from); err != nil {
 				return
 			}
@@ -1984,13 +2044,56 @@ func (l *Local) relayUDP(client *gonet.UDPConn, src, dst netip.AddrPort) {
 	<-done
 }
 
+// rememberUDPPort and forgetUDPPort keep and take the flows that came to
+// a port a CX program opened (R-Fixing-17): when the process of the
+// program ends, the engine says ForgetUDPPort, and every flow of that
+// port is ended, instead of going on to its replies after the port
+// changed owner.
+func (l *Local) rememberUDPPort(port uint16, cancel func()) uint64 {
+	l.openPortMu.Lock()
+	defer l.openPortMu.Unlock()
+	if l.openPortFlows == nil {
+		l.openPortFlows = map[uint16]map[uint64]func(){}
+	}
+	if l.openPortFlows[port] == nil {
+		l.openPortFlows[port] = map[uint64]func(){}
+	}
+	l.openPortFlow++
+	l.openPortFlows[port][l.openPortFlow] = cancel
+	return l.openPortFlow
+}
+
+func (l *Local) forgetUDPPort(port uint16, id uint64) {
+	l.openPortMu.Lock()
+	defer l.openPortMu.Unlock()
+	delete(l.openPortFlows[port], id)
+	if len(l.openPortFlows[port]) == 0 {
+		delete(l.openPortFlows, port)
+	}
+}
+
+// ForgetUDPPort ends every UDP flow that came to the open port of the
+// port, for the engine, when the process that opened the port ended. It
+// is what the Stack of the engine may be asked through (adapterStack).
+func (l *Local) ForgetUDPPort(port uint16) {
+	l.openPortMu.Lock()
+	cancels := l.openPortFlows[port]
+	delete(l.openPortFlows, port)
+	l.openPortMu.Unlock()
+	for _, cancel := range cancels {
+		if cancel != nil {
+			cancel()
+		}
+	}
+}
+
 // readFlow reads what the program sends into a flow of UDP, and hands it
 // over in kept. Until decided is said, it keeps at most what kept takes,
 // and drops what comes beyond; after, it waits for room, as the relay is
 // the one that takes then. It ends when the endpoint does, and kept is
 // closed with it.
 func (l *Local) readFlow(client *gonet.UDPConn, kept chan datagramOfFlow,
-	decided *atomic.Bool) {
+	decided *atomic.Bool, done <-chan struct{}) {
 	buf := make([]byte, udpMost)
 	for {
 		n, addr, err := client.ReadFrom(buf)
@@ -2003,11 +2106,22 @@ func (l *Local) readFlow(client *gonet.UDPConn, kept chan datagramOfFlow,
 		copy(data, buf[:n])
 		dg := datagramOfFlow{data: data, addr: addr}
 		if decided.Load() {
-			kept <- dg
+			// The relay takes from kept; when it never starts (the flow
+			// was refused, or its socket failed), done says so here, so
+			// that this reader does not wait for a send that has no
+			// receiver, and holds a place of the workers for nothing
+			// (R-Fixing-03).
+			select {
+			case kept <- dg:
+			case <-done:
+				return
+			}
 			continue
 		}
 		select {
 		case kept <- dg:
+		case <-done:
+			return
 		default:
 			// What comes beyond the kept datagrams is dropped, while the
 			// question waits (section 4.5).

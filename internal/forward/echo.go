@@ -180,7 +180,15 @@ func (l *Local) echoRequest(packet []byte) {
 		return
 	}
 	q := flow.q
+	// The question is numbered by the allocator of the connections, and
+	// not by the id of the wire: both name a question to the engine, and
+	// two questions of one number are one too many (R-Fixing-07).
+	q.ID = l.ids.new()
+	// The goroutine is counted with the workers, so that Close waits for
+	// a decision that is still being made (R-Fixing-09).
+	l.workers.Add(1)
 	go func() {
+		defer l.workers.Done()
 		answer := l.opts.Decide(q)
 		l.echoDecided(flow, answer)
 		if answer.action() == ActionAccept && !l.echoCanceled(flow) {

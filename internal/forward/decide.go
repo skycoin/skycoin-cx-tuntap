@@ -140,6 +140,26 @@ type tcpCloser struct {
 	conn     *gonet.TCPConn
 	upstream io.Closer
 	done     bool
+	// taking says that makeTCP has taken the request over, and will see
+	// to its completion whatever happens: CreateEndpoint succeeded or
+	// failed, and the request is completed by the maker, or is being
+	// made, while this is true. Cancel does not touch the request then
+	// (R-Fixing-01): a Complete from both sides panics the stack.
+	taking bool
+}
+
+// claim says that the maker takes the request over, and that Cancel is
+// to leave it to the maker from here on. It says false when the
+// connection was cancelled before, and was refused by the Cancel
+// itself.
+func (c *tcpCloser) claim() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.done {
+		return false
+	}
+	c.taking = true
+	return true
 }
 
 // Cancel closes the connection, once.
@@ -156,12 +176,17 @@ func (c *tcpCloser) Cancel() {
 	if c.upstream != nil {
 		c.upstream.Close()
 	}
-	if c.req != nil {
-		refuseRequest(c.local, c.req) // says no with a reset
-		return
-	}
 	if c.conn != nil {
 		c.conn.Close()
+		return
+	}
+	if c.taking {
+		// The maker owns the request, and completes it however its
+		// handshake ends (R-Fixing-01).
+		return
+	}
+	if c.req != nil {
+		refuseRequest(c.local, c.req) // says no with a reset
 	}
 }
 

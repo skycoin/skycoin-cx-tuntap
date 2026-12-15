@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/skycoin/tuntap/internal/api"
@@ -567,4 +568,162 @@ func hasOpenPort(te *testEngine, proto uint8, port uint16, inst string) bool {
 	defer te.e.portsMu.Unlock()
 	e, ok := te.e.ports[portKey{proto: proto, port: port}]
 	return ok && e.instance == inst
+}
+
+// TestCaptureOnWithAnAdapterOfIPv6Alone: an adapter that has an address
+// of IPv6 and none of IPv4 is captured with ::/0 alone, and the routes
+// to everything of IPv4 are not written, for a route of a family needs
+// an address of that family (R-Fixing-18).
+func TestCaptureOnWithAnAdapterOfIPv6Alone(t *testing.T) {
+	cfg := captureConfig(true)
+	cfg.Address = netip.MustParseAddr("fd00::2")
+	cfg.SecondAddress = netip.Addr{}
+	cfg.Routes = []netip.Prefix{netip.MustParsePrefix("fd00::/64")}
+	te := newTestEngine(t, cfg)
+	l := &fakeLock{}
+	wire(te, l)
+
+	// on, while the adapter is down: the file says ::/0 and the network
+	// of the adapter, and no route of IPv4.
+	if err := te.e.Capture(context.Background(), true); err != nil {
+		t.Fatalf("capture on: %v", err)
+	}
+	saved, err := te.store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []netip.Prefix{
+		netip.MustParsePrefix("::/0"),
+		netip.MustParsePrefix("fd00::/64"),
+	}
+	if !slices.Equal(saved.Routes, want) {
+		t.Fatalf("the routes of the file are %v; want %v", saved.Routes, want)
+	}
+	if st := te.e.Status(); !st.Capture {
+		t.Error("the status says capture off; want on")
+	}
+	// off: the routes to everything of the one family go, and the
+	// networks of the adapter stay.
+	if err := te.e.Capture(context.Background(), false); err != nil {
+		t.Fatalf("capture off: %v", err)
+	}
+	saved, err = te.store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(saved.Routes, []netip.Prefix{netip.MustParsePrefix("fd00::/64")}) {
+		t.Fatalf("the routes of the file are %v; want the network of the adapter", saved.Routes)
+	}
+}
+
+// TestCaptureOnThatFailsPutsTheLockOff: the routes could not be applied,
+// and the lock that went on first goes off again, whatever the kill
+// switch says of an up that failed: the machine is not left locked while
+// status says the capture is off (R-Fixing-08).
+func TestCaptureOnThatFailsPutsTheLockOff(t *testing.T) {
+	te := newTestEngine(t, captureConfig(false))
+	l := &fakeLock{}
+	wire(te, l)
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	te.net.mu.Lock()
+	te.net.applyErr = errors.New("Windows says no")
+	te.net.mu.Unlock()
+	if err := te.e.Capture(context.Background(), true); err == nil {
+		t.Fatal("capture on with the routes refused went; want an error")
+	}
+	te.net.mu.Lock()
+	te.net.applyErr = nil
+	te.net.mu.Unlock()
+	// The lock went off: the kill switch keeps it only when the adapter
+	// goes down by itself, and not when the capture that was asked for
+	// failed.
+	if got := l.off(); got != 1 {
+		t.Errorf("the lock was taken off %d times; want once", got)
+	}
+	if st := te.e.Status(); st.Capture || st.Lock {
+		t.Errorf("the status says capture %v, lock %v; want off, off", st.Capture, st.Lock)
+	}
+	saved, err := te.store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(saved.Routes, []netip.Prefix{netip.MustParsePrefix("10.10.0.0/24")}) {
+		t.Errorf("the routes of the file are %v; want what they were", saved.Routes)
+	}
+}
+
+// TestCaptureOffThatFailsStaysCaptured: the routes could not be taken
+// off, and the capture stays as it was — the file says the routes of the
+// capture again, and the routes of the local networks are watched again
+// (R-Fixing-08).
+func TestCaptureOffThatFailsStaysCaptured(t *testing.T) {
+	te := newTestEngine(t, captureConfig(false))
+	l := &fakeLock{}
+	wire(te, l)
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := te.e.Capture(context.Background(), true); err != nil {
+		t.Fatalf("capture on: %v", err)
+	}
+	te.net.mu.Lock()
+	te.net.applyErr = errors.New("Windows says no")
+	te.net.mu.Unlock()
+	if err := te.e.Capture(context.Background(), false); err == nil {
+		t.Fatal("capture off with the routes refused went; want an error")
+	}
+	te.net.mu.Lock()
+	te.net.applyErr = nil
+	te.net.mu.Unlock()
+	starts, closes, made := te.local.calls()
+	if starts != 2 || closes != 1 || !made {
+		t.Fatalf("the routes of the local networks were started %d times, closed %d, made %v; want started again",
+			starts, closes, made)
+	}
+	if st := te.e.Status(); !st.Capture || !st.Lock {
+		t.Errorf("the status says capture %v, lock %v; want on, on", st.Capture, st.Lock)
+	}
+}
+
+// TestCaptureOffWithTheLockStuckSaysSo: the routes are off, and the lock
+// could not be taken off — the command says so, and status says what the
+// firewall has (R-Fixing-08).
+func TestCaptureOffWithTheLockStuckSaysSo(t *testing.T) {
+	te := newTestEngine(t, captureConfig(false))
+	l := &fakeLock{}
+	wire(te, l)
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := te.e.Capture(context.Background(), true); err != nil {
+		t.Fatalf("capture on: %v", err)
+	}
+	l.mu.Lock()
+	l.offErr = errNoLock
+	l.mu.Unlock()
+	err := te.e.Capture(context.Background(), false)
+	if err == nil {
+		t.Fatal("capture off with a lock that cannot be taken off went; want an error")
+	}
+	if !strings.Contains(err.Error(), "network lock") {
+		t.Errorf("the error does not say what went wrong with the lock: %v", err)
+	}
+	l.mu.Lock()
+	l.offErr = nil
+	l.mu.Unlock()
+	// The routes are off, and what the lock left is said until it is
+	// taken off.
+	st := te.e.Status()
+	if st.Capture {
+		t.Error("the status says capture on; the routes are off")
+	}
+	if st.LockError == "" {
+		t.Error("the status says nothing of the lock that is on")
+	}
+	// The lock that is on is said until it is taken off: the engine puts
+	// it on again while it believes it should be on (watchLock), and
+	// "tuntap kill-switch off" or the next successful capture change
+	// takes it off for good.
 }

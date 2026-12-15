@@ -326,11 +326,29 @@ func (s *Server) up(w http.ResponseWriter, r *http.Request) error {
 	return s.change(w, r, s.backend.Up)
 }
 
+// decodeSwitch reads the body of a request that turns something on or
+// off: the switch must be said, true or false — a body that leaves it
+// out, or gives it as null, is refused, so that what is not asked for
+// is never done (R-Fixing-13).
+func decodeSwitch(r *http.Request, what string) (Switch, error) {
+	var in struct {
+		On *bool `json:"on"`
+	}
+	if err := decodeBody(r, &in, what); err != nil {
+		return Switch{}, err
+	}
+	if in.On == nil {
+		return Switch{}, fail(http.StatusBadRequest,
+			"the body of %s must say on: true or on: false", r.URL.Path)
+	}
+	return Switch{On: *in.On}, nil
+}
+
 // capture turns the capture of the traffic of the machine as the body
 // says, and answers with the status that follows (M-Fixing, part 5).
 func (s *Server) capture(w http.ResponseWriter, r *http.Request) error {
-	var sw Switch
-	if err := decodeBody(r, &sw, "the capture"); err != nil {
+	sw, err := decodeSwitch(r, "the capture")
+	if err != nil {
 		return err
 	}
 	// The body is read: it is apply, and not change, which would refuse
@@ -343,8 +361,8 @@ func (s *Server) capture(w http.ResponseWriter, r *http.Request) error {
 // killSwitch turns the kill switch as the body says, and answers with the
 // status of after.
 func (s *Server) killSwitch(w http.ResponseWriter, r *http.Request) error {
-	var sw Switch
-	if err := decodeBody(r, &sw, "the kill switch"); err != nil {
+	sw, err := decodeSwitch(r, "the kill switch")
+	if err != nil {
 		return err
 	}
 	// The body is read: it is apply, and not change, which would refuse

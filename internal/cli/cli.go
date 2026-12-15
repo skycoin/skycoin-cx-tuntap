@@ -743,12 +743,14 @@ func printConns(w io.Writer, conns []api.Conn) error {
 	fmt.Fprintln(tw, "Verdict\tDir\tProtocol\tSource\tDestination\t"+
 		"First seen\tLast seen\tPackets\tBytes")
 	for _, c := range conns {
-		// What the column says is what happened to the connection: what a
-		// rule of the lists said of it, or who decided of it (M-Fixing,
-		// part 3, section 4.6).
+		// The verdict column says what happened to the connection, and
+		// who decided of it is said beside it, when somebody did: the
+		// allow list, the deny list, the default, or the name of the
+		// instance (M-Fixing, parts 3 and 5; the JSON and the window
+		// carry both, and the text does not hide the verdict).
 		verdict := c.Verdict
-		if c.By != "" {
-			verdict = c.By
+		if c.By != "" && c.By != c.Verdict {
+			verdict += " (" + c.By + ")"
 		}
 		dst := endPoint(c.Dst, c.DstPort)
 		if c.To != "" {
@@ -880,13 +882,19 @@ func Usage(w io.Writer) {
                         in config.json. The file is in the folder of the
                         CX programs. What comes after it is the program's.
                         It starts with "cx start", or with the server.
-                        With -events the program is told of the tunnel,
-                        as lines on its standard input: tunnel and conns,
-                        as "-events tunnel,conns". With -control it may
-                        ask the server for what the words say, with a
-                        line "@tuntap <command>" on its standard output:
-                        status, lists and tunnel, as
-                        "-control status,lists"
+                        With -events the program is told of what happens
+                        to the adapter and the connections, as lines on
+                        its standard input: tunnel and conns, as
+                        "-events tunnel,conns". With -control it may ask
+                        the server for what the words say, with a line
+                        "@tuntap <command>" on its standard output, and
+                        decide of the connections: status, lists,
+                        tunnel, decide, forward, process and ports, as
+                        "-control decide" or
+                        "-control decide,forward". decide needs no other
+                        word; forward and process need decide, and a
+                        ports instance opens ports at the address of
+                        tuntap
   cx start <name>       start the process of an instance
   cx stop <name>        ask the process to end, and end it after five
                         seconds

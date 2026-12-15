@@ -345,15 +345,23 @@ func (t *table) decided(k connKey2, allow bool, by, to string, now time.Time) {
 // other direction is counted into the same entry, by its other end. A
 // packet of no connection that was decided is counted nowhere.
 func (t *table) counted(p *Packet, dir Direction, now time.Time) {
+	// A pair of pings is one connection: its request and its answer carry
+	// types of their own, and the entry was decided with the type 0 that
+	// a question of ICMP has. The key of a packet of ICMP says no type,
+	// so that both count into the entry (R-Fixing-16); the display takes
+	// the type of the first packet that was counted.
+	icmp := p.Proto == protoICMP || p.Proto == protoICMPv6
 	first := connKey2{
 		proto: p.Proto, src: p.Src, dst: p.Dst,
 		srcPort: p.SrcPort, dstPort: p.DstPort,
-		icmpType: p.ICMPType, icmpCode: p.ICMPCode,
 	}
 	second := connKey2{
 		proto: p.Proto, src: p.Dst, dst: p.Src,
 		srcPort: p.DstPort, dstPort: p.SrcPort,
-		icmpType: p.ICMPType, icmpCode: p.ICMPCode,
+	}
+	if !icmp {
+		first.icmpType, first.icmpCode = p.ICMPType, p.ICMPCode
+		second.icmpType, second.icmpCode = p.ICMPType, p.ICMPCode
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -363,6 +371,9 @@ func (t *table) counted(p *Packet, dir Direction, now time.Time) {
 	}
 	if !there {
 		return
+	}
+	if icmp && e.key.icmpType == 0 && p.ICMPType != 0 {
+		e.key.icmpType, e.key.icmpCode = p.ICMPType, p.ICMPCode
 	}
 	t.unlink(e)
 	e.last = now

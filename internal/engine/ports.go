@@ -196,6 +196,9 @@ func (e *Engine) portClose(instance string, procID uint64, args []string) (strin
 	}
 	delete(e.ports, key)
 	e.portsMu.Unlock()
+	if proto == forward.ProtoUDP {
+		e.forgetUDPPort(port)
+	}
 	e.log.Printf("cx %s: closed port %s %d", instance, protoName, port)
 	return "", nil
 }
@@ -234,15 +237,40 @@ func (e *Engine) portList(instance string, procID uint64) string {
 func (e *Engine) closeInstancePorts(instance string, procID uint64) {
 	e.portsMu.Lock()
 	closed := 0
+	var closedUDPPorts []uint16
 	for k, p := range e.ports {
 		if p.instance == instance && (procID == 0 || p.procID == procID) {
 			delete(e.ports, k)
 			closed++
+			if k.proto == forward.ProtoUDP {
+				closedUDPPorts = append(closedUDPPorts, k.port)
+			}
 		}
 	}
 	e.portsMu.Unlock()
 	if closed > 0 {
 		e.log.Printf("cx %s: closed %d open port(s) as the process ended", instance, closed)
+	}
+	// The flows of UDP that came to those ports end with the process:
+	// the port may change owner, and the replies of a flow that goes on
+	// would be delivered to what is not the program's any more
+	// (R-Fixing-17).
+	for _, port := range closedUDPPorts {
+		e.forgetUDPPort(port)
+	}
+}
+
+func (e *Engine) forgetUDPPort(port uint16) {
+	e.mu.Lock()
+	stack := e.stack
+	e.mu.Unlock()
+	if stack == nil {
+		return
+	}
+	if f, ok := stack.(interface {
+		ForgetUDPPort(port uint16)
+	}); ok {
+		f.ForgetUDPPort(port)
 	}
 }
 

@@ -113,16 +113,36 @@ func (e *Engine) Capture(ctx context.Context, on bool) error {
 	// off. The watcher of the local networks ends first: it makes no
 	// route anew while the routes of the adapter are changed under it.
 	e.localsStop()
+	prev := networkOf(cfg)
+	prev.DNS = cfg.Servers()
 	if err := e.opts.Network.Apply(ctx, dev, networkOf(applied)); err != nil {
+		// The capture stays as it was: the routes of the adapter are put back
+		// to what they were (in case Apply partly changed them), the file says
+		// them again, and the routes of the local networks are watched again
+		// (R-Fixing-08).
 		err = fmt.Errorf("taking the routes to everything off the adapter: %w", err)
+		if rerr := e.opts.Network.Apply(ctx, dev, prev); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("putting the routes of the capture back on the adapter: %w", rerr))
+		}
 		if back := e.opts.Store.SetRoutes(cfg.Routes); back != nil {
 			err = errors.Join(err, fmt.Errorf("config.json could not be put back "+
 				"to the routes %v it had: %w", cfg.Routes, back))
+		} else {
+			e.localsStart(dev, cfg)
 		}
 		e.log.Printf("capture off: %v", err)
 		return err
 	}
-	e.release()
+	if err := e.release(); err != nil {
+		// The routes are off, and the lock could not follow: the error is
+		// said, and not read as a success (R-Fixing-08). status says what
+		// the firewall has of the lock, by LockError.
+		e.mu.Lock()
+		e.cfg = applied
+		e.mu.Unlock()
+		return fmt.Errorf("the routes to everything are off the adapter, and the "+
+			"network lock could not be taken off: %w", err)
+	}
 	e.mu.Lock()
 	e.cfg = applied
 	e.mu.Unlock()
@@ -134,19 +154,39 @@ func (e *Engine) Capture(ctx context.Context, on bool) error {
 // applyCapture puts the capture on the adapter that is up: the lock goes
 // on first, then the address, the routes, the DNS servers and the metric
 // from the file, and then the routes of the local networks. When the lock
-// or the routes could not follow, config.json is put back to the routes
-// it had. The caller has opMu.
+// or the routes could not follow, the adapter and config.json are put back
+// to what they had, and the lock goes off again (when it was not on before):
+// the machine is not left locked or half-configured while status says
+// capture is off (R-Fixing-08). The caller has opMu.
 func (e *Engine) applyCapture(ctx context.Context, dev tun.Device, applied,
 	before state.Config) error {
+	wasLocked := e.lockedOn()
 	if err := e.lockOn(applied, dev); err != nil {
-		return e.captureBack(fmt.Errorf("the network lock could not go on: %w", err),
+		err = e.captureBack(fmt.Errorf("the network lock could not go on: %w", err),
 			applied, before)
+		if !wasLocked {
+			if rerr := e.release(); rerr != nil {
+				err = errors.Join(err, fmt.Errorf("taking the network lock back off: %w", rerr))
+			}
+		}
+		return err
 	}
 	network := networkOf(applied)
 	network.DNS = applied.Servers()
 	if err := e.opts.Network.Apply(ctx, dev, network); err != nil {
 		err = fmt.Errorf("setting the routes to everything on the adapter: %w", err)
-		return e.captureBack(err, applied, before)
+		prev := networkOf(before)
+		prev.DNS = before.Servers()
+		if rerr := e.opts.Network.Apply(ctx, dev, prev); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("putting the routes %v back on the adapter: %w", before.Routes, rerr))
+		}
+		err = e.captureBack(err, applied, before)
+		if !wasLocked {
+			if rerr := e.release(); rerr != nil {
+				err = errors.Join(err, fmt.Errorf("taking the network lock back off: %w", rerr))
+			}
+		}
+		return err
 	}
 	e.localsStart(dev, applied)
 	return nil
@@ -178,6 +218,7 @@ func onOrOff(on bool) string {
 // adapter has an address of that family, as a route of a family needs an
 // address of it.
 func withCapture(routes []netip.Prefix, on bool, cfg state.Config) []netip.Prefix {
+	has4 := cfg.HasFamily(netip.IPv4Unspecified())
 	has6 := cfg.HasFamily(netip.IPv6Unspecified())
 	out := make([]netip.Prefix, 0, len(routes)+2)
 	for _, r := range routes {
@@ -200,7 +241,10 @@ func withCapture(routes []netip.Prefix, on bool, cfg state.Config) []netip.Prefi
 			netip.MustParsePrefix("0.0.0.0/0"),
 			netip.MustParsePrefix("::/0"),
 		} {
-			if r.Addr().Is6() && !has6 {
+			// A route of a family needs an address of that family: an
+			// adapter of IPv6 alone is captured with ::/0 alone
+			// (R-Fixing-18), and one of IPv4 alone with 0.0.0.0/0.
+			if r.Addr().Is6() && !has6 || r.Addr().Is4() && !has4 {
 				continue
 			}
 			if !slices.Contains(out, r) {

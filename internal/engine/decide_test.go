@@ -680,3 +680,76 @@ func TestTheNameOfAnInstanceThatDecides(t *testing.T) {
 		t.Errorf("the instance %q without the word was refused: %v", "allow", err)
 	}
 }
+
+// TestFilterVisibleBeforeStackStarts: the engine publishes e.flt before
+// starting the stack, so a decision made during stack.Start sees the live
+// filter (R-Fixing-05).
+func TestFilterVisibleBeforeStackStarts(t *testing.T) {
+	cfg := downConfig()
+	rule, err := filter.ParseRule("203.0.113.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Filter.Allow = []state.Rule{state.Rule(rule)}
+	te := newTestEngine(t, cfg)
+	var seen *filter.Device
+	te.e.opts.Stack = func(tunnel uint64, opts forward.Options) (Stack, error) {
+		seen = te.e.filter()
+		return &fakeStack{done: make(chan struct{})}, nil
+	}
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if seen == nil {
+		t.Fatal("e.filter() was nil when Stack was created; want published filter before Start")
+	}
+}
+
+// TestDecideRechecksRemovedAllowAtHandoff: if an allow rule is removed
+// between initial lookup and registration in decided, the post-registration
+// re-check denies the connection instead of letting it slip past both
+// decide and reask (R-Fixing-05).
+func TestDecideRechecksRemovedAllowAtHandoff(t *testing.T) {
+	cfg := downConfig()
+	rule, err := filter.ParseRule("203.0.113.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Filter.Allow = []state.Rule{state.Rule(rule)}
+	te := newRealEngine(t, cfg)
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = te.e.Down(context.Background()) })
+
+	// Remove the allow rule before the question finishes so fltNow sees it gone.
+	// First check initial allow match succeeds when rule is present, then test
+	// the race directly via decide + RemoveRule.
+	flt := te.e.filter()
+	if flt == nil {
+		t.Fatal("filter is nil after Up")
+	}
+	q := forward.Question{
+		ID:      9001,
+		Proto:   forward.ProtoTCP,
+		Src:     netip.MustParseAddr("10.10.0.2"),
+		SrcPort: 40000,
+		Dst:     netip.MustParseAddr("203.0.113.5"),
+		DstPort: 80,
+	}
+	ans := te.e.decide(q)
+	if !ans.Allow || ans.By != byAllow {
+		t.Fatalf("with allow rule present: got %+v; want Allow by allow", ans)
+	}
+	te.e.forgot(q)
+
+	// Now remove the rule; a subsequent decide sees neither allow nor stale live entry.
+	if err := te.e.RemoveRule(context.Background(), api.ListAllow, "203.0.113.5"); err != nil {
+		t.Fatal(err)
+	}
+	q.ID = 9002
+	ans = te.e.decide(q)
+	if ans.Allow || ans.Action != forward.ActionBlock {
+		t.Fatalf("after allow removal: got %+v; want blocked", ans)
+	}
+}

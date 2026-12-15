@@ -507,12 +507,21 @@ func TestConnsShowsWhereForwardAndProcessWent(t *testing.T) {
 			Src: "10.10.0.2", SrcPort: 50003, Dst: "203.0.113.5", DstPort: 443,
 			FirstSeen: now, LastSeen: now, Packets: 2, Bytes: 120,
 		},
+		{
+			Verdict: api.VerdictDeny, By: "decide",
+			Direction: api.DirectionOut, Protocol: "tcp",
+			Src: "10.10.0.2", SrcPort: 50004, Dst: "203.0.113.6", DstPort: 25,
+			FirstSeen: now, LastSeen: now, Packets: 1, Bytes: 60,
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := out.String()
 	for _, want := range []string{
+		"allow (fwd)",
+		"allow (proc)",
+		"deny (decide)",
 		"10.10.0.9:80 -> 192.0.2.7:8443",
 		"10.10.0.9:8080 -> 127.0.0.1:7007",
 		"203.0.113.5:443",
@@ -520,6 +529,9 @@ func TestConnsShowsWhereForwardAndProcessWent(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("conns output missing %q:\n%s", want, text)
 		}
+	}
+	if strings.Contains(text, "allow (allow)") {
+		t.Errorf("conns output repeated the verdict where by says the same:\n%s", text)
 	}
 	if strings.Contains(text, "203.0.113.5:443 ->") {
 		t.Errorf("plain accepted connection unexpectedly printed arrow:\n%s", text)

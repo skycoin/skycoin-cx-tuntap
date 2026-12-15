@@ -97,6 +97,26 @@ func (m *Manager) Ask(line string) (string, uint64, uint64, <-chan string) {
 	return inst.def.Name, inst.proc.id, number, answers
 }
 
+// RetireQuestion takes the question of the number back, when the one who
+// asked has stopped waiting for it: the time limit of the engine ended
+// (section 4.5). The question leaves what is waited for, so that the
+// bound of what waits is also the bound of what is remembered, and a
+// late answer is then an answer to a question of that number that no one
+// waits for (R-Fixing-04). It says whether the question was still there.
+func (m *Manager) RetireQuestion(name string, procID uint64, number uint64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, found := m.instances[name]
+	if !found || inst.proc == nil || (procID != 0 && inst.proc.id != procID) {
+		return false
+	}
+	if _, waiting := inst.pending[number]; !waiting {
+		return false
+	}
+	delete(inst.pending, number)
+	return true
+}
+
 // AnswerFeedback tells a deciding program that its answer to question number
 // was not taken by the engine (for example, a forbidden forward destination
 // or an own port that does not belong to the instance; section 4.4). kind is

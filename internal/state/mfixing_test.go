@@ -305,3 +305,56 @@ func TestAPrivateKeyThatIsThereIsLeftWhereItIs(t *testing.T) {
 		t.Errorf("the state folder has %v", names)
 	}
 }
+
+// TestAFileOfVersion12IsReadForPart13: the step of version 13 keeps what
+// the file says (R-Fixing-16). The file of version 12 has the word
+// decide of nothing and no time limit: an instance without the word
+// decides nothing, and the limit is what a file without ask_ms says.
+func TestAFileOfVersion12IsReadForPart13(t *testing.T) {
+	file := `{
+	  "version": 12,
+	  "address": "10.10.0.2",
+	  "routes": ["10.10.0.0/24"],
+	  "mtu": 1420,
+	  "filter": {"default": "deny", "allow": ["10.0.0.0/8 tcp 443"], "deny": []},
+	  "cx": {"instances": [{"name": "w", "file": "w.cx", "autostart": true,
+	    "control": ["status", "lists"]}]}
+	}`
+	cfg, err := ParseConfig([]byte(file))
+	if err != nil {
+		t.Fatalf("the file of version 12 is refused: %v", err)
+	}
+	if cfg.Version != ConfigVersion {
+		t.Errorf("the version read is %d; want %d", cfg.Version, ConfigVersion)
+	}
+	if len(cfg.Filter.Allow) != 1 || cfg.Filter.Allow[0].String() != "10.0.0.0/8 tcp 443" {
+		t.Errorf("the allow list is %v; want the rule with its port", cfg.Filter.Allow)
+	}
+	if len(cfg.CX.Instances) != 1 {
+		t.Fatalf("%d instances; want the one", len(cfg.CX.Instances))
+	}
+	w := cfg.CX.Instances[0]
+	if w.Name != "w" || !w.Autostart {
+		t.Errorf("the instance is %+v; want w, kept as it is", w)
+	}
+	if slices.Contains(w.Control, "decide") {
+		t.Error("the instance decides; a file of version 12 says the word decide nowhere")
+	}
+	if cfg.CX.AskMs != AskMsDefault && cfg.CX.AskMs != 0 {
+		t.Errorf("the time limit is %d; want what a file without it says", cfg.CX.AskMs)
+	}
+	// The file is written whole, and read again.
+	out, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := ParseConfig(out)
+	if err != nil {
+		t.Fatalf("the file that was written is refused: %v (from %s)", err, out)
+	}
+	if !slices.EqualFunc(again.CX.Instances, cfg.CX.Instances,
+		func(a, b CXInstance) bool { return a.Name == b.Name && a.File == b.File }) {
+		t.Errorf("the instance changed on the way round: %+v to %+v",
+			cfg.CX.Instances, again.CX.Instances)
+	}
+}

@@ -78,8 +78,9 @@ func TestTheAnswersGoBeforeTheQuestionsAndTheQuestionsBeforeTheEvents(t *testing
 }
 
 // askOf starts an instance that decides, with the system of no process, and
-// asks it. It gives the manager of the test and the channel of the answer.
-func askOf(t *testing.T, tm *testManager, name string) <-chan string {
+// asks it. It gives the channel of the answer, and the lines that the
+// manager writes for the program (quietStdin).
+func askOf(t *testing.T, tm *testManager, name string) (<-chan string, <-chan string) {
 	t.Helper()
 	tm.add(tm.instance(name, name+".cx", func(i *Instance) {
 		i.Control = []string{ControlDecide}
@@ -91,11 +92,44 @@ func askOf(t *testing.T, tm *testManager, name string) <-chan string {
 		st, err := tm.m.Status(name)
 		return err == nil && st.State == StateRunning
 	})
+	// What the manager writes for the program is read from here on, before
+	// the first ask goes out (R-Fixing-12).
+	lines := quietStdin(t, tm, name)
 	got, _, _, answers := tm.m.Ask("out tcp 10.10.0.2 40000 203.0.113.5 80")
 	if got != name {
 		t.Fatalf("the ask was given to %q; want %q", got, name)
 	}
-	return answers
+	return answers, lines
+}
+
+// quietStdin replaces the stdin of the process of the instance with a
+// pipe that the test reads: what the manager writes for the program is
+// read as it was written, and not looked for in a queue that the one who
+// tells the process empties in its own time (R-Fixing-12). The writer of
+// the launch is left open: the goroutine that tells the process may still
+// hold a line for it, and a closed pipe would end the telling. The pipe
+// is closed when the test is over, and at the stop of the instance, where
+// the manager closes what it writes to.
+func quietStdin(t *testing.T, tm *testManager, name string) <-chan string {
+	t.Helper()
+	tm.m.mu.Lock()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		tm.m.mu.Unlock()
+		t.Fatal(err)
+	}
+	tm.m.instances[name].proc.stdin = writer
+	tm.m.mu.Unlock()
+	lines := make(chan string, 64)
+	go func() {
+		s := bufio.NewScanner(reader)
+		for s.Scan() {
+			lines <- s.Text()
+		}
+		reader.Close()
+	}()
+	t.Cleanup(func() { reader.Close() })
+	return lines
 }
 
 // TestAnAnswerIsGivenOnce: the answer of the program goes to who waits for
@@ -103,7 +137,12 @@ func askOf(t *testing.T, tm *testManager, name string) <-chan string {
 // waits for fills neither its queue nor the log (section 4.4).
 func TestAnAnswerIsGivenOnce(t *testing.T) {
 	tm := newTestManager(t)
-	answers := askOf(t, tm, "one")
+	answers, stdin := askOf(t, tm, "one")
+
+	// The ask itself is what the program read first.
+	if said := <-stdin; !strings.HasPrefix(said, "ask 1 ") {
+		t.Fatalf("the program read %q; want the ask", said)
+	}
 
 	answered(tm, "one", 1, "accept", false)
 	select {
@@ -118,21 +157,35 @@ func TestAnAnswerIsGivenOnce(t *testing.T) {
 	// The same number again: no question of it waits any more. The
 	// program gets its error line once, and the log says how many. The
 	// one who counts is the one that the process has, so it is taken from
-	// the launch, and not made anew.
+	// the launch, and not made anew. What it was written is read as it
+	// was written, and not in the queue that the one who tells the
+	// process empties in its own time (R-Fixing-12).
 	a := answeringOf(tm, "one")
-	in := tm.m.instances["one"].proc.input
 	a.got(1, "accept", false)
 	a.got(2, "block", false)
-	if got, want := len(in.answers), 1; got != want {
-		t.Fatalf("%d lines were written to the program; want the one error line", got)
+	select {
+	case said := <-stdin:
+		if !strings.HasPrefix(said, "error answer 1 ") {
+			t.Fatalf("the program read %q; want the error of the number", said)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no error line was written to the program")
 	}
-	if said := <-in.answers; !strings.HasPrefix(said, "error answer 1 ") {
-		t.Fatalf("the program read %q; want the error of the number", said)
+	// The second number came within the second of the rate limit: no
+	// line of it, and none comes in a short window. The window stays
+	// inside the second of the rate limit, for the number that follows
+	// is to be counted into the same one.
+	select {
+	case said := <-stdin:
+		t.Fatalf("a second line was written to the program: %q", said)
+	case <-time.After(100 * time.Millisecond):
 	}
 	// What comes within the second is counted, and no line is written.
 	a.got(3, "block", false)
-	if got := len(in.answers); got != 0 {
-		t.Fatalf("%d lines were written to the program; want none", got)
+	select {
+	case said := <-stdin:
+		t.Fatalf("a third line was written to the program: %q", said)
+	case <-time.After(100 * time.Millisecond):
 	}
 	if a.missed != 2 {
 		t.Errorf("%d answers were counted; want 2", a.missed)
@@ -143,7 +196,12 @@ func TestAnAnswerIsGivenOnce(t *testing.T) {
 // done, and the connection gets the default (section 4.4).
 func TestAnAnswerThatIsRefused(t *testing.T) {
 	tm := newTestManager(t)
-	answers := askOf(t, tm, "one")
+	answers, stdin := askOf(t, tm, "one")
+
+	// The ask itself is what the program read first.
+	if said := <-stdin; !strings.HasPrefix(said, "ask 1 ") {
+		t.Fatalf("the program read %q; want the ask", said)
+	}
 
 	// No instance has the words of part 4, so a forward is refused.
 	answered(tm, "one", 1, "forward 192.0.2.7 8443", false)
@@ -155,14 +213,13 @@ func TestAnAnswerThatIsRefused(t *testing.T) {
 	default:
 		t.Fatal("who waited was not told")
 	}
-	in := tm.m.instances["one"].proc.input
 	select {
-	case said := <-in.answers:
+	case said := <-stdin:
 		if !strings.HasPrefix(said, "refused answer 1 ") {
 			t.Fatalf("the program read %q; want the refusal", said)
 		}
-	default:
-		t.Fatal("the program reads no refusal")
+	case <-time.After(2 * time.Second):
+		t.Fatal("no refusal line was written to the program")
 	}
 }
 
@@ -195,7 +252,7 @@ func TestALineThatIsNoAnswerIsNoAnswer(t *testing.T) {
 // none, at once (section 4.4).
 func TestTheEndOfTheProcessAnswersTheQuestions(t *testing.T) {
 	tm := newTestManagerSlowRestarts(t)
-	answers := askOf(t, tm, "one")
+	answers, _ := askOf(t, tm, "one")
 
 	tree := tm.sys.last()
 	tree.endByItself(Exit{})
@@ -339,4 +396,82 @@ func FuzzAnswerLine(f *testing.F) {
 			<-in.answers
 		}
 	})
+}
+
+// TestARetiredQuestionIsNotWaitedFor: the engine takes its question back
+// when the time limit ended (R-Fixing-04), so that what waits is also
+// what is remembered, and a late answer is one to a number that no
+// question of it waits for.
+func TestARetiredQuestionIsNotWaitedFor(t *testing.T) {
+	tm := newTestManager(t)
+	tm.add(tm.instance("one", "one.cx", func(i *Instance) {
+		i.Control = []string{ControlDecide}
+	}))
+	if _, err := tm.m.Start("one"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the instance to run", func() bool {
+		st, err := tm.m.Status("one")
+		return err == nil && st.State == StateRunning
+	})
+	// What the manager writes for the program is read from here on, before
+	// the ask goes out (R-Fixing-12).
+	stdin := quietStdin(t, tm, "one")
+	name, procID, number, _ := tm.m.Ask("out tcp 10.10.0.2 40000 203.0.113.5 80")
+	if name == "" {
+		t.Fatal("the question was not asked")
+	}
+	// The ask itself is what the program read first.
+	if said := <-stdin; !strings.HasPrefix(said, "ask 1 ") {
+		t.Fatalf("the program read %q; want the ask", said)
+	}
+	if !tm.m.RetireQuestion(name, procID, number) {
+		t.Fatal("the question was not taken back")
+	}
+	// Taking it back twice says so, and does nothing.
+	if tm.m.RetireQuestion(name, procID, number) {
+		t.Fatal("the question was taken back twice")
+	}
+	// A late answer is one to a number that no question of the instance
+	// waits for: the program is told so, and it is counted. What it was
+	// written is read as it was written (R-Fixing-12).
+	a := answeringOf(tm, "one")
+	a.got(number, "accept", false)
+	select {
+	case said := <-stdin:
+		if !strings.HasPrefix(said, "error answer ") ||
+			!strings.Contains(said, "no question of that number waits") {
+			t.Fatalf("the program read %q; want the error of the number", said)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no error line was written to the program")
+	}
+	// A question of another process is not the one to take back.
+	_, _, number2, answers2 := tm.m.Ask("out tcp 10.10.0.2 40001 203.0.113.5 80")
+	if tm.m.RetireQuestion(name, procID+12345, number2) {
+		t.Fatal("a question was taken back for another process")
+	}
+	// What the engine retired is not remembered any more, and the one
+	// question that was asked for another process waits still: the
+	// sequence of numbers goes on from where it was, and its answer is
+	// taken.
+	_, _, number3, answers3 := tm.m.Ask("out tcp 10.10.0.2 40100 203.0.113.5 80")
+	if number3 <= number2 {
+		t.Fatalf("the question after the retired one is %d; want one past %d",
+			number3, number2)
+	}
+	answered(tm, "one", number2, "accept", false)
+	select {
+	case <-answers2:
+		// The answer of the question that was never retired is delivered
+		// to who asked it.
+	case <-time.After(2 * time.Second):
+		t.Fatal("the answer of the unretired question was not given")
+	}
+	answered(tm, "one", number3, "accept", false)
+	select {
+	case <-answers3:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the answer of the question after the retired ones was not given")
+	}
 }

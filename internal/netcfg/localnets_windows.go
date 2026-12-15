@@ -4,6 +4,7 @@ package netcfg
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"sync"
@@ -138,9 +139,16 @@ func (l *LocalRoutes) watchWindows() error {
 // off, and what was made is remembered, so that exactly those are taken
 // off at Close. What cannot be made is said to whenError, and the rest is
 // as it is.
+//
+// What went wrong is said after the mutex is free: the one who reports
+// it must not take l.mu again, for refresh holds it (R-Fixing-02). A
+// route that is believed made is asked of the adapter before it is
+// passed over: Windows can take one away that we made, and the next
+// refresh makes it again (R-Fixing-14).
 func (l *LocalRoutes) refresh() {
 	if err := l.watchWindows(); err != nil {
 		l.fail(err)
+		return
 	}
 	rows, err := unicastRows()
 	if err != nil {
@@ -151,27 +159,35 @@ func (l *LocalRoutes) refresh() {
 	all4, all6 := l.all4, l.all6
 	wanted := localNetworks(rows, l.tunnel, all4, all6)
 	luid := winipcfg.LUID(l.tunnel)
-	said := false
-	// What is wanted and is not there is made.
+	var wentWrong []error
+	// What is wanted and is not there is made. What is believed made is
+	// asked of the adapter first: a route that Windows took away is made
+	// again.
 	for _, n := range wanted {
-		if l.made[n] {
-			continue
-		}
 		hop := netip.IPv6Unspecified()
 		if n.Addr().Is4() {
 			hop = netip.IPv4Unspecified()
 		}
+		if l.made[n] {
+			if _, err := luid.Route(n, hop); err == nil {
+				continue
+			}
+			// Not on the adapter any more, whatever we believed: made
+			// again below.
+			delete(l.made, n)
+		}
 		if err := luid.AddRoute(n, hop, 0); err != nil {
-			if !said {
-				l.fail(fmt.Errorf("the route of the local network %s could not be made: %w. "+
+			if len(wentWrong) == 0 {
+				wentWrong = append(wentWrong, fmt.Errorf("the route of the local network %s could not be made: %w. "+
 					"The capture stays on, and the network lock stops the local network", n, err))
-				said = true
 			}
 			continue
 		}
 		l.made[n] = true
 	}
-	// What was made and is wanted no more goes.
+	// What was made and is wanted no more goes. One that cannot be taken
+	// off is kept in what was made, so that the next refresh tries again,
+	// and Close tries it last of all (R-Fixing-14).
 	for n := range l.made {
 		if localNetworksContains(wanted, n) {
 			continue
@@ -181,29 +197,35 @@ func (l *LocalRoutes) refresh() {
 			hop = netip.IPv4Unspecified()
 		}
 		if err := luid.DeleteRoute(n, hop); err != nil && !isGone(err) {
-			if !said {
-				l.fail(fmt.Errorf("the route of the local network %s could not be taken off: %w", n, err))
-				said = true
+			if len(wentWrong) == 0 {
+				wentWrong = append(wentWrong, fmt.Errorf("the route of the local network %s could not be taken off: %w", n, err))
 			}
 			continue
 		}
 		delete(l.made, n)
 	}
+	report := l.err
 	l.mu.Unlock()
+	if len(wentWrong) > 0 && report != nil {
+		report(errors.Join(wentWrong...))
+	}
 }
 
-// fail says what went wrong to whenError, once for each refresh that went
-// wrong, and in the log of the server by it.
+// fail says what went wrong to whenError, and in the log of the server
+// by it. It takes no mutex: the one who calls it may hold l.mu
+// (R-Fixing-02), and l.err is set once, at Start, before anything reads
+// it.
 func (l *LocalRoutes) fail(err error) {
-	l.mu.Lock()
-	said := l.err
-	l.mu.Unlock()
-	if said != nil {
-		said(err)
+	if l.err != nil {
+		l.err(err)
 	}
 }
 
 // Close takes the routes that were made off, and ends the making anew.
+// One that cannot be taken off is kept in what was made and said to
+// whenError, so that a next Start (a capture that is turned on again)
+// tries it first, and so that the failure is not silent (R-Fixing-14):
+// the flush of the routes at "down" takes what is left in any case.
 func (l *LocalRoutes) Close() {
 	if l.cancel != nil {
 		l.cancel()
@@ -213,28 +235,39 @@ func (l *LocalRoutes) Close() {
 	}
 	l.mu.Lock()
 	luid := winipcfg.LUID(l.tunnel)
+	var wentWrong []error
 	for n := range l.made {
 		hop := netip.IPv6Unspecified()
 		if n.Addr().Is4() {
 			hop = netip.IPv4Unspecified()
 		}
-		// What does not go here is not said anywhere: the capture is
-		// over, and the routes of the adapter go with it at "down" in any
-		// case. What is on it still goes with the flush of the routes.
-		_ = luid.DeleteRoute(n, hop)
+		if err := luid.DeleteRoute(n, hop); err != nil && !isGone(err) {
+			wentWrong = append(wentWrong, fmt.Errorf("the route of the local network %s could not be taken off: %w", n, err))
+			continue
+		}
 		delete(l.made, n)
 	}
+	report := l.err
 	l.mu.Unlock()
 	if l.routeCb != nil {
-		_ = l.routeCb.Unregister()
+		if err := l.routeCb.Unregister(); err != nil {
+			wentWrong = append(wentWrong, fmt.Errorf("telling Windows not to say when a route changes: %w", err))
+		}
 	}
 	if l.addressCb != nil {
-		_ = l.addressCb.Unregister()
+		if err := l.addressCb.Unregister(); err != nil {
+			wentWrong = append(wentWrong, fmt.Errorf("telling Windows not to say when an address changes: %w", err))
+		}
 	}
 	if l.ifaceCb != nil {
-		_ = l.ifaceCb.Unregister()
+		if err := l.ifaceCb.Unregister(); err != nil {
+			wentWrong = append(wentWrong, fmt.Errorf("telling Windows not to say when an interface changes: %w", err))
+		}
 	}
 	l.routeCb, l.addressCb, l.ifaceCb = nil, nil, nil
+	if len(wentWrong) > 0 && report != nil {
+		report(errors.Join(wentWrong...))
+	}
 }
 
 // unicastRows reads the addresses of the machine, as LocalNetRow has

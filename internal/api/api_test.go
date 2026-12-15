@@ -1340,4 +1340,24 @@ func TestCapturePathGoesThroughTheServer(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("capture with a body that is no switch answered %d; want 400", rec.Code)
 	}
+	// A switch that is not said is refused: what is not asked for is
+	// never done (R-Fixing-13).
+	for _, body := range []string{`{}`, `null`, `{"on":null}`} {
+		rec = serve(t, s, http.MethodPut, CapturePath, body, false)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("capture with the body %s answered %d; want 400", body, rec.Code)
+		}
+	}
+	if asked := b.captureAsked; len(asked) != 2 {
+		t.Errorf("the backend was asked %d times by the refused bodies; want none of them", len(asked)-2)
+	}
+	// The kill switch refuses what the capture refuses: the same switch.
+	rec = serve(t, s, http.MethodPut, KillSwitchPath, `{}`, false)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("kill-switch with an empty body answered %d; want 400", rec.Code)
+	}
+	rec = serve(t, s, http.MethodPut, KillSwitchPath, `{"on":true}`, false)
+	if rec.Code != http.StatusOK {
+		t.Errorf("kill-switch on answered %d: %s", rec.Code, rec.Body.String())
+	}
 }

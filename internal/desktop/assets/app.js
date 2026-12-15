@@ -1108,7 +1108,7 @@
     const controlSays = {
       status: 'read the status',
       lists: 'change the allow and deny lists',
-      tunnel: 'take the capture up and down',
+      tunnel: 'take the adapter up and down',
       decide: 'decide of the connections the lists do not name',
       forward: 'forward a connection to another place',
       process: 'be the end of a connection',
