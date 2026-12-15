@@ -1138,8 +1138,8 @@
     function cxStanding(i) {
       const notes = [];
       const control = i.control || [], events = i.events || [];
-      if (i.decides) notes.push('Decides of the connections the lists do not name.');
-      if ((i.ports || []).length) notes.push(`Has open ports at the address of tuntap: ${i.ports.map((p) => esc(p)).join(', ')}`);
+      if (i.decides) notes.push('Decides of the connections the lists do not name');
+      if ((i.ports || []).length) notes.push(`Has open ports at the address of tuntap: ${i.ports.join(', ')}`);
       if (control.length) notes.push(`May ask tuntap to ${control.map((w) => controlSays[w] || w).join(', ')}`);
       if (events.length) notes.push(`Is told these events: ${events.join(', ')}`);
       return notes;

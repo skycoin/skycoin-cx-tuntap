@@ -486,6 +486,13 @@ func TestTheNotesUnderAProgramSayWhatItMayAsk(t *testing.T) {
 		"if (events.length) notes.push(`Is told these events: ${events.join(', ')}`);",
 		// Every note is written into the page as text, never as HTML.
 		"<p class=\"log-meta\">${meta.map(esc).join('. ')}.</p>",
+		// So a note does not escape what it says by itself, and has no
+		// full stop of its own: the line above does both, once. The ports
+		// of a program read "tcp:8080-&gt;7007" in the window, and the note
+		// of the program that decides ended with two full stops (seen on
+		// 2026-12-16, when the pictures of the window were taken).
+		"if (i.decides) notes.push('Decides of the connections the lists do not name');",
+		"if ((i.ports || []).length) notes.push(`Has open ports at the address of tuntap: ${i.ports.join(', ')}`);",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("app.js has no %q", want)
