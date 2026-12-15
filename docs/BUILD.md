@@ -202,6 +202,9 @@ set for every other target system, as in step 3 of the check:
 
     GOOS=windows govulncheck ./...
 
+It does not see the code that was taken over into `internal/`: that is
+compared by hand ("Code from others in `internal/`").
+
 `vuln.go.dev` answers 403 to a `HEAD` request and 200 to `GET`. A 403
 to a request by hand does not mean that the database cannot be reached:
 on 2026-12-10 govulncheck v1.10.0 ran against it from a machine with
@@ -1462,6 +1465,14 @@ the files, and each file keeps its copyright line. Such a file is not
 made better here: a fault is fixed, with a line in `MANIFEST.txt` that
 says what changed, and the complaints in `tools/check/taken.go` are
 brought up to date with it.
+
+These files are in no module. So no update brings a fix of them, and
+`govulncheck` does not see them. The security review of every milestone
+compares them with where they come from, and it is done once more before
+a release (playbook, 8.2): what was fixed there since the version in
+`MANIFEST.txt` is read, and a fault that is ours too is fixed as above.
+On 2026-12-16 nothing had changed there in these files since the
+versions that were taken.
 
 ### What is left of the WireGuard project
 

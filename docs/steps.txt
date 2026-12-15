@@ -1284,7 +1284,7 @@ The adapter ends in a program, and CX decides
   step, before M7.
   Before M-Fixing: design note, reviewed.
 
-  [ ] M-Fixing
+  [x] M-Fixing
            The adapter with no transport behind it: no peer, no
            port. The network stack that a hub has for its clients,
            behind the adapter of the machine itself, with its
@@ -1877,12 +1877,67 @@ The adapter ends in a program, and CX decides
            Windows 11.
            At the end both machines are as they were, by hash, and
            every task, program and folder of the runs is gone.
-  [ ] R-Fixing
+           2026-12-16: M-Fixing is closed. R-Fixing and S-Fixing
+           passed, both with the commit 8a1efef.
+  [x] R-Fixing
            Tech and code review of M-Fixing.
-  [ ] S-Fixing
+           2026-12-15: passed, with the commit 8a1efef. Open, both
+           low and of what "conns" shows alone, for M10: after a
+           program closes its open port of UDP, the old entry of a
+           flow still reads "allow"; a broadcast of a network
+           smaller than a /24 that the deny list names has an entry.
+  [x] S-Fixing
            Security review of M-Fixing (full).
            Areas: CX in the decision, the filter, the network lock
            in local mode, plus every area from S0 to S6.
+           2026-12-16: passed, with the commit 8a1efef: no high and
+           no medium finding.
+           - The eight fuzz tests, 65 minutes each: no failure.
+             govulncheck, built with Go 1.27.5, for windows, linux
+             and darwin against vuln.go.dev: no vulnerability. The
+             21 files that were taken over into internal/ compared
+             with where they come from: 18 are the same byte for
+             byte, and 3 differ as third_party/MANIFEST.txt says.
+           - On the client, with the program of this commit
+             (tuntap.exe 4f198584), the hub as the other end. The
+             task that unlocks was shown to work by itself first,
+             with the kill switch off and with it on.
+             An account without rights: the pipe of the API, the
+             reading of config.json, a write into the state folder
+             and the list of the folder of the CX programs were all
+             refused.
+             CX programs: one without a word of control changed
+             nothing with "allow add", "deny add", "up", "down" and
+             "port open"; one with "lists" alone was refused "up";
+             "capture", "kill-switch", "cx stop" and the stop of the
+             service are no command that a program may ask; a 17th
+             port, and a port that another instance has open, were
+             refused.
+             The lock: a connection of TCP and a flow of UDP to the
+             hub, which a program of the account without rights had
+             open before "capture on", with the kill switch on: the
+             one of TCP was reset as the lock came, nothing of the
+             one of UDP reached the hub while the lock was on, and
+             a new connection was refused at once.
+           - Read in the code, and not tried by hand: a path of a
+             .cx file with ".." or a link; a program with "decide"
+             that floods or answers late; the places that "forward"
+             refuses; the race of UDP that the note accepts
+             (docs/design/M-Fixing.md, 13); an open port from
+             another machine, with the forwarding of Windows on; the
+             window against a hostile program of the user. Not
+             shown: IPv6 to the internet under capture, for the pair
+             has no way to it.
+           - Made in the documents on the same day: govulncheck does
+             not see the code that was taken over into internal/,
+             and no update brings a fix of it. Every security review
+             compares it with where it comes from (playbook, 8.2;
+             BUILD.md, "Code from others in internal/").
+           At the end the account, the tasks, the rules, the
+           programs and the folders of these runs are gone on both
+           machines. On the client the service is stopped, and
+           config.json is a new one: no rule, no CX instance, the
+           adapter down.
 
 macOS
 

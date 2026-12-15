@@ -314,7 +314,7 @@ of its gates passed.
   M5.  The program of the tray [x]       medium  R5, S5 (full)
   M6.  One program, all system traffic  large   R6, S6 (full)
   M-Fixing. The adapter ends in a        large   R-Fixing, S-Fixing
-       program, and CX decides                   (full)
+       program, and CX decides [x]               (full)
   M7.  macOS                             medium  R7, S7 (light)
   M8.  Android                           large   R8, S8 (full)
   M9.  Linux                             medium  R9, S9 (light)
@@ -1454,6 +1454,12 @@ S<n> is the security review gate of milestone M<n>.
         release.
     [ ] govulncheck was run on a machine with internet. Findings in
         code that we call are fixed or explained.
+    [ ] The code from others in internal/ (third_party/MANIFEST.txt)
+        was compared with where it comes from. What was fixed there
+        since the version that was taken is read, and taken over
+        where it is a fault of ours too. govulncheck does not see
+        this code, and no update brings a fix of it.
+        (Added on 2026-12-16.)
 
   Logs and privacy (every milestone)
     [ ] No packet contents in logs.
