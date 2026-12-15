@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/skycoin/tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 )
 
 var (

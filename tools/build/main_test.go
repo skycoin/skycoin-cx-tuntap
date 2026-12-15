@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skycoin/tuntap/tools/internal/gobuild"
+	"github.com/skycoin/skycoin-cx-tuntap/tools/internal/gobuild"
 )
 
 func TestParseTarget(t *testing.T) {

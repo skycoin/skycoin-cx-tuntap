@@ -23,7 +23,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/skycoin/tuntap/internal/version"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/version"
 )
 
 // Name is the name of the program.

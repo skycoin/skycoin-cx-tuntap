@@ -18,7 +18,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/skycoin/tuntap/internal/sign"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/sign"
 )
 
 // The types of the resources that are made, and the ID of the icon group.

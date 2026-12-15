@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/skycoin/tuntap/internal/desktop"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/desktop"
 )
 
 // A test does not write to the console of the runner: for what Windows says

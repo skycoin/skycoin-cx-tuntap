@@ -26,11 +26,11 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/skycoin/tuntap/internal/engine"
-	"github.com/skycoin/tuntap/internal/ipc"
-	"github.com/skycoin/tuntap/internal/state"
-	"github.com/skycoin/tuntap/internal/svc"
-	"github.com/skycoin/tuntap/internal/version"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/engine"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/ipc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/svc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/version"
 )
 
 // name is how the program names itself in what it says.

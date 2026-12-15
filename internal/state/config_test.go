@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skycoin/tuntap/internal/filter"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/filter"
 )
 
 func TestDefaultConfigIsValid(t *testing.T) {

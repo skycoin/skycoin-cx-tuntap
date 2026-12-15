@@ -13,7 +13,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
-	"github.com/skycoin/tuntap/internal/wintuntest"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/wintuntest"
 )
 
 // The PATH of the machine is in the registry, and a test does not write to

@@ -2,7 +2,7 @@
 
 package svc
 
-import "github.com/skycoin/tuntap/internal/cxmgr"
+import "github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 
 // On non-Windows systems, port ownership checks are not implemented yet
 // (M7 for macOS, M9 for Linux). cxTree implements cxmgr.PortOwner and fails

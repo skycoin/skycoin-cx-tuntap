@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
 )
 
 // What the firewall has of the lock (S6-12): it is read from it, and the

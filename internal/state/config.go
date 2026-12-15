@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/skycoin/tuntap/internal/filter"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/filter"
 )
 
 // ConfigVersion is the version of config.json that this program writes.

@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 // Device is the filter around an adapter, and is a tun.Device itself

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/api"
-	"github.com/skycoin/tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 )
 
 // The control of the CX programs (docs/design/CX-and-the-tunnel.md,

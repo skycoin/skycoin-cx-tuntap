@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skycoin/tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 )
 
 // The page of the window: what the program serves, and what the page has

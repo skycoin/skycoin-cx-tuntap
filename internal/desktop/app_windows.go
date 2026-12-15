@@ -21,11 +21,11 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"golang.org/x/sys/windows"
 
-	"github.com/skycoin/tuntap/internal/api"
-	"github.com/skycoin/tuntap/internal/ipc"
-	"github.com/skycoin/tuntap/internal/sign"
-	"github.com/skycoin/tuntap/internal/state"
-	"github.com/skycoin/tuntap/internal/svc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/ipc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/sign"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/svc"
 )
 
 // The program on Windows: a Wails app with one window and one icon in

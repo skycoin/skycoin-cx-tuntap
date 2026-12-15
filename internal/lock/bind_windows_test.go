@@ -21,9 +21,9 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/skycoin/tuntap/internal/netcfg"
-	"github.com/skycoin/tuntap/internal/tun"
-	"github.com/skycoin/tuntap/internal/wintuntest"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/netcfg"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/wintuntest"
 )
 
 // The checks of the design note M-Fixing, section 12, items 1 and 2, on

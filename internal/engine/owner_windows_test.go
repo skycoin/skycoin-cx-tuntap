@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/cxmgr"
-	"github.com/skycoin/tuntap/internal/forward"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/forward"
 )
 
 // Whose port it is, asked of Windows itself, for a program in the job of its

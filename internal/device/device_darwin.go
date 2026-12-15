@@ -2,7 +2,7 @@
 
 package device
 
-import "github.com/skycoin/tuntap/internal/tun"
+import "github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 
 // The adapter of macOS (utun) comes with M7. Until then Open fails with
 // ErrUnsupported.

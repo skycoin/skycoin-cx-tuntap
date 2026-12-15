@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/api"
-	"github.com/skycoin/tuntap/internal/forward"
-	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/forward"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // The adapter ends in the program: what enters it comes to the stack of

@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/skycoin/tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
 )
 
 // The commands after "cx" (playbook, M4; docs/design/M4-cx-manager.md):

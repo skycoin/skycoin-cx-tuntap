@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/lock"
-	"github.com/skycoin/tuntap/internal/netcfg"
-	"github.com/skycoin/tuntap/internal/state"
-	"github.com/skycoin/tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/lock"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/netcfg"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 // Full-tunnel mode in the engine (playbook, M6, part 2): all traffic of the

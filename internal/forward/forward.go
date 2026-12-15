@@ -58,7 +58,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 	"gvisor.dev/gvisor/pkg/waiter"
 
-	"github.com/skycoin/tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 // Options is what the stack needs to know. What is nil has its default.

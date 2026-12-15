@@ -22,9 +22,9 @@ import (
 	"golang.org/x/sys/windows/svc/eventlog"
 	"golang.org/x/sys/windows/svc/mgr"
 
-	"github.com/skycoin/tuntap/internal/device"
-	"github.com/skycoin/tuntap/internal/lock"
-	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/device"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/lock"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // ProgramFolder is the one folder where the program files may be: "tuntap"

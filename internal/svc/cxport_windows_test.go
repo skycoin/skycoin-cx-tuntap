@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 )
 
 func runPortHelper() int {

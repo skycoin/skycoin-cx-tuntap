@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wintun"
 
-	"github.com/skycoin/tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 // requestedGUID is the one GUID of the adapter (playbook, M1). Windows

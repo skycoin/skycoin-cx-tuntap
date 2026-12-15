@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/skycoin/tuntap/internal/lock"
-	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/lock"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // TurnKillSwitchOff turns the kill switch off without the service (M6). It

@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/api"
-	"github.com/skycoin/tuntap/internal/filter"
-	"github.com/skycoin/tuntap/internal/lock"
-	"github.com/skycoin/tuntap/internal/state"
-	"github.com/skycoin/tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/filter"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/lock"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 // Full-tunnel mode in the engine (M6, part 2): the lock goes on before the

@@ -1,6 +1,6 @@
 package state
 
-import "github.com/skycoin/tuntap/internal/cxmgr"
+import "github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 
 // The limits of the CX instances (docs/design/M4-cx-manager.md,
 // sections 3 and 7), owned by cxmgr so cxmgr does not depend on state

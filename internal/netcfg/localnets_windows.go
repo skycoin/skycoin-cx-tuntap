@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/skycoin/tuntap/internal/netcfg/winipcfg"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/netcfg/winipcfg"
 )
 
 // NewLocalRoutes makes what keeps the routes of the local networks for the

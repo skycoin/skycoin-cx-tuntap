@@ -5,7 +5,7 @@ package netcfg
 import (
 	"context"
 
-	"github.com/skycoin/tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 // Addresses, routes and DNS of macOS come with M7. Until then Apply and

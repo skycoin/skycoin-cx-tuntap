@@ -1,4 +1,4 @@
-module github.com/skycoin/tuntap
+module github.com/skycoin/skycoin-cx-tuntap
 
 go 1.27.3
 

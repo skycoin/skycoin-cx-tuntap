@@ -1919,9 +1919,16 @@ The adapter ends in a program, and CX decides
            to it. README.md, docs/README.md, the tutorial and the
            manual name the project, the address of a clone and the ZIP
            file so. The program, its command, its service and its
-           adapter keep the name tuntap. Not changed: the module path
-           of Go, github.com/skycoin/tuntap, in go.mod and in the
-           imports of the code.
+           adapter keep the name tuntap. The module path of Go
+           followed the same day, on the word of the owner:
+           github.com/skycoin/skycoin-cx-tuntap, in go.mod, in the
+           imports of 114 Go files, and in the name by which the page
+           of the window reaches the program. Nothing else of the
+           code changed with it. tools/check passes, and the tests at
+           one and at two processors. The window was opened once on
+           the client with this build: it showed the state and
+           answered "status". The client is as it was after that, by
+           hash.
   [x] R-Fixing
            Tech and code review of M-Fixing.
            2026-12-15: passed, with the commit 8a1efef. Open, both

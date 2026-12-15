@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/skycoin/tuntap/internal/ipc"
-	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/ipc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // The account of a CX process (S4-01): the tests that it is not the one of

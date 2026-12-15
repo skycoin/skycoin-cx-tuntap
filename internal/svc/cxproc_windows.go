@@ -13,8 +13,8 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/skycoin/tuntap/internal/cxmgr"
-	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // cxProgram is the cx program in the folder of the programs.

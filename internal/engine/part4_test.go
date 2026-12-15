@@ -18,12 +18,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/api"
-	"github.com/skycoin/tuntap/internal/cxmgr"
-	"github.com/skycoin/tuntap/internal/forward"
-	"github.com/skycoin/tuntap/internal/state"
-	"github.com/skycoin/tuntap/internal/svc"
-	"github.com/skycoin/tuntap/internal/tun/tuntest"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/forward"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/svc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun/tuntest"
 )
 
 // Tests of M-Fixing, part 4: process, forward, open ports, own-port checks,

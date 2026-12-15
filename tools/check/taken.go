@@ -7,7 +7,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/skycoin/tuntap/tools/internal/gobuild"
+	"github.com/skycoin/skycoin-cx-tuntap/tools/internal/gobuild"
 )
 
 // The code that was taken over from others, and is kept as it was written

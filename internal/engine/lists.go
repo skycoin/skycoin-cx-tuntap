@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/api"
-	"github.com/skycoin/tuntap/internal/filter"
-	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/filter"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // AddRule gives a rule to one list, the allow list or the deny list

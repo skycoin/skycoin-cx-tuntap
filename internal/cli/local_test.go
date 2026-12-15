@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/svc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/svc"
 )
 
 // The local commands: they need no service, and ask none.

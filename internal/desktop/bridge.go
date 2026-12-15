@@ -12,12 +12,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/api"
-	"github.com/skycoin/tuntap/internal/cli"
-	"github.com/skycoin/tuntap/internal/cxmgr"
-	"github.com/skycoin/tuntap/internal/ipc"
-	"github.com/skycoin/tuntap/internal/sign"
-	"github.com/skycoin/tuntap/internal/version"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cli"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/ipc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/sign"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/version"
 )
 
 // The bridge between the page and the service (docs/design/
@@ -74,7 +74,7 @@ const (
 // Call of pageBridge, and not of Bridge: Wails binds every exported method
 // of the type it is given, so the page is given pageBridge, which has that
 // one method.
-const BridgeName = "github.com/skycoin/tuntap/internal/desktop.pageBridge.Call"
+const BridgeName = "github.com/skycoin/skycoin-cx-tuntap/internal/desktop.pageBridge.Call"
 
 // Hooks is what the program does outside the service. The app gives the
 // real ones (app_windows.go); a test gives fakes.

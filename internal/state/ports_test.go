@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skycoin/tuntap/internal/filter"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/filter"
 )
 
 // A rule with a protocol and a port in config.json (M-Fixing, part 2;

@@ -20,9 +20,9 @@ import (
 	"golang.org/x/sys/windows/svc/eventlog"
 	"golang.org/x/sys/windows/svc/mgr"
 
-	"github.com/skycoin/tuntap/internal/device"
-	"github.com/skycoin/tuntap/internal/state"
-	"github.com/skycoin/tuntap/internal/wintuntest"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/device"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/wintuntest"
 )
 
 // writeMask has every bit with which a file or a folder can be changed,

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/cxmgr"
-	"github.com/skycoin/tuntap/internal/state"
-	"github.com/skycoin/tuntap/internal/svc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/svc"
 )
 
 // The events of the CX programs (docs/design/CX-and-the-tunnel.md,

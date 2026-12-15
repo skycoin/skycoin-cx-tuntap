@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skycoin/tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
 )
 
 // The rule of the adapter goes with the adapter (S4-12): it is for an

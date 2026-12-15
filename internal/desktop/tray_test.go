@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/skycoin/tuntap/internal/api"
-	"github.com/skycoin/tuntap/internal/sign"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/sign"
 )
 
 // What the tray says of the tunnel: the title of its menu, the one thing

@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/api"
-	"github.com/skycoin/tuntap/internal/cxmgr"
-	"github.com/skycoin/tuntap/internal/filter"
-	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/filter"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // The CX manager of the engine (playbook, M4; the design is in

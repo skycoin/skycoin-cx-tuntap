@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skycoin/tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 // The adapter must have one GUID, always the same: Windows makes a new

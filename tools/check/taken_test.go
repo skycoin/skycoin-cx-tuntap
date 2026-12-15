@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skycoin/tuntap/tools/internal/gobuild"
+	"github.com/skycoin/skycoin-cx-tuntap/tools/internal/gobuild"
 )
 
 // TestPassOverTakesOutOnlyWhatIsKnown: a complaint of the code that was taken
@@ -21,7 +21,7 @@ func TestPassOverTakesOutOnlyWhatIsKnown(t *testing.T) {
 	}{
 		{"nothing", "", "", 0},
 		{"a known one", known + "\n", "", 1},
-		{"with the line of its package", "# github.com/skycoin/tuntap/internal/ipc/namedpipe\n" + known + "\n", "", 1},
+		{"with the line of its package", "# github.com/skycoin/skycoin-cx-tuntap/internal/ipc/namedpipe\n" + known + "\n", "", 1},
 		{"as Windows writes it", strings.ReplaceAll(known[:strings.Index(known, ":")], "/", `\`) +
 			known[strings.Index(known, ":"):] + "\r\n", "", 1},
 		{"with ./ in front", "./" + known + "\n", "", 1},
@@ -93,7 +93,7 @@ func TestWhatIsKnownIsThere(t *testing.T) {
 func TestNamedFindsWhatIsNotOurs(t *testing.T) {
 	packages := []string{
 		"crypto/tls",
-		"github.com/skycoin/tuntap/internal/tun",
+		"github.com/skycoin/skycoin-cx-tuntap/internal/tun",
 		"golang.org/x/crypto/ssh",
 		"golang.org/x/crypto/ssh/agent",
 		"golang.zx2c4.com/wintun",

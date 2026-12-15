@@ -3,7 +3,7 @@ package device
 import (
 	"errors"
 
-	"github.com/skycoin/tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 // Name is the name of the adapter: "tuntap" (playbook, M1). The server

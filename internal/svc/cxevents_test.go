@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/cxmgr"
-	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // Use 3 of CX (docs/design/CX-and-the-tunnel.md, section 4): a CX program

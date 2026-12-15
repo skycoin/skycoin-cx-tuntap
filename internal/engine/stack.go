@@ -4,10 +4,10 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/skycoin/tuntap/internal/filter"
-	"github.com/skycoin/tuntap/internal/forward"
-	"github.com/skycoin/tuntap/internal/netcfg"
-	"github.com/skycoin/tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/filter"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/forward"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/netcfg"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 // What stands behind the adapter: the network stack of the program itself

@@ -57,10 +57,10 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/api"
-	"github.com/skycoin/tuntap/internal/ipc"
-	"github.com/skycoin/tuntap/internal/svc"
-	"github.com/skycoin/tuntap/internal/version"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/ipc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/svc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/version"
 )
 
 // name is how the program names itself in what it says.

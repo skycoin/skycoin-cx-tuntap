@@ -15,10 +15,10 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wintun"
 
-	"github.com/skycoin/tuntap/internal/netcfg/winipcfg"
-	"github.com/skycoin/tuntap/internal/state"
-	"github.com/skycoin/tuntap/internal/tun"
-	"github.com/skycoin/tuntap/internal/wintuntest"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/netcfg/winipcfg"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/wintuntest"
 )
 
 // TestAddressOfAnotherAdapter makes two Wintun adapters. The first gets

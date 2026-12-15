@@ -18,7 +18,7 @@ import (
 // operating systems. The stack is where internal/transport was before
 // M-Fixing, part 6 (docs/design/M-Fixing.md, section 9).
 func TestRuleC2PacketPathAndCXManagerImportNothingFromEachOther(t *testing.T) {
-	const module = "github.com/skycoin/tuntap/"
+	const module = "github.com/skycoin/skycoin-cx-tuntap/"
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)

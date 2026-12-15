@@ -22,8 +22,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/skycoin/tuntap/internal/sign"
-	"github.com/skycoin/tuntap/tools/internal/winres"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/sign"
+	"github.com/skycoin/skycoin-cx-tuntap/tools/internal/winres"
 )
 
 // guiDir is the folder of the program, with its manifest and its resource

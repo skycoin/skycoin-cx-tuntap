@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/cxmgr"
-	"github.com/skycoin/tuntap/internal/forward"
-	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/forward"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // What is remembered of whose port it is (owner.go), and the flows of UDP

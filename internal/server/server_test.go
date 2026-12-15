@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // keepLogger puts the standard logger back after the test: uninstall

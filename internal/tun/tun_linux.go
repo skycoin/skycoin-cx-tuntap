@@ -17,7 +17,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/skycoin/tuntap/internal/tun/rwcancel"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun/rwcancel"
 	"golang.org/x/sys/unix"
 )
 

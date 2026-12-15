@@ -6,7 +6,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 // Config is what goes on the adapter.

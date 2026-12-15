@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/skycoin/tuntap/internal/api"
-	"github.com/skycoin/tuntap/internal/sign"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/sign"
 )
 
 // trayTexts is what the menu of the tray says of the tunnel: the title,

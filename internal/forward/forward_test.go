@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/filter"
-	"github.com/skycoin/tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/filter"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 // The stack on the desk: the adapter of a test stands for the adapter of

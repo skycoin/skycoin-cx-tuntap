@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/skycoin/tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 // The tests of the filter around an adapter. The adapter is pipeDev: a

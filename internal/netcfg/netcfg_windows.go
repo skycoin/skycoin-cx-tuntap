@@ -11,8 +11,8 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/skycoin/tuntap/internal/netcfg/winipcfg"
-	"github.com/skycoin/tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/netcfg/winipcfg"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 // After a boot, Windows needs a few seconds before a new adapter takes its

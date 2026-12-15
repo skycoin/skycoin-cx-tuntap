@@ -3,7 +3,7 @@ package desktop
 import (
 	"testing"
 
-	"github.com/skycoin/tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
 )
 
 // Full-tunnel mode in the world of the page (M6).

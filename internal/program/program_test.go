@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skycoin/tuntap/internal/cli"
-	"github.com/skycoin/tuntap/internal/desktop"
-	"github.com/skycoin/tuntap/internal/version"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cli"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/desktop"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/version"
 )
 
 // whatRan is what a part of the program was asked to run, as the tests make

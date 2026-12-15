@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 )
 
 // cxProgram is the cx program in the folder of the programs.

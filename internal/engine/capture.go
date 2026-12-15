@@ -22,9 +22,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/netcfg"
-	"github.com/skycoin/tuntap/internal/state"
-	"github.com/skycoin/tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/netcfg"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 // Capture turns the capture of the traffic of the machine on or off, and

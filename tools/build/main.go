@@ -35,7 +35,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/skycoin/tuntap/tools/internal/gobuild"
+	"github.com/skycoin/skycoin-cx-tuntap/tools/internal/gobuild"
 )
 
 // target is one operating system and architecture that we build for.

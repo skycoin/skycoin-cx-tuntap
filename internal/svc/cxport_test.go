@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/skycoin/tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 )
 
 func buildTCPTable(rows []tcpRow) []byte {

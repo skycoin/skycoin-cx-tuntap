@@ -36,7 +36,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/skycoin/tuntap/tools/internal/gobuild"
+	"github.com/skycoin/skycoin-cx-tuntap/tools/internal/gobuild"
 )
 
 // skipDirs are the folders whose Go files gofmt does not check. vendor/

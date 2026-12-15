@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/skycoin/tuntap/internal/netcfg/winipcfg"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/netcfg/winipcfg"
 )
 
 // The options of Winsock that make a socket leave by one interface

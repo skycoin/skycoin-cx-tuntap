@@ -2,7 +2,7 @@
 
 package device
 
-import "github.com/skycoin/tuntap/internal/tun"
+import "github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 
 // The adapter of Linux (/dev/net/tun) comes with M9. Until then Open
 // fails with ErrUnsupported.

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"os"
 
-	"github.com/skycoin/tuntap/internal/filter"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/filter"
 )
 
 // How the stack is joined to the adapter (playbook, M-Fixing, part 1;

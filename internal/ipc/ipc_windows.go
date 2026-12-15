@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/skycoin/tuntap/internal/ipc/namedpipe"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/ipc/namedpipe"
 )
 
 // The named pipe of the server.

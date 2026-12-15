@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/cxmgr"
-	"github.com/skycoin/tuntap/internal/filter"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/filter"
 )
 
 // The events of the CX programs (docs/design/CX-and-the-tunnel.md,

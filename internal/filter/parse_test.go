@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/skycoin/tuntap/internal/tun/tuntest"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun/tuntest"
 )
 
 // The tests of the parser. The packets are made here byte for byte, as

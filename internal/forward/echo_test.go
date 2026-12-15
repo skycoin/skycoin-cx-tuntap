@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/filter"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/filter"
 )
 
 // rawReply is an echo reply the test gives as coming from the internet.

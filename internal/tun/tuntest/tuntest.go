@@ -11,7 +11,7 @@ import (
 	"net/netip"
 	"os"
 
-	"github.com/skycoin/tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 func Ping(dst, src netip.Addr) []byte {
