@@ -1008,6 +1008,9 @@ packets outside it):
     lock on, the capture outside shows only what tuntap sent on and
     what the rules of the lock permit. With tuntap killed and the
     kill switch on, nothing leaves.
+    (2026-12-15, the owner: accepted is a reset of TCP without data,
+    which Windows may send for a connection of the dead program after
+    the server is killed.)
   - A config.json of version 9 is read: what it says of the tunnel
     is left out, and its lists and its CX instances are kept.
   - No package of the WireGuard project and none of SSH is in the

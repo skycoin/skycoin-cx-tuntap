@@ -57,16 +57,18 @@ protocol and the port, in or out, the packets and the bytes, and when
 it was last seen. A blue arrow is traffic that passed, a red sign is
 traffic that was dropped. "All", "Passed" and "Dropped" choose what is
 shown; the glass searches, and the two bars pause the table. An entry
-that was dropped has "Allow..." to let its address pass. An entry goes
-after 10 minutes without a packet.
+that was dropped has "Allow..." to let its address pass. When a rule of
+the deny list drops it, no rule of the allow list helps, and the entry
+has "Take rule out..." in its place, which takes that rule out of the
+deny list. An entry goes after 10 minutes without a packet.
 
 Who decided is said with the entry: the allow list (`allow`), the
-default, or the name of the CX instance that decided or opened the port.
-`deny` is a connection that was open when the lists changed, and that
-they closed. A new connection that a rule of the deny list names has no
-entry: it is dropped before there is anything to decide. Where a forwarded or processed connection went, or
-where a connection to an open port went, is said after the
-destination, as `→ 192.0.2.7:8443`.
+deny list (`deny`), the default, or the name of the CX instance that
+decided or opened the port. `deny` is a new connection that a rule of
+the deny list names, with every packet of it that was dropped, or one
+that was open when the lists changed, and that they closed. Where a
+forwarded or processed connection went, or where a connection to an open
+port went, is said after the destination, as `→ 192.0.2.7:8443`.
 
 ### Programs
 
@@ -158,7 +160,7 @@ ones:
 | `tuntap up`, `tuntap down` | Bring the adapter up, take it down |
 | `tuntap allow list`, `allow add <rule>`, `allow remove <rule>` | What may pass |
 | `tuntap deny list`, `deny add <rule>`, `deny remove <rule>` | What may not; it wins over the allow list |
-| `tuntap conns [-json]` | The connections: what was decided of each, and who decided |
+| `tuntap conns [-json]` | The connections, allowed and denied: what was decided of each, and who decided |
 | `tuntap capture [on\|off]` | The capture of the traffic of the machine |
 | `tuntap kill-switch [on\|off]` | The kill switch of the capture |
 | `tuntap cx files`, `cx add`, `cx run`, `cx start`, `cx stop`, `cx restart`, `cx logs`, `cx list`, `cx remove` | The CX programs of this machine |

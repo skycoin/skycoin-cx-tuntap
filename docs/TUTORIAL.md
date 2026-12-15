@@ -220,13 +220,23 @@ packet. The first column is the verdict, `allow` or `deny`. `allow`
 alone is the allow list. When somebody else decided, the name is behind
 it: `deny (default)` for the default of `config.json`, and
 `allow (decide)` for the CX instance `decide` (part 9). `deny` alone is
-a connection that was open when the lists changed, and that they
-closed. The page over `http://` that did not load has no line: what a
-rule of the deny list names is dropped before there is a connection to
-decide, and `tuntap deny list` shows the rule. For a
-connection that was forwarded or processed, or that came to a port a
-program opened, the column of the destination says where it went, as
-`192.168.1.138:8099 -> 127.0.0.1:7007`.
+the deny list: the page over `http://` that did not load has such a
+line, and `tuntap deny list` shows the rule.
+
+    Verdict  Dir  Protocol  Source           Destination        First seen  Last seen  Packets  Bytes
+    allow    out  tcp       10.10.0.2:50902  104.20.23.154:443  1s ago      0s ago     24       6.7 kB
+    deny     out  tcp       10.10.0.2:50899  172.66.147.243:80  5s ago      2s ago     3        156 B
+    deny     out  tcp       10.10.0.2:50898  104.20.23.154:80   9s ago      6s ago     3        156 B
+
+Each line is one connection. Its three packets are the first one and
+two that Windows sent again, because nobody answered. There are two of
+them here because the name of the page has two addresses, and both were
+tried.
+
+`deny` alone is also a connection that was open when the lists changed,
+and that they closed. For a connection that was forwarded or processed,
+or that came to a port a program opened, the column of the destination
+says where it went, as `192.168.1.138:8099 -> 127.0.0.1:7007`.
 
 To go back to the network of the adapter alone:
 
@@ -586,7 +596,7 @@ store of Windows, since another program may use it.
 | `The tuntap service is not running` | `tuntap service start`, or `tuntap install` when it was never installed. |
 | No answer to a command in PowerShell | End the command with `\| Out-Host`. |
 | `tuntap status` shows an error of `config.json` | The file has a mistake, and the message names it. Correct it, then `tuntap up`. |
-| A page does not load under capture | The lists. `tuntap conns` shows the connection with `deny (default)`, or with the name of the instance that refused it: `tuntap allow add <rule>`, or change the default in `config.json`. A connection without a line may be one that a rule of `tuntap deny list` names. |
+| A page does not load under capture | The lists. `tuntap conns` shows the connection with `deny (default)`, or with the name of the instance that refused it: `tuntap allow add <rule>`, or change the default in `config.json`. With `deny` alone, a rule of `tuntap deny list` names it: `tuntap deny remove <rule>`. |
 | `wintun.dll was not found` | The file must be next to `tuntap.exe`: copy it from the build output. |
 | The network is gone under the capture | At the keyboard of the machine: `tuntap capture off`. When the service does not run: `tuntap kill-switch off`, then `tuntap down`. |
 

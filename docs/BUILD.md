@@ -755,18 +755,21 @@ filter: a change goes into `config.json` only, `status` shows it, and
 passed or not and who said so, the addresses and ports, when a packet was
 seen first and last, and how many there were. A connection is one entry
 for both directions: it says who began it, and counts the packets of
-both. `deny` without a name behind it is a connection that was open when
-the lists changed, and that they closed. `deny (allow)` is one that the
-allow list names and that has nowhere to go: an address of the network
-of the adapter at which no program answers. Two things have no entry. A new
-connection that a rule of the deny list names is dropped before there is
-anything to decide: `tuntap deny list` shows the rule. And a packet that
-belongs to no connection, as one to a multicast group, goes nowhere and
-is counted nowhere. The entry seen last comes first. The table holds at
-most 4096 entries, and an entry goes when nothing was seen of it for
-ten minutes. It is empty after every `up`. It holds addresses, ports
-and counts, never the contents of a packet, and none of it is in the
-log.
+both. `deny` without a name behind it is the deny list: a new connection
+that one of its rules names, with every packet of it that was dropped,
+also those that Windows sends again; or one that was open when the lists
+changed, and that they closed. `deny (allow)` is one that the allow list
+names and that has nowhere to go: an address of the network of the
+adapter at which no program answers. A ping is an `echo request`. A
+packet that belongs to no connection, as one to a multicast group, goes
+nowhere and is counted nowhere, also when a rule of the deny list names
+it. The entry seen last comes first. The table holds at most 4096
+entries, and an entry goes when nothing was seen of it for ten minutes.
+When the table is full, the entry that was not seen for the longest makes
+room: a program that tries thousands of connections, allowed or denied,
+pushes those out that are silent. They stay open, and are not shown. The
+table is empty after every `up`. It holds addresses, ports and counts,
+never the contents of a packet, and none of it is in the log.
 
 Windows sends packets of its own into the adapter: to resolve names
 (LLMNR, UDP 5355) and to say which multicast groups it is in (IGMP, and
@@ -1048,7 +1051,7 @@ the program has answered, tuntap says `process <number> <port>` on its
 input, with the port that its own end came from. `tuntap conns` shows
 where the connection went, as `10.10.0.9:8080 -> 127.0.0.1:60810`. The
 own port is checked: a listener of another program of the machine is
-refused.
+refused. A flow of UDP that the program was given ends with its process.
 
 **A program that opens ports.** With the word `ports`, the instance
 may open up to 16 ports at the address of tuntap, with the commands
@@ -1102,9 +1105,12 @@ for each change, up to a second after the fact. A connection is what
 `tuntap conns` shows: a line names addresses and ports, and never what
 was in a packet. A port is 0 where the protocol has none.
 `<verdict>` is who decided: `allow`, `deny`, `default`, or the name of
-the instance. The server does not wait for a program: one that reads too slowly loses lines,
-and reads `event lost <n>` where they are missing. A stop is the end
-of the input, which `os.InputLineRead` gives as -1.
+the instance. A connection that a rule of the deny list drops is told as
+every other: `event conn open deny out tcp ...` once, after its first
+packet, and `close` when it leaves the table, ten minutes after its last
+one. The server does not wait for a program: one that reads too slowly
+loses lines, and reads `event lost <n>` where they are missing. A stop is
+the end of the input, which `os.InputLineRead` gives as -1.
 
 **A program that asks the server.** With `-control` an instance names
 what its program may ask. None is the default, and then a program can
@@ -1619,8 +1625,9 @@ the adapter, while `status` shows it up.** Two things drop a packet
 without a word: the lists of the filter and Windows Firewall. `tuntap
 conns` says which. An entry with `deny (default)`: the address is in
 neither list, and the default is "deny"; `tuntap allow add <rule>` lets
-it pass. No entry: a rule of the deny list may name it, and
-`tuntap status` shows the lists. An entry with `allow`
+it pass. An entry with `deny` alone: a rule of the deny list names it,
+`tuntap deny list` shows the rules, and `tuntap deny remove <rule>` takes
+one out. An entry with `allow`
 and no answer: Windows Firewall did not let the answer come in. The
 rule `tuntap tunnel` could not be made, and `status` shows a warning
 (next entry); or a block rule stops it; or the rule `tuntap tunnel` is
@@ -1652,8 +1659,8 @@ away.
 **'it is neither an address nor a network, like "10.10.0.1" or
 "10.10.0.0/24"'**, **"10.10.0.9/24 has bits after the network; write it
 as 10.10.0.0/24"**, **"::ffff:10.10.0.1 is an IPv6 form of an IPv4
-address; write it as 10.10.0.1"** or **"... has a zone, which an
-address of the adapter cannot have"** (from `allow add`, `deny add`,
+address; write it as 10.10.0.1"** or **"... has a zone, which the
+address of a rule cannot have"** (from `allow add`, `deny add`,
 `allow remove` and `deny remove`). The rule is written as the message
 says it must be: an address alone, `10.10.0.9`, or its network,
 `10.10.0.0/24`, and an address of IPv4 not in the form of IPv6.

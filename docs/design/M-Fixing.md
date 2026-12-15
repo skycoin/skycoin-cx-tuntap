@@ -461,18 +461,63 @@ instance), and for `forward` and `process` where it went. The stack says
 what was decided where it takes the connection, and the filter keeps one
 entry for the connection and counts the packets of both directions into
 it. A ping has one entry too, and its requests and its answers are
-counted into it. The entry is there from the decision on: the first packet of the
-connection crossed before it, and is not counted; a packet that belongs
-to no connection that the stack took is counted nowhere; a later
-fragment has no port, and is counted nowhere. So a new connection that
-the deny list names has no entry: the filter drops its packets (4.1),
-and the stack does not see them. The deny list is named in an entry when
-the lists changed and closed a connection that was open. The entry stays as the
-entry of every connection of the table does: it goes when nothing was
-seen of the connection for the timeout of the table. So a connection
-that was blocked is in the table for a while, and `conns` says who
-closed it, and the kind `conns` of the events says `close` when its
-entry went, as it said it before part 3.
+counted into it; it reads `echo request` from the decision on, for what
+is decided of is always one. The entry is there from the decision on: the
+first packet of the connection crossed before it, and is not counted. The
+entry stays as the entry of every connection of the table does: it goes
+when nothing was seen of the connection for the timeout of the table. So
+a connection that was blocked is in the table for a while, and `conns`
+says who closed it, and the kind `conns` of the events says `close` when
+its entry went, as it said it before part 3.
+
+A new connection that a rule of the deny list names has an entry too. The
+filter drops its packets (4.1), and the stack does not see them, so the
+filter makes the entry itself: `deny`, by the deny list, on the way out.
+
+- It is one entry for the connection. Every packet that was dropped is
+  counted in it, the first one too, and the SYNs that Windows sends again
+  because nobody answers are the same entry.
+- Nothing of it goes on, and no program is asked of it (4.2).
+- The deny list is named in an entry also when the lists changed and
+  closed a connection that was open. That stays the one entry: a packet
+  that the filter drops after the rule came and before the engine closed
+  the connection is counted into it, and the engine writes its own after
+  that.
+
+No entry has: a packet that the stack does not send on, as one to a
+multicast group or a broadcast, a ping of IPv6 and every protocol but
+TCP, UDP and the ping of IPv4, also when a rule of the deny list names
+it; a packet that comes back from an address that the deny list names; a
+later fragment, which has no port; and a packet that belongs to no
+connection that the stack took.
+
+**Many denied connections at once.** The table holds 4096 entries, and an
+entry goes ten minutes after the last packet of it. When the table is
+full, the entry that was not seen for the longest makes room, whoever
+decided of it. So a program that tries connection after connection that
+the deny list names, each from a port of its own, fills the table, and
+pushes the entries out that are silent for longer than its last 4096
+tries took. It was so already for the connections that the default or a
+program blocks. A connection with traffic keeps its entry. An open one
+that is silent can lose it. It stays open, the engine knows it as before,
+and closes it when the lists say so; but `conns` does not show it, and its
+packets are counted nowhere, until something is decided of it again. A
+row of pings to one address is one entry, for a ping has no port.
+
+**What a program with the events `conns` reads.** For a connection that
+the deny list drops, once, up to a second after its first packet:
+
+    event conn open deny out tcp 10.10.0.2 50000 203.0.113.5 80
+
+and the same with `close` when the entry goes, ten minutes after the last
+packet, or sooner when the table is full. The packets that follow the
+first one are no events. For a connection that was open and that a rule
+closes, two lines in one look: `close` with the word of the one who had
+decided (`allow`, `default`, or the name of the instance), and `open` with `deny`,
+for the word of the verdict is a part of the line. An open connection that
+lost its entry in a full table reads `close` too. Who tries many denied
+connections makes many lines: a program that reads too slowly loses some,
+and reads how many (`event lost <n>`).
 
 ### 4.7 The connections of the program that decides
 
@@ -496,6 +541,28 @@ program is the end of the connection.
   port of another program is refused: without the check, a CX program
   could send a connection of the machine to any service of the machine,
   in the name of the service of tuntap.
+- When it looks. Windows is asked each time: when the program answers
+  `process` or opens a port (5.3), and when a connection comes to an open
+  port; for each new flow of UDP, before its
+  socket is made, and after that before the first datagram is sent; and
+  for each connection of TCP, before the connect and after it. For the
+  datagrams of a flow that is made, in both ways, a "yes" of Windows is
+  good for at most 100 ms, counted from before Windows was asked. It is
+  remembered for a process, a protocol and a port, so all flows to one
+  port ask Windows once in that time, and two that ask at the same moment
+  make one question. The clock of Windows goes in steps of up to 16 ms, so
+  the "yes" is taken for 84 ms by that clock. A "no" and an error are
+  never remembered, and end the flow at once. What is remembered goes with
+  the process, and with the close of the port. What this leaves open is in
+  section 13, "The residual race of UDP".
+- A flow of UDP that the program answered with `process` ends when that
+  process ends, is stopped or is started again. It is known by the
+  process, which has a number of its own, and not by the name of the
+  instance: the flows of the next process of the same instance go on. The
+  engine does it, for it knows which flow was given to which process. A
+  flow that is being made at that moment is with the engine first, and the
+  port is looked at after that: a process that has ended has no port. A
+  connection of TCP ends with the socket of the program.
 - Which connection a program has. It accepts a connection that comes
   from tuntap, and nothing in it says which question it belongs to.
   When tuntap has connected, it says so on the input of the program:
@@ -537,9 +604,14 @@ names, and the port 0.
   free for another instance the moment it is closed. With the opening the
   flows of UDP end that came by it, and no others. A connection that comes
   at the same moment is refused, because its opening is gone when the
-  stack asks whose port it is. And the owner of the port is asked again
-  for every datagram that comes back from the program, as for every one
-  that goes to it.
+  stack asks whose port it is.
+- Two things are asked for every datagram that goes to the program or
+  comes back from it. Whether the port is still open by that opening: the
+  engine knows it, and it is never remembered, so a port that was closed
+  stops the next datagram. And whether the port on the loopback is still
+  the program's own: there a "yes" of the last 100 ms is good (5.1). What
+  that leaves open, when a program closes its socket and does not say
+  `port close`, is in section 13, "The residual race of UDP".
 - These three are commands as those of control are: they go through
   the queue of the commands and are answered with `ok`, `refused` or
   `error`.
@@ -1335,10 +1407,27 @@ tests at `-test.cpu=1,2` on the client itself).
   loopback 4-tuple) before any byte is copied, closing the TOCTOU
   window if a port changes owner in between. For UDP, which has no
   established-connection row, ownership is checked at `port open` /
-  decision time and again after opening the backend socket before
-  sending (a residual race remains if the UDP port changes owner
-  between the check and a datagram). Where a system cannot be asked
-  (non-Windows until M7 and M9), the check fails closed and refuses.
+  decision time, before the backend socket is made, after it and before
+  the first datagram is sent, and for every datagram after that in both
+  ways, where an answer of Windows may be up to 100 ms old. Where a
+  system cannot be asked (non-Windows until M7 and M9), the check fails
+  closed and refuses.
+- The residual race of UDP. A program that closes its socket of UDP and
+  goes on, without `port close`, gives its port on the loopback free.
+  Another program of the machine can take it. For up to 100 ms, the age
+  that an answer of Windows may have (5.1), the datagrams of the flows
+  that are made still go to that port: the other program reads what the
+  programs of the machine send to the CX program, and what it answers in
+  that time goes back to them as the answer of the CX program, from the
+  address that they had asked. The next look at Windows ends the flow.
+  The same holds for a program that ended, until tuntap has seen its end,
+  and for at most 100 ms; from then on its flows and its ports are closed.
+  It does not hold after `port close`, for a new flow, or for TCP. The
+  other program has to run on the machine and to take that very port of
+  the loopback in that moment; an account without rights can do it.
+  Before the 100 ms there was the same race for the time between the
+  look and the send of one datagram, and it is there still: Windows has
+  nothing that binds a datagram to the process that reads it.
 - Open ports (`ports`, section 5.3): reached by the programs of the
   machine alone, because tuntap opens no external listener (open ports
   answer only at tuntap's address inside the userspace stack behind the
