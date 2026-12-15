@@ -2267,7 +2267,9 @@ Windows gives the whole table each time
 (`BenchmarkOwnsListener` in `internal/svc`). So an open port of UDP, or a
 flow that a program processes, carries at most some 4700 datagrams a
 second one way, and on a machine with very many sockets about 180. For
-questions of DNS that is enough; for a stream it is not.
+questions of DNS that is enough; for a stream it is not. (Later on that
+day an answer of Windows was made good for 100 ms, 5.1. What a datagram
+takes since then is in 12.8.)
 
 **The runs on the pair.** The program was built from the ZIP file of the
 commit 9ab38b1, for windows/amd64: `tuntap.exe` has the SHA-256
@@ -2360,3 +2362,84 @@ what is not in the capture was not sent.
 has no way to it; Windows 11; a picture of the page in the window of the
 browser, which needs a screen that is not the one of this virtual
 machine.
+
+### 12.8 What the runs showed of the deny list in `conns`, and of the owner of a port (2026-12-15)
+
+The program was built from the ZIP file of the commit c654b4a, with the
+network denied, for windows/amd64: `tuntap.exe` has the SHA-256
+`4f19858455659d06293c93d0a9c32b3b15917bdd1f91945f7ab6a5ca012f51bc`.
+Everything ran on the client of 12.7 (Windows 10, build 19045, two
+processors), and the times are those of the client. The capture was never
+on on the hub, and the kill switch was never on.
+
+**The tests**, at `-test.cpu=1,2`: filter, state, cli, desktop, svc,
+forward and engine, none failed. Those of svc ran with the `cx.exe` of the
+program. Twelve of svc and two of desktop left themselves out: most of
+them install something on the machine or need the session of a user.
+
+**What the owner of a port costs for a datagram now**
+(`BenchmarkOwnsListener` in `internal/svc` and
+`BenchmarkWhosePortForADatagram` in `internal/engine`; three runs each, of
+3 s):
+
+| | As the machine is | With 1000 more sockets of UDP |
+| --- | --- | --- |
+| One question to Windows, 12.7 | 0.21 ms | 5.5 to 5.9 ms |
+| One question to Windows, this run | 0.26 to 0.31 ms | 6.5 to 6.7 ms |
+| A datagram, when Windows is asked for each | 0.25 to 0.28 ms | 6.5 to 8.0 ms |
+| A datagram, the way it takes now | 0.0011 ms | 0.0012 to 0.0013 ms |
+
+The last row is of datagrams that come one right after the other, and the
+questions that fall into that time are in it: one in 84 ms. So for
+datagrams a port is asked of at most 12 times in a second, however many of
+them and however many flows go there. What a new flow asks comes to that.
+A flow with fewer datagrams than 12 in a second asks for each, as before.
+
+**Under capture.** The task that unlocks, as SYSTEM, for a set minute and
+for the start of Windows, was shown to work by itself first: the capture
+was on from 16:12:17, the client did not answer on SSH, the task began at
+16:15:01, and the client answered at 16:15:06. Its second trigger, the
+start of Windows, was not shown.
+
+- **A page over `http://`** (16:15:53 to 16:16:02), with the rule
+  `0.0.0.0/0 tcp 80` in the deny list and `0.0.0.0/0` in the allow list.
+  `curl http://example.com/` got nothing in 8 s; `https://example.com/`
+  answered 200 in 0.4 s. `conns` printed:
+
+      Verdict  Dir  Protocol  Source           Destination        First seen  Last seen  Packets  Bytes
+      allow    out  tcp       10.10.0.2:50902  104.20.23.154:443  1s ago      0s ago     24       6.7 kB
+      deny     out  tcp       10.10.0.2:50899  172.66.147.243:80  5s ago      2s ago     3        156 B
+      deny     out  tcp       10.10.0.2:50898  104.20.23.154:80   9s ago      6s ago     3        156 B
+
+  Two connections, for curl tried both addresses of the name, and three
+  SYNs in each. With the rule out, the page answered 200.
+- **The pings** (16:16:03 to 16:16:40). Each is one entry, and each reads
+  `icmp echo request`: one to 203.0.113.5, which a rule of the deny list
+  names, `deny`, 3 packets of 3 sent; one to 1.1.1.1, `allow`; one to
+  8.8.8.8 that a new rule of the deny list closed after four answers, and
+  one to 9.9.9.9 that was closed after four answers because the rule of
+  the allow list was taken out, both `deny` from then on, with the six
+  requests that got no answer counted too; and one to 1.0.0.1 with no
+  rule, `deny (default)`.
+- **A program that decides** (16:16:40 to 16:17:09), with no rule in the
+  allow list that names the internet. `decide.cx` was asked six times
+  before the rule `0.0.0.0/0 tcp 80` came into the deny list, and once
+  after it, for the page over `https://`; the page over `http://` in
+  between has its entries with `deny`. The same program, changed for the
+  run so that it writes every question down, has no question with the
+  port 80 in its log while the rule was there, and has one as soon as the
+  rule was out.
+
+**Flows of UDP to a CX program** (16:22:23 to 16:23:14, without capture).
+CX has sockets of UDP (`net.UDPListen`), and two programs were written for
+the run; they are not shipped. One opened the port 8081 of UDP, the other
+decided and answered `process`. A program of the client sent 3000
+datagrams to each and waited for each answer: all 3000 came back right
+from both. tuntap had one socket on 127.0.0.1 for the flow, and none right
+after `cx stop`, before anything was sent again. Another program then took
+the port on the loopback that the CX program had had, and the same socket
+of the client sent 20 datagrams more: none came to it.
+
+**What did not run:** the leak test, the kill switch and the other runs of
+12.7, for the lock, the routes and the sockets of the stack did not
+change; Windows 11.

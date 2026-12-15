@@ -1841,6 +1841,42 @@ The adapter ends in a program, and CX decides
            At the end both machines are as they were, by hash, and
            every task, rule, route, program and folder of the runs is
            gone on both.
+           Later on 2026-12-15: "conns" has an entry for what a rule
+           of the deny list drops; a flow of UDP that a program
+           answered with "process" ends with its process; a "yes" of
+           Windows that a port is the program's is good for 100 ms,
+           for the datagrams of a flow that is made; a ping is an
+           "echo request"; what a person reads says the adapter and
+           the capture. Each has tests that fail without it, run 200
+           times at -cpu 1,2, and those of internal/forward at 4.
+           The runs on the client, with the program of the commit
+           c654b4a, built from the ZIP file without a network
+           (tuntap.exe 4f198584); the details and the numbers:
+           docs/design/M-Fixing.md, 12.8.
+           - The tests of filter, state, cli, desktop, svc, forward
+             and engine at -test.cpu=1,2: none failed.
+           - The owner of a port, for a datagram: 0.0011 ms, where a
+             question to Windows takes 0.26 ms; with 1000 more
+             sockets 0.0013 ms and 6.5 ms.
+           - The task that unlocks was shown to work by itself before
+             the run under capture.
+           - "deny add 0.0.0.0/0 tcp 80" under capture: the page over
+             http:// did not load and has its entries in conns, with
+             three packets each; the page over https:// loaded.
+           - Pings to an address of the deny list, to one that
+             passes, to two that the lists closed while they ran, and
+             to one that the default blocked: each "echo request".
+           - The program that decides was not asked of the connection
+             that the deny list names.
+           - An open port of UDP and a flow answered with "process":
+             3000 datagrams and their answers each; the flow was gone
+             with the end of the program.
+           What did not run: the leak test, the kill switch and the
+           other runs of above, for the code that they show did not
+           change; the start of Windows with the task that unlocks;
+           Windows 11.
+           At the end both machines are as they were, by hash, and
+           every task, program and folder of the runs is gone.
   [ ] R-Fixing
            Tech and code review of M-Fixing.
   [ ] S-Fixing
