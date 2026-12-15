@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skycoin/tuntap/internal/api"
-	"github.com/skycoin/tuntap/internal/ipc"
-	"github.com/skycoin/tuntap/internal/version"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/ipc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/version"
 )
 
 // The command line of tuntap, and what the bridge knows without a
@@ -70,8 +70,6 @@ func TestChangesSaysWhetherTheTrayAndThePageAreGivenTheWorldAfterIt(t *testing.T
 		{nil, false},
 		{[]string{"status"}, false},
 		{[]string{"status", "-json"}, false},
-		{[]string{"key"}, false},
-		{[]string{"key", "-base64"}, false},
 		{[]string{"version"}, false},
 		{[]string{"help"}, false},
 		{[]string{"-h"}, false},
@@ -79,8 +77,6 @@ func TestChangesSaysWhetherTheTrayAndThePageAreGivenTheWorldAfterIt(t *testing.T
 		{[]string{"-v"}, false},
 		{[]string{"--version"}, false},
 		{[]string{"conns"}, false},
-		{[]string{"peer", "list"}, false},
-		{[]string{"peer", "list", "-json"}, false},
 		{[]string{"allow", "list"}, false},
 		{[]string{"deny", "list"}, false},
 		{[]string{"cx", "list"}, false},
@@ -88,9 +84,6 @@ func TestChangesSaysWhetherTheTrayAndThePageAreGivenTheWorldAfterIt(t *testing.T
 		{[]string{"cx", "logs", "worker"}, false},
 		{[]string{"up"}, true},
 		{[]string{"down"}, true},
-		{[]string{"peer"}, true},
-		{[]string{"peer", "add", "11", "10.10.0.5"}, true},
-		{[]string{"peer", "remove", "11"}, true},
 		{[]string{"allow", "add", "10.10.0.9"}, true},
 		{[]string{"deny", "remove", "10.10.0.9"}, true},
 		{[]string{"cx"}, true},
@@ -133,9 +126,9 @@ func TestFailureOfTheServiceIsInCodesOfTheWindow(t *testing.T) {
 // so the world gives lists, also where the service sent none.
 func TestWhatIsEmptyIsAnEmptyList(t *testing.T) {
 	st := statusOf(api.Status{})
-	if st.Routes == nil || st.Filter.Allow == nil || st.Filter.Deny == nil || st.Peers == nil {
-		t.Errorf("an empty status gives the lists %q, %q, %q and %d peers",
-			st.Routes, st.Filter.Allow, st.Filter.Deny, len(st.Peers))
+	if st.Routes == nil || st.Filter.Allow == nil || st.Filter.Deny == nil {
+		t.Errorf("an empty status gives the lists %q, %q and %q",
+			st.Routes, st.Filter.Allow, st.Filter.Deny)
 	}
 	one := cxsOf([]api.CXStatus{{}})[0]
 	if one.Args == nil || one.Enable == nil || len(one.Args) != 0 {

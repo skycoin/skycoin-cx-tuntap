@@ -22,7 +22,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/skycoin/tuntap/internal/sign"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/sign"
 )
 
 // TestTheWorkersEndBeforeTheClientAndTheLog (R5-D03): when the program

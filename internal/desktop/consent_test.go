@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
 )
 
 // The yes of the administrator before a change that the page asks for
@@ -70,10 +70,6 @@ var theChanges = []struct {
 }{
 	{"cli", argvOf("up"), "tuntap up"},
 	{"cli", argvOf("down"), "tuntap down"},
-	{"cli", argvOf("peer", "add", strings.Repeat("A", 43)+"=", "10.10.0.7"),
-		"tuntap peer add " + strings.Repeat("A", 43) + "= 10.10.0.7"},
-	{"cli", argvOf("peer", "remove", strings.Repeat("A", 43)+"="),
-		"tuntap peer remove " + strings.Repeat("A", 43) + "="},
 	{"cli", argvOf("allow", "add", "10.10.0.0/24"), "tuntap allow add 10.10.0.0/24"},
 	{"cli", argvOf("allow", "remove", "10.10.0.0/24"), "tuntap allow remove 10.10.0.0/24"},
 	{"cli", argvOf("deny", "add", "10.10.0.9"), "tuntap deny add 10.10.0.9"},
@@ -86,6 +82,8 @@ var theChanges = []struct {
 	{"cli", argvOf("service", "start"), "tuntap service start"},
 	{"cli", argvOf("sign-in", "on"), "tuntap sign-in on"},
 	{"cli", `{"line":"deny add  10.10.0.9"}`, "tuntap deny add 10.10.0.9"},
+	{"cli", argvOf("deny", "add", "0.0.0.0/0", "tcp", "80"), "tuntap deny add 0.0.0.0/0 tcp 80"},
+	{"cli", `{"line":"deny add 0.0.0.0/0 tcp 80"}`, "tuntap deny add 0.0.0.0/0 tcp 80"},
 	{"startService", `{}`, "start the service of tuntap"},
 	{"openConfig", `{}`, "open config.json in Notepad, with the rights of an administrator"},
 	{"setSignIn", `{"on":true}`, "open tuntap at sign-in, with the rights of an administrator"},
@@ -163,11 +161,9 @@ func TestWhatOnlyReadsIsNotAsked(t *testing.T) {
 		{"watch", `{"conns":true,"logs":[]}`},
 		{"cli", argvOf("status")},
 		{"cli", argvOf("status", "-json")},
-		{"cli", argvOf("key")},
 		{"cli", argvOf("version")},
 		{"cli", argvOf("help")},
 		{"cli", argvOf("conns")},
-		{"cli", argvOf("peer", "list")},
 		{"cli", argvOf("allow", "list")},
 		{"cli", argvOf("deny", "list")},
 		{"cli", argvOf("kill-switch")},
@@ -175,7 +171,6 @@ func TestWhatOnlyReadsIsNotAsked(t *testing.T) {
 		{"cli", argvOf("cx", "list")},
 		{"cli", argvOf("cx", "files")},
 		{"cli", argvOf("cx", "logs", "relay")},
-		{"cli", `{"line":"peer list"}`},
 		{"cli", argvOf()}, // no command: the CLI says how it is used
 		{"openFolder", `{}`},
 		{"copy", `{"text":"10.10.0.1"}`},
@@ -435,7 +430,7 @@ func TestTheWordAloneChangesNothing(t *testing.T) {
 	if _, err := b.Call(word, "snapshot", `{}`); err != nil {
 		t.Fatalf("with the word, the world is not read: %v", err)
 	}
-	if _, err := b.Call(word, "cli", argvOf("peer", "add", strings.Repeat("B", 43)+"=", "10.10.0.66")); err != nil {
+	if _, err := b.Call(word, "cli", argvOf("deny", "add", "10.10.0.66")); err != nil {
 		t.Fatal(err)
 	}
 	if what := changed(service, hooks); len(what) != 0 {
@@ -468,10 +463,8 @@ func TestWhatIsNoCommandIsNotAskedAbout(t *testing.T) {
 		{argvOf("something", "new"), `"something" is not a command`},
 		{`{"line":"stauts"}`, `"stauts" is not a command`},
 		{`{"line":"allow  ad 10.10.0.0/24"}`, "Usage"},
-		{argvOf("peer"), "Usage"},
-		{argvOf("peer", "frobnicate"), "Usage"},
 		{argvOf("allow", "add"), "Usage"},
-		{argvOf("deny", "add", "10.10.0.9", "more"), "Usage"},
+		{argvOf("deny", "add", "10.0.0.0/8", "tcp", "443", "udp"), "Usage"}, // a rule is one to three words
 		{argvOf("up", "now"), `up takes no argument "now"`},
 		{argvOf("down", "-force"), `down takes no argument "-force"`},
 		{argvOf("kill-switch", "maybe"), "Usage"},
@@ -522,8 +515,8 @@ func TestWhatIsNoCommandIsNotAskedAbout(t *testing.T) {
 func TestACommandThatIsNotKnownHereIsTakenForAChange(t *testing.T) {
 	for _, argv := range [][]string{
 		{"something"}, {"something", "new"}, {"something", "list"},
-		{"peer"}, {"peer", "something"}, {"allow"}, {"allow", "something"},
-		{"deny", "something"}, {"cx"}, {"cx", "something"}, {"cx", "remote"},
+		{"allow"}, {"allow", "something"},
+		{"deny", "something"}, {"cx"}, {"cx", "something"},
 		{"service"}, {"service", "start"}, {"service", "something"},
 		{"kill-switch", "something"}, {"sign-in", "something"},
 		{"up"}, {"down"},
@@ -535,21 +528,19 @@ func TestACommandThatIsNotKnownHereIsTakenForAChange(t *testing.T) {
 }
 
 // TestThePageIsToldWhatAnInstanceMayAsk (CXT-01 of the security review of
-// 2026-12-13): the page gets the words of the control of an instance, the
-// kinds of its events and the peers it is open to, as "tuntap cx list"
-// prints them; an instance with none of them gets three empty lists, and
-// not null. And the box that asks yes to "cx start" or "cx restart" says
-// what the instance may do while it runs: the words of the command do not
-// show it.
+// 2026-12-13): the page gets the words of the control of an instance and
+// the kinds of its events, as "tuntap cx list" prints them; an instance
+// with none of them gets two empty lists, and not null. And the box that
+// asks yes to "cx start" or "cx restart" says what the instance may do
+// while it runs: the words of the command do not show it.
 func TestThePageIsToldWhatAnInstanceMayAsk(t *testing.T) {
 	service := newService()
 	service.mu.Lock()
 	service.cx = append(service.cx,
 		api.CXStatus{Name: "guard", File: "guard.cx", Restart: "never", State: api.CXStateStopped,
-			Control: []string{"status", "lists", "tunnel"}, Events: []string{"tunnel", "peers"},
-			Remote: []string{"any"}},
+			Control: []string{"status", "lists", "tunnel"}, Events: []string{"tunnel", "conns"}},
 		api.CXStatus{Name: "relay", File: "relay.cx", Restart: "never", State: api.CXStateStopped,
-			Control: []string{"peers"}, Remote: []string{"10.10.0.2", "10.10.0.3"}})
+			Control: []string{"lists"}})
 	service.mu.Unlock()
 	b, hooks := startBridge(t, service)
 
@@ -560,21 +551,17 @@ func TestThePageIsToldWhatAnInstanceMayAsk(t *testing.T) {
 	}
 	guard, relay, worker := byName["guard"], byName["relay"], byName["worker"]
 	if !slices.Equal(guard.Control, []string{"status", "lists", "tunnel"}) ||
-		!slices.Equal(guard.Events, []string{"tunnel", "peers"}) ||
-		!slices.Equal(guard.Remote, []string{"any"}) {
-		t.Errorf("the page is told of guard: control %v, events %v, remote %v",
-			guard.Control, guard.Events, guard.Remote)
+		!slices.Equal(guard.Events, []string{"tunnel", "conns"}) {
+		t.Errorf("the page is told of guard: control %v, events %v", guard.Control, guard.Events)
 	}
-	if !slices.Equal(relay.Control, []string{"peers"}) || len(relay.Events) != 0 ||
-		!slices.Equal(relay.Remote, []string{"10.10.0.2", "10.10.0.3"}) {
-		t.Errorf("the page is told of relay: control %v, events %v, remote %v",
-			relay.Control, relay.Events, relay.Remote)
+	if !slices.Equal(relay.Control, []string{"lists"}) || len(relay.Events) != 0 {
+		t.Errorf("the page is told of relay: control %v, events %v", relay.Control, relay.Events)
 	}
 	data, err := json.Marshal(worker)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"control":[]`, `"events":[]`, `"remote":[]`} {
+	for _, want := range []string{`"control":[]`, `"events":[]`} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("an instance that may ask nothing is given to the page without %s: %s", want, data)
 		}
@@ -588,14 +575,12 @@ func TestThePageIsToldWhatAnInstanceMayAsk(t *testing.T) {
 		{[]string{"cx", "start", "guard"}, []string{
 			"\n\n    tuntap cx start guard\n\nWhile this instance runs:\n\n",
 			"    its program may ask tuntap to: read the status, change the allow and deny lists, " +
-				"take the tunnel up and down\n",
-			"    its program is told these events: tunnel, peers\n",
-			"    every peer may start and stop it from their machine, also a peer that is added later\n\nMake it?",
+				"take the adapter up and down\n",
+			"    its program is told these events: tunnel, conns\n\nMake it?",
 		}},
 		{[]string{"cx", "restart", "relay"}, []string{
 			"\n\n    tuntap cx restart relay\n\nWhile this instance runs:\n\n",
-			"    its program may ask tuntap to: change the peers of a hub\n",
-			"    these peers may start and stop it from their machine: 10.10.0.2, 10.10.0.3\n\nMake it?",
+			"    its program may ask tuntap to: change the allow and deny lists\n\nMake it?",
 		}},
 	} {
 		hooks.mu.Lock()
@@ -649,22 +634,18 @@ func TestTheBoxOfAStartSaysWhenTheServiceDoesNotAnswer(t *testing.T) {
 		t.Errorf("the box is %q", boxes)
 	}
 
-	got := standingText(api.CXStatus{Control: []string{"tunnel", "new word\nMake it? Yes"},
-		Remote: []string{"10.10.0.2\u202e"}})
-	for _, want := range []string{`take the tunnel up and down, "new word\nMake it? Yes"`,
-		`"10.10.0.2\u202e"`} {
-		if !strings.Contains(got, want) {
-			t.Errorf("the note is\n%s\nwant in it %s", got, want)
-		}
+	got := standingText(api.CXStatus{Control: []string{"tunnel", "new word\nMake it? Yes"}})
+	if want := `take the adapter up and down, "new word\nMake it? Yes"`; !strings.Contains(got, want) {
+		t.Errorf("the note is\n%s\nwant in it %s", got, want)
 	}
-	if strings.Count(got, "\n") != 3 {
+	if strings.Count(got, "\n") != 2 {
 		t.Errorf("a word of the service made a line of its own in the note:\n%q", got)
 	}
 	many := make([]string, 40)
 	for n := range many {
 		many[n] = "10.10.0." + strconv.Itoa(n+2)
 	}
-	if got := standingText(api.CXStatus{Remote: many}); !strings.HasSuffix(got, "10.10.0.17, and 24 more") {
-		t.Errorf("the note of 40 peers is\n%s", got)
+	if got := standingText(api.CXStatus{Control: many}); !strings.HasSuffix(got, "10.10.0.17, and 24 more") {
+		t.Errorf("the note of 40 words is\n%s", got)
 	}
 }

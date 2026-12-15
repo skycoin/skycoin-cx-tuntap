@@ -26,11 +26,11 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/skycoin/tuntap/internal/engine"
-	"github.com/skycoin/tuntap/internal/ipc"
-	"github.com/skycoin/tuntap/internal/state"
-	"github.com/skycoin/tuntap/internal/svc"
-	"github.com/skycoin/tuntap/internal/version"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/engine"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/ipc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/svc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/version"
 )
 
 // name is how the program names itself in what it says.
@@ -117,9 +117,10 @@ func serve(ctx context.Context, console io.Writer, ready func()) (err error) {
 	log.Printf("the tuntap service %s starts (%s)", version.Version,
 		runtime.GOOS+"/"+runtime.GOARCH)
 
-	// The firewall rule of a hub is made by the engine after the hub
-	// came up, so that it is right whatever config.json says now, and the
-	// rule of the tunnel after the adapter came up. The CX manager starts
+	// The rule of the adapter is made by the engine after the adapter
+	// came up, and the rule of a hub's port, which a program of before
+	// made, is taken away by the service (svc.Firewall). The CX manager
+	// starts
 	// cx, which is next to this program, and takes the .cx files from the
 	// folder cx next to it (svc.CXFiles).
 	cx, err := svc.CXFiles()
@@ -184,7 +185,8 @@ func uninstallWith(stdout, stderr io.Writer, remove func() error) int {
 	// it, as one did on a machine of R2 (R2-04). So it is named here, and
 	// not taken away.
 	fmt.Fprintf(stdout, "The program files stay, and so does the state "+
-		"folder %s (config.json, the private key and the log), and the "+
+		"folder %s (config.json and the log, and a private.key where a "+
+		"program of before left one), and the "+
 		"driver of Wintun stays in the driver store of Windows, since "+
 		"another program may use it.\n", state.DefaultDir())
 	fmt.Fprintf(stdout, "To remove everything, delete the two folders. "+

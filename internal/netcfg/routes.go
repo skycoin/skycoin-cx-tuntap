@@ -5,8 +5,8 @@ import (
 	"slices"
 )
 
-// What a hub reaches without the internet (M6): the networks of IPv6 that
-// its machine has a route to. Which routes count is said here, without
+// The networks of IPv6 that the machine has a route to, which are reached
+// without the internet (M6). Which routes count is said here, without
 // Windows, so that a test can follow it.
 
 // route6 is one route of IPv6 of the machine: the network it is for,
@@ -20,9 +20,10 @@ type route6 struct {
 // Routes6 gives the networks of IPv6 that this machine has a route to, by
 // an interface that is up: the networks it is in, and those behind a
 // router. The route to everything is not one of them, and neither is what
-// is for the machine itself. A hub carries its clients there without a way
-// to the IPv6 internet (package forward, near6): found on the pair on
-// 2026-12-12, where the line of the hub had IPv6 and no default route.
+// is for the machine itself. What a program sends there goes on without
+// a way to the IPv6 internet (package forward, near6): found on the pair
+// on 2026-12-12, where the line of a machine had IPv6 and no default
+// route.
 //
 // On a system where the routes are not read yet it gives none.
 func Routes6() ([]netip.Prefix, error) {

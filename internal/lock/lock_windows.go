@@ -8,7 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"reflect"
-	"strings"
+	"slices"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -151,7 +151,7 @@ func layerAt(v4, outbound bool, at place) wf.LayerID {
 // The weights of our rules. Windows takes the rule with the highest weight
 // that matches first, in these numbers from 0 to 15.
 const (
-	weightOurs  = 15 // the tunnel, the program's own way to the hub, loopback
+	weightOurs  = 15 // the tunnel, the program's own way to the network, loopback
 	weightKnown = 12 // DHCP, and the neighbour discovery of IPv6
 	weightRest  = 0  // everything else
 )
@@ -742,9 +742,9 @@ func stateOf(s reader) (State, error) {
 	// can be there for a moment with it, while they are changed.
 	switch {
 	case covers(stays):
-		return State{On: true, Stays: true, Hub: hubOf(stays)}, nil
+		return State{On: true, Stays: true}, nil
 	case covers(goes):
-		return State{On: true, Hub: hubOf(goes)}, nil
+		return State{On: true}, nil
 	}
 	return State{}, nil
 }
@@ -752,39 +752,6 @@ func stateOf(s reader) (State, error) {
 // State is Locker.State.
 func (Locker) State() (State, error) {
 	return readState()
-}
-
-// hubOf is the way to the hub that a set permits, read from its rule for
-// the program: the address and the port of the hub. None when the set is
-// not ours, or is older than the rule.
-func hubOf(rules []*wf.Rule) netip.AddrPort {
-	for _, r := range rules {
-		if r.Action != wf.ActionPermit || !strings.Contains(r.Name, hubRule) ||
-			(r.Layer != wf.LayerALEAuthConnectV4 && r.Layer != wf.LayerALEAuthConnectV6) {
-			continue
-		}
-		var (
-			addr  netip.Addr
-			port  uint16
-			found bool
-		)
-		for _, c := range r.Conditions {
-			switch c.Field {
-			case wf.FieldIPRemoteAddress:
-				if a, is := c.Value.(netip.Addr); is {
-					addr = a
-				}
-			case wf.FieldIPRemotePort:
-				if p, is := c.Value.(uint16); is {
-					port, found = p, true
-				}
-			}
-		}
-		if found && addr.IsValid() {
-			return netip.AddrPortFrom(addr, port)
-		}
-	}
-	return netip.AddrPort{}
 }
 
 // blockLayers are the layers a set blocks: both families, both ways, at
@@ -920,10 +887,16 @@ func rulesOf(s reader, provider wf.ProviderID) ([]*wf.Rule, error) {
 	return rules, nil
 }
 
-// hubRule names the rules that let the program's own connection to the
-// hub through. They are also read, from the firewall (hubOf): that is how
-// the address of the hub is found again under the lock (S6-13).
-const hubRule = "of the program to the hub"
+// programRule names the rules that let the program send on by the
+// network card for the machine: TCP, UDP, the ping and its answer.
+const programRule = "of the program to the network"
+
+// The types of ICMP that a ping is: a request on its way out, and a reply
+// on its way back.
+const (
+	echoRequest = 8
+	echoReply   = 0
+)
 
 // userSID is the account of the user this program runs as. It is asked of
 // the token of the process, and is another in the tests when no token
@@ -944,8 +917,9 @@ var userSID = func() (string, error) {
 // executable is the path of this program, and is another in the tests.
 var executable = os.Executable
 
-// oursOnly is the condition on the user for the exception to the hub
-// (S6-10): the connection is the program's as this user runs it, and not
+// oursOnly is the condition on the user for the exception for the
+// program (S6-10): the connection is the program's as this user runs it,
+// and not
 // any process of tuntap.exe. A normal user can start one without the
 // rights of an administrator and put code into it; the server runs as
 // SYSTEM. The firewall has a security descriptor as the value, and it
@@ -977,10 +951,6 @@ func oursOnly() (*wf.Match, error) {
 // refuses a rule that is both. It takes a twin only under a provider and a
 // sublayer that stay, which is what the kill switch makes.
 func makeRules(o Options) ([]*wf.Rule, error) {
-	if !o.Hub.IsValid() || o.Hub.Addr().Zone() != "" {
-		return nil, errors.New("the lock needs the address and the port of the hub: " +
-			"the program itself is let through for that one connection, and for nothing else")
-	}
 	exe, err := executable()
 	if err != nil {
 		return nil, fmt.Errorf("finding the path of this program: %w", err)
@@ -1095,20 +1065,35 @@ func makeRules(o Options) ([]*wf.Rule, error) {
 	}
 
 	permit(true, "on loopback", weightOurs, true, true, true, true, nil, loopback)
-	// The program itself is let through for one connection only: its UDP
-	// to the hub, at the address and the port the transport was given.
-	// Not for anything else it might send, and in both ways: the hub's
-	// answers come back to it. And it is this user's program (S6-10).
-	// With the transport on SSH the connection is one of TCP, and then
-	// the rule is for TCP and not for UDP.
-	hub, hubPort := o.Hub.Addr().Unmap(), o.Hub.Port()
-	toHub := udp
-	if o.TCP {
-		toHub = &wf.Match{Field: wf.FieldIPProtocol, Op: wf.MatchTypeEqual, Value: wf.IPProtoTCP}
+	{
+		// The program is what sends on for the machine, as there is no
+		// tunnel between machines (M-Fixing): TCP and UDP, in both
+		// families, and the ping of IPv4 on its way out and its answer on
+		// the way back. To every address: the lists say where a connection
+		// of the machine may go, and this is the program's own socket that
+		// goes there. On every interface but the tunnel, where everything
+		// goes as it is. And it is this user's program (S6-10), named
+		// where the connection is made. No twin for the start of Windows
+		// (S6-14).
+		mine := []*wf.Match{address(wf.FieldALEAppID, appID), ours}
+		var notTunnel []*wf.Match
+		if o.Tunnel != 0 {
+			notTunnel = []*wf.Match{{Field: wf.FieldIPLocalInterface,
+				Op: wf.MatchTypeNotEqual, Value: o.Tunnel}}
+		}
+		protocol := func(p wf.IPProto) []*wf.Match {
+			return append(slices.Clone(notTunnel), &wf.Match{Field: wf.FieldIPProtocol,
+				Op: wf.MatchTypeEqual, Value: p})
+		}
+		permit(false, programRule+", TCP", weightOurs, true, true, true, true, mine,
+			protocol(wf.IPProtoTCP)...)
+		permit(false, programRule+", UDP", weightOurs, true, true, true, true, mine,
+			protocol(wf.IPProtoUDP)...)
+		permit(false, programRule+", a ping", weightOurs, true, false, false, true, mine,
+			append(protocol(wf.IPProtoICMP), icmpType(echoRequest), icmpCode(0))...)
+		permit(false, programRule+", the answer of a ping", weightOurs, true, false, true, false, mine,
+			append(protocol(wf.IPProtoICMP), icmpType(echoReply), icmpCode(0))...)
 	}
-	permit(true, hubRule, weightOurs, hub.Is4(), !hub.Is4(), true, true,
-		[]*wf.Match{address(wf.FieldALEAppID, appID), ours}, toHub,
-		address(wf.FieldIPRemoteAddress, hub), port(wf.FieldIPRemotePort, int(hubPort)))
 	// With no tunnel (0) there is nothing to let through: the tunnel is
 	// not up, and the lock is on because it should be (kill switch). A
 	// twin needs none: there is no tunnel at the start of Windows.

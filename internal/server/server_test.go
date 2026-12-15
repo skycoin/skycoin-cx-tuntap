@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // keepLogger puts the standard logger back after the test: uninstall
@@ -58,7 +58,8 @@ func TestUninstallThatGoesWellSaysNothingOfTheDriver(t *testing.T) {
 // TestUninstallSaysEverythingThatStays: the message named the program files
 // and the state folder, and not the driver of Wintun, which stays in the
 // driver store of Windows (R2-04). It says now what stays and where, and
-// what takes the driver away.
+// what takes the driver away. The program makes no key from M-Fixing,
+// part 6: a private.key that a program of before left is named as that.
 func TestUninstallSaysEverythingThatStays(t *testing.T) {
 	keepLogger(t)
 	var out, errOut bytes.Buffer
@@ -68,7 +69,8 @@ func TestUninstallSaysEverythingThatStays(t *testing.T) {
 	for _, want := range []string{
 		"the program files stay",
 		"the state folder " + state.DefaultDir(),
-		"config.json, the private key and the log",
+		"config.json and the log",
+		"a private.key where a program of before left one",
 		"the driver of Wintun stays in the driver store of Windows",
 		"another program may use it",
 		"pnputil /enum-drivers",

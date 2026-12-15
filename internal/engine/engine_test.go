@@ -3,8 +3,6 @@ package engine
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -19,15 +17,12 @@ import (
 	"testing"
 	"time"
 
-	"golang.zx2c4.com/wireguard/tun"
-	"golang.zx2c4.com/wireguard/tun/tuntest"
-
-	"github.com/skycoin/tuntap/internal/api"
-	"github.com/skycoin/tuntap/internal/key"
-	"github.com/skycoin/tuntap/internal/netcfg"
-	"github.com/skycoin/tuntap/internal/state"
-	"github.com/skycoin/tuntap/internal/transport"
-	"github.com/skycoin/tuntap/internal/transport/wg"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/forward"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/netcfg"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun/tuntest"
 )
 
 // memStore is a state folder in memory: what state.Store does, for a test.
@@ -43,18 +38,11 @@ type memStore struct {
 	// ksAsks counts the calls of SetKillSwitch; the ksFailAt one, from 1,
 	// is refused.
 	ksAsks, ksFailAt int
-	keyErr           error
-	keyAsks          int // how often Private was asked
-	private          key.Private
 }
 
 func newMemStore(t testing.TB, cfg state.Config) *memStore {
 	t.Helper()
-	private, err := key.Generate()
-	if err != nil {
-		panic(err)
-	}
-	return &memStore{cfg: cfg, dir: t.TempDir(), private: private}
+	return &memStore{cfg: cfg, dir: t.TempDir()}
 }
 
 func (s *memStore) Load() (state.Config, error) {
@@ -88,16 +76,6 @@ func (s *memStore) SetKillSwitch(on bool) error {
 	return nil
 }
 
-func (s *memStore) SetPeers(peers []state.Peer) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.setErr != nil {
-		return s.setErr
-	}
-	s.cfg.Peers = peers
-	return nil
-}
-
 func (s *memStore) SetFilter(f state.Filter) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -105,6 +83,18 @@ func (s *memStore) SetFilter(f state.Filter) error {
 		return s.setErr
 	}
 	s.cfg.Filter = f
+	return nil
+}
+
+// SetRoutes saves the routes, and remembers what was asked for, in
+// order, for the tests of the capture (capture.go, part 5).
+func (s *memStore) SetRoutes(routes []netip.Prefix) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.setErr != nil {
+		return s.setErr
+	}
+	s.cfg.Routes = routes
 	return nil
 }
 
@@ -136,37 +126,6 @@ func (s *memStore) RemoveCXLog(name string) error {
 		}
 	}
 	return nil
-}
-
-func (s *memStore) Private() (key.Private, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.keyAsks++
-	if s.keyErr != nil {
-		return key.Private{}, s.keyErr
-	}
-	return s.private, nil
-}
-
-// privateKey is a copy of the private key of the machine of the test.
-func (s *memStore) privateKey() key.Private {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.private
-}
-
-// publicKey is the public key of the machine of the test.
-func (s *memStore) publicKey() key.Key {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.private.Public()
-}
-
-// askedKey is how often Private was asked.
-func (s *memStore) askedKey() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.keyAsks
 }
 
 func (s *memStore) asked() []bool {
@@ -239,8 +198,9 @@ func (d *fakeDev) wrote() [][]byte {
 }
 
 // Close is as the adapters of package device are: a second close says
-// nothing, for nothing is left to close. WireGuard closes the adapter
-// when it closes, and the engine closes it again.
+// nothing, for nothing is left to close. What stands behind the adapter
+// closes it when it closes, and the engine closes it again when that could
+// not.
 func (d *fakeDev) Close() error {
 	if d.closed.Swap(true) {
 		return nil
@@ -252,178 +212,110 @@ func (d *fakeDev) Close() error {
 
 func (d *fakeDev) isClosed() bool { return d.closed.Load() }
 
-// fakeTransport is a transport of the test: what the WireGuard transport
-// does, without WireGuard. It notes what it was given, fails where the
-// test says, and can stop by itself, as WireGuard does when it cannot
-// read the adapter any more.
-type fakeTransport struct {
-	key  key.Private
-	port uint16 // what it was made with
+// fakeStack is what stands behind the adapter in a test: what the stack
+// does, without the stack. It notes what it was given, fails where the test
+// says, and can stop by itself, as the stack does when it cannot read the
+// adapter any more.
+type fakeStack struct {
 	done chan struct{}
 
-	mu        sync.Mutex
-	dev       tun.Device
-	peers     []transport.Peer
-	sets      [][]transport.Peer // what SetPeers was given, in order
-	startErr  error
-	peersErr  error
-	failSets  map[int]error                   // which SetPeers fails, counted from 1
-	handshake map[string]transport.PeerStatus // what Status says beyond the configured
-	closes    int
-	closed    bool
+	mu       sync.Mutex
+	dev      tun.Device
+	startErr error
+	closes   int
+	closed   bool
 	// closeCalls is how often the engine called Close.
 	closeCalls int
 	stopped    error // why it stopped by itself
 }
 
-// Start hands the adapter over (see the Transport interface): when it
-// fails, the adapter is closed before the error returns.
-func (tr *fakeTransport) Start(dev tun.Device) error {
-	tr.mu.Lock()
-	defer tr.mu.Unlock()
-	if tr.startErr != nil {
-		tr.closes++
-		tr.closed = true
+// Start hands the adapter over (see the Stack interface): when it fails,
+// the adapter is closed before the error returns.
+func (st *fakeStack) Start(dev tun.Device) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.startErr != nil {
+		st.closes++
+		st.closed = true
 		dev.Close()
-		return tr.startErr
+		return st.startErr
 	}
-	tr.dev = dev
+	st.dev = dev
 	return nil
 }
 
-func (tr *fakeTransport) SetPeers(_ context.Context,
-	peers []transport.Peer) error {
-	tr.mu.Lock()
-	defer tr.mu.Unlock()
-	if tr.peersErr != nil {
-		return tr.peersErr
-	}
-	if err, ok := tr.failSets[len(tr.sets)+1]; ok {
-		return err
-	}
-	tr.sets = append(tr.sets, slices.Clone(peers))
-	tr.peers = slices.Clone(peers)
-	return nil
+// Err says why the stack stopped by itself, when it did.
+func (st *fakeStack) Err() error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.stopped
 }
 
-func (tr *fakeTransport) Status() transport.Status {
-	tr.mu.Lock()
-	defer tr.mu.Unlock()
-	st := transport.Status{Port: tr.port, Peers: []transport.PeerStatus{}}
-	if tr.dev == nil {
-		st.Port = 0 // not running
-	}
-	for _, p := range tr.peers {
-		ps := transport.PeerStatus{PublicKey: p.PublicKey, Endpoint: p.Endpoint}
-		if more, ok := tr.handshake[p.PublicKey]; ok {
-			ps = more
-			ps.PublicKey = p.PublicKey
-		}
-		st.Peers = append(st.Peers, ps)
-	}
-	st.Err = tr.stopped
-	return st
-}
+func (st *fakeStack) Done() <-chan struct{} { return st.done }
 
-func (tr *fakeTransport) Done() <-chan struct{} { return tr.done }
-
-// Close does what the WireGuard transport does: it stops, and it closes
-// the adapter with it. A second close is nothing.
-func (tr *fakeTransport) Close() error {
-	tr.mu.Lock()
-	defer tr.mu.Unlock()
-	tr.closeCalls++
-	if tr.closed {
+// Close does what the stack behind the adapter does: it stops, and it
+// closes the adapter with it. A second close is nothing.
+func (st *fakeStack) Close() error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.closeCalls++
+	if st.closed {
 		return nil
 	}
-	tr.closed = true
-	tr.closeLocked()
+	st.closed = true
+	st.closeLocked()
 	return nil
 }
 
-func (tr *fakeTransport) closeLocked() {
-	close(tr.done)
-	if tr.dev != nil {
-		tr.dev.Close() // nil: a second close of the adapter says nothing
-		tr.dev = nil
+func (st *fakeStack) closeLocked() {
+	close(st.done)
+	if st.dev != nil {
+		st.dev.Close() // nil: a second close of the adapter says nothing
+		st.dev = nil
 	}
-	tr.peers = nil
 }
 
-// stopByItself is what WireGuard does when it cannot read the adapter: it
-// closes, with the adapter, and says why. After that it is closed for
-// good, as a WireGuard device is.
-func (tr *fakeTransport) stopByItself(reason error) {
-	tr.mu.Lock()
-	defer tr.mu.Unlock()
-	if tr.closed {
+// stopByItself is what the stack does when it cannot read the adapter: it
+// closes, with the adapter, and says why.
+func (st *fakeStack) stopByItself(reason error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.closed {
 		return
 	}
-	tr.closes++
-	tr.closed = true
-	tr.stopped = reason
-	tr.closeLocked()
+	st.closes++
+	st.closed = true
+	st.stopped = reason
+	st.closeLocked()
 }
 
-func (tr *fakeTransport) isClosed() bool {
-	tr.mu.Lock()
-	defer tr.mu.Unlock()
-	return tr.closed
+func (st *fakeStack) isClosed() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.closed
 }
 
 // closeCount is how often the engine called Close.
-func (tr *fakeTransport) closeCount() int {
-	tr.mu.Lock()
-	defer tr.mu.Unlock()
-	return tr.closeCalls
+func (st *fakeStack) closeCount() int {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.closeCalls
 }
 
-func (tr *fakeTransport) setCount() int {
-	tr.mu.Lock()
-	defer tr.mu.Unlock()
-	return len(tr.sets)
-}
-
-func (tr *fakeTransport) lastSet() []transport.Peer {
-	tr.mu.Lock()
-	defer tr.mu.Unlock()
-	if len(tr.sets) == 0 {
-		return nil
-	}
-	return tr.sets[len(tr.sets)-1]
-}
-
-// fakeFirewall is what lets the UDP port of a hub through, what takes the
-// rule away for a client, and what lets what arrives on the tunnel come in,
-// in a test.
+// fakeFirewall is what takes the rule of a hub's port away, which a program
+// of before made, and what lets what arrives on the adapter come in, in a
+// test.
 type fakeFirewall struct {
 	mu        sync.Mutex
-	ports     []uint16
-	tcpPorts  []uint16 // the ports of AllowHubTCP
 	removals  int
-	err       error // what AllowHub gives
 	removeErr error // what RemoveRule gives
 	adapters  []string
 	tunnelErr error  // what AllowTunnel gives
 	onTunnel  func() // called by AllowTunnel before it answers
-	// gone is how often the rule of the tunnel was taken away, and
+	// gone is how often the rule of the adapter was taken away, and
 	// goneRefused what RemoveTunnelRule gives.
 	gone        int
 	goneRefused error
-}
-
-func (f *fakeFirewall) AllowHub(port uint16) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.ports = append(f.ports, port)
-	return f.err
-}
-
-func (f *fakeFirewall) AllowHubTCP(port uint16) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.tcpPorts = append(f.tcpPorts, port)
-	return f.err
 }
 
 func (f *fakeFirewall) AllowTunnel(adapter string) error {
@@ -450,27 +342,21 @@ func (f *fakeFirewall) RemoveTunnelRule() error {
 	return f.goneRefused
 }
 
-// tunnelGone is how often the rule of the tunnel was taken away.
+// tunnelGone is how often the rule of the adapter was taken away.
 func (f *fakeFirewall) tunnelGone() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.gone
 }
 
-func (f *fakeFirewall) asked() []uint16 {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.ports)
-}
-
 // tunnels is the adapters the rule of the tunnel was asked for.
+// tunnels is the adapters the rule of the adapter was asked for.
 func (f *fakeFirewall) tunnels() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.adapters)
 }
 
-// removed is how often the rule was taken away.
 func (f *fakeFirewall) removed() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -534,7 +420,7 @@ func (n *fakeNet) calls() (applied, resets int) {
 }
 
 // syncBuffer is a buffer that more than one goroutine can write and read:
-// the engine logs from the watcher of a transport while the test reads.
+// the engine logs from the watcher of the stack while the test reads.
 type syncBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
@@ -561,21 +447,55 @@ type testEngine struct {
 	log   *syncBuffer
 
 	mu       sync.Mutex
-	devs     []*fakeDev       // every adapter that was made, in order
-	opens    int              // how often Open was called
-	fail     int              // let the next so many calls fail
-	openErr  error            // what a failing Open gives; nil is a transient error
-	block    chan struct{}    // when not nil, Open waits until it is closed
-	trs      []*fakeTransport // every transport that was made, in order
-	startErr error            // what the next transport gives at Start
-	peersErr error            // what the next transport gives at SetPeers
+	devs     []*fakeDev    // every adapter that was made, in order
+	opens    int           // how often Open was called
+	fail     int           // let the next so many calls fail
+	openErr  error         // what a failing Open gives; nil is a transient error
+	block    chan struct{} // when not nil, Open waits until it is closed
+	stacks   []*fakeStack  // every fake behind the adapter that was made, in order
+	startErr error         // what the next one gives at Start
 
-	// wire says that the engine gets the real transport, of package wg.
-	// openAdapter makes the adapter: te.open, or for the real transport
-	// the channel adapter of WireGuard (tuns keeps them).
-	wire        bool
+	// real says that the engine gets the real stack behind the adapter
+	// (stack.go); else a fake stands behind it. openAdapter makes the
+	// adapter: te.open, or for the real stack the channel adapter of the
+	// tests of package tun (tuns keeps them).
+	real        bool
 	openAdapter func(name string, mtu int) (tun.Device, error)
 	tuns        []*tuntest.ChannelTUN
+
+	// asks is what the engine gave the stack behind the adapter, for each
+	// time it was made: the ID of the adapter and the options (stack.go).
+	// sockets changes the options first; stackErr makes the next one fail.
+	asks     []stackAsk
+	sockets  func(*forward.Options)
+	stackErr error
+
+	// local is what keeps the routes of the local networks in the tests
+	// (capture.go, part 5): one for all the engines of the test binary,
+	// reset by newTestEngineCX.
+	local *fakeLocal
+}
+
+// fakeLocal is what the engine gets for the routes of the local networks
+// in the tests: it remembers what was asked of it, and can fail.
+type fakeLocal struct {
+	mu       sync.Mutex
+	starts   int
+	closes   int
+	all4     []bool
+	all6     []bool
+	startErr error
+	made     bool
+	// leaves is what Close says it could not take off, and given what each
+	// Start was given of it.
+	leaves []netip.Prefix
+	given  [][]netip.Prefix
+}
+
+// stackAsk is what the engine asked for the stack behind the adapter.
+type stackAsk struct {
+	tunnel  uint64
+	options forward.Options
 }
 
 // errPermanent is what Open gives when the test says so. e.permanent
@@ -596,9 +516,10 @@ func newTestEngineCX(t testing.TB, cfg state.Config, cx CXOptions) *testEngine {
 		store: newMemStore(t, cfg),
 		net:   &fakeNet{},
 		log:   &syncBuffer{},
+		local: &fakeLocal{},
 	}
 	t.Cleanup(func() {
-		// What is up goes, and no watcher of a transport is left. The CX
+		// What is up goes, and no watcher of the stack is left. The CX
 		// manager ends its processes first: on Windows a log that is open
 		// keeps its folder from going.
 		if err := te.e.cx.Close(); err != nil {
@@ -613,12 +534,13 @@ func newTestEngineCX(t testing.TB, cfg state.Config, cx CXOptions) *testEngine {
 	te.openAdapter = te.open
 	var err error
 	te.e, err = New(Options{
-		Store:     te.store,
-		Open:      te.openByName,
-		Network:   te.net,
-		Transport: te.makeTransport,
-		Logger:    log.New(te.log, "", 0),
-		CX:        cx,
+		Store:   te.store,
+		Open:    te.openByName,
+		Network: te.net,
+		Stack:   te.makeStack,
+		Local:   func(uint64) netcfg.LocalRouter { return te.local },
+		Logger:  log.New(te.log, "", 0),
+		CX:      cx,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -633,34 +555,43 @@ func (te *testEngine) openByName(name string, mtu int) (tun.Device, error) {
 	return te.openAdapter(name, mtu)
 }
 
-// makeTransport is what the engine calls for a transport: the fake, or
-// the real one when the test says so.
-func (te *testEngine) makeTransport(private key.Private, port uint16) (
-	transport.Transport, error) {
-	if te.wire {
-		return wg.New(wg.Options{PrivateKey: private, Port: port,
-			Logf: func(format string, args ...any) {
-				fmt.Fprintf(te.log, format+"\n", args...)
-			}})
+// makeStack is what the engine calls for what stands behind the adapter:
+// the fake, or the real stack when the test says so. The real stack has the
+// sockets of the system and those the test gives.
+func (te *testEngine) makeStack(tunnel uint64, o forward.Options) (Stack, error) {
+	te.mu.Lock()
+	te.asks = append(te.asks, stackAsk{tunnel, o})
+	sockets, err := te.sockets, te.stackErr
+	te.stackErr = nil
+	real := te.real
+	te.mu.Unlock()
+	if err != nil {
+		return nil, err
 	}
-	return te.transport(private, port)
+	if sockets != nil {
+		sockets(&o)
+	}
+	if real {
+		return newAdapterStack(o), nil
+	}
+	return te.fake(), nil
 }
 
-// newWireEngine is an engine with the real transport of package wg. Its
-// adapters are the channel adapters of WireGuard: a packet that the
-// transport delivers comes out of Inbound, as the system of a machine gets
-// it, and a packet for Outbound goes into the tunnel, as the system gives
-// one.
-func newWireEngine(t testing.TB, cfg state.Config) *testEngine {
+// newRealEngine is an engine with the real stack behind the adapter
+// (stack.go, and package forward). Its adapters are the channel adapters of
+// the tests of package tun: a packet that the adapter gives came out of the
+// stack, as the system of a machine gets it, and a packet put into the
+// adapter goes to the stack, as the system gives one.
+func newRealEngine(t testing.TB, cfg state.Config) *testEngine {
 	t.Helper()
-	return newWireEngineCX(t, cfg, CXOptions{})
+	return newRealEngineCX(t, cfg, CXOptions{})
 }
 
-func newWireEngineCX(t testing.TB, cfg state.Config, cx CXOptions) *testEngine {
+func newRealEngineCX(t testing.TB, cfg state.Config, cx CXOptions) *testEngine {
 	t.Helper()
 	te := newTestEngineCX(t, cfg, cx)
 	te.mu.Lock()
-	te.wire = true
+	te.real = true
 	te.openAdapter = func(string, int) (tun.Device, error) {
 		c := tuntest.NewChannelTUN()
 		te.tuns = append(te.tuns, c)
@@ -670,8 +601,8 @@ func newWireEngineCX(t testing.TB, cfg state.Config, cx CXOptions) *testEngine {
 	return te
 }
 
-// tunnel is the adapter of the real transport that was made last.
-func (te *testEngine) tunnel() *tuntest.ChannelTUN {
+// adapter is the channel adapter that was made last, for the real stack.
+func (te *testEngine) adapter() *tuntest.ChannelTUN {
 	te.mu.Lock()
 	defer te.mu.Unlock()
 	if len(te.tuns) == 0 {
@@ -680,23 +611,26 @@ func (te *testEngine) tunnel() *tuntest.ChannelTUN {
 	return te.tuns[len(te.tuns)-1]
 }
 
-func (te *testEngine) transport(private key.Private, port uint16) (transport.Transport, error) {
+// fake makes what stands behind the adapter in a test: a fake, with what
+// the next one gives at Start.
+func (te *testEngine) fake() *fakeStack {
 	te.mu.Lock()
 	defer te.mu.Unlock()
-	tr := &fakeTransport{key: private, port: port, done: make(chan struct{})}
-	tr.startErr, tr.peersErr = te.startErr, te.peersErr
-	te.trs = append(te.trs, tr)
-	return tr, nil
+	st := &fakeStack{done: make(chan struct{})}
+	st.startErr = te.startErr
+	te.stacks = append(te.stacks, st)
+	return st
 }
 
-// lastTransport returns the transport that was made last.
-func (te *testEngine) lastTransport() *fakeTransport {
+// lastStack returns the fake behind the adapter that was made last, or nil
+// when none was.
+func (te *testEngine) lastStack() *fakeStack {
 	te.mu.Lock()
 	defer te.mu.Unlock()
-	if len(te.trs) == 0 {
+	if len(te.stacks) == 0 {
 		return nil
 	}
-	return te.trs[len(te.trs)-1]
+	return te.stacks[len(te.stacks)-1]
 }
 
 func (te *testEngine) open(name string, mtu int) (tun.Device, error) {
@@ -740,13 +674,20 @@ func (te *testEngine) count() (opens, devs int) {
 	return te.opens, len(te.devs)
 }
 
+// upConfig is the config of a new installation: the adapter comes up at
+// the start of the server, and ends in the program.
+func upConfig() state.Config {
+	return state.DefaultConfig()
+}
+
+// downConfig is upConfig with the adapter down.
 func downConfig() state.Config {
-	c := state.DefaultConfig()
+	c := upConfig()
 	c.Up = false
 	return c
 }
 
-func waitFor(t *testing.T, what string, cond func() bool) {
+func waitFor(t testing.TB, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for !cond() {
@@ -762,8 +703,9 @@ func TestStatusBeforeAnything(t *testing.T) {
 	// Nothing was read yet: the status is empty, and says so.
 	st := te.e.Status()
 	if st.State != api.StateDown || st.Busy || st.Adapter != "" || st.Error != "" ||
-		st.Role != "" || st.PublicKey != "" || st.UDPPort != 0 || st.Warning != "" ||
-		st.Peers == nil || len(st.Peers) != 0 || st.Filter.Default != "" ||
+		st.Warning != "" || st.Address != "" || st.MTU != 0 ||
+		len(st.Routes) != 0 || len(st.DNS) != 0 || st.Capture || st.KillSwitch ||
+		st.Lock || st.LockError != "" || st.Filter.Default != "" ||
 		st.Filter.Allow == nil || st.Filter.Deny == nil ||
 		len(st.Filter.Allow) != 0 || len(st.Filter.Deny) != 0 {
 		t.Fatalf("got %+v", st)
@@ -888,67 +830,6 @@ func TestUpStopsAtOnceWhenTryingAgainCannotHelp(t *testing.T) {
 	}
 }
 
-// TestUpSaysAtOnceWhenThePortIsTaken: a hub whose UDP port another program
-// has hears that at once. Trying again cannot help, and after a boot the
-// engine would otherwise try for five minutes before it says so.
-func TestUpSaysAtOnceWhenThePortIsTaken(t *testing.T) {
-	te := newTestEngine(t, hubConfig(false))
-	te.startErr = &transport.PortError{Port: hubPort,
-		Err: errors.New("listen udp :51820: bind: address already in use")}
-	begin := time.Now()
-	err := te.e.Up(context.Background())
-	var port *transport.PortError
-	if err == nil || !errors.As(err, &port) || port.Port != hubPort {
-		t.Fatalf("up gave %v, want the error of the UDP port %d", err, hubPort)
-	}
-	if len(te.trs) != 1 {
-		t.Errorf("%d transports were made for a port that another program has, "+
-			"want 1: trying again cannot help", len(te.trs))
-	}
-	// The transport of the failed Start is closed: Close gives back its
-	// copy of the private key too.
-	if tr := te.lastTransport(); tr == nil || !tr.isClosed() || tr.closeCount() != 1 {
-		t.Errorf("the transport of the failed Start was not closed: %+v", tr)
-	}
-	if time.Since(begin) > 500*time.Millisecond {
-		t.Errorf("up took %v", time.Since(begin))
-	}
-	if st := te.e.Status(); !strings.Contains(st.Error,
-		"cannot listen on the UDP port") {
-		t.Errorf("the status does not say that the port is taken: %q", st.Error)
-	}
-}
-
-// TestUpSaysAtOnceWhenThePrivateKeyCannotBeRead: a key that is there and
-// cannot be read is never replaced by the server, so trying again cannot
-// help. After a boot the engine would otherwise try for five minutes before
-// the status says why no tunnel can come up.
-func TestUpSaysAtOnceWhenThePrivateKeyCannotBeRead(t *testing.T) {
-	te := newTestEngine(t, downConfig())
-	te.store.keyErr = errors.New("private.key: it does not hold a private key " +
-		"as 64 hex characters")
-	// Waits that would show: a second try would take at least 100 ms, and
-	// the engine gives up only after two seconds.
-	te.e.apiRetry = retryPolicy{budget: 2 * time.Second,
-		min: 100 * time.Millisecond, max: time.Second}
-	begin := time.Now()
-	err := te.e.Up(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "reading the private key") ||
-		!strings.Contains(err.Error(), "64 hex") {
-		t.Fatalf("up gave %v", err)
-	}
-	if asked := te.store.askedKey(); asked != 1 {
-		t.Errorf("the private key was read %d times; trying again cannot help, "+
-			"want 1", asked)
-	}
-	if opens, _ := te.count(); opens != 0 {
-		t.Errorf("the adapter was made %d times although there is no key", opens)
-	}
-	if time.Since(begin) > 500*time.Millisecond {
-		t.Errorf("up took %v", time.Since(begin))
-	}
-}
-
 func TestUpGivesUpAfterItsBudget(t *testing.T) {
 	te := newTestEngine(t, downConfig())
 	te.fail = 1 << 30
@@ -969,7 +850,7 @@ func TestUpKeepsTheSettingWhenItSaidUpAlready(t *testing.T) {
 	// After a boot: config.json says "up", and Windows does not let the
 	// adapter through. The setting must stay "up", so that the next
 	// start tries again.
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, upConfig())
 	te.fail = 1 << 30
 	if err := te.e.Up(context.Background()); err == nil {
 		t.Fatal("up worked although the adapter cannot be made")
@@ -1120,7 +1001,7 @@ func TestDownErrorsAreNotDropped(t *testing.T) {
 func TestDownEndsAnUpThatWaitsForWindows(t *testing.T) {
 	// After a boot, an "up" can wait for minutes. "down" must not wait
 	// that long.
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, upConfig())
 	te.fail = 1 << 30
 	te.e.apiRetry = retryPolicy{budget: time.Hour, min: time.Hour, max: time.Hour}
 	upDone := make(chan error, 1)
@@ -1182,7 +1063,7 @@ func TestUpAndDownAtOnceKeepOneAdapter(t *testing.T) {
 }
 
 func TestRunBringsTheAdapterUpAsConfigSays(t *testing.T) {
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, upConfig())
 	client := runEngine(t, te)
 
 	waitFor(t, "the adapter", func() bool { return te.e.Status().State == api.StateUp })
@@ -1194,10 +1075,10 @@ func TestRunBringsTheAdapterUpAsConfigSays(t *testing.T) {
 
 // TestTheLogSaysWhenTheAdapterIsUpAfterTheStart: after a boot the log said
 // that the adapter was being brought up, and then nothing, although the
-// adapter came up (R2-05). It says now when the tunnel began to work, also
-// when the start had to try again, as after a boot.
+// adapter came up (R2-05). It says now when the adapter began to work,
+// also when the start had to try again, as after a boot.
 func TestTheLogSaysWhenTheAdapterIsUpAfterTheStart(t *testing.T) {
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, upConfig())
 	te.fail = 2
 	runEngine(t, te)
 
@@ -1232,7 +1113,7 @@ func TestRunKeepsTheAdapterDownAsConfigSays(t *testing.T) {
 }
 
 func TestRunKeepsTheAdapterWhenTheConfigCannotBeUsed(t *testing.T) {
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, upConfig())
 	te.store.loadErr = errors.New("config.json: invalid config: it has version 3")
 	runEngine(t, te)
 
@@ -1278,7 +1159,7 @@ func TestStatusReadsConfigJSONAgainWhenItCouldNotBeRead(t *testing.T) {
 	te.store.mu.Unlock()
 	st = te.e.Status()
 	if st.State != api.StateDown || st.Error != "" || st.Address != "10.10.0.2" ||
-		st.Role != "client" || st.MTU != 1420 || st.Busy {
+		st.MTU != 1420 || st.Busy {
 		t.Errorf("after the file was corrected the status is %+v", st)
 	}
 	if opens, _ := te.count(); opens != 0 {
@@ -1287,7 +1168,7 @@ func TestStatusReadsConfigJSONAgainWhenItCouldNotBeRead(t *testing.T) {
 	if asked := te.store.asked(); len(asked) != 0 {
 		t.Errorf("SetUp was asked for %v; a status must not save", asked)
 	}
-	if got := te.log.String(); strings.Count(got, "are read again") != 1 ||
+	if got := te.log.String(); strings.Count(got, "is read again") != 1 ||
 		!strings.Contains(got, "the adapter is down: \"up\" brings it up") {
 		t.Errorf("the log does not say once that the file was read again:\n%s", got)
 	}
@@ -1306,26 +1187,6 @@ func TestStatusReadsConfigJSONAgainWhenItCouldNotBeRead(t *testing.T) {
 	te.store.mu.Unlock()
 	if st := te.e.Status(); st.State != api.StateUp || st.Error != "" {
 		t.Errorf("a status read config.json again after it was read: %+v", st)
-	}
-}
-
-// TestStatusReadsThePrivateKeyAgainWhenItCouldNotBeRead: as for
-// config.json. Once the key can be read, the status has the public key.
-func TestStatusReadsThePrivateKeyAgainWhenItCouldNotBeRead(t *testing.T) {
-	te := newTestEngine(t, downConfig())
-	te.store.keyErr = errors.New("private.key: this is not a key")
-	runEngine(t, te)
-
-	waitFor(t, "the error", func() bool { return te.e.Status().Error != "" })
-	if st := te.e.Status(); st.PublicKey != "" {
-		t.Fatalf("the status has the key %s although it cannot be read", st.PublicKey)
-	}
-	te.store.mu.Lock()
-	te.store.keyErr = nil
-	te.store.mu.Unlock()
-	st := te.e.Status()
-	if st.PublicKey != te.store.privateKey().Public().String() || st.Error != "" {
-		t.Errorf("after the key could be read the status is %+v", st)
 	}
 }
 
@@ -1467,7 +1328,7 @@ func statusOf(t *testing.T, c *api.Client) api.Status {
 func TestRunTakesTheAdapterAwayWhenTheServerStops(t *testing.T) {
 	// The setting in config.json stays "up": after a reboot the adapter
 	// is back.
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, upConfig())
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -1505,7 +1366,7 @@ func TestRunTakesTheAdapterAwayWhenTheServerStops(t *testing.T) {
 }
 
 func TestRunReturnsWhenTheListenerFails(t *testing.T) {
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, upConfig())
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -1560,7 +1421,7 @@ func TestAPIThroughTheEngine(t *testing.T) {
 }
 
 func TestAPIAnswersWhileAnUpWaitsForWindows(t *testing.T) {
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, upConfig())
 	te.fail = 1 << 30
 	te.e.startRetry = retryPolicy{budget: time.Hour, min: time.Hour, max: time.Hour}
 	client := runEngine(t, te)
@@ -1664,14 +1525,14 @@ func TestUpWhileTheAdapterIsUpKeepsWhatTheAdapterHas(t *testing.T) {
 }
 
 func TestSameNetwork(t *testing.T) {
-	a := state.DefaultConfig()
-	other := state.DefaultConfig()
+	a := upConfig()
+	other := upConfig()
 	other.Address = netip.MustParseAddr("10.10.0.3")
-	routes := state.DefaultConfig()
+	routes := upConfig()
 	routes.Routes = []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16")}
-	mtu := state.DefaultConfig()
+	mtu := upConfig()
 	mtu.MTU++
-	setting := state.DefaultConfig()
+	setting := upConfig()
 	setting.Up = !setting.Up
 	tests := []struct {
 		name string
@@ -1695,7 +1556,7 @@ func TestSameNetwork(t *testing.T) {
 func TestDownEndsTheUpOfTheStart(t *testing.T) {
 	// After a boot the start of the server can wait for minutes for
 	// Windows. "down" through the API ends that wait.
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, upConfig())
 	te.fail = 1 << 30
 	te.e.startRetry = retryPolicy{budget: time.Hour, min: time.Hour, max: time.Hour}
 	client := runEngine(t, te)
@@ -1725,7 +1586,7 @@ func TestRunEndsAtOnceWhileTheStartWaitsForWindows(t *testing.T) {
 	// The server stops while the start still waits for Windows. Run
 	// must not wait for the budget of the start, and the setting in
 	// config.json must stay as it was.
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, upConfig())
 	te.fail = 1 << 30
 	te.e.startRetry = retryPolicy{budget: time.Hour, min: time.Hour, max: time.Hour}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -1775,7 +1636,7 @@ func TestRunWaitsForTheCallThatMakesTheAdapter(t *testing.T) {
 		{name: "the address is not set, the context ended", addressEndsWithContext: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			te := newTestEngine(t, state.DefaultConfig())
+			te := newTestEngine(t, upConfig())
 			te.block = make(chan struct{})
 			te.net.waits = tt.addressEndsWithContext
 			ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -1858,71 +1719,6 @@ func TestUpEndsWhileTheAddressIsBeingSet(t *testing.T) {
 	}
 }
 
-// The tests below are of M2: the transport with the adapter, the private
-// key of this machine, and a transport that stops by itself. The peers
-// are in peers_test.go.
-
-// aKey is a public key of another machine, made up: 32 bytes of n.
-func aKey(n byte) string { return strings.Repeat(fmt.Sprintf("%02x", n), 32) }
-
-// hubKey is the public key of the hub in the tests.
-var hubKey = aKey(0x22)
-
-// hubAddress is the address of the hub in the tunnel.
-const (
-	hubAddress = "10.10.0.1"
-	hubPort    = 51820
-)
-
-// hexOf is a key as the config has it.
-func hexOf(k key.Key) string { return hex.EncodeToString(k[:]) }
-
-// clientConfig is a client at 10.10.0.2 whose one peer is the hub, which
-// it reaches at 192.0.2.1:51820.
-func clientConfig(up bool) state.Config {
-	c := state.DefaultConfig()
-	c.Up = up
-	c.Peers = []state.Peer{{PublicKey: hubKey,
-		Address:  netip.MustParseAddr(hubAddress),
-		Endpoint: "192.0.2.1:51820"}}
-	return c
-}
-
-// hubConfig is a hub at 10.10.0.1 that listens on 51820, with peers.
-func hubConfig(up bool, peers ...state.Peer) state.Config {
-	c := state.DefaultConfig()
-	c.Up, c.Role, c.Port = up, state.RoleHub, hubPort
-	c.Address = netip.MustParseAddr(hubAddress)
-	c.Peers = peers
-	return c
-}
-
-// sameTransportPeers says whether the transport got exactly these peers.
-func sameTransportPeers(got, want []transport.Peer) bool {
-	if len(got) != len(want) {
-		return false
-	}
-	for i := range want {
-		a, b := got[i], want[i]
-		if a.PublicKey != b.PublicKey || a.Address != b.Address ||
-			a.Endpoint != b.Endpoint || a.Keepalive != b.Keepalive ||
-			!slices.Equal(a.AllowedIPs, b.AllowedIPs) {
-			return false
-		}
-	}
-	return true
-}
-
-// peersOf is what config.json keeps as peers now.
-func peersOf(t *testing.T, s *memStore) []state.Peer {
-	t.Helper()
-	cfg, err := s.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return cfg.Peers
-}
-
 // apiCode is the code of the error of a request: 0 when it is no *api.Error.
 func apiCode(err error) int {
 	var e *api.Error
@@ -1932,8 +1728,8 @@ func apiCode(err error) int {
 	return 0
 }
 
-// watchersEnded fails the test when a watcher of a transport is left in
-// the engine (rule C3).
+// watchersEnded fails the test when a watcher of the stack is left in the
+// engine (rule C3).
 func watchersEnded(t *testing.T, e *Engine) {
 	t.Helper()
 	ended := make(chan struct{})
@@ -1944,125 +1740,79 @@ func watchersEnded(t *testing.T, e *Engine) {
 	select {
 	case <-ended:
 	case <-time.After(3 * time.Second):
-		t.Error("a watcher of a transport is left in the engine")
+		t.Error("a watcher of the stack is left in the engine")
 	}
 }
 
-// assertNoPrivateKey fails when the private key k is in any of texts, in
-// any form a program may print it (rule C5).
-func assertNoPrivateKey(t *testing.T, k key.Private, texts ...string) {
-	t.Helper()
-	b := k.Bytes()
-	for _, form := range []string{hexOf(b), strings.ToUpper(hexOf(b)), b.Base64()} {
-		for _, text := range texts {
-			if strings.Contains(text, form) {
-				t.Errorf("a private key is in what the engine says: %q", text)
-			}
-		}
+// The tests below are of the firewall: the rule of the adapter, which is
+// made when the adapter came up and goes when it goes, and the rule of a
+// hub's port, which a program of before M-Fixing, part 6, made, and which
+// is taken away at a start of the server. And of what stands behind the
+// adapter stopping by itself, and the engine taking the adapter up again.
+
+// TestAStartTakesTheRuleOfAHubsPortAway: the rule of a hub's port, which a
+// program of before made, is taken away at a start of the server, also
+// when config.json says that the adapter stays down: no port stays open
+// with nothing behind it. With the adapter down, the rule of the adapter
+// goes too, for an adapter that is not there.
+func TestAStartTakesTheRuleOfAHubsPortAway(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	firewall := &fakeFirewall{}
+	te.e.opts.Firewall = firewall
+	runEngine(t, te)
+	waitFor(t, "the rule of a hub's port to be taken away", func() bool {
+		return firewall.removed() == 1
+	})
+	// The rule of the adapter is made when the adapter comes up, and the
+	// adapter stays down here. Its rule goes with it.
+	if asked := firewall.tunnels(); len(asked) != 0 {
+		t.Errorf("the rule of the adapter was asked for %v while the adapter is down, want none", asked)
+	}
+	if gone := firewall.tunnelGone(); gone != 1 {
+		t.Errorf("the rule of the adapter was taken away %d times, want once", gone)
 	}
 }
 
-// TestUpStartsTheTransportWithTheKeyOfThisMachine: the transport is made
-// with the private key of this machine, and with no port, as a client. It
-// gets the peers as the transport takes them. The status says the public
-// key, and the private key is in nothing the engine says (rule C5).
-func TestUpStartsTheTransportWithTheKeyOfThisMachine(t *testing.T) {
-	te := newTestEngine(t, clientConfig(false))
-	if err := te.e.Up(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	private := te.store.privateKey()
-	tr := te.lastTransport()
-	if tr.key.Bytes() != private.Bytes() || tr.port != 0 {
-		t.Errorf("the transport was made with another key than that of this "+
-			"machine, or with the port %d", tr.port)
-	}
-	// A client reaches everything it routes through the hub, and the hub
-	// at its address. It keeps the connection alive: it reaches the hub
-	// at an endpoint, as it does behind a translation.
-	want := []transport.Peer{{
-		PublicKey: hubKey, Address: netip.MustParseAddr(hubAddress),
-		Endpoint: "192.0.2.1:51820",
-		AllowedIPs: []netip.Prefix{
-			netip.MustParsePrefix("10.10.0.0/24"),
-			netip.MustParsePrefix(hubAddress + "/32")},
-		Keepalive: 25 * time.Second,
-	}}
-	if !sameTransportPeers(tr.lastSet(), want) {
-		t.Errorf("the transport got %+v, want %+v", tr.lastSet(), want)
-	}
-
-	st := te.e.Status()
-	wantPeers := []api.PeerStatus{{PublicKey: hubKey,
-		Address: hubAddress, Endpoint: "192.0.2.1:51820"}}
-	if st.State != api.StateUp || st.Role != "client" || st.UDPPort != 0 ||
-		st.PublicKey != private.Public().String() ||
-		!samePeers(st.Peers, wantPeers) {
-		t.Errorf("the status is %+v, want the role client, the public key of "+
-			"this machine and the peer %+v", st, wantPeers[0])
-	}
-	data, err := json.Marshal(st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertNoPrivateKey(t, private, string(data), te.log.String())
-}
-
-// TestAHubListensOnItsPortAndItsFirewallRuleIsMade: a hub gets its port
-// from config.json. Its peers need no endpoint: it learns where a client
-// is when the first packet of the client comes. A peer that has an
-// endpoint keeps the connection alive, and may only be its address.
-func TestAHubListensOnItsPortAndItsFirewallRuleIsMade(t *testing.T) {
-	te := newTestEngine(t, hubConfig(true,
-		state.Peer{PublicKey: aKey(1), Address: netip.MustParseAddr("10.10.0.2")},
-		state.Peer{PublicKey: aKey(2),
-			Address:  netip.MustParseAddr("10.10.0.3"),
-			Endpoint: "192.0.2.9:51820"}))
+// TestUpAsksTheFirewallForTheRuleOfTheAdapterAlone: at an "up" the rule
+// of a hub's port is not asked about, and no port is opened: only the rule
+// of the adapter is made, for the adapter that is there.
+func TestUpAsksTheFirewallForTheRuleOfTheAdapterAlone(t *testing.T) {
+	te := newTestEngine(t, downConfig())
 	firewall := &fakeFirewall{}
 	te.e.opts.Firewall = firewall
 	if err := te.e.Up(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	tr := te.lastTransport()
-	if tr.port != hubPort {
-		t.Errorf("the transport was made with the port %d, want %d", tr.port, hubPort)
+	if removed := firewall.removed(); removed != 0 {
+		t.Errorf("the rule of a hub's port was asked about %d times at an up; want never", removed)
 	}
-	one := func(addr string) []netip.Prefix {
-		return []netip.Prefix{netip.MustParsePrefix(addr + "/32")}
+	if got := firewall.tunnels(); !slices.Equal(got, []string{te.e.adapter}) {
+		t.Errorf("the rule of the adapter was made for %v; want %q once", got, te.e.adapter)
 	}
-	want := []transport.Peer{
-		{PublicKey: aKey(1), Address: netip.MustParseAddr("10.10.0.2"),
-			AllowedIPs: one("10.10.0.2")},
-		{PublicKey: aKey(2), Address: netip.MustParseAddr("10.10.0.3"),
-			Endpoint: "192.0.2.9:51820", AllowedIPs: one("10.10.0.3"),
-			Keepalive: 25 * time.Second},
-	}
-	if !sameTransportPeers(tr.lastSet(), want) {
-		t.Errorf("the transport got %+v, want %+v", tr.lastSet(), want)
-	}
-	if st := te.e.Status(); st.Role != "hub" || st.UDPPort != hubPort ||
-		st.PublicKey != te.store.publicKey().String() || len(st.Peers) != 2 {
-		t.Errorf("the status is %+v", st)
-	}
-	// The firewall rule is made for the port, once.
-	if asked := firewall.asked(); !slices.Equal(asked, []uint16{hubPort}) {
-		t.Errorf("the firewall was asked for %v, want [%d]", asked, hubPort)
+	if st := te.e.Status(); st.Warning != "" {
+		t.Errorf("the up left the warning %q", st.Warning)
 	}
 }
 
-// TestAFirewallRuleThatCannotBeMadeIsAWarning: the adapter comes up all
-// the same. The status says what went wrong, and so does the log: an
-// administrator must see that nobody reaches the hub.
-func TestAFirewallRuleThatCannotBeMadeIsAWarning(t *testing.T) {
-	te := newTestEngine(t, hubConfig(true))
-	firewall := &fakeFirewall{err: errors.New("access is denied")}
+// TestARuleOfTheAdapterThatCannotBeTakenAwayIsAWarning: at a start with
+// the adapter down, the rule of the adapter, which a server that died may
+// have left, cannot be taken away. The server runs all the same, and the
+// status and the log say it: it is tried again at the next start or "up".
+func TestARuleOfTheAdapterThatCannotBeTakenAwayIsAWarning(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	firewall := &fakeFirewall{goneRefused: errors.New("access is denied")}
 	te.e.opts.Firewall = firewall
-	ctx := context.Background()
-	if err := te.e.Up(ctx); err != nil {
-		t.Fatalf("the adapter did not come up because of the firewall rule: %v", err)
-	}
+	runEngine(t, te)
+	waitFor(t, "the rule of the adapter taken away", func() bool {
+		return firewall.tunnelGone() == 1
+	})
+	// The warning is written after the firewall answered: it is
+	// waited for, and not read in the moment between the two.
+	waitFor(t, "the warning of the rule that stays", func() bool {
+		return te.e.Status().Warning != ""
+	})
 	st := te.e.Status()
-	for _, want := range []string{"firewall rule", "UDP port 51820", "access is denied"} {
+	for _, want := range []string{"firewall rule of the adapter", "access is denied"} {
 		if !strings.Contains(st.Warning, want) {
 			t.Errorf("the warning %q does not say %q", st.Warning, want)
 		}
@@ -2070,114 +1820,106 @@ func TestAFirewallRuleThatCannotBeMadeIsAWarning(t *testing.T) {
 			t.Errorf("the log does not say %q:\n%s", want, te.log.String())
 		}
 	}
-	// The warning goes with the adapter.
+	// No adapter came up: the rule was not made.
+	if asked := firewall.tunnels(); len(asked) != 0 {
+		t.Errorf("at a start with the adapter down the rule of the adapter was "+
+			"asked for %v; want none", asked)
+	}
+}
+
+// TestAFirewallRuleThatCannotBeTakenAwayIsAWarning: at a start with the
+// adapter down, the rule of a hub's port, which a program of before made,
+// cannot be taken away. The server runs all the same, and the status and
+// the log say it: an administrator must see that the port is still open.
+func TestAFirewallRuleThatCannotBeTakenAwayIsAWarning(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	firewall := &fakeFirewall{removeErr: errors.New("access is denied")}
+	te.e.opts.Firewall = firewall
+	runEngine(t, te)
+	waitFor(t, "the warning", func() bool { return te.e.Status().Warning != "" })
+	st := te.e.Status()
+	for _, want := range []string{"firewall rule of a hub's port", "taken away",
+		"access is denied"} {
+		if !strings.Contains(st.Warning, want) {
+			t.Errorf("the warning %q does not say %q", st.Warning, want)
+		}
+		if !strings.Contains(te.log.String(), want) {
+			t.Errorf("the log does not say %q:\n%s", want, te.log.String())
+		}
+	}
+	// The rule of the adapter was taken away all the same.
+	if gone := firewall.tunnelGone(); gone != 1 {
+		t.Errorf("the rule of the adapter was taken away %d times, want once", gone)
+	}
+}
+
+// TestBothRulesThatCannotBeTakenAwayAreOneWarning: the status says both,
+// in one line, and in the order in which they are taken away: the rule of
+// the adapter first, and the rule of a hub's port after it.
+func TestBothRulesThatCannotBeTakenAwayAreOneWarning(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	firewall := &fakeFirewall{goneRefused: errors.New("the adapter is refused"),
+		removeErr: errors.New("the port is refused")}
+	te.e.opts.Firewall = firewall
+	runEngine(t, te)
+	waitFor(t, "the warning", func() bool { return te.e.Status().Warning != "" })
+	want := "the firewall rule of the adapter could not be taken away: " +
+		"the adapter is refused; the firewall rule of a hub's port, which a " +
+		"program of before made, could not be taken away: the port is refused"
+	if st := te.e.Status(); st.Warning != want {
+		t.Errorf("the warning is %q, want %q", st.Warning, want)
+	}
+}
+
+// TestARuleOfTheTunnelIsMadeWhenTheAdapterComesUp, and only once the
+// adapter is there, since the rule is for the adapter by its name. It
+// stays when the adapter goes down, and is made sure of again when the
+// adapter comes up (R2-02).
+func TestARuleOfTheTunnelIsMadeWhenTheAdapterComesUp(t *testing.T) {
+	te := newTestEngine(t, downConfig())
+	firewall := &fakeFirewall{}
+	te.e.opts.Firewall = firewall
+	// What the status said of the adapter each time the rule was
+	// asked for. Up runs in the goroutine of the test, so this is
+	// read after it wrote.
+	var adapterWhenAsked []string
+	firewall.onTunnel = func() {
+		adapterWhenAsked = append(adapterWhenAsked, te.e.Status().Adapter)
+	}
+	ctx := context.Background()
+	if err := te.e.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{te.e.adapter}
+	if asked := firewall.tunnels(); !slices.Equal(asked, want) {
+		t.Errorf("the rule of the adapter was asked for %v, want %v once", asked, want)
+	}
+	if !slices.Equal(adapterWhenAsked, want) {
+		t.Errorf("when the rule was asked for, the status said the adapter "+
+			"%q: the adapter must be up then, or the rule is for nothing",
+			adapterWhenAsked)
+	}
+
+	// Down: the rule goes with the adapter. Up again: it is made sure of.
 	if err := te.e.Down(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if st := te.e.Status(); st.Warning != "" {
-		t.Errorf("after down the warning is %q", st.Warning)
+	if asked := firewall.tunnels(); len(asked) != 1 {
+		t.Errorf("after down the rule of the adapter was asked for %v, want once still", asked)
 	}
-}
-
-// TestAClientHasNoFirewallRule: a client is not a hub. The server takes
-// away the rule of a hub when it comes up, so that no port stays open
-// after a machine is made a client.
-func TestAClientHasNoFirewallRule(t *testing.T) {
-	te := newTestEngine(t, clientConfig(false))
-	firewall := &fakeFirewall{}
-	te.e.opts.Firewall = firewall
-	if err := te.e.Up(context.Background()); err != nil {
+	if err := te.e.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if asked := firewall.asked(); len(asked) != 0 {
-		t.Errorf("the firewall was asked for the ports %v, want none", asked)
-	}
-	if removed := firewall.removed(); removed != 1 {
-		t.Errorf("the rule of a hub was taken away %d times, want once", removed)
-	}
-	if st := te.e.Status(); st.Warning != "" {
-		t.Errorf("a client has the warning %q", st.Warning)
+	if asked := firewall.tunnels(); !slices.Equal(asked, []string{te.e.adapter, te.e.adapter}) {
+		t.Errorf("after down and up the rule of the adapter was asked for %v, want twice", asked)
 	}
 }
 
-// TestAServerThatStartsWithAClientRemovesTheHubRule: the rule is taken
-// away at the start, also when config.json says that the adapter stays
-// down. A machine that was a hub and is a client now does not keep its
-// port open.
-func TestAServerThatStartsWithAClientRemovesTheHubRule(t *testing.T) {
-	te := newTestEngine(t, clientConfig(false))
-	firewall := &fakeFirewall{}
-	te.e.opts.Firewall = firewall
-	runEngine(t, te)
-	waitFor(t, "the rule of the hub to be taken away", func() bool {
-		return firewall.removed() == 1
-	})
-	if asked := firewall.asked(); len(asked) != 0 {
-		t.Errorf("the firewall was asked for the ports %v, want none", asked)
-	}
-	// The rule of the tunnel is made when the adapter comes up, and the
-	// adapter stays down here.
-	if asked := firewall.tunnels(); len(asked) != 0 {
-		t.Errorf("the rule of the tunnel was asked for %v while the adapter is down, want none", asked)
-	}
-}
-
-// TestTheRuleOfTheTunnelIsMadeWhenTheAdapterComesUp: on a client as on a
-// hub, and only once the adapter is there, since the rule is for the adapter
-// by its name. It stays when the adapter goes down, and is made sure of
-// again when the adapter comes up (R2-02).
-func TestTheRuleOfTheTunnelIsMadeWhenTheAdapterComesUp(t *testing.T) {
-	for _, role := range []struct {
-		name string
-		cfg  state.Config
-	}{{"a client", clientConfig(false)}, {"a hub", hubConfig(false)}} {
-		t.Run(role.name, func(t *testing.T) {
-			te := newTestEngine(t, role.cfg)
-			firewall := &fakeFirewall{}
-			te.e.opts.Firewall = firewall
-			// What the status said of the adapter each time the rule was
-			// asked for. Up runs in the goroutine of the test, so this is
-			// read after it wrote.
-			var adapterWhenAsked []string
-			firewall.onTunnel = func() {
-				adapterWhenAsked = append(adapterWhenAsked, te.e.Status().Adapter)
-			}
-			ctx := context.Background()
-			if err := te.e.Up(ctx); err != nil {
-				t.Fatal(err)
-			}
-			want := []string{te.e.adapter}
-			if asked := firewall.tunnels(); !slices.Equal(asked, want) {
-				t.Errorf("the rule of the tunnel was asked for %v, want %v once", asked, want)
-			}
-			if !slices.Equal(adapterWhenAsked, want) {
-				t.Errorf("when the rule was asked for, the status said the adapter "+
-					"%q: the adapter must be up then, or the rule is for nothing",
-					adapterWhenAsked)
-			}
-
-			// Down: the rule stays. Up again: it is made sure of.
-			if err := te.e.Down(ctx); err != nil {
-				t.Fatal(err)
-			}
-			if asked := firewall.tunnels(); len(asked) != 1 {
-				t.Errorf("after down the rule of the tunnel was asked for %v, want once still", asked)
-			}
-			if err := te.e.Up(ctx); err != nil {
-				t.Fatal(err)
-			}
-			if asked := firewall.tunnels(); !slices.Equal(asked, []string{te.e.adapter, te.e.adapter}) {
-				t.Errorf("after down and up the rule of the tunnel was asked for %v, want twice", asked)
-			}
-		})
-	}
-}
-
-// TestARuleOfTheTunnelThatCannotBeMadeIsAWarning: as for the rule of a hub.
-// The adapter comes up all the same, and the status says what went wrong: an
-// administrator must see that nothing comes in through the tunnel.
+// TestARuleOfTheTunnelThatCannotBeMadeIsAWarning: the adapter comes up all
+// the same, and the status says what went wrong: an administrator must see
+// that nothing comes in on the adapter.
 func TestARuleOfTheTunnelThatCannotBeMadeIsAWarning(t *testing.T) {
-	te := newTestEngine(t, clientConfig(false))
+	te := newTestEngine(t, downConfig())
 	firewall := &fakeFirewall{tunnelErr: errors.New("access is denied")}
 	te.e.opts.Firewall = firewall
 	ctx := context.Background()
@@ -2185,7 +1927,7 @@ func TestARuleOfTheTunnelThatCannotBeMadeIsAWarning(t *testing.T) {
 		t.Fatalf("the adapter did not come up because of the firewall rule: %v", err)
 	}
 	st := te.e.Status()
-	for _, want := range []string{"firewall rule", `tunnel adapter "tuntap"`, "access is denied"} {
+	for _, want := range []string{"firewall rule", `adapter "tuntap"`, "access is denied"} {
 		if !strings.Contains(st.Warning, want) {
 			t.Errorf("the warning %q does not say %q", st.Warning, want)
 		}
@@ -2202,58 +1944,19 @@ func TestARuleOfTheTunnelThatCannotBeMadeIsAWarning(t *testing.T) {
 	}
 }
 
-// TestBothRulesThatCannotBeMadeAreOneWarning: the status says both, in one
-// line, and in the order in which they are made.
-func TestBothRulesThatCannotBeMadeAreOneWarning(t *testing.T) {
-	te := newTestEngine(t, hubConfig(false))
-	firewall := &fakeFirewall{err: errors.New("the port is refused"),
-		tunnelErr: errors.New("the adapter is refused")}
-	te.e.opts.Firewall = firewall
-	if err := te.e.Up(context.Background()); err != nil {
-		t.Fatalf("the adapter did not come up because of the firewall rules: %v", err)
-	}
-	want := "the firewall rule for the tunnel adapter \"tuntap\" could not be made: " +
-		"the adapter is refused; the firewall rule for the UDP port 51820 of the hub " +
-		"could not be made: the port is refused"
-	if st := te.e.Status(); st.Warning != want {
-		t.Errorf("the warning is %q, want %q", st.Warning, want)
-	}
-}
-
-// TestAFirewallRuleThatCannotBeTakenAwayIsAWarning: the adapter is up,
-// the status says that the old rule is still there, and the log says it
-// too. An administrator must see that a port of a hub is still open.
-func TestAFirewallRuleThatCannotBeTakenAwayIsAWarning(t *testing.T) {
-	te := newTestEngine(t, clientConfig(false))
-	firewall := &fakeFirewall{removeErr: errors.New("access is denied")}
-	te.e.opts.Firewall = firewall
-	if err := te.e.Up(context.Background()); err != nil {
-		t.Fatalf("the adapter did not come up because of the firewall rule: %v", err)
-	}
-	st := te.e.Status()
-	for _, want := range []string{"firewall rule", "taken away", "access is denied"} {
-		if !strings.Contains(st.Warning, want) {
-			t.Errorf("the warning %q does not say %q", st.Warning, want)
-		}
-		if !strings.Contains(te.log.String(), want) {
-			t.Errorf("the log does not say %q:\n%s", want, te.log.String())
-		}
-	}
-}
-
-func TestDownStopsTheTransportAndClosesTheAdapter(t *testing.T) {
+func TestDownStopsTheStackAndClosesTheAdapter(t *testing.T) {
 	te := newTestEngine(t, downConfig())
 	ctx := context.Background()
 	if err := te.e.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	dev, tr := te.lastDev(), te.lastTransport()
+	dev, stack := te.lastDev(), te.lastStack()
 	if err := te.e.Down(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !tr.isClosed() || !dev.isClosed() {
-		t.Errorf("after down the transport is closed: %v, the adapter: %v",
-			tr.isClosed(), dev.isClosed())
+	if !stack.isClosed() || !dev.isClosed() {
+		t.Errorf("after down what stands behind the adapter is closed: %v, the adapter: %v",
+			stack.isClosed(), dev.isClosed())
 	}
 	if _, resets := te.net.calls(); resets != 1 {
 		t.Errorf("the network was reset %d times, want once", resets)
@@ -2261,25 +1964,27 @@ func TestDownStopsTheTransportAndClosesTheAdapter(t *testing.T) {
 	watchersEnded(t, te.e)
 }
 
-// TestUpRemovesTheAdapterWhenTheTransportCannotStart: what was made is
-// gone again, and the setting is as it was. WireGuard closes the adapter
-// when it closes, so there is no address to take off.
-func TestUpRemovesTheAdapterWhenTheTransportCannotStart(t *testing.T) {
+// TestUpRemovesTheAdapterWhenTheStackCannotStart: what was made is
+// gone again, and the setting is as it was. What stands behind the
+// adapter closes the adapter when it closes, so there is no address to
+// take off.
+func TestUpRemovesTheAdapterWhenTheStackCannotStart(t *testing.T) {
 	te := newTestEngine(t, downConfig())
 	te.startErr = errors.New("the driver of the adapter is gone")
 	err := te.e.Up(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "starting the transport") ||
+	if err == nil || !strings.Contains(err.Error(), "starting the stack behind the adapter") ||
 		!strings.Contains(err.Error(), "driver") {
 		t.Fatalf("up gave %v", err)
 	}
 	if dev := te.lastDev(); dev == nil || !dev.isClosed() {
-		t.Error("the adapter is still there although its transport could not start")
+		t.Error("the adapter is still there although what stands behind it could not start")
 	}
-	if !te.lastTransport().isClosed() {
-		t.Error("the transport is not closed after it could not start")
+	if stack := te.lastStack(); stack == nil || !stack.isClosed() || stack.closeCount() != 1 {
+		t.Error("what stands behind the adapter is not closed after it could not start, " +
+			"or it was closed by more than the one close of the engine")
 	}
 	if _, resets := te.net.calls(); resets != 0 {
-		t.Errorf("the network was reset %d times; the adapter is gone with the transport", resets)
+		t.Errorf("the network was reset %d times; the adapter is gone with the stack", resets)
 	}
 	if asked := te.store.asked(); fmt.Sprint(asked) != "[true false]" {
 		t.Errorf("SetUp was asked for %v, want [true false]", asked)
@@ -2289,120 +1994,39 @@ func TestUpRemovesTheAdapterWhenTheTransportCannotStart(t *testing.T) {
 	}
 }
 
-// TestUpRemovesTheAdapterWhenThePeersAreRefused: the transport runs
-// already, and the adapter has its address. So that is taken off first.
-func TestUpRemovesTheAdapterWhenThePeersAreRefused(t *testing.T) {
-	te := newTestEngine(t, clientConfig(false))
-	te.peersErr = errors.New(`looking up the name of the endpoint: no such host`)
-	err := te.e.Up(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "giving the peers to the transport") ||
-		!strings.Contains(err.Error(), "no such host") {
-		t.Fatalf("up gave %v", err)
-	}
-	// The engine tried again, as for any "up" that fails, and every try
-	// made an adapter and took it away with its address and its routes.
-	applied, resets := te.net.calls()
-	_, devs := te.count()
-	if devs == 0 || applied != devs || resets != devs {
-		t.Errorf("%d adapters were made, the network was set %d times and reset %d times",
-			devs, applied, resets)
-	}
-	for _, dev := range te.devs {
-		if !dev.isClosed() {
-			t.Error("an adapter is still there although its peers were refused")
-		}
-	}
-	if asked := te.store.asked(); fmt.Sprint(asked) != "[true false]" {
-		t.Errorf("SetUp was asked for %v, want [true false]", asked)
-	}
-}
-
-// TestUpFailsWhenThePrivateKeyCannotBeRead: no key, no tunnel. No adapter
-// is made without a key, and the status says the public key of nothing.
-func TestUpFailsWhenThePrivateKeyCannotBeRead(t *testing.T) {
-	te := newTestEngine(t, downConfig())
-	te.store.keyErr = errors.New("private.key is not a key in 64 hex characters")
-	err := te.e.Up(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "reading the private key") ||
-		!strings.Contains(err.Error(), "64 hex") {
-		t.Fatalf("up gave %v", err)
-	}
-	if opens, _ := te.count(); opens != 0 {
-		t.Errorf("the adapter was made %d times although there is no key", opens)
-	}
-	if st := te.e.Status(); st.State != api.StateDown || st.PublicKey != "" ||
-		!strings.Contains(st.Error, "private key") {
-		t.Errorf("the status is %+v", st)
-	}
-	// With the key back, up works.
-	te.store.keyErr = nil
-	if err := te.e.Up(context.Background()); err != nil {
-		t.Fatalf("up gave %v with the key back", err)
-	}
-	if st := te.e.Status(); st.State != api.StateUp ||
-		st.PublicKey != te.store.publicKey().String() {
-		t.Errorf("the status is %+v", st)
-	}
-}
-
-// TestUpRefusesAPeerWithThePublicKeyOfThisMachine: such a peer is no
-// other machine. It is refused before anything is made, and for good:
-// another second does not make another key of this machine.
-func TestUpRefusesAPeerWithThePublicKeyOfThisMachine(t *testing.T) {
-	te := newTestEngine(t, downConfig())
-	cfg := clientConfig(false)
-	cfg.Peers[0].PublicKey = te.store.publicKey().String()
-	te.store.mu.Lock()
-	te.store.cfg = cfg
-	te.store.mu.Unlock()
-	err := te.e.Up(context.Background())
-	if err == nil || !errors.Is(err, state.ErrInvalid) ||
-		!strings.Contains(err.Error(), "public key of this machine") {
-		t.Fatalf("up gave %v", err)
-	}
-	if opens, _ := te.count(); opens != 0 {
-		t.Errorf("the adapter was made %d times for a config that cannot be used", opens)
-	}
-	if asked := te.store.asked(); fmt.Sprint(asked) != "[true false]" {
-		t.Errorf("SetUp was asked for %v, want [true false]", asked)
-	}
-}
-
-// errReadFailure is why a transport of the test stops by itself: it
-// could not read the adapter any more.
+// errReadFailure is why what stands behind the adapter of a test stops by
+// itself: it could not read the adapter any more.
 var errReadFailure = errors.New(
 	"the adapter is no longer there to read from")
 
-// TestATransportThatStoppedByItselfTakesTheAdapterDown: WireGuard closes
-// when it cannot read the adapter, and it closes the adapter with it. The
-// engine must not go on saying that the adapter is up. The setting says
-// "up" still, and "up" makes the adapter again.
-func TestATransportThatStoppedByItselfTakesTheAdapterDown(t *testing.T) {
+// TestAStackThatStoppedByItselfTakesTheAdapterDown: what stands behind the
+// adapter closes when it cannot read the adapter, and it closes the
+// adapter with it. The engine must not go on saying that the adapter is
+// up. The setting says "up" still, and "up" makes the adapter again.
+func TestAStackThatStoppedByItselfTakesTheAdapterDown(t *testing.T) {
 	te := newTestEngine(t, downConfig())
 	te.e.restartAfter = time.Hour // up for too short a time to come back by itself
 	ctx := context.Background()
 	if err := te.e.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	dev, tr := te.lastDev(), te.lastTransport()
+	dev, stack := te.lastDev(), te.lastStack()
 
-	tr.stopByItself(errReadFailure)
+	stack.stopByItself(errReadFailure)
 	// The status says down at once; the engine takes the rest down and
 	// logs why a moment later.
-	waitFor(t, "the engine to take note", func() bool {
-		return strings.Contains(te.log.String(), "tuntap up")
-	})
+	waitFor(t, "the rest taken away", func() bool { return te.e.theStack() == nil })
 	st := te.e.Status()
-	if !strings.Contains(st.Error, "the transport stopped by itself") ||
+	if !strings.Contains(st.Error, "the stack behind the adapter stopped by itself") ||
 		!strings.Contains(st.Error, "no longer there") || st.Adapter != "" {
 		t.Errorf("the status is %+v", st)
 	}
 	if !dev.isClosed() {
-		t.Error("the adapter is still open after the transport stopped")
+		t.Error("the adapter is still open after the stack stopped")
 	}
 	// The address and the routes went with the adapter: nothing is reset.
 	if _, resets := te.net.calls(); resets != 0 {
-		t.Errorf("the network was reset %d times; the adapter is gone with the transport", resets)
+		t.Errorf("the network was reset %d times; the adapter is gone with the stack", resets)
 	}
 	// Nothing is brought up again.
 	if _, devs := te.count(); devs != 1 {
@@ -2410,14 +2034,15 @@ func TestATransportThatStoppedByItselfTakesTheAdapterDown(t *testing.T) {
 	}
 	// The setting says "up" still: the adapter is back at the next start.
 	if cfg, _ := te.store.Load(); !cfg.Up {
-		t.Error("the setting was turned off by the transport stopping")
+		t.Error("the setting was turned off by the stack stopping")
 	}
-	for _, want := range []string{"the transport stopped by itself", "no longer there"} {
+	for _, want := range []string{"the stack behind the adapter stopped by itself",
+		"no longer there"} {
 		if !strings.Contains(te.log.String(), want) {
 			t.Errorf("the log does not say %q:\n%s", want, te.log.String())
 		}
 	}
-	// The watcher of the transport that stopped ended (rule C3).
+	// The watcher of the stack that stopped ended (rule C3).
 	watchersEnded(t, te.e)
 
 	// "up" makes the adapter again, and the error goes.
@@ -2425,22 +2050,22 @@ func TestATransportThatStoppedByItselfTakesTheAdapterDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	if st := te.e.Status(); st.State != api.StateUp || st.Error != "" ||
-		len(te.devs) != 2 || te.lastDev().isClosed() || te.lastTransport() == tr {
+		len(te.devs) != 2 || te.lastDev().isClosed() || te.lastStack() == stack {
 		t.Errorf("after up the status is %+v with %d adapters", st, len(te.devs))
 	}
 }
 
-// TestTheAdapterComesBackWhenTheTransportStoppedAfterAWhile: a transport
-// that ran for a while and stopped is most likely to work again, as after
-// a boot. The engine brings the adapter up again on its own, with a new
-// transport.
-func TestTheAdapterComesBackWhenTheTransportStoppedAfterAWhile(t *testing.T) {
+// TestTheAdapterComesBackWhenTheStackStoppedAfterAWhile: what stands
+// behind the adapter ran for a while and stopped is most likely to work
+// again, as after a boot. The engine brings the adapter up again on its
+// own, with a new stack behind it.
+func TestTheAdapterComesBackWhenTheStackStoppedAfterAWhile(t *testing.T) {
 	te := newTestEngine(t, downConfig())
 	te.e.restartAfter = 0
 	if err := te.e.Up(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	first, old := te.lastDev(), te.lastTransport()
+	first, old := te.lastDev(), te.lastStack()
 	old.stopByItself(errReadFailure)
 	waitFor(t, "the adapter to come back", func() bool {
 		_, devs := te.count()
@@ -2452,20 +2077,18 @@ func TestTheAdapterComesBackWhenTheTransportStoppedAfterAWhile(t *testing.T) {
 	if !first.isClosed() || te.lastDev().isClosed() {
 		t.Error("the first adapter is not closed, or the new one is")
 	}
-	if tr := te.lastTransport(); tr == old || tr.isClosed() {
-		t.Error("the transport that stopped was used again")
+	if stack := te.lastStack(); stack == old || stack.isClosed() {
+		t.Error("the stack that stopped was used again")
 	}
-	// The watcher of the transport that stopped ended; one runs for the
-	// new adapter.
 	if !strings.Contains(te.log.String(), "bringing the adapter up again") {
 		t.Errorf("the log does not say that the adapter is brought up again:\n%s", te.log.String())
 	}
 }
 
-// TestTheStatusSaysDownAtOnceWhenTheTransportStopped: WireGuard closed
-// the adapter, and the engine takes note when it has opMu. Until then the
-// status must not say that the adapter is up.
-func TestTheStatusSaysDownAtOnceWhenTheTransportStopped(t *testing.T) {
+// TestTheStatusSaysDownAtOnceWhenTheStackStopped: what stands behind the
+// adapter closed the adapter, and the engine takes note when it has opMu.
+// Until then the status must not say that the adapter is up.
+func TestTheStatusSaysDownAtOnceWhenTheStackStopped(t *testing.T) {
 	te := newTestEngine(t, downConfig())
 	if err := te.e.Up(context.Background()); err != nil {
 		t.Fatal(err)
@@ -2473,21 +2096,20 @@ func TestTheStatusSaysDownAtOnceWhenTheTransportStopped(t *testing.T) {
 	// Another change of the adapter holds the engine, as "down" can.
 	te.e.opMu.Lock()
 	defer te.e.opMu.Unlock()
-	te.lastTransport().stopByItself(errReadFailure)
+	te.lastStack().stopByItself(errReadFailure)
 	st := te.e.Status()
 	if st.State != api.StateDown ||
-		!strings.Contains(st.Error, "the transport stopped by itself") {
-		t.Errorf("the status is %+v although the transport stopped", st)
+		!strings.Contains(st.Error, "the stack behind the adapter stopped by itself") {
+		t.Errorf("the status is %+v although the stack stopped", st)
 	}
 }
 
-// TestRunReturnsAfterATransportStoppedByItself: the watcher of the
-// transport is a goroutine of the engine. Run returns only once it ended
-// (rule C3), also when the engine was bringing the adapter up again at
-// that moment.
-func TestRunReturnsAfterATransportStoppedByItself(t *testing.T) {
+// TestRunReturnsAfterAStackStoppedByItself: the watcher of the stack is a
+// goroutine of the engine. Run returns only once it ended (rule C3), also
+// when the engine was bringing the adapter up again at that moment.
+func TestRunReturnsAfterAStackStoppedByItself(t *testing.T) {
 	for i := 0; i < 10; i++ {
-		te := newTestEngine(t, state.DefaultConfig())
+		te := newTestEngine(t, upConfig())
 		te.e.restartAfter = 0
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -2500,7 +2122,7 @@ func TestRunReturnsAfterATransportStoppedByItself(t *testing.T) {
 			return te.e.Status().State == api.StateUp
 		})
 
-		te.lastTransport().stopByItself(errReadFailure)
+		te.lastStack().stopByItself(errReadFailure)
 		// The server stops at once: while the engine brings the adapter
 		// up again, or just before, or just after.
 		cancel()
@@ -2530,11 +2152,11 @@ func TestRunReturnsAfterATransportStoppedByItself(t *testing.T) {
 // must leave that adapter alone. A second one over it left the first
 // behind, with nobody to close it, and Run never returned (rule C3).
 func TestRunLeavesTheAdapterThatCameUpBeforeTheServer(t *testing.T) {
-	te := newTestEngine(t, state.DefaultConfig())
+	te := newTestEngine(t, upConfig())
 	if err := te.e.Up(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	dev, tr := te.lastDev(), te.lastTransport()
+	dev, stack := te.lastDev(), te.lastStack()
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -2569,149 +2191,43 @@ func TestRunLeavesTheAdapterThatCameUpBeforeTheServer(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not return when the context ended")
 	}
-	if !dev.isClosed() || !tr.isClosed() {
+	if !dev.isClosed() || !stack.isClosed() {
 		t.Error("the adapter that came up before the server is still there after Run returned")
 	}
 }
 
-// TestRunSaysThePublicKeyBeforeAnyUp: the key is made at the first start.
-// An administrator reads it before there is any adapter, to give it to
-// the hub.
-func TestRunSaysThePublicKeyBeforeAnyUp(t *testing.T) {
-	te := newTestEngine(t, downConfig())
-	client := runEngine(t, te)
-	waitFor(t, "the key", func() bool {
-		return statusOf(t, client).PublicKey != ""
-	})
-	st := statusOf(t, client)
-	if st.State != api.StateDown || st.PublicKey != te.store.publicKey().String() {
-		t.Errorf("the API says %+v", st)
+// Start remembers what the capture asked of the routes of the local
+// networks, and fails when the test says so.
+func (l *fakeLocal) Start(all4, all6 bool, left []netip.Prefix, whenError func(error)) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.starts++
+	l.all4 = append(l.all4, all4)
+	l.all6 = append(l.all6, all6)
+	l.given = append(l.given, left)
+	if l.startErr != nil {
+		return l.startErr
 	}
-	if opens, _ := te.count(); opens != 0 {
-		t.Errorf("%d adapters were made although config.json says down", opens)
-	}
+	l.made = true
+	return nil
 }
 
-// TestRunSaysWhenThePrivateKeyCannotBeRead: the server starts all the
-// same, and the API says why no tunnel can come up.
-func TestRunSaysWhenThePrivateKeyCannotBeRead(t *testing.T) {
-	te := newTestEngine(t, downConfig())
-	te.store.keyErr = errors.New("private.key: this is not a key")
-	client := runEngine(t, te)
-	waitFor(t, "the error", func() bool { return te.e.Status().Error != "" })
-	st := statusOf(t, client)
-	if st.State != api.StateDown || st.PublicKey != "" ||
-		!strings.Contains(st.Error, "this is not a key") {
-		t.Errorf("the API says %+v", st)
+// Close ends it, and gives what the test says is left.
+func (l *fakeLocal) Close() ([]netip.Prefix, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closes++
+	l.made = false
+	if len(l.leaves) > 0 {
+		return l.leaves, errors.New("Windows says no")
 	}
-	if !strings.Contains(te.log.String(), "private key cannot be read") {
-		t.Errorf("the log does not say that the key cannot be read:\n%s", te.log.String())
-	}
+	return nil, nil
 }
 
-// freeUDPPort is a port that nothing listens on at this moment.
-func freeUDPPort(t *testing.T) int {
-	t.Helper()
-	c, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Skipf("this system gives no UDP socket to test with: %v", err)
-	}
-	port := c.LocalAddr().(*net.UDPAddr).Port
-	c.Close()
-	return port
-}
-
-// TestTwoEnginesTalkOverWireGuard: two engines with the real transport,
-// as two machines are: a hub that listens on a port, and a client that
-// reaches it there. A packet that the system of one gives to its tunnel
-// comes out of the tunnel of the other, in both directions. Each status
-// says that they shook hands, and counts what went over the tunnel.
-func TestTwoEnginesTalkOverWireGuard(t *testing.T) {
-	// The hub listens on a port nothing else has.
-	port := freeUDPPort(t)
-	hubCfg := hubConfig(false)
-	hubCfg.Port = port
-	// This test is of the transport: the lists let everything through.
-	// The lists are in lists_test.go.
-	hubCfg.Filter.Default = state.DefaultAllow
-	hub := newWireEngine(t, hubCfg)
-	ctx := context.Background()
-	if err := hub.e.Up(ctx); err != nil {
-		t.Fatal(err)
-	}
-	// The client reaches the hub on this machine, at that port, and
-	// knows it by the public key that the hub got at its first start.
-	clientCfg := clientConfig(false)
-	clientCfg.Filter.Default = state.DefaultAllow
-	clientCfg.Peers[0].PublicKey = hub.e.Status().PublicKey
-	clientCfg.Peers[0].Endpoint = fmt.Sprintf("127.0.0.1:%d", port)
-	client := newWireEngine(t, clientCfg)
-	if err := client.e.Up(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	// The client is a peer of the hub, added as the CLI adds it.
-	err := hub.e.AddPeer(ctx, api.PeerConfig{
-		PublicKey: client.e.Status().PublicKey, Address: "10.10.0.2"})
-	if err != nil {
-		t.Fatalf("adding the client as a peer of the hub: %v", err)
-	}
-
-	// From the client to the hub, and back.
-	out := tuntest.Ping(netip.MustParseAddr(hubAddress), netip.MustParseAddr("10.10.0.2"))
-	client.tunnel().Outbound <- out
-	select {
-	case got := <-hub.tunnel().Inbound:
-		if !bytes.Equal(got, out) {
-			t.Fatalf("the hub got another packet than the client sent:\n%x\n%x", got, out)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("no packet came out of the tunnel at the hub")
-	}
-	back := tuntest.Ping(netip.MustParseAddr("10.10.0.2"), netip.MustParseAddr(hubAddress))
-	hub.tunnel().Outbound <- back
-	select {
-	case got := <-client.tunnel().Inbound:
-		if !bytes.Equal(got, back) {
-			t.Fatalf("the client got another packet than the hub sent:\n%x\n%x", got, back)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("no packet came out of the tunnel at the client")
-	}
-
-	// Each status says what its transport knows of the other.
-	shook := func(p api.PeerStatus) bool {
-		return p.LastHandshake != "" && p.TxBytes > 0 && p.RxBytes > 0
-	}
-	waitFor(t, "the handshakes and the counters", func() bool {
-		cs, hs := client.e.Status(), hub.e.Status()
-		return len(cs.Peers) == 1 && shook(cs.Peers[0]) &&
-			len(hs.Peers) == 1 && shook(hs.Peers[0])
-	})
-	cs, hs := client.e.Status(), hub.e.Status()
-	if got := cs.Peers[0]; got.PublicKey != hs.PublicKey ||
-		got.Address != hubAddress || got.Endpoint != fmt.Sprintf("127.0.0.1:%d", port) {
-		t.Errorf("the client says of its hub %+v", got)
-	}
-	if got := hs.Peers[0]; got.PublicKey != cs.PublicKey ||
-		got.Address != "10.10.0.2" || got.Endpoint == "" {
-		t.Errorf("the hub says of its client %+v; it must have learned where the client is", got)
-	}
-	if hs.UDPPort != port {
-		t.Errorf("the hub says it listens on %d, want %d", hs.UDPPort, port)
-	}
-	for _, p := range []api.PeerStatus{cs.Peers[0], hs.Peers[0]} {
-		if _, err := time.Parse(time.RFC3339, p.LastHandshake); err != nil {
-			t.Errorf("the time of the last handshake %q is not RFC 3339: %v", p.LastHandshake, err)
-		}
-	}
-	// The private key of either machine is in no status and no log
-	// (rule C5).
-	for _, te := range []*testEngine{hub, client} {
-		data, err := json.Marshal(te.e.Status())
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertNoPrivateKey(t, te.store.privateKey(), string(data), te.log.String())
-	}
+// calls is how often the engine started it and closed it, and whether it
+// says that the routes are on it.
+func (l *fakeLocal) calls() (starts, closes int, made bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.starts, l.closes, l.made
 }

@@ -5,12 +5,9 @@ package svc
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
-
-	"github.com/skycoin/tuntap/internal/state"
 )
 
 // Windows Firewall is spoken to through its COM interfaces (netfw.h of the
@@ -58,8 +55,6 @@ const (
 	ruleSetDescription = 10
 	ruleProtocol       = 15
 	ruleSetProtocol    = 16
-	rulePorts          = 17
-	ruleSetPorts       = 18
 	ruleDirection      = 27
 	ruleSetDirection   = 28
 	// Interfaces says which adapters a rule is for. It is a VARIANT: it is
@@ -76,13 +71,11 @@ const (
 
 // What the rule says, as icftypes.h of the Windows SDK numbers it.
 const (
-	udp         = 17  // NET_FW_IP_PROTOCOL_UDP
-	tcp         = 6   // NET_FW_IP_PROTOCOL_TCP
 	anyProtocol = 256 // NET_FW_IP_PROTOCOL_ANY: every protocol
 	ruleInbound = 1   // NET_FW_RULE_DIR_IN
 	ruleAllow   = 1   // NET_FW_ACTION_ALLOW
 	// NET_FW_PROFILE2_ALL: the domain, the private and the public
-	// profile. A hub must be reachable wherever the machine is.
+	// profile: the adapter is wherever the machine is.
 	everyProfile = 0x7fffffff
 	// variantOn is what COM says for true (VARIANT_TRUE): 16 bits, all
 	// set. A VARIANT_BOOL has 16 bits.
@@ -93,28 +86,6 @@ const (
 // and what the rule is for (see Firewall).
 const tunnelRuleName = Name + " tunnel"
 
-// AllowHub makes the rule that lets UDP packets to port in. Every rule
-// with the name goes before it (see ensureRule), so there is one, and it is
-// this one. It needs administrator rights.
-func (Firewall) AllowHub(port uint16) error { return allowHub(port, false) }
-
-// AllowHubTCP makes the rule of a hub for a TCP port: the one of a hub
-// whose transport is the one on SSH. It has the name of the rule for a UDP
-// port and goes in its place, so a hub has one rule, for the port and the
-// protocol it listens on. It needs administrator rights.
-func (Firewall) AllowHubTCP(port uint16) error { return allowHub(port, true) }
-
-func allowHub(port uint16, overTCP bool) error {
-	if port == 0 {
-		return errors.New("a hub listens on a port, and this one is 0")
-	}
-	return withCOM(func() error {
-		return withRules(func(rules *comObject) error {
-			return ensureRule(rules, hubRule(port, overTCP))
-		})
-	})
-}
-
 // AllowTunnel makes the rule that lets what arrives on the adapter come
 // in. The rule is for that adapter only: on the other networks of the
 // machine the firewall stays as it is. Every rule with the name goes before
@@ -122,7 +93,7 @@ func allowHub(port uint16, overTCP bool) error {
 // needs administrator rights.
 func (Firewall) AllowTunnel(adapter string) error {
 	if adapter == "" {
-		return errors.New("the adapter of the tunnel has no name")
+		return errors.New("the adapter has no name")
 	}
 	return withCOM(func() error {
 		return withRules(func(rules *comObject) error {
@@ -131,8 +102,10 @@ func (Firewall) AllowTunnel(adapter string) error {
 	})
 }
 
-// RemoveRule takes the rule of a hub away, and any other with its name.
-// When there is none, that is nothing. It needs administrator rights.
+// RemoveRule takes the rule of a hub's port away, and any other with the
+// name of the service: a program of before M-Fixing, part 6, made it (see
+// Firewall). When there is none, that is nothing. It needs administrator
+// rights.
 func (Firewall) RemoveRule() error {
 	return withCOM(func() error { return withRules(removeHubRule) })
 }
@@ -144,25 +117,15 @@ func (Firewall) RemoveTunnelRule() error {
 	return withCOM(func() error { return withRules(removeTunnelRule) })
 }
 
-// RemoveRules takes both rules away, the one of a hub and the one of the
-// tunnel. When there is none, that is nothing. It needs administrator
-// rights.
+// RemoveRules takes every rule of tuntap away: the one of the tunnel,
+// and the one of a hub's port that a program of before made. When there is
+// none, that is nothing. It needs administrator rights.
 func (Firewall) RemoveRules() error {
 	return withCOM(func() error {
 		return withRules(func(rules *comObject) error {
 			return errors.Join(removeHubRule(rules), removeTunnelRule(rules))
 		})
 	})
-}
-
-// firewallFor makes the rule that config.json needs while the adapter is
-// down: the one of a hub, or none. The rule of the tunnel is made when the
-// adapter comes up.
-func firewallFor(cfg state.Config) error {
-	if cfg.Role != state.RoleHub {
-		return Firewall{}.RemoveRule()
-	}
-	return allowHub(uint16(cfg.Port), cfg.OverSSH())
 }
 
 // withRules gives the rules of the firewall to fn, and lets the object go
@@ -186,24 +149,6 @@ type fwRule struct {
 	// make is the rule as tuntap makes it. It is not in the firewall until
 	// it is added.
 	make func() (*comObject, error)
-}
-
-// hubRule is the rule that lets UDP packets to port in, or, with overTCP,
-// the connections of TCP to it.
-func hubRule(port uint16, overTCP bool) fwRule {
-	return fwRule{
-		name:    Name,
-		forWhat: fmt.Sprintf("for the %s port %d", protocolName(overTCP), port),
-		make:    func() (*comObject, error) { return newRule(port, overTCP) },
-	}
-}
-
-// protocolName is the protocol of the rule of a hub, as the errors say it.
-func protocolName(overTCP bool) string {
-	if overTCP {
-		return "TCP"
-	}
-	return "UDP"
 }
 
 // tunnelRule is the rule that lets what arrives on the adapter come in.
@@ -243,7 +188,8 @@ func ensureRule(rules *comObject, r fwRule) error {
 	return nil
 }
 
-// removeHubRule takes the rule of a hub away from rules.
+// removeHubRule takes the rule of a hub's port away from rules, which a
+// program of before M-Fixing, part 6, made (see Firewall).
 func removeHubRule(rules *comObject) error {
 	return removeNamed(rules, Name)
 }
@@ -338,25 +284,6 @@ func (r *comObject) setInterfaces(adapter string) error {
 	}
 	defer v.free() // the firewall has a copy of its own after the call
 	return r.call(ruleSetInterfaces, variantArgs(v)...)
-}
-
-// newRule is a rule that lets UDP packets to port in (with overTCP, the
-// connections of TCP to it), in every profile, named as the service. It is
-// not in the firewall until it is added.
-func newRule(port uint16, overTCP bool) (*comObject, error) {
-	protocol := uintptr(udp)
-	if overTCP {
-		protocol = tcp
-	}
-	return newRuleNamed(Name,
-		"tuntap: the "+protocolName(overTCP)+" port of the hub, where the clients reach it",
-		"the protocol and the ports",
-		func(rule *comObject) error {
-			if err := rule.call(ruleSetProtocol, protocol); err != nil {
-				return err
-			}
-			return rule.set(ruleSetPorts, strconv.Itoa(int(port)))
-		})
 }
 
 // newTunnelRule is a rule that lets what arrives on the adapter come in:

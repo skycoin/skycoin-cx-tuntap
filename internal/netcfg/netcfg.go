@@ -6,33 +6,27 @@ import (
 	"net/netip"
 	"time"
 
-	"golang.zx2c4.com/wireguard/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 // Config is what goes on the adapter.
 type Config struct {
-	// Address is the address of this machine in the tunnel. Its length
+	// Address is the address of this machine on the adapter. Its length
 	// is 32 for IPv4 and 128 for IPv6: it is one address and not a
 	// network.
 	Address netip.Prefix
-	// SecondAddress is the second address of this machine in the tunnel,
+	// SecondAddress is the second address of this machine on the adapter,
 	// when it has two: one address of the other family than Address
 	// (R6-02). It is not valid when the machine has one address.
 	SecondAddress netip.Prefix
-	// Routes are the networks whose traffic goes into the tunnel.
+	// Routes are the networks whose traffic goes into the adapter.
 	Routes []netip.Prefix
 	// MTU is the largest packet of the adapter.
 	MTU uint32
 	// DNS are the DNS servers that the adapter uses (M6). Each is
-	// reached through the tunnel: a route has it. With none, the adapter
-	// has none, whatever it had before.
+	// reached through the adapter: a route has it. With none, the
+	// adapter has none, whatever it had before.
 	DNS []netip.Addr
-	// Outside are addresses that stay outside the tunnel although a
-	// route to everything in Routes would send them into it (M6): the
-	// hub, which the tunnel itself is made to. Each gets a route of one
-	// address, on the way it had without the tunnel, when that way was
-	// the default route.
-	Outside []netip.Addr
 }
 
 // ByFamily is the addresses of cfg by their family: the one of IPv4 and
@@ -48,6 +42,65 @@ func (cfg Config) ByFamily() (address4, address6 netip.Prefix) {
 		}
 	}
 	return address4, address6
+}
+
+// onAdapter is what the configuration of the adapter asks of the system, for
+// one family of addresses at a time: IPv4, or IPv6.
+type onAdapter interface {
+	// SetRoutes makes routes the routes of the family: what was there is
+	// replaced, and with none the family has none.
+	SetRoutes(ipv4 bool, routes []netip.Prefix) error
+	// SetAddress gives the adapter its address of the family.
+	SetAddress(ipv4 bool, address netip.Prefix) error
+	// SetInterface sets the MTU. preferred says that the adapter comes
+	// before every other network of the machine.
+	SetInterface(ipv4 bool, mtu uint32, preferred bool) error
+	// SetDNS gives the adapter its DNS servers: with none it has none.
+	SetDNS(ipv4 bool, servers []netip.Addr) error
+}
+
+// setFamilies sets the routes, the address, the MTU and the DNS servers of
+// each family that cfg has an address or a route of. The routes come first,
+// as WireGuard for Windows does it.
+//
+// The family of each address is set: a machine with two addresses, one of
+// IPv4 and one of IPv6, gets both (R6-02). A family with an address and no
+// route has no route after it: a route to everything that was there goes,
+// also when cfg is the way back to what the adapter had before it
+// (R-Fixing-08).
+func setFamilies(on onAdapter, cfg Config) error {
+	address4, address6 := cfg.ByFamily()
+	all4, all6 := routesAll(cfg.Routes)
+	for _, family := range []struct {
+		ipv4    bool
+		address netip.Prefix
+		all     bool
+	}{{true, address4, all4}, {false, address6, all6}} {
+		var routes []netip.Prefix
+		for _, route := range cfg.Routes {
+			if route.Addr().Is4() == family.ipv4 {
+				routes = append(routes, route.Masked())
+			}
+		}
+		if !family.address.IsValid() && len(routes) == 0 {
+			continue
+		}
+		if err := on.SetRoutes(family.ipv4, routes); err != nil {
+			return err
+		}
+		if family.address.IsValid() {
+			if err := on.SetAddress(family.ipv4, family.address); err != nil {
+				return err
+			}
+		}
+		if err := on.SetInterface(family.ipv4, cfg.MTU, family.all); err != nil {
+			return err
+		}
+		if err := on.SetDNS(family.ipv4, ofFamily(cfg.DNS, family.ipv4)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ErrUnsupported says that this system sets no addresses and routes yet:
@@ -98,8 +151,7 @@ func bootRetry(ctx context.Context, tries int, wait time.Duration,
 }
 
 // Reset takes the address, the routes and the DNS servers of cfg off the
-// adapter dev, and the routes that kept the addresses of Outside where they
-// were.
+// adapter dev.
 func (Configurer) Reset(dev tun.Device, cfg Config) error {
 	return reset(dev, cfg)
 }

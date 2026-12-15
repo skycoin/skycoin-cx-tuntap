@@ -36,6 +36,23 @@ var buildVars = []string{
 // the systems whose code must pass the checks of tools/check.
 var Systems = []string{"windows", "darwin", "linux"}
 
+// Target is a system and an architecture that the program is built for.
+type Target struct {
+	OS, Arch string
+}
+
+// Targets are the targets of the playbook: Windows first, then macOS and
+// Linux. "386" is what Go calls x86. Android is built another way.
+var Targets = []Target{
+	{"windows", "amd64"},
+	{"windows", "arm64"},
+	{"windows", "386"},
+	{"darwin", "amd64"},
+	{"darwin", "arm64"},
+	{"linux", "amd64"},
+	{"linux", "arm64"},
+}
+
 // CrossArch is the architecture that tools/check uses for a system other
 // than this one. The checks on this system cover its own architecture.
 const CrossArch = "amd64"
@@ -94,12 +111,23 @@ func Run(goBin, dir string, args []string, extra ...string) error {
 // Output is Run, but it returns what the command prints to stdout. A
 // dir of "" is the working directory of our process.
 func Output(goBin, dir string, args ...string) ([]byte, error) {
-	cmd := command(goBin, dir, args)
+	return OutputFor(goBin, dir, args)
+}
+
+// OutputFor is Output with extra variables ("NAME=value"), as Run has them.
+func OutputFor(goBin, dir string, args []string, extra ...string) ([]byte, error) {
+	cmd := command(goBin, dir, args, extra...)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("go %s: %w: %s", strings.Join(args, " "), err, Stderr(err))
 	}
 	return out, nil
+}
+
+// Command is the go command in dir with args, under the environment of rule
+// B3 and with extra variables ("NAME=value"), not started yet.
+func Command(goBin, dir string, args []string, extra ...string) *exec.Cmd {
+	return command(goBin, dir, args, extra...)
 }
 
 func command(goBin, dir string, args []string, extra ...string) *exec.Cmd {

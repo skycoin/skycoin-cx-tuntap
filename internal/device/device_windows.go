@@ -8,7 +8,8 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wintun"
-	"golang.zx2c4.com/wireguard/tun"
+
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 // requestedGUID is the one GUID of the adapter (playbook, M1). Windows
@@ -30,10 +31,10 @@ func adapterGUID() windows.GUID {
 	return guid
 }
 
-// prepareWintun says which adapter wireguard-go makes: the tunnel type
+// prepareWintun says which adapter internal/tun makes: the tunnel type
 // that Windows shows, and the one GUID.
 func prepareWintun() {
-	// wireguard-go reads both when the adapter is made.
+	// CreateTUN reads both when the adapter is made.
 	guid := adapterGUID()
 	tun.WintunTunnelType = tunnelType
 	tun.WintunStaticRequestedGUID = &guid

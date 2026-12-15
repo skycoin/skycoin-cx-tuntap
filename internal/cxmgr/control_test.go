@@ -22,7 +22,7 @@ import (
 // commands, so they stay in its queue.
 func taken() (*asker, *bytes.Buffer) {
 	var log bytes.Buffer
-	a := newAsker("ask", []string{ControlStatus}, newInput(), func(format string, args ...any) {
+	a := newAsker("ask", 1, []string{ControlStatus}, newInput(), func(format string, args ...any) {
 		fmt.Fprintf(&log, format+"\n", args...)
 	})
 	return a, &log
@@ -250,7 +250,7 @@ func TestWhatAProcessAsksIsDoneAndAnsweredOnItsInput(t *testing.T) {
 	got := &asked{answer: func(c Command) string {
 		switch c.Text {
 		case "status":
-			return "ok state=up role=hub address=10.10.0.1 peers=1 online=1"
+			return "ok state=up address=10.10.0.1"
 		case "up":
 			return "refused the instance may not ask \"up\": its control has not the word tunnel"
 		}
@@ -263,7 +263,7 @@ func TestWhatAProcessAsksIsDoneAndAnsweredOnItsInput(t *testing.T) {
 
 	want := []string{
 		"@tuntap status",
-		"answer: ok state=up role=hub address=10.10.0.1 peers=1 online=1",
+		"answer: ok state=up address=10.10.0.1",
 		"@tuntap up",
 		"answer: refused the instance may not ask \"up\": its control has not the word tunnel",
 		"@tuntap deny  add 10.10.0.9",
@@ -289,7 +289,7 @@ func TestWhatAProcessAsksIsDoneAndAnsweredOnItsInput(t *testing.T) {
 		}
 	}
 	for _, said := range []string{
-		`cx ask: asked "status": ok state=up role=hub address=10.10.0.1 peers=1 online=1`,
+		`cx ask: asked "status": ok state=up address=10.10.0.1`,
 		`cx ask: asked "up": refused the instance may not ask`,
 		`cx ask: asked "deny  add 10.10.0.9": error`,
 	} {
@@ -389,7 +389,7 @@ func TestAnInstanceNamesWhatItMayAsk(t *testing.T) {
 	if good.Control == nil || len(good.Control) != 0 {
 		t.Fatalf("an instance that says nothing has the control %#v, want an empty list", good.Control)
 	}
-	for _, control := range [][]string{{}, {ControlStatus}, {ControlTunnel, ControlPeers, ControlLists, ControlStatus}} {
+	for _, control := range [][]string{{}, {ControlStatus}, {ControlTunnel, ControlLists, ControlStatus}} {
 		good.Control = control
 		if err := good.Validate(); err != nil {
 			t.Errorf("the control %q is refused: %v", control, err)
@@ -399,7 +399,7 @@ func TestAnInstanceNamesWhatItMayAsk(t *testing.T) {
 		control []string
 		want    string
 	}{
-		{[]string{"cx"}, `instance "ask" has the control "cx": it is one of status, lists, peers, tunnel`},
+		{[]string{"cx"}, `instance "ask" has the control "cx": it is one of status, lists, tunnel`},
 		{[]string{"kill-switch"}, `has the control "kill-switch"`},
 		{[]string{ControlStatus, ""}, `has the control "": it is one of`},
 		{[]string{ControlLists, ControlLists}, `has the control "lists" twice`},

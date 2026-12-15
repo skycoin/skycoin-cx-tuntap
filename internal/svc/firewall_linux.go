@@ -4,13 +4,6 @@ package svc
 
 // The service and what it needs of a firewall come with M9.
 
-// AllowHub does nothing: a hub needs no firewall rule on this system yet
-// (see Firewall).
-func (Firewall) AllowHub(uint16) error { return nil }
-
-// AllowHubTCP does nothing, as AllowHub.
-func (Firewall) AllowHubTCP(uint16) error { return nil }
-
 // RemoveRule does nothing: there is no rule to take away (see Firewall).
 func (Firewall) RemoveRule() error { return nil }
 

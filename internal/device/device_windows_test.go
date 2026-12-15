@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"golang.zx2c4.com/wireguard/tun"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
 // The adapter must have one GUID, always the same: Windows makes a new
@@ -24,20 +24,20 @@ func TestTheAdapterHasOneFixedGUID(t *testing.T) {
 	}
 }
 
-// wireguard-go makes the adapter with the tunnel type and the GUID that
+// internal/tun makes the adapter with the tunnel type and the GUID that
 // are set here. Nothing is made: wintun.dll is not next to the test.
-func TestWireGuardIsToldTheTunnelTypeAndTheGUID(t *testing.T) {
+func TestTheLibraryIsToldTheTunnelTypeAndTheGUID(t *testing.T) {
 	if tunnelType != "Tuntap" {
 		t.Fatalf("the tunnel type is %q, want %q", tunnelType, "Tuntap")
 	}
 	prepareWintun()
 	if tun.WintunTunnelType != tunnelType {
-		t.Errorf("wireguard-go has the tunnel type %q, want %q",
+		t.Errorf("internal/tun has the tunnel type %q, want %q",
 			tun.WintunTunnelType, tunnelType)
 	}
 	if tun.WintunStaticRequestedGUID == nil ||
 		*tun.WintunStaticRequestedGUID != adapterGUID() {
-		t.Errorf("wireguard-go has the GUID %v, want %v",
+		t.Errorf("internal/tun has the GUID %v, want %v",
 			tun.WintunStaticRequestedGUID, adapterGUID())
 	}
 }

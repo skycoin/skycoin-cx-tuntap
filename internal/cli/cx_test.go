@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
 )
 
 func TestCXListEmptyAndAsText(t *testing.T) {
@@ -34,7 +34,6 @@ func TestCXListEmptyAndAsText(t *testing.T) {
 			Enable:    []string{"file", "cipher.HashStateNew"},
 			Events:    []string{"tunnel", "conns"},
 			Control:   []string{"status", "lists"},
-			Remote:    []string{"10.10.0.2", "fd00::2"},
 			State:     api.CXStateRunning,
 			PID:       4242,
 			StartedAt: "2026-01-02T03:04:05Z",
@@ -76,7 +75,6 @@ func TestCXListEmptyAndAsText(t *testing.T) {
 		"libraries file, cipher.HashStateNew",
 		"events tunnel, conns",
 		"control status, lists",
-		"open to 10.10.0.2, fd00::2",
 		"started again 1 time after it ended by itself",
 		"once", "exited", "code 3", "once.cx (run)",
 		"broken", "signal killed",
@@ -172,8 +170,8 @@ func TestCXAddAndRunSendTheirBodies(t *testing.T) {
 	startCLI(t, srv)
 	stdout, stderr, code := runCLI(t, "cx", "add",
 		"-autostart", "-restart", "on-failure", "-memory", "512MiB",
-		"-enable", "file, cipher.HashStateNew", "-events", "tunnel,peers",
-		"-control", "status, lists", "-remote", "10.10.0.2, fd00::2",
+		"-enable", "file, cipher.HashStateNew", "-events", "tunnel,conns",
+		"-control", "status, lists",
 		"job", "prog.cx", "--flag-for-prog", "arg 2")
 	if code != 0 || stderr != "" {
 		t.Fatalf("cx add: exit %d, stderr %q", code, stderr)
@@ -191,9 +189,8 @@ func TestCXAddAndRunSendTheirBodies(t *testing.T) {
 	if cfg.Name != "job" || cfg.File != "prog.cx" || !cfg.Autostart ||
 		cfg.Restart != "on-failure" || cfg.Memory != 512<<20 ||
 		!slices.Equal(cfg.Enable, []string{"file", "cipher.HashStateNew"}) ||
-		!slices.Equal(cfg.Events, []string{"tunnel", "peers"}) ||
+		!slices.Equal(cfg.Events, []string{"tunnel", "conns"}) ||
 		!slices.Equal(cfg.Control, []string{"status", "lists"}) ||
-		!slices.Equal(cfg.Remote, []string{"10.10.0.2", "fd00::2"}) ||
 		!slices.Equal(cfg.Args, []string{"--flag-for-prog", "arg 2"}) {
 		t.Errorf("cx add sent %+v", cfg)
 	}
@@ -402,184 +399,5 @@ func TestMemoryBytesParsesUnitsAndRefusesBadSizes(t *testing.T) {
 		if got, err := memoryBytes(bad); err == nil {
 			t.Errorf("memoryBytes(%q) = %d, nil; want error", bad, got)
 		}
-	}
-}
-
-// TestCXOpenAndCloseSendThePeers: who may start an instance from another
-// machine, and the answer says who may now.
-func TestCXOpenAndCloseSendThePeers(t *testing.T) {
-	srv := &fakeServer{cxStatus: api.CXStatus{Name: "worker", State: api.CXStateStopped,
-		Remote: []string{"10.10.0.2", "10.10.0.3"}}}
-	startCLI(t, srv)
-	stdout, stderr, code := runCLI(t, "cx", "open", "worker", "10.10.0.2", "10.10.0.3")
-	if code != 0 || stderr != "" {
-		t.Fatalf("cx open: exit %d, stderr %q", code, stderr)
-	}
-	if stdout != "worker is stopped\n  open to 10.10.0.2, 10.10.0.3\n" {
-		t.Errorf("cx open printed %q", stdout)
-	}
-	srv.cxStatus.Remote = []string{"any"}
-	if stdout, _, code := runCLI(t, "cx", "open", "worker", "any"); code != 0 ||
-		stdout != "worker is stopped\n  open to every peer\n" {
-		t.Errorf("cx open any: exit %d, printed %q", code, stdout)
-	}
-	srv.cxStatus.Remote = []string{}
-	if stdout, _, code := runCLI(t, "cx", "close", "worker"); code != 0 || stdout != "worker is stopped\n" {
-		t.Errorf("cx close: exit %d, printed %q", code, stdout)
-	}
-	if _, _, code := runCLI(t, "cx", "close", "worker", "10.10.0.3"); code != 0 {
-		t.Errorf("cx close of one peer: exit %d", code)
-	}
-	want := []string{
-		`POST /v1/cx/worker/open {"addresses":["10.10.0.2","10.10.0.3"]}`,
-		`POST /v1/cx/worker/open {"addresses":["any"]}`,
-		`POST /v1/cx/worker/close {"addresses":[]}`,
-		`POST /v1/cx/worker/close {"addresses":["10.10.0.3"]}`,
-	}
-	if !slices.Equal(srv.requests, want) {
-		t.Errorf("the requests are\n %q\nwant\n %q", srv.requests, want)
-	}
-
-	// What is no command of it asks nothing.
-	srv.requests = nil
-	for _, args := range [][]string{{"cx", "open"}, {"cx", "open", "worker"}, {"cx", "close"}} {
-		_, stderr, code := runCLI(t, args...)
-		if code != 2 || !strings.Contains(stderr, "takes the name of an instance") {
-			t.Errorf("%q: exit %d, stderr %q", args, code, firstLine(stderr))
-		}
-	}
-	if len(srv.requests) != 0 {
-		t.Errorf("a command that is none asked the server: %q", srv.requests)
-	}
-	// What the server refuses is said.
-	srv.cxErr, srv.cxCode = errors.New(`"once" is a run of "cx run", and a run is open to no other machine`),
-		http.StatusConflict
-	if _, stderr, code := runCLI(t, "cx", "open", "once", "any"); code != 1 ||
-		!strings.Contains(stderr, "a run is open to no other machine") {
-		t.Errorf("a run: exit %d, stderr %q", code, stderr)
-	}
-}
-
-// firstLine is the first line of what a command said.
-func firstLine(s string) string {
-	line, _, _ := strings.Cut(s, "\n")
-	return line
-}
-
-// TestCXRemoteAsksAnotherMachineAndPrintsWhatItSaid: the command, the
-// body it sends, and each answer as text.
-func TestCXRemoteAsksAnotherMachineAndPrintsWhatItSaid(t *testing.T) {
-	srv := &fakeServer{cxRemote: api.CXRemoteAnswer{Address: "10.10.0.1", Command: "list",
-		Instances: []api.CXRemoteInstance{
-			{Name: "worker", State: api.CXStateRunning, StartedAt: time.Now().Add(-5 * time.Second).UTC().Format(time.RFC3339)},
-			{Name: "job", State: api.CXStateExited, Exit: &api.CXExit{Code: 3},
-				EndedAt: time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)},
-			{Name: "bad\x1b[31m", State: api.CXStateStopped, Problem: true},
-		}}}
-	startCLI(t, srv)
-	stdout, stderr, code := runCLI(t, "cx", "remote", "10.10.0.1", "list")
-	if code != 0 || stderr != "" {
-		t.Fatalf("cx remote list: exit %d, stderr %q", code, stderr)
-	}
-	for _, want := range []string{
-		"CX instances of 10.10.0.1 that are open to this machine: 3\n",
-		"Name", "State", "Ended", "Since",
-		"worker", "running", "5s ago",
-		"job", "exited", "code 3", "1m",
-		`bad\x1b[31m`, "something is wrong with it: the log of the server of that machine says what",
-	} {
-		if !strings.Contains(stdout, want) {
-			t.Errorf("cx remote list printed\n%s\nwant %q in it", stdout, want)
-		}
-	}
-	if strings.Contains(stdout, "\x1b") || strings.Contains(stdout, "pid") {
-		t.Errorf("cx remote list printed an escape sequence of the other machine, or a process id:\n%q", stdout)
-	}
-
-	srv.cxRemote = api.CXRemoteAnswer{Address: "10.10.0.1", Command: "list", Instances: []api.CXRemoteInstance{}}
-	if stdout, _, _ := runCLI(t, "cx", "remote", "10.10.0.1", "list"); stdout !=
-		"CX instances of 10.10.0.1 that are open to this machine: (none)\n" {
-		t.Errorf("an empty list printed %q", stdout)
-	}
-
-	srv.cxRemote = api.CXRemoteAnswer{Address: "10.10.0.1", Command: "start",
-		Instances: []api.CXRemoteInstance{{Name: "worker", State: api.CXStateRunning}}}
-	if stdout, _, code := runCLI(t, "cx", "remote", "10.10.0.1", "start", "worker"); code != 0 ||
-		stdout != "worker on 10.10.0.1 is running\n" {
-		t.Errorf("cx remote start: exit %d, printed %q", code, stdout)
-	}
-	srv.cxRemote = api.CXRemoteAnswer{Address: "10.10.0.1", Command: "restart",
-		Instances: []api.CXRemoteInstance{{Name: "worker", State: api.CXStateExited,
-			Exit: &api.CXExit{Code: -1, Signal: "killed"}, Problem: true}}}
-	if stdout, _, _ := runCLI(t, "cx", "remote", "10.10.0.1", "restart", "worker"); stdout !=
-		"worker on 10.10.0.1 is exited, signal killed\n  something is wrong with it: the log of the "+
-			"server of that machine says what\n" {
-		t.Errorf("cx remote restart printed %q", stdout)
-	}
-	srv.cxRemote = api.CXRemoteAnswer{Address: "10.10.0.1", Command: "stop",
-		Instances: []api.CXRemoteInstance{{Name: "worker", State: api.CXStateStopped}}}
-	if stdout, _, _ := runCLI(t, "cx", "remote", "-port", "40000", "10.10.0.1", "stop", "worker"); stdout !=
-		"worker on 10.10.0.1 is stopped\n" {
-		t.Errorf("cx remote stop printed %q", stdout)
-	}
-	srv.cxRemote = api.CXRemoteAnswer{Address: "10.10.0.1", Command: "logs",
-		Lines: []string{"hello", "red \x1b[31mtext"}}
-	if stdout, _, _ := runCLI(t, "cx", "remote", "-lines", "20", "10.10.0.1", "logs", "worker"); stdout !=
-		"hello\nred \\x1b[31mtext\n" {
-		t.Errorf("cx remote logs printed %q", stdout)
-	}
-	srv.cxRemote = api.CXRemoteAnswer{Address: "10.10.0.1", Command: "logs", Lines: []string{}}
-	if stdout, _, _ := runCLI(t, "cx", "remote", "10.10.0.1", "logs", "worker"); stdout != "(nothing printed)\n" {
-		t.Errorf("an empty log printed %q", stdout)
-	}
-	stdout, _, code = runCLI(t, "cx", "remote", "-json", "10.10.0.1", "logs", "worker")
-	var asJSON api.CXRemoteAnswer
-	if err := json.Unmarshal([]byte(stdout), &asJSON); err != nil || code != 0 || asJSON.Command != "logs" {
-		t.Errorf("-json printed %q (%v)", stdout, err)
-	}
-
-	want := []string{
-		`POST /v1/cx-remote {"address":"10.10.0.1","command":"list"}`,
-		`POST /v1/cx-remote {"address":"10.10.0.1","command":"list"}`,
-		`POST /v1/cx-remote {"address":"10.10.0.1","command":"start","name":"worker"}`,
-		`POST /v1/cx-remote {"address":"10.10.0.1","command":"restart","name":"worker"}`,
-		`POST /v1/cx-remote {"address":"10.10.0.1","port":40000,"command":"stop","name":"worker"}`,
-		`POST /v1/cx-remote {"address":"10.10.0.1","command":"logs","name":"worker","lines":20}`,
-		`POST /v1/cx-remote {"address":"10.10.0.1","command":"logs","name":"worker"}`,
-		`POST /v1/cx-remote {"address":"10.10.0.1","command":"logs","name":"worker"}`,
-	}
-	if !slices.Equal(srv.requests, want) {
-		t.Errorf("the requests are\n %q\nwant\n %q", srv.requests, want)
-	}
-
-	// What is no command of it asks nothing, and says what it takes.
-	srv.requests = nil
-	for _, tt := range []struct {
-		args []string
-		want string
-	}{
-		{[]string{"cx", "remote"}, "cx remote takes the address of the other machine in the tunnel"},
-		{[]string{"cx", "remote", "10.10.0.1"}, "cx remote takes the address of the other machine"},
-		{[]string{"cx", "remote", "10.10.0.1", "list", "worker"}, "cx remote 10.10.0.1 list takes nothing after it"},
-		{[]string{"cx", "remote", "10.10.0.1", "start"}, "cx remote 10.10.0.1 start takes the name of one instance"},
-		{[]string{"cx", "remote", "10.10.0.1", "stop", "a", "b"}, "takes the name of one instance of that machine, and got 2"},
-		{[]string{"cx", "remote", "10.10.0.1", "remove", "worker"}, `"remove" is not what another machine can be asked`},
-		{[]string{"cx", "remote", "10.10.0.1", "run", "x.cx"}, `"run" is not what another machine can be asked`},
-		{[]string{"cx", "remote", "-lines", "5", "10.10.0.1", "start", "worker"}, "-lines is for the log"},
-	} {
-		_, stderr, code := runCLI(t, tt.args...)
-		if code != 2 || !strings.Contains(stderr, tt.want) {
-			t.Errorf("%q: exit %d, stderr %q; want %q", tt.args, code, firstLine(stderr), tt.want)
-		}
-	}
-	if len(srv.requests) != 0 {
-		t.Errorf("a command that is none asked the server: %q", srv.requests)
-	}
-	// A refusal of the other machine is the error of the command.
-	srv.cxErr, srv.cxCode = errors.New("10.10.0.1 refused. A machine does this for a peer that one "+
-		"of its saved instances is open to"), http.StatusConflict
-	if stdout, stderr, code := runCLI(t, "cx", "remote", "10.10.0.1", "start", "worker"); code != 1 ||
-		stdout != "" || !strings.Contains(stderr, "10.10.0.1 refused.") {
-		t.Errorf("a refusal: exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }

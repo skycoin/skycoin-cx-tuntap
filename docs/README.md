@@ -1,13 +1,14 @@
-# The documents of tuntap
+# The documents of skycoin-cx-tuntap
 
-Start with the tutorial. The manual has everything else.
+The program of this repository is named `tuntap`, and the documents
+call it so. Start with the tutorial. The manual has everything else.
 
 ## To use tuntap
 
 | Document | What is in it |
 |----------|---------------|
-| [`TUTORIAL.md`](TUTORIAL.md) | Two Windows machines, step by step, from the build to a CX program of the hub that a client starts |
-| [`USING.md`](USING.md) | The three ways to use tuntap, in pictures: the window tab by tab, the command line of the window (`Ctrl+K`), and the main commands of the terminal; and how to switch the tunnel to SSH |
+| [`TUTORIAL.md`](TUTORIAL.md) | One Windows machine, step by step, from the build to a CX program that changes the lists |
+| [`USING.md`](USING.md) | The three ways to use tuntap: the window tab by tab, the command line of the window (`Ctrl+K`), and the main commands of the terminal |
 | [`BUILD.md`](BUILD.md) | The manual. It began as the build instructions and kept the name |
 
 The manual, by what you want to do:
@@ -19,12 +20,9 @@ The manual, by what you want to do:
 | Look up a command | [The commands](BUILD.md#the-commands) |
 | Find a file, a log, a rule or a task of tuntap on the machine | [What is where](BUILD.md#what-is-where) |
 | Change a setting | [config.json](BUILD.md#configjson) |
-| Know about the key of a machine | [private.key](BUILD.md#privatekey) |
-| Connect a hub and its clients | [Two machines](BUILD.md#two-machines) |
 | Say what may pass | [The lists](BUILD.md#the-lists) |
-| Send all traffic through the hub | [Full-tunnel mode and the kill switch](BUILD.md#full-tunnel-mode-and-the-kill-switch-m6) |
-| Use the tunnel on a network that lets no UDP pass | [The tunnel over SSH](BUILD.md#the-tunnel-over-ssh), and in pictures [`USING.md`](USING.md#4-the-tunnel-over-ssh) |
-| Run CX programs: alone, through the tunnel, with events, with control, from another machine | [CX programs](BUILD.md#cx-programs) |
+| Capture the traffic of the machine | [The capture, and the kill switch](BUILD.md#the-capture-and-the-kill-switch-m6) |
+| Run CX programs: alone, with events, with control | [CX programs](BUILD.md#cx-programs) |
 | Use the window | [`USING.md`](USING.md), and for an administrator [The program of the tray](BUILD.md#the-program-of-the-tray) |
 | Call the service from a program of your own | [The local API](BUILD.md#the-local-api) |
 | Understand a message of the program | [When something fails](BUILD.md#when-something-fails) |
@@ -38,11 +36,12 @@ The manual, by what you want to do:
 | [`tuntap-design-proposal.txt`](tuntap-design-proposal.txt) | The design of the whole |
 | [`design/M3-allow-deny-lists.md`](design/M3-allow-deny-lists.md) | The filter and the lists |
 | [`design/M4-cx-manager.md`](design/M4-cx-manager.md) | How CX programs are run, and what a CX process may do |
-| [`design/CX-and-the-tunnel.md`](design/CX-and-the-tunnel.md) | CX programs that use the tunnel, are told of it, change it, and are started from another machine |
+| [`design/CX-and-the-tunnel.md`](design/CX-and-the-tunnel.md) | CX programs that use the network, are told what happens, and change the lists. A dated line at its top says that the tunnel between machines was taken out |
 | [`design/M5-desktop-gui.md`](design/M5-desktop-gui.md) | The window |
 | [`design/M6-one-program.md`](design/M6-one-program.md) | One program for the service, the commands and the window |
-| [`design/M6-all-traffic.md`](design/M6-all-traffic.md) | The full tunnel, the network lock, the kill switch, the hub that forwards |
-| [`design/SSH-transport.md`](design/SSH-transport.md) | The second transport: the tunnel over SSH (TCP), how its keys are made of the keys of the machines, and what was run |
+| [`design/M6-all-traffic.md`](design/M6-all-traffic.md) | Full-tunnel mode, the network lock and the kill switch. A dated line at its top says that the tunnel between machines was taken out |
+| [`design/SSH-transport.md`](design/SSH-transport.md) | The transport over SSH. A dated line at its top says that the tunnel between machines was taken out |
+| [`design/M-Fixing.md`](design/M-Fixing.md) | The next step, written before its code: the adapter ends in the program on the same machine, a CX program decides about each connection, and the tunnel between machines is taken out. Parts 1 to 6 are coded |
 
 ## To know what was done, and what was found
 

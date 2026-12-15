@@ -4,6 +4,8 @@
 //	go run ./tools/check
 //
 //	gofmt -l     on our Go files; it must print nothing
+//	go list -deps ./cmd/tuntap, for every target: it names no package of
+//	             WireGuard and none of SSH
 //	go vet ./...
 //	go tool staticcheck ./...
 //	go test ./...
@@ -15,6 +17,10 @@
 // GUI, as tools/build builds it for Windows: the file that says what a
 // production build is has that tag, and nothing else compiles it. The
 // tests run only on this system.
+//
+// Some code was taken over from others and is kept as it was written; the
+// complaints of vet and staticcheck about it are known by the line, and
+// passed over (taken.go).
 //
 // It stops at the first check that fails. Nothing is downloaded:
 // staticcheck is a tool in go.mod and comes from vendor/.
@@ -30,7 +36,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/skycoin/tuntap/tools/internal/gobuild"
+	"github.com/skycoin/skycoin-cx-tuntap/tools/internal/gobuild"
 )
 
 // skipDirs are the folders whose Go files gofmt does not check. vendor/
@@ -83,13 +89,15 @@ func run() error {
 		run  func() error
 	}{
 		{"gofmt -l", func() error { return gofmt(goBin, root) }},
-		{"go vet ./...", func() error { return gobuild.Run(goBin, root, []string{"vet", "./..."}) }},
+		{"go list -deps ./cmd/tuntap for every target: nothing of WireGuard, nothing of SSH",
+			func() error { return dependencies(goBin, root) }},
+		{"go vet ./...", func() error { return vet(goBin, root, []string{"./..."}) }},
 		{"go vet ./... with GOOS set for " + named,
 			func() error { return vetFor(goBin, root, others) }},
 		{"go vet with the tag production for windows/amd64, as tools/build builds tuntap",
 			func() error {
-				return gobuild.Run(goBin, root,
-					[]string{"vet", "-tags", "production", "./internal/desktop/", "./cmd/tuntap/"},
+				return vet(goBin, root,
+					[]string{"-tags", "production", "./internal/desktop/", "./cmd/tuntap/"},
 					"GOOS=windows", "GOARCH=amd64")
 			}},
 		{"go tool staticcheck ./...", func() error {
@@ -123,11 +131,17 @@ func otherSystems(hostOS, hostArch string) []string {
 	return others
 }
 
+// vet runs go vet with args, and with extra variables ("NAME=value").
+func vet(goBin, root string, args []string, extra ...string) error {
+	_, err := complaints(gobuild.Command(goBin, root, append([]string{"vet"}, args...), extra...))
+	return err
+}
+
 // vetFor runs go vet with GOOS set for each of the systems.
 func vetFor(goBin, root string, systems []string) error {
 	for _, system := range systems {
 		fmt.Println("tuntap check: go vet ./... with GOOS=" + system)
-		if err := gobuild.Run(goBin, root, []string{"vet", "./..."},
+		if err := vet(goBin, root, []string{"./..."},
 			"GOOS="+system, "GOARCH="+gobuild.CrossArch); err != nil {
 			return fmt.Errorf("with GOOS=%s: %w", system, err)
 		}
@@ -158,13 +172,8 @@ func staticcheckFor(goBin, root string, systems []string) error {
 func runStaticcheck(cmd *exec.Cmd, root string, env ...string) error {
 	cmd.Dir = root
 	cmd.Env = gobuild.Env(env...)
-	output, err := cmd.CombinedOutput()
-	if len(output) != 0 {
-		if _, writeErr := os.Stderr.Write(output); writeErr != nil {
-			err = errors.Join(err, writeErr)
-		}
-	}
-	if strings.Contains(string(output), "matched no packages") {
+	output, err := complaints(cmd)
+	if strings.Contains(output, "matched no packages") {
 		err = errors.Join(err, errors.New("staticcheck did not analyze any packages"))
 	}
 	return err

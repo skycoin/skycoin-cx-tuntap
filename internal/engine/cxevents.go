@@ -2,43 +2,38 @@ package engine
 
 import (
 	"context"
-	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/cxmgr"
-	"github.com/skycoin/tuntap/internal/filter"
-	"github.com/skycoin/tuntap/internal/state"
-	"github.com/skycoin/tuntap/internal/transport"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/filter"
 )
 
 // The events of the CX programs (docs/design/CX-and-the-tunnel.md,
 // section 4).
 //
-// A CX program may be told what happens to the tunnel. Nothing of that
-// comes from the packet path (rule C2): one goroutine of the engine looks
-// from time to time at what "status" and "conns" read, and says what is
-// different from the time before. The CX manager gives the lines to the
-// programs. While no program that runs is told anything, nothing is
-// looked at.
+// A CX program may be told what happens to the adapter: that it goes up
+// and down (the kind "tunnel", which keeps its name), and what comes and
+// goes in the table of the connections. Nothing of that comes from the
+// packet path (rule C2): one goroutine of the engine looks from time to
+// time at what "status" and "conns" read, and says what is different from
+// the time before. The CX manager gives the lines to the programs. While
+// no program that runs is told anything, nothing is looked at.
 
 // tellEvery is how often the engine looks. An event is told up to that
 // long after the fact.
 const tellEvery = time.Second
 
-// picture is what the engine saw of the tunnel when it looked, for the
+// picture is what the engine saw of the adapter when it looked, for the
 // kinds of events that were asked for.
 type picture struct {
 	// kinds are the kinds that were looked at. What is said below of
 	// another kind says nothing.
 	kinds []string
-	// up says whether the tunnel is up.
+	// up says whether the adapter is up.
 	up bool
-	// online are the peers that are online, by their address in the
-	// tunnel, in the order of the addresses.
-	online []netip.Addr
 	// conns are the entries of the connection table, each as its event
 	// says it, sorted.
 	conns []string
@@ -83,16 +78,13 @@ func (e *Engine) tellEvents(before picture) picture {
 // "conns" read, and asks the firewall nothing.
 func (e *Engine) look(kinds []string) picture {
 	e.mu.Lock()
-	cfg, dev, flt, tr := e.cfg, e.dev, e.flt, e.tr
+	dev, flt, stack := e.dev, e.flt, e.stack
 	e.mu.Unlock()
 
 	now := picture{kinds: kinds}
-	// As "status" says it: a transport that stopped by itself took the
+	// As "status" says it: a stack that stopped by itself took the
 	// adapter with it.
-	now.up = dev != nil && tr != nil && !stopped(tr)
-	if now.has(cxmgr.EventPeers) && now.up {
-		now.online = onlinePeers(cfg, tr.Status().Peers, time.Now())
-	}
+	now.up = dev != nil && stack != nil && !stopped(stack)
 	if now.has(cxmgr.EventConns) && flt != nil {
 		for _, c := range flt.Conns() {
 			now.conns = append(now.conns, connWords(c))
@@ -105,41 +97,29 @@ func (e *Engine) look(kinds []string) picture {
 	return now
 }
 
-// onlinePeers are the peers of config.json that are online at the time
-// now, as "status" says it, by their address in the tunnel and in the
-// order of the addresses.
-func onlinePeers(cfg state.Config, live []transport.PeerStatus, now time.Time) []netip.Addr {
-	known := make(map[string]transport.PeerStatus, len(live))
-	for _, p := range live {
-		known[p.PublicKey] = p
-	}
-	var online []netip.Addr
-	for _, p := range cfg.Peers {
-		if p.Address.IsValid() && peerStatus(p, known[p.PublicKey], now).Online {
-			online = append(online, p.Address)
-		}
-	}
-	slices.SortFunc(online, func(a, b netip.Addr) int { return a.Compare(b) })
-	return slices.Compact(online)
-}
-
-// connWords is an entry of the connection table as an event says it: the
-// verdict, the direction, the protocol, and the two ends with their
-// ports. It is what "conns" shows, and no content of a packet. A port is
-// 0 where the protocol has none.
+// connWords is an entry of the connection table as an event says it: who
+// decided, the direction, the protocol, and the two ends with their ports.
+// It is what "conns" shows, and no content of a packet. A port is 0 where
+// the protocol has none. The fields and their order are what they were;
+// the word of the verdict says who decided (M-Fixing, section 4.6): the
+// allow list, the deny list, the default, or the name of the instance.
 func connWords(c filter.Conn) string {
+	verdict := c.Verdict.String()
+	if c.By != "" {
+		verdict = c.By
+	}
 	return strings.Join([]string{
-		c.Verdict.String(), c.Direction.String(), filter.ProtocolName(c.Proto),
+		verdict, c.Direction.String(), filter.ProtocolName(c.Proto),
 		c.Src.String(), strconv.Itoa(int(c.SrcPort)),
 		c.Dst.String(), strconv.Itoa(int(c.DstPort)),
 	}, " ")
 }
 
 // eventLines makes the lines of the events from two pictures. state says
-// how things are now, for a program that was just started: the tunnel, and
-// each peer that is online. The connections that are there already are
-// not told. changes say what is different from before, for each kind that
-// both pictures have: what was not looked at before has no change.
+// how things are now, for a program that was just started: whether the
+// adapter is up. The connections that are there already are not told.
+// changes say what is different from before, for each kind that both
+// pictures have: what was not looked at before has no change.
 func eventLines(before, now picture) (state, changes []cxmgr.Event) {
 	tunnel := func(up bool) cxmgr.Event {
 		word := "down"
@@ -147,10 +127,6 @@ func eventLines(before, now picture) (state, changes []cxmgr.Event) {
 			word = "up"
 		}
 		return cxmgr.Event{Kind: cxmgr.EventTunnel, Line: "event tunnel " + word}
-	}
-	peer := func(word string, addr netip.Addr) cxmgr.Event {
-		return cxmgr.Event{Kind: cxmgr.EventPeers,
-			Line: "event peer " + word + " " + addr.String()}
 	}
 	conn := func(word, conn string) cxmgr.Event {
 		return cxmgr.Event{Kind: cxmgr.EventConns,
@@ -161,23 +137,6 @@ func eventLines(before, now picture) (state, changes []cxmgr.Event) {
 		state = append(state, tunnel(now.up))
 		if before.has(cxmgr.EventTunnel) && before.up != now.up {
 			changes = append(changes, tunnel(now.up))
-		}
-	}
-	if now.has(cxmgr.EventPeers) {
-		for _, addr := range now.online {
-			state = append(state, peer("online", addr))
-		}
-		if before.has(cxmgr.EventPeers) {
-			for _, addr := range before.online {
-				if !slices.Contains(now.online, addr) {
-					changes = append(changes, peer("offline", addr))
-				}
-			}
-			for _, addr := range now.online {
-				if !slices.Contains(before.online, addr) {
-					changes = append(changes, peer("online", addr))
-				}
-			}
 		}
 	}
 	if now.has(cxmgr.EventConns) && before.has(cxmgr.EventConns) {

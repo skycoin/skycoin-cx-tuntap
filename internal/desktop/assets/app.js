@@ -19,7 +19,6 @@
   const MIN = 60 * SEC;
   const HOUR = 60 * MIN;
   const MiB = 1048576;
-  const LIVE = 3 * MIN; // a peer is heard when its handshake is newer
 
   // ---------- Small helpers ----------
 
@@ -55,19 +54,10 @@
   // data-fmt how it reads. The ticker updates them in place.
   const AGO = {
     ago: (t) => `${dur(Date.now() - t)} ago`,
-    heard: (t) => `hub, heard ${dur(Date.now() - t)} ago`,
     for: (t) => dur(Date.now() - t),
     in: (t) => (t > Date.now() ? `in ${dur(t - Date.now())}` : 'now'),
   };
   const ago = (t, fmt = 'ago') => `<span data-ago="${esc(t)}" data-fmt="${esc(fmt)}">${esc(AGO[fmt](t))}</span>`;
-
-  const shortKey = (k) => `${k.slice(0, 6)}…${k.slice(-4)}`;
-
-  function base64(hex) {
-    let bin = '';
-    for (let i = 0; i < hex.length; i += 2) bin += String.fromCharCode(parseInt(hex.slice(i, i + 2), 16));
-    return btoa(bin);
-  }
 
   const shellArg = (a) => (a === '' || /[\s"'$`\\]/.test(a) ? JSON.stringify(a) : a);
   const splitArgs = (s) => (String(s).match(/"[^"]*"|\S+/g) || []).map((a) => a.replace(/^"|"$/g, ''));
@@ -147,7 +137,10 @@
   }
 
   function contains(ruleText, ipText) {
-    const r = parseRule(ruleText);
+    // A rule may say a protocol and a port after the network
+    // (M-Fixing, part 2). The check of an address is of the address
+    // alone, so it reads the network, the first word of the rule.
+    const r = parseRule(String(ruleText).trim().split(/\s+/)[0]);
     const ip = parseIP(ipText);
     if (!r.ok || !ip || ip.v !== r.v) return false;
     const shift = BigInt(r.len - r.bits);
@@ -164,33 +157,18 @@
     return { pass: filter.default === 'allow', list: 'default' };
   }
 
-  // hubUse says what the lists of a hub make of one of its clients
-  // (S6-05), from what the service says of each address of the client:
-  // whether the hub forwards for it, which only a rule of the deny list
-  // stops, and whether it reaches the hub itself. null for a peer that the
-  // service said nothing of: the peer of a client, or an older service.
-  function hubUse(p) {
-    const use = p.use || [];
-    if (!use.length) return null;
-    const all = use.every((u) => u.forwarded);
-    const none = use.every((u) => !u.forwarded);
-    const rules = (list) => [...new Set(list.filter(Boolean))].join(', ');
-    // short is for a row, where a long line is cut; text is the whole of it.
-    let short, text;
-    if (all) short = text = 'May use the hub';
-    else if (none) {
-      short = 'Forwarded nothing';
-      text = `Forwarded nothing: deny ${rules(use.map((u) => u.denied_by))}`;
-    } else {
-      short = 'Forwarded in part';
-      text = use.map((u) => `${u.address} ${u.forwarded ? 'may use the hub' : `is forwarded nothing: deny ${u.denied_by}`}`).join('; ');
-    }
-    const why = (u) => (u.rule ? `${u.by} ${u.rule}` : 'the default');
-    let reach;
-    if (use.every((u) => u.hub)) reach = `May reach the hub itself: ${rules(use.map(why))}`;
-    else if (use.every((u) => !u.hub)) reach = `May not reach the hub itself: ${rules(use.map(why))}`;
-    else reach = use.map((u) => `${u.address} ${u.hub ? 'may reach' : 'may not reach'} the hub itself: ${why(u)}`).join('; ');
-    return { all, none, short, text, reach };
+  // denies is the rule of the deny list that names the other end of a
+  // connection as the lists are now: its address, and the protocol and the
+  // port when the rule says them. While there is one, no rule of the allow
+  // list lets the connection pass.
+  function denies(filter, addr, protocol, port) {
+    return filter.deny.find((rule) => {
+      const [, proto, ports] = String(rule).trim().split(/\s+/);
+      if (!contains(rule, addr)) return false;
+      if (proto && proto !== (protocol === 'icmpv6' ? 'icmp' : protocol)) return false;
+      const [first, last = first] = (ports || '').split('-').map(Number);
+      return !ports || (first <= port && port <= last);
+    });
   }
 
   // ---------- The names of CX programs ----------
@@ -296,13 +274,10 @@
   // ---------- The commands of the CLI ----------
 
   const COMMANDS = [
-    ['status', '', 'show the state of the tunnel'],
+    ['status', '', 'show the state of the adapter and the capture'],
     ['up', '', 'bring the adapter up'],
     ['down', '', 'take the adapter down'],
-    ['key', '[-base64]', 'print the public key of this machine'],
-    ['peer list', '', 'list the peers'],
-    ['peer add', '<public-key> <address> [<endpoint>]', 'make another machine a peer'],
-    ['peer remove', '<public-key>', 'take a peer away'],
+    ['capture', '[on|off]', 'say whether the traffic of the machine is captured, or turn that on or off'],
     ['allow list', '', 'list the rules that let traffic pass'],
     ['allow add', '<rule>', 'let the traffic to an address or a network pass'],
     ['allow remove', '<rule>', 'take a rule away'],
@@ -312,16 +287,13 @@
     ['conns', '', 'show what passed and what was dropped'],
     ['cx list', '', 'list the CX programs and their state'],
     ['cx files', '', 'list the .cx files that a program can run'],
-    ['cx add', '[-autostart] [-restart …] [-memory …] [-enable …] [-events …] [-control …] [-remote …] <name> <file.cx> [args]', 'keep a CX program in config.json'],
+    ['cx add', '[-autostart] [-restart …] [-memory …] [-enable …] [-events …] [-control …] <name> <file.cx> [args]', 'keep a CX program in config.json'],
     ['cx start', '<name>', 'start a program'],
     ['cx stop', '<name>', 'ask a program to end'],
     ['cx restart', '<name>', 'stop a program and start it again'],
     ['cx logs', '<name>', 'show the last lines a program printed'],
     ['cx run', '[-memory …] [-enable …] [-events …] [-control …] <file.cx> [args]', 'run a CX program once'],
     ['cx remove', '<name>', 'take a program out of config.json'],
-    ['cx open', '<name> <address|any> […]', 'let these peers start and stop a program from their machine'],
-    ['cx close', '<name> [address …]', 'take that away again, from everybody with no address'],
-    ['cx remote', '[-port N] [-lines N] <address> list | start|stop|restart|logs <name>', 'ask a peer for the programs it opened to this machine'],
     ['version', '', 'print the version'],
   ];
 
@@ -333,7 +305,7 @@
       w: opts.world,
       pending: false,
       ui: {
-        tab: 'peers',
+        tab: 'lists',
         theme: opts.theme || 'light',
         platform: opts.platform || 'win',
         pinned: !!opts.world.pinned,
@@ -494,24 +466,18 @@
 
     function goUp() {
       app.ui.going = 'up';
-      return change(['up'], 'The tunnel is up.');
+      return change(['up'], 'The adapter is up.');
     }
 
     function goDown() {
       app.ui.going = 'down';
-      return change(['down'], 'The tunnel is down. Nothing goes through it.');
+      return change(['down'], 'The adapter is down. Nothing goes through it.');
     }
 
-    function toggleUp(confirmed) {
+    function toggleUp() {
       const s = st();
       if (!s || s.busy) return Promise.resolve(false);
-      if (s.state === 'up') {
-        if (s.role === 'hub' && !confirmed) {
-          openSheet('confirm', 'down');
-          return Promise.resolve(false);
-        }
-        return goDown();
-      }
+      if (s.state === 'up') return goDown();
       return goUp();
     }
 
@@ -536,18 +502,6 @@
     // both says the addresses of a machine as one text: its address, and
     // its second when it has one, of the other family.
     const both = (x) => [x && x.address, x && (x.address6 || x.address4)].filter(Boolean).join(', ');
-
-    function addPeer(key, address, endpoint) {
-      const argv = ['peer', 'add', key, address];
-      if (endpoint) argv.push(endpoint);
-      return change(argv, `Added the peer ${address}.`, ['peer', 'remove', key]);
-    }
-
-    function removePeer(key) {
-      const p = st() && st().peers.find((q) => q.public_key === key);
-      const back = p ? ['peer', 'add', p.public_key, both(p)].concat(p.endpoint ? [p.endpoint] : []) : null;
-      return change(['peer', 'remove', key], 'Removed the peer.', back);
-    }
 
     const cxByName = (name) => app.w.cx.find((i) => i.name === name);
 
@@ -617,8 +571,6 @@
 
     function defaults(type, id) {
       switch (type) {
-        case 'addPeer':
-          return { key: '', address: '', endpoint: '' };
         case 'addRule':
           return { list: id === 'deny' ? 'deny' : 'allow', text: '' };
         case 'addProgram': {
@@ -715,33 +667,15 @@
       return `<button class="p-icon" data-act="menu" data-arg="main" data-id="" data-fk="main-menu" aria-haspopup="menu" aria-expanded="${!!open}" aria-label="More" title="More">${icon('dots')}</button>`;
     }
 
-    function route(down) {
+    // route is the line under the sign: the addresses of this machine on
+    // the adapter.
+    function route() {
       const s = st();
-      const hub = s.role === 'hub';
-      let to;
-      let toSub;
-      if (hub) {
-        const n = s.peers.length;
-        const heard = s.peers.filter(isLive).length;
-        to = n ? plural(n, 'client', 'clients') : 'No clients yet';
-        toSub = down ? 'not reached' : n ? `${heard} heard in the last 3 min` : 'add them in Peers';
-      } else if (!s.peers.length) {
-        to = 'No hub yet';
-        toSub = 'add it in Peers';
-      } else {
-        const p = s.peers[0];
-        to = esc(both(p));
-        if (down) toSub = 'hub, not reached';
-        else if (p.last_handshake) toSub = ago(p.last_handshake, 'heard');
-        else toSub = 'hub, not heard yet';
-      }
       return `<div class="p-route">
         <span class="p-big">${esc(both(s))}</span>
-        <span class="p-arrow${down ? ' dashed' : ''}" aria-hidden="true"><i></i><svg width="10" height="12" viewBox="0 0 10 12"><path d="M0 0 10 6 0 12z" fill="currentColor"/></svg></span>
-        <span class="p-big p-r">${to}</span>
-        <span class="p-small">${hub ? 'this hub' : 'this machine'}</span>
         <span></span>
-        <span class="p-small p-r">${toSub}</span>
+        <span></span>
+        <span class="p-small">this machine</span>
       </div>`;
     }
 
@@ -758,7 +692,7 @@
         tone = 'down';
         m = mark('off-plate', 26);
         title = 'Service not running';
-        body = `<p class="p-text">The tunnel is down, and nothing can be changed until the tuntap service runs again.</p>`;
+        body = `<p class="p-text">The adapter is down, and nothing can be changed until the tuntap service runs again.</p>`;
         acts = `<button class="pbtn solid" data-act="startService" data-fk="plate-act">Start the service</button>`;
       } else if (w.fail) {
         tone = 'info';
@@ -778,7 +712,7 @@
         title = s.going === 'down' ? 'Taking it down' : 'Bringing it up';
         body =
           s.going === 'down'
-            ? `<p class="p-text">The service is closing the tunnel and taking the adapter away.</p>`
+            ? `<p class="p-text">The service is closing the connections and taking the adapter away.</p>`
             : `<p class="p-text">The service is making the adapter. After a restart${app.ui.platform === 'mac' ? '' : ' of Windows'} this can take a minute.</p>` +
               (s.error ? `<p class="p-text p-err">Last try: ${esc(s.error)}</p>` : '');
       } else if (s.state === 'down' && s.error) {
@@ -792,13 +726,13 @@
         m = mark('off-plate', 26);
         title = 'Down';
         top = `<button class="pbtn solid" data-act="toggleUp" data-fk="plate-act">Bring up</button>`;
-        body = route(true);
+        body = route();
       } else {
         tone = 'up';
         m = mark('up-plate', 26);
         title = 'Up';
         top = `<button class="pbtn" data-act="toggleUp" data-fk="plate-act">Take down</button>`;
-        body = route(false);
+        body = route();
       }
       return `<header class="plate" data-tone="${tone}">
         <div class="p-top">${m}<h2 class="p-title">${title}</h2>${top}${moreButton()}</div>
@@ -821,13 +755,10 @@
       return out.join('');
     }
 
-    const isLive = (p) => p.last_handshake && Date.now() - p.last_handshake < LIVE && st().state === 'up';
-
     function tabs() {
       const s = st();
       const w = app.w;
       const T = [
-        ['peers', 'Peers', s.peers.length],
         ['lists', 'Lists', s.filter.allow.length + s.filter.deny.length],
         ['traffic', 'Traffic', w.conns.length],
         ['programs', 'Programs', w.cx.length],
@@ -840,7 +771,7 @@
 
     function pane() {
       const t = app.ui.tab;
-      const inner = t === 'lists' ? paneLists() : t === 'traffic' ? paneTraffic() : t === 'programs' ? panePrograms() : panePeers();
+      const inner = t === 'traffic' ? paneTraffic() : t === 'programs' ? panePrograms() : paneLists();
       return `<main class="pane" role="tabpanel" aria-labelledby="tab-${t}" data-pane="${t}">${inner}</main>`;
     }
 
@@ -856,65 +787,6 @@
     function rowAttrs(act, arg, id, menuType, extra = '') {
       const open = app.ui.menu && app.ui.menu.type === menuType && app.ui.menu.id === keyOf(id);
       return `class="row${open || extra ? ' is-open' : ''}" ${act ? `data-act="${esc(act)}" data-arg="${esc(arg)}" role="button" tabindex="0"` : ''} data-id="${esc(id)}" data-menu="${esc(menuType)}" data-fk="row-${esc(menuType)}-${esc(id)}"`;
-    }
-
-    // Peers
-
-    function panePeers() {
-      const s = st();
-      if (!s.peers.length) {
-        const text =
-          s.role === 'hub'
-            ? 'Add each client with its public key and its address in the tunnel. A client gives its key with “key” at its CLI, or under This machine.'
-            : 'A client reaches the tunnel through its hub. Add the hub with its public key, its address in the tunnel, and where it is reached.';
-        return (
-          empty(mark('info', 30), 'No peers yet', text, `<button class="btn primary" data-act="sheet" data-arg="addPeer" data-fk="empty-act">${icon('plus', 14)} Add peer</button>`) +
-          `<div class="keyline"><b>The hub needs your key too</b><code>${esc(s.public_key)}</code><button class="btn small" data-act="copy" data-arg="${esc(s.public_key)}" data-id="your public key">${icon('copy', 14)} Copy</button></div>`
-        );
-      }
-      const heard = s.peers.filter(isLive).length;
-      const text = s.state === 'up' ? `${plural(s.peers.length, 'peer', 'peers')}, ${heard} heard in the last 3 min` : `${plural(s.peers.length, 'peer', 'peers')}, none reached while down`;
-      return `<div class="bar"><span class="bar-text">${text}</span><button class="btn small" data-act="sheet" data-arg="addPeer" data-fk="bar-add">${icon('plus', 14)} Add peer</button></div>
-        ${s.peers.map(peerRow).join('')}
-        <p class="foot">A peer is heard when it made a handshake in the last 3 minutes. Right-click a peer for more.</p>
-        ${meBlock()}`;
-    }
-
-    // This machine, at the end of the peers: what the other side needs.
-    function meBlock() {
-      const s = st();
-      return `<section class="me" aria-label="This machine">
-        <div class="me-h"><h3>This machine</h3><button class="btn small ghost" data-act="sheet" data-arg="machine">Details</button></div>
-        <dl class="me-facts">
-          <dt>Address</dt><dd class="sign">${esc(both(s))}</dd>
-          <dt>Network</dt><dd class="sign">${esc(s.routes.join(', '))}</dd>${s.dns && s.dns.length ? `
-          <dt>DNS</dt><dd class="sign">${esc(s.dns.join(', '))}</dd>` : ''}${s.full_tunnel ? `
-          <dt>Kill switch</dt><dd class="with-btn"><span id="kill-switch">${s.kill_switch ? 'on' : 'off'}</span><button class="btn small" data-act="killSwitch" data-id="kill switch">${s.kill_switch ? 'Turn off' : 'Turn on'}</button></dd>` : ''}
-          <dt>Public key</dt><dd class="with-btn"><code>${esc(shortKey(s.public_key))}</code><button class="btn small" data-act="copy" data-arg="${esc(s.public_key)}" data-id="your public key">${icon('copy', 14)} Copy</button></dd>
-        </dl>
-      </section>`;
-    }
-
-    function peerRow(p) {
-      const s = st();
-      const live = isLive(p);
-      const role = s.role === 'hub' ? 'client' : 'hub';
-      let when;
-      if (s.state !== 'up') when = '<span class="r-num quiet">not connected</span>';
-      else if (!p.last_handshake) when = '<span class="r-num quiet">never heard</span>';
-      else when = `<span class="r-num${live ? '' : ' quiet'}">${ago(p.last_handshake)}</span>`;
-      const traffic = p.tx_bytes || p.rx_bytes ? `↑ ${bytes(p.tx_bytes)}  ↓ ${bytes(p.rx_bytes)}` : '&nbsp;';
-      const where = p.endpoint ? esc(p.endpoint) : s.role === 'hub' ? 'not seen yet' : 'no endpoint';
-      // On a hub: a client that the deny list names is forwarded nothing.
-      // It is said before the endpoint: a long line is cut at its end.
-      const use = s.role === 'hub' ? hubUse(p) : null;
-      const denied = use && !use.all ? `${esc(use.short)} · ` : '';
-      return `<div ${rowAttrs('sheet', 'peer', p.public_key, 'peer')} aria-label="Peer ${esc(both(p))}">
-        ${mark(live ? 'up' : 'off')}
-        <span class="r-main"><span class="r-title">${esc(both(p))}<small>${role}</small></span><span class="r-sub">${denied}${where}</span></span>
-        <span class="r-side">${when}<span class="r-sub">${traffic}</span></span>
-        ${rowMore('peer', p.public_key, p.address)}
-      </div>`;
     }
 
     // Lists
@@ -950,47 +822,26 @@
         <p class="sec-p">${text}</p>
         ${f[list].length ? f[list].map((r) => ruleRow(list, r)).join('') : `<p class="sec-empty">No rule.</p>`}
       </section>`;
-      // On a hub the lists say two things (S6-05): what the clients may reach
-      // through the hub, and which clients may use it. The clients are shown
-      // with what the lists make of each, and with who is online now.
-      const hub = s.role === 'hub';
-      const clientRow = (p) => {
-        const use = hubUse(p);
-        const live = isLive(p);
-        const now = s.state !== 'up' ? 'not connected' : live ? 'online' : 'offline';
-        return `<div class="row" aria-label="Client ${esc(both(p))}">
-          ${mark(use && !use.all ? 'deny' : live ? 'up' : 'off')}
-          <span class="r-main"><span class="r-title">${esc(both(p))}</span><span class="r-sub">${use ? esc(use.short) : ''}</span></span>
-          <span class="r-side"><span class="r-num${live ? '' : ' quiet'}">${now}</span></span>
-          <span></span>
-        </div>${use ? `<p class="sec-p">${use.all ? '' : `${esc(use.text)}. `}${esc(use.reach)}.</p>` : ''}`;
-      };
-      const online = s.peers.filter(isLive).length;
-      const clients = !hub ? '' : `<section class="sec" aria-label="On this hub">
-          <div class="sec-h"><h3>On this hub</h3></div>
-          <p class="sec-p">The lists say two things here. What the clients may reach through the hub: a rule that names an address beyond the hub. And which clients may use the hub: a client that the deny list names is forwarded nothing.</p>
-          <p class="sec-p"><b>Clients:</b> ${s.peers.length}, ${online} online now.</p>
-          ${s.peers.length ? s.peers.map(clientRow).join('') : `<p class="sec-empty">No client yet.</p>`}
-        </section>`;
       return `<form class="check" data-act="noop" autocomplete="off">
           <label for="check-${uid}">Check an address</label>
           <input class="field sign" id="check-${uid}" data-in="check" data-fk="check" placeholder="10.10.0.7" spellcheck="false" value="${esc(q)}">
           <p class="check-out" aria-live="polite">${out}</p>
         </form>
-        ${clients}
-        ${section('deny', 'Deny', `Checked first. A match is dropped, whatever the allow list says.${hub ? ' On this hub: the clients may not reach it, and a client that is named is forwarded nothing.' : ''}`)}
-        ${section('allow', 'Allow', `A match passes.${hub ? ' On this hub: the clients may reach it.' : ''}`)}
+        ${section('deny', 'Deny', `Checked first. A match is dropped, whatever the allow list says.`)}
+        ${section('allow', 'Allow', `A match passes.`)}
         <section class="sec" aria-label="Everything else">
           <div class="sec-h"><h3>Everything else</h3></div>
           <p class="sec-p">An address in neither list gets the default.</p>
           <div class="row${hit === 'default' ? ' is-open' : ''}">${mark(f.default === 'allow' ? 'up' : 'deny')}<span class="r-main"><span class="r-title">${f.default === 'allow' ? 'Passes' : 'Dropped'}</span><span class="r-sub">The default, set in config.json</span></span><span></span><span></span></div>
         </section>
-        <p class="foot">The filter matches the address at the other end of each packet, in both directions. Ports and protocols are not matched. A change applies at once and is saved in config.json.</p>`;
+        <p class="foot">The filter matches the address at the other end of each packet, in both directions, and the protocol and the port when a rule gives them. A change applies at once and is saved in config.json.</p>`;
     }
 
     // Traffic
 
-    function remoteOf(c) {
+    // otherEnd is the address at the other end of a connection, and its
+    // port: where the packets went, or where they came from.
+    function otherEnd(c) {
       return c.direction === 'out' ? { addr: c.dst, port: c.dst_port } : { addr: c.src, port: c.src_port };
     }
 
@@ -1011,7 +862,7 @@
         ? `<div class="find"><input class="field" type="search" data-in="find" data-fk="find" placeholder="Address, port or protocol" spellcheck="false" value="${esc(tf.find)}" aria-label="Find"></div>`
         : '';
       if (s.state !== 'up' && !all.length) {
-        return bar + empty(mark('off', 30), 'Nothing goes through', 'The tunnel is down, so there is no traffic to show. Bring it up from the sign at the top.', '');
+        return bar + empty(mark('off', 30), 'Nothing goes through', 'The adapter is down, so there is no traffic to show. Bring it up from the sign at the top.', '');
       }
       const q = tf.find.trim().toLowerCase();
       const list = all
@@ -1021,18 +872,30 @@
       const rows = list.map(([c, i]) => connRow(c, i)).join('');
       const paused = tf.paused ? `<p class="foot">Paused. New traffic is counted but not shown until you go on.</p>` : '';
       return `${bar}${find}${paused}${rows || empty('', 'Nothing matches', q ? `No entry has “${esc(tf.find)}”.` : 'No entry of this kind right now.', '')}
-        <p class="foot">Each entry is one direction of one connection, with the address at the other end. It goes after 10 minutes without a packet.</p>`;
+        <p class="foot">Each entry is one connection, with the address at the other end. It goes after 10 minutes without a packet.</p>`;
     }
 
     function connRow(c, i) {
-      const r = remoteOf(c);
+      const r = otherEnd(c);
       const pass = c.verdict === 'allow';
       const what = c.icmp ? `${c.protocol}` : `${c.protocol}${r.port ? ` ${r.port}` : ''}`;
-      const sub = `${c.direction === 'out' ? 'Out' : 'In'}, ${c.icmp ? `${esc(c.icmp)}, ` : ''}${plural(c.packets, 'packet', 'packets')}`;
-      const quick = pass ? '' : `<button class="mini r-hover" data-act="sheet" data-arg="addRule" data-id="allow" data-v="${esc(r.addr)}">Allow…</button>`;
+      // Who decided, when somebody did (M-Fixing, part 3): a list, the
+      // default, or the name of the instance. Where it went, when it was
+      // forwarded, processed, or came to a port a program opened (part 4).
+      const by = c.by && !['allow', 'deny', 'default'].includes(c.by) ? `, decided by ${esc(c.by)}` : '';
+      const went = c.to ? esc(c.to) : '';
+      const sub = `${c.direction === 'out' ? 'Out' : 'In'}, ${c.icmp ? `${esc(c.icmp)}, ` : ''}${plural(c.packets, 'packet', 'packets')}${by}`;
+      // What a rule of the deny list names is allowed by taking that rule
+      // out, and by no rule of the allow list.
+      const rule = pass ? '' : denies(st().filter, r.addr, c.protocol, r.port);
+      const quick = pass
+        ? ''
+        : rule
+          ? `<button class="mini r-hover" data-act="confirm" data-arg="removeRule" data-id="${esc(`deny:${rule}`)}" title="${esc(`deny ${rule} drops it`)}">Take rule out…</button>`
+          : `<button class="mini r-hover" data-act="sheet" data-arg="addRule" data-id="allow" data-v="${esc(r.addr)}">Allow…</button>`;
       return `<div ${rowAttrs('', '', String(i), 'conn')} aria-label="${pass ? 'Passed' : 'Dropped'} ${esc(r.addr)}">
         ${mark(pass ? 'up' : 'deny')}
-        <span class="r-main"><span class="r-title">${esc(r.addr)}<small>${esc(what)}</small></span><span class="r-sub">${sub}</span></span>
+        <span class="r-main"><span class="r-title">${esc(r.addr)}<small>${esc(what)}</small>${went ? `<small> → ${went}</small>` : ''}</span><span class="r-sub">${sub}</span></span>
         <span class="r-side"><span class="${quick ? 'r-rest ' : ''}r-num${pass ? '' : ' quiet'}">${ago(c.last_seen)}</span>${quick}<span class="r-sub">${bytes(c.bytes)}</span></span>
         ${rowMore('conn', String(i), r.addr)}
       </div>`;
@@ -1058,14 +921,14 @@
           'No CX programs yet',
           'A program is a .cx file in the folder of the CX programs, next to tuntap. Add it to keep it, or run it once to try it.',
           `<button class="btn primary" data-act="sheet" data-arg="addProgram" data-fk="empty-act">${icon('plus', 14)} Add program</button><button class="btn" data-act="sheet" data-arg="run">Run once</button>`,
-        ) + `<p class="foot">Programs run outside the tunnel, each in a process of its own. ${cxRights()}</p>`;
+        ) + `<p class="foot">Programs run outside the path of the packets, each in a process of its own. ${cxRights()}</p>`;
       }
       const running = w.cx.filter((i) => i.state === 'running').length;
       return `<div class="bar"><span class="bar-text">${plural(w.cx.length, 'program', 'programs')}, ${running} running</span>
           <button class="btn small ghost" data-act="sheet" data-arg="run" data-fk="bar-run">Run once</button>
           <button class="btn small" data-act="sheet" data-arg="addProgram" data-fk="bar-add">${icon('plus', 14)} Add</button></div>
         ${w.cx.map(cxRow).join('')}
-        <p class="foot">Each program runs in a process of its own, outside the packet path, so a program that fails does not touch the tunnel. ${cxRights()}</p>`;
+        <p class="foot">Each program runs in a process of its own, outside the packet path, so a program that fails does not take the adapter down. ${cxRights()}</p>`;
     }
 
     function cxRow(i) {
@@ -1090,15 +953,15 @@
       const w = app.w;
       if (w.badconfig) {
         return `<div class="whole"><h3>What to do</h3>
-          <p>The service read config.json at its start and stopped at this line. The tunnel stays down until the file is right.</p>
+          <p>The service read config.json at its start and stopped at this line. The adapter stays down until the file is right.</p>
           <ol><li>Open config.json and correct the line.</li><li>Save it, and choose Read it again.</li></ol>
-          <p>The lists, the peers and the CX programs come back with the file; nothing in them is lost.</p></div>`;
+          <p>The lists and the CX programs come back with the file; nothing in them is lost.</p></div>`;
       }
       if (w.fail.code === 503) {
         return `<div class="whole"><h3>Why this happens</h3>
           <p>The service was stopped, or it did not start with Windows. Nothing can change until it runs again.</p>
           <p>Start the service does what this does from a command prompt that runs as administrator:</p>${cli('net start tuntap')}
-          <p>tuntap checks every second, and shows the tunnel as soon as the service answers.</p></div>`;
+          <p>tuntap checks every second, and shows the adapter as soon as the service answers.</p></div>`;
       }
       if (w.fail.code === 403) {
         return `<div class="whole"><h3>Why this happens</h3>
@@ -1156,12 +1019,8 @@
     function sheetHTML() {
       const sh = app.ui.sheet;
       switch (sh.type) {
-        case 'addPeer':
-          return sheetAddPeer(sh.v);
         case 'addRule':
           return sheetAddRule(sh.v);
-        case 'peer':
-          return sheetPeer(sh.id);
         case 'machine':
           return sheetMachine();
         case 'logs':
@@ -1173,7 +1032,7 @@
         case 'confirm':
           return dialogConfirm(sh.id);
         case 'about':
-          return dialogWrap(`<h2 id="sh-${uid}">tuntap ${esc(app.w.version)}</h2><p>The window of tuntap. It shows the tunnel that the tuntap service runs, and changes it as the CLI does.</p><p>The service and the tunnel keep running when this window closes.</p><div class="sh-btns"><button class="btn primary" data-act="close" data-fk="dlg-ok">Close</button></div>`);
+          return dialogWrap(`<h2 id="sh-${uid}">tuntap ${esc(app.w.version)}</h2><p>The window of tuntap. It shows the adapter and the capture that the tuntap service runs, and changes them as the CLI does.</p><p>The service and the adapter keep running when this window closes.</p><div class="sh-btns"><button class="btn primary" data-act="close" data-fk="dlg-ok">Close</button></div>`);
         default:
           return '';
       }
@@ -1181,63 +1040,23 @@
 
     // Validation of the forms
 
-    function checkPeer(v) {
-      const s = st();
-      const key = v.key.trim();
-      const out = { key: '', address: '', endpoint: '', ok: false };
-      if (key && !/^[0-9a-fA-F]{64}$/.test(key) && !/^[A-Za-z0-9+/]{43}=$/.test(key)) out.key = 'A public key is 64 hex digits, or 44 characters of base64. The other machine prints it with “key”.';
-      else if (key && s.peers.some((p) => p.public_key === key.toLowerCase() || base64(p.public_key) === key)) out.key = 'This machine is a peer already.';
-      else if (key && (key.toLowerCase() === s.public_key || key === base64(s.public_key))) out.key = 'This is the key of this machine.';
-      // The addresses as they are written: one, or two with a comma. The
-      // second is of the other family than the first.
-      const written = v.address.trim().split(',').map((x) => x.trim());
-      const a = written[0] || '';
-      const more = written[1] || '';
-      if (a) {
-        const ip = parseIP(a);
-        const mine = [s.address, s.address6, s.address4].filter(Boolean);
-        const second = more ? parseIP(more) : null;
-        if (!ip) out.address = 'Write one address, as 10.10.0.3.';
-        else if (written.length > 2) out.address = 'A peer has one address in the tunnel, and at most one more.';
-        else if (more && !second) out.address = `The second address, ${more}, is not an IP address.`;
-        else if (second && second.v === ip.v) out.address = 'The second address is of the other family than the first.';
-        else if (s.routes.length && !s.routes.some((r) => contains(r, a))) out.address = `It is outside ${s.routes.join(', ')}, the network of the tunnel.`;
-        else if (mine.includes(a)) out.address = 'This is an address of this machine.';
-        else if (more && mine.includes(more)) out.address = 'This is an address of this machine.';
-        else if (s.peers.some((p) => [p.address, p.address6, p.address4].includes(a))) out.address = 'Another peer has this address.';
-        else if (more && s.peers.some((p) => [p.address, p.address6, p.address4].includes(more))) out.address = 'Another peer has the second address.';
-      }
-      const e = v.endpoint.trim();
-      if (e && !/^(\[[0-9a-fA-F:]+\]|[^\s:]+):\d{1,5}$/.test(e)) out.endpoint = 'Write it as address:port, as 203.0.113.7:51820.';
-      out.ok = !!(key && a && !out.key && !out.address && !out.endpoint && (s.role === 'hub' || e));
-      return out;
-    }
-
-    function sheetAddPeer(v) {
-      const s = st();
-      const c = checkPeer(v);
-      const hub = s.role === 'hub';
-      const cmd = `tuntap peer add ${v.key.trim() || '<public-key>'} ${v.address.trim() || '<address>'}${v.endpoint.trim() ? ` ${v.endpoint.trim()}` : hub ? '' : ' <endpoint>'}`;
-      const hint = (k, text) => (c[k] ? `<p class="hint bad" id="h-${k}-${uid}">${esc(c[k])}</p>` : `<p class="hint" id="h-${k}-${uid}">${text}</p>`);
-      return sheetWrap(`${sheetHead('Add a peer', hub ? 'A client of this hub.' : 'The hub of this tunnel.')}
-        <div class="sh-body">
-          <label class="lab" for="pk-${uid}">Public key</label>
-          <input class="field mono" id="pk-${uid}" data-in="v.key" data-fk="f-key" value="${esc(v.key)}" placeholder="64 hex digits, or base64" spellcheck="false" aria-invalid="${!!c.key}" aria-describedby="h-key-${uid}">
-          ${hint('key', 'The other machine prints it with “key” at its CLI.')}
-          <label class="lab" for="pa-${uid}">Address in the tunnel</label>
-          <input class="field sign" id="pa-${uid}" data-in="v.address" data-fk="f-address" value="${esc(v.address)}" placeholder="${hub ? '10.10.0.9' : '10.10.0.1'}" spellcheck="false" aria-invalid="${!!c.address}" aria-describedby="h-address-${uid}">
-          ${hint('address', `Inside ${esc(s.routes.join(', '))}. A machine with two addresses gives both, with a comma.`)}
-          <label class="lab" for="pe-${uid}">Where it is reached${hub ? ', if known' : ''}</label>
-          <input class="field sign" id="pe-${uid}" data-in="v.endpoint" data-fk="f-endpoint" value="${esc(v.endpoint)}" placeholder="203.0.113.7:51820" spellcheck="false" aria-invalid="${!!c.endpoint}" aria-describedby="h-endpoint-${uid}">
-          ${hint('endpoint', hub ? 'A hub leaves this empty: its clients reach it.' : `The public address and the ${s.transport === 'ssh' ? 'TCP' : 'UDP'} port of the hub.`)}
-        </div>
-        <div class="sh-foot">${cli(cmd)}<div class="sh-btns"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="submit" ${c.ok ? '' : 'disabled'}>Add peer</button></div></div>`);
-    }
-
     function checkRule(v) {
       const f = st().filter;
       const p = parseRule(v.text);
       if (!p.ok) return p;
+      // A rule may say a protocol and a port after the network
+      // (M-Fixing, part 2): tcp or udp with a port, icmp with none.
+      const proto = v.proto || '';
+      const port = (v.port || '').trim();
+      if (proto && !['tcp', 'udp', 'icmp'].includes(proto)) return { err: `${proto} is not a protocol: tcp, udp or icmp.` };
+      if (proto === 'icmp' && port) return { err: 'A rule of icmp says no port: a ping has none.' };
+      if (port && !proto) return Object.assign(p, { ok: false, err: 'A port comes with a protocol, tcp or udp.' });
+      if (port) {
+        const m = port.match(/^(\d{1,5})(-(\d{1,5}))?$/);
+        const bad = !m || Number(m[1]) < 1 || Number(m[1]) > 65535 || (m[3] && (Number(m[3]) < Number(m[1]) || Number(m[3]) > 65535));
+        if (bad) return { err: `${port} is not a port, or a first and a last of a row, from 1 to 65535.` };
+      }
+      p.rule = [p.rule, proto, port].filter(Boolean).join(' ');
       const other = v.list === 'allow' ? 'deny' : 'allow';
       if (f[v.list].includes(p.rule)) return Object.assign(p, { ok: false, err: `It is in the ${v.list} list already.` });
       const ip = fmtIP(p.v, p.n);
@@ -1251,10 +1070,12 @@
     function sheetAddRule(v) {
       const p = checkRule(v);
       const deny = v.list === 'deny';
-      let hint = '<p class="hint">One address, as 10.10.0.7, or a network, as 10.10.0.0/24.</p>';
-      if (p.err) hint = `<p class="hint bad">${esc(p.err)}${p.fix ? ` <button class="linkbtn" data-act="fixRule" data-arg="${esc(p.fix)}">Use ${esc(p.fix)}</button>` : ''}</p>`;
+      const proto = v.proto || '';
+      let hint = '<p class="hint">One address, as 10.10.0.7, or a network, as 10.10.0.0/24. With a protocol and a port, the rule is for that alone, as 10.0.0.0/8 tcp 443.</p>';
+      if (p.err) hint = `<p class="hint bad">${esc(p.err)}${p.fix && !v.proto && !v.port ? ` <button class="linkbtn" data-act="fixRule" data-arg="${esc(p.fix)}">Use ${esc(p.fix)}</button>` : ''}</p>`;
       else if (p.ok) hint = `<p class="hint">${esc(p.size)}</p>${p.note ? `<p class="hint bad">${esc(p.note)}</p>` : ''}`;
       const rule = p.ok ? p.rule : v.text.trim() || '<rule>';
+      const seg = (id, label) => `<button data-act="setv" data-arg="proto" data-id="${id}" aria-pressed="${proto === id}" data-fk="seg-proto-${id}">${label}</button>`;
       return sheetWrap(`${sheetHead('Add a rule', 'It applies at once, and is saved in config.json.')}
         <div class="sh-body">
           <div class="seg wide" role="group" aria-label="List">
@@ -1263,55 +1084,33 @@
           </div>
           <label class="lab" for="rt-${uid}">Address or network</label>
           <input class="field sign" id="rt-${uid}" data-in="v.text" data-fk="f-text" value="${esc(v.text)}" placeholder="10.10.0.0/24" spellcheck="false" aria-invalid="${!!p.err}">
+          <label class="lab">Protocol, and the port at the other end</label>
+          <div class="seg wide" role="group" aria-label="Protocol">
+            ${seg('', 'Every protocol')}${seg('tcp', 'tcp')}${seg('udp', 'udp')}${seg('icmp', 'icmp')}
+          </div>${proto && proto !== 'icmp' ? `
+          <input class="field sign" data-in="v.port" data-fk="f-port" value="${esc(v.port || '')}" placeholder="443, or 6881-6999" spellcheck="false">` : ''}
           ${hint}
         </div>
         <div class="sh-foot">${cli(`tuntap ${v.list} add ${rule}`)}<div class="sh-btns"><button class="btn" data-act="close">Cancel</button><button class="btn ${deny ? 'danger' : 'primary'}" data-act="submit" ${p.ok ? '' : 'disabled'}>${deny ? 'Deny' : 'Allow'}${p.ok ? ` ${esc(p.rule)}` : ''}</button></div></div>`);
     }
 
-    function sheetPeer(key) {
-      const s = st();
-      const p = s.peers.find((q) => q.public_key === key);
-      if (!p) return '';
-      const live = isLive(p);
-      const role = s.role === 'hub' ? 'A client of this hub' : 'The hub of this tunnel';
-      const j = judge(s.filter, p.address);
-      const filt = j.list === 'default' ? `${j.pass ? 'Passes' : 'Dropped'} by the default` : `${j.pass ? 'Passes' : 'Dropped'} by ${j.list} ${j.rule}`;
-      const hs = s.state !== 'up' ? 'Not connected: the tunnel is down' : p.last_handshake ? ago(p.last_handshake) : 'Never';
-      const keyB64 = app.ui.keyB64;
-      const k = keyB64 ? base64(p.public_key) : p.public_key;
-      return sheetWrap(`${sheetHead(esc(both(p)), `${role}, ${live ? 'heard lately' : 'not heard lately'}.`, mark(live ? 'up' : 'off', 22))}
-        <div class="sh-body"><dl class="facts">
-          <dt>Public key</dt><dd class="with-btn"><code>${esc(k)}</code><button class="iconbtn" data-act="copy" data-arg="${esc(k)}" data-id="the key" aria-label="Copy the key" title="Copy">${icon('copy', 14)}</button></dd>
-          <dt>Reached at</dt><dd class="sign">${esc(p.endpoint || '—')}</dd>
-          <dt>Last handshake</dt><dd>${hs}</dd>
-          <dt>Sent</dt><dd class="sign">${bytes(p.tx_bytes)}</dd>
-          <dt>Received</dt><dd class="sign">${bytes(p.rx_bytes)}</dd>
-          <dt>The lists</dt><dd>${mark(j.pass ? 'up' : 'deny', 14).replace('class="mark"', 'class="mark inl"')} ${esc(filt)}</dd>
-        </dl>
-        <button class="linkbtn" data-act="keyB64">${keyB64 ? 'Show the key in hex' : 'Show the key in base64'}</button></div>
-        <div class="sh-foot">${cli(`tuntap peer remove ${p.public_key}`)}<div class="sh-btns"><button class="btn ghost left" data-act="confirm" data-arg="removePeer" data-id="${esc(p.public_key)}">Remove peer…</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`);
-    }
-
+    // The capture is switched here, with the yes of the administrator as
+    // every change of the window is (M-Fixing, part 5). The DNS servers
+    // and the kill switch are under capture only: there is none outside
+    // it (M6).
     function sheetMachine() {
       const s = st();
-      const k = app.ui.keyB64 ? base64(s.public_key) : s.public_key;
-      // WireGuard has a UDP port, on every machine. The transport on SSH
-      // has a TCP port, and only where it listens: on a hub.
-      const ssh = s.transport === 'ssh';
-      let port = s.udp_port ? (s.role === 'hub' ? String(s.udp_port) : `${s.udp_port}, chosen by the system`) : 'none while down';
-      if (ssh) port = s.tcp_port ? String(s.tcp_port) : s.role === 'hub' ? 'none while down' : 'none: a client dials its hub';
-      return sheetWrap(`${sheetHead('This machine', s.role === 'hub' ? 'The hub of the tunnel.' : 'A client of the tunnel.')}
+      return sheetWrap(`${sheetHead('This machine', 'The adapter of this machine.')}
         <div class="sh-body"><dl class="facts">
           <dt>Address</dt><dd class="sign">${esc(s.address || '—')}</dd>
           <dt>Network</dt><dd class="sign">${esc(s.routes.join(', ') || '—')}</dd>
           <dt>Adapter</dt><dd>${esc(s.adapter)}, MTU ${s.mtu || '—'}</dd>
-          ${ssh ? '<dt>Tunnel</dt><dd>over SSH (TCP)</dd>' : ''}
-          <dt>${ssh ? 'TCP' : 'UDP'} port</dt><dd>${esc(port)}</dd>
-          <dt>Public key</dt><dd class="with-btn"><code>${esc(k)}</code><button class="iconbtn" data-act="copy" data-arg="${esc(k)}" data-id="your public key" aria-label="Copy your public key" title="Copy">${icon('copy', 14)}</button></dd>
+          <dt>Capture</dt><dd class="with-btn"><span id="capture">${s.capture ? 'on' : 'off'}</span><button class="btn small" data-act="captureSwitch" data-id="capture">${s.capture ? 'Turn off' : 'Turn on'}</button></dd>${s.capture && s.dns && s.dns.length ? `
+          <dt>DNS</dt><dd class="sign">${esc(s.dns.join(', '))}</dd>` : ''}${s.capture ? `
+          <dt>Kill switch</dt><dd class="with-btn"><span id="kill-switch">${s.kill_switch ? 'on' : 'off'}</span><button class="btn small" data-act="killSwitch" data-id="kill switch">${s.kill_switch ? 'Turn off' : 'Turn on'}</button></dd>` : ''}
           <dt>Version</dt><dd>${esc(s.version)}</dd>
-        </dl>
-        <button class="linkbtn" data-act="keyB64">${app.ui.keyB64 ? 'Show the key in hex' : 'Show the key in base64'}</button></div>
-        <div class="sh-foot">${cli(app.ui.keyB64 ? 'tuntap key -base64' : 'tuntap status')}<div class="sh-btns"><button class="btn" data-act="openConfig">Open config.json</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`);
+        </dl></div>
+        <div class="sh-foot">${cli('tuntap status')}<div class="sh-btns"><button class="btn" data-act="openConfig">Open config.json</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`);
     }
 
     function logLine(l) {
@@ -1325,16 +1124,24 @@
     }
 
     // What an instance may do for as long as its program runs, as
-    // "tuntap cx list" says it: what it may ask of tuntap, the events it is
-    // told, and the peers that may start and stop it from their machine.
-    const controlSays = { status: 'read the status', lists: 'change the allow and deny lists', peers: 'change the peers of a hub', tunnel: 'take the tunnel up and down' };
+    // "tuntap cx list" says it: what it may ask of tuntap, and the events
+    // it is told.
+    const controlSays = {
+      status: 'read the status',
+      lists: 'change the allow and deny lists',
+      tunnel: 'take the adapter up and down',
+      decide: 'decide of the connections the lists do not name',
+      forward: 'forward a connection to another place',
+      process: 'be the end of a connection',
+      ports: 'open ports at the address of tuntap',
+    };
     function cxStanding(i) {
       const notes = [];
-      const control = i.control || [], events = i.events || [], remote = i.remote || [];
+      const control = i.control || [], events = i.events || [];
+      if (i.decides) notes.push('Decides of the connections the lists do not name');
+      if ((i.ports || []).length) notes.push(`Has open ports at the address of tuntap: ${i.ports.join(', ')}`);
       if (control.length) notes.push(`May ask tuntap to ${control.map((w) => controlSays[w] || w).join(', ')}`);
       if (events.length) notes.push(`Is told these events: ${events.join(', ')}`);
-      if (remote.length === 1 && remote[0] === 'any') notes.push('Every peer may start and stop it from their machine, also a peer that is added later');
-      else if (remote.length) notes.push(`May be started and stopped from ${remote.join(', ')}`);
       return notes;
     }
 
@@ -1425,17 +1232,11 @@
     function dialogConfirm(id) {
       const [what, ...rest] = id.split('|');
       const arg = rest.join('|');
-      const s = st();
       let title = '';
       let text = '';
       let cmd = '';
       let btn = 'Remove';
-      if (what === 'removePeer') {
-        const p = s.peers.find((q) => q.public_key === arg);
-        title = `Remove the peer ${esc(p ? both(p) : '')}?`;
-        text = s.role === 'hub' ? 'This client can no longer reach the hub through the tunnel. Add it again with its key to bring it back.' : 'This machine loses its way into the tunnel until the hub is added again.';
-        cmd = `tuntap peer remove ${arg}`;
-      } else if (what === 'removeRule') {
+      if (what === 'removeRule') {
         const list = arg.slice(0, arg.indexOf(':'));
         const rule = arg.slice(arg.indexOf(':') + 1);
         title = `Take ${esc(rule)} out of the ${list} list?`;
@@ -1450,11 +1251,6 @@
           : `${i && i.state === 'running' ? 'It stops, and it' : 'It'} is taken out of config.json.`;
         text += ' Its log and its folder stay.';
         cmd = `tuntap cx remove ${arg}`;
-      } else if (what === 'down') {
-        title = 'Take the hub down?';
-        text = `${plural(s.peers.length, 'client loses', 'clients lose')} the tunnel until the hub is up again.`;
-        cmd = 'tuntap down';
-        btn = 'Take down';
       }
       return dialogWrap(`<h2 id="sh-${uid}">${title}</h2><p>${text}</p>${cli(cmd)}
         <div class="sh-btns"><button class="btn" data-act="close" data-fk="dlg-cancel">Cancel</button><button class="btn danger" data-act="confirmYes" data-fk="dlg-ok">${btn}</button></div>`);
@@ -1474,7 +1270,6 @@
           return [
             item('This machine…', 'sheet', 'machine', '', { off: !ok }),
             item('Copy my address', 'copy', s ? both(s) : '', 'your address', { off: !ok, key: s && s.address }),
-            item('Copy my public key', 'copy', s ? s.public_key : '', 'your public key', { off: !ok }),
             sep,
             item('Open config.json', 'openConfig'),
             item('Open the CX folder', 'openFolder'),
@@ -1483,19 +1278,7 @@
             item('Start at sign-in', 'signIn', '', '', { check: app.ui.signIn }),
             sep,
             item('About tuntap', 'sheet', 'about'),
-            item('Quit tuntap', 'quit', '', '', { small: 'The service and the tunnel keep running', key: `${mod()} Q` }),
-          ];
-        }
-        case 'peer': {
-          const p = s.peers.find((q) => q.public_key === m.id);
-          if (!p) return [];
-          return [
-            item('Details', 'sheet', 'peer', p.public_key),
-            item('Copy address', 'copy', p.address, 'the address'),
-            item('Copy public key', 'copy', p.public_key, 'the key'),
-            item('Check in the lists', 'checkIn', p.address),
-            sep,
-            item('Remove peer…', 'confirm', 'removePeer', p.public_key, { danger: true }),
+            item('Quit tuntap', 'quit', '', '', { small: 'The service and the adapter keep running', key: `${mod()} Q` }),
           ];
         }
         case 'rule': {
@@ -1513,12 +1296,15 @@
         case 'conn': {
           const c = w.conns[Number(m.id)];
           if (!c) return [];
-          const r = remoteOf(c);
+          const r = otherEnd(c);
           const one = r.addr.includes(':') ? `${r.addr}/128` : `${r.addr}/32`;
+          const rule = c.verdict === 'allow' ? '' : denies(s.filter, r.addr, c.protocol, r.port);
           return [
             c.verdict === 'allow'
               ? item(`Deny ${r.addr}…`, 'sheet', 'addRule', 'deny', { v: r.addr })
-              : item(`Allow ${r.addr}…`, 'sheet', 'addRule', 'allow', { v: r.addr }),
+              : rule
+                ? item(`Take deny ${rule} out…`, 'confirm', 'removeRule', `deny:${rule}`, { danger: true })
+                : item(`Allow ${r.addr}…`, 'sheet', 'addRule', 'allow', { v: r.addr }),
             item('Check in the lists', 'checkIn', r.addr),
             item('Copy address', 'copy', r.addr, 'the address'),
             sep,
@@ -1619,10 +1405,7 @@
       if (!sh) return;
       const v = sh.v;
       let asked;
-      if (sh.type === 'addPeer') {
-        if (!checkPeer(v).ok) return;
-        asked = addPeer(v.key.trim(), v.address.trim(), v.endpoint.trim());
-      } else if (sh.type === 'addRule') {
+      if (sh.type === 'addRule') {
         const p = checkRule(v);
         if (!p.ok) return;
         asked = addRule(v.list, p.rule);
@@ -1649,8 +1432,7 @@
       const arg = rest.join('|');
       app.ui.sheet = null;
       let asked;
-      if (what === 'removePeer') asked = removePeer(arg);
-      else if (what === 'removeRule') {
+      if (what === 'removeRule') {
         const i = arg.indexOf(':');
         asked = removeRule(arg.slice(0, i), arg.slice(i + 1));
       } else if (what === 'removeCx') {
@@ -1661,8 +1443,7 @@
           if (i && i.state === 'running' && !(await cxStop(arg, true))) return false;
           return cxRemove(arg);
         })();
-      } else if (what === 'down') asked = toggleUp(true);
-      else return;
+      } else return;
       doing(asked);
     }
 
@@ -1738,9 +1519,6 @@
           copy(arg, id || 'it');
           ui.menu = null;
           break;
-        case 'keyB64':
-          ui.keyB64 = !ui.keyB64;
-          break;
         case 'openConfig':
         case 'openFolder':
           ui.menu = null;
@@ -1762,8 +1540,16 @@
           ui.menu = null;
           const on = !st().kill_switch;
           doing(change(['kill-switch', on ? 'on' : 'off'], on
-            ? 'The kill switch is on: when the tunnel goes down by itself, nothing leaves this machine until it is up again.'
-            : 'The kill switch is off: when the tunnel goes down by itself, this machine uses the internet as before the tunnel.'));
+            ? 'The kill switch is on: when the capture ends by itself, nothing leaves this machine until it is on again.'
+            : 'The kill switch is off: when the capture ends by itself, this machine uses the internet as before.'));
+          break;
+        }
+        case 'captureSwitch': {
+          ui.menu = null;
+          const on = !st().capture;
+          doing(change(['capture', on ? 'on' : 'off'], on
+            ? 'The traffic of the machine is captured: what its programs send comes into the adapter, and what the lists let through goes on by the network card. Nothing comes into the machine from outside while it is on.'
+            : 'The traffic of the machine is not captured: what its programs send goes by the network card.'));
           break;
         }
         case 'signIn': {
@@ -1923,15 +1709,15 @@
         render();
         return;
       }
-      if (modKey && /^[1-4]$/.test(e.key) && !app.w.fail && !app.w.badconfig) {
+      if (modKey && /^[1-3]$/.test(e.key) && !app.w.fail && !app.w.badconfig) {
         e.preventDefault();
-        act('tab', ['peers', 'lists', 'traffic', 'programs'][Number(e.key) - 1]);
+        act('tab', ['lists', 'traffic', 'programs'][Number(e.key) - 1]);
         render();
         return;
       }
       if (modKey && e.key.toLowerCase() === 'n' && st() && !app.w.badconfig) {
         e.preventDefault();
-        const map = { peers: 'addPeer', lists: 'addRule', programs: 'addProgram' };
+        const map = { lists: 'addRule', programs: 'addProgram' };
         if (map[ui.tab]) {
           openSheet(map[ui.tab], ui.tab === 'lists' ? 'allow' : '');
           render();
@@ -2005,9 +1791,9 @@
       }
       // Arrows move between the tabs.
       if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && t.getAttribute && t.getAttribute('role') === 'tab') {
-        const ids = ['peers', 'lists', 'traffic', 'programs'];
+        const ids = ['lists', 'traffic', 'programs'];
         const i = ids.indexOf(ui.tab);
-        act('tab', ids[(i + (e.key === 'ArrowRight' ? 1 : -1) + 4) % 4]);
+        act('tab', ids[(i + (e.key === 'ArrowRight' ? 1 : -1) + 3) % 3]);
         render();
       }
     }

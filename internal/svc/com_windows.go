@@ -103,15 +103,6 @@ func (o *comObject) set(at int, value string) error {
 	return o.call(at, uintptr(unsafe.Pointer(b)))
 }
 
-// string is the property at, which is a string. The caller frees it.
-func (o *comObject) string(at int) (bstr, error) {
-	var b *uint16
-	if err := o.call(at, uintptr(unsafe.Pointer(&b))); err != nil {
-		return nil, err
-	}
-	return b, nil
-}
-
 // go lets the object go (IUnknown::Release). It is not used after that.
 func (o *comObject) release() {
 	syscall.SyscallN(o.vtbl[unknownRelease], uintptr(unsafe.Pointer(o)))

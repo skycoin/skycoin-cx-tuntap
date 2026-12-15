@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,11 +18,10 @@ import (
 // The files of the state folder. A temporary file ends with tempSuffix; a
 // crash can leave one behind, and Open removes it.
 const (
-	ConfigFile     = "config.json"
-	PrivateKeyFile = "private.key"
-	LogFile        = "tuntap.log"
-	OldLogFile     = "tuntap.log.1"
-	tempSuffix     = ".tmp"
+	ConfigFile = "config.json"
+	LogFile    = "tuntap.log"
+	OldLogFile = "tuntap.log.1"
+	tempSuffix = ".tmp"
 	// CXFolder is the folder of the CX instances in the state folder
 	// (package cxmgr): the folder each of them works in, and its log.
 	CXFolder = "cx"
@@ -156,20 +156,6 @@ func (s *Store) SetKillSwitch(on bool) error {
 	return s.save(c)
 }
 
-// SetPeers saves the peers. Like SetUp, it is the one change that the
-// server makes to a config that exists: every other field keeps the value
-// that config.json has.
-func (s *Store) SetPeers(peers []Peer) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	c, err := s.load()
-	if err != nil {
-		return err
-	}
-	c.Peers = peers
-	return s.save(c) // which checks them as it checks every field
-}
-
 // SetFilter saves the lists: the default and both of them. Like SetUp, it
 // is the one change that the server makes to a config that exists: every
 // other field keeps the value that config.json has.
@@ -182,6 +168,22 @@ func (s *Store) SetFilter(f Filter) error {
 	}
 	c.Filter = f
 	return s.save(c) // which checks the rules as it checks every field
+}
+
+// SetRoutes saves the routes. Like SetUp, it is the one change that the
+// server makes to a config that exists: every other field keeps the value
+// that config.json has. The capture of the traffic of the machine goes by
+// it (M-Fixing, part 5): "capture on" and "capture off" write the routes
+// to everything, and leave what else the file has.
+func (s *Store) SetRoutes(routes []netip.Prefix) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.load()
+	if err != nil {
+		return err
+	}
+	c.Routes = routes
+	return s.save(c) // which checks the routes as it checks every field
 }
 
 // SetCX saves the CX instances. Like SetUp, it is the one change that the

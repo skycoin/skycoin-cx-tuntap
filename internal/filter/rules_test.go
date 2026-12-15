@@ -10,7 +10,7 @@ import (
 )
 
 // rule is a rule as text, as ParseRule would read it.
-func rule(text string) netip.Prefix {
+func rule(text string) Rule {
 	r, err := ParseRule(text)
 	if err != nil {
 		panic(err)
@@ -19,18 +19,26 @@ func rule(text string) netip.Prefix {
 }
 
 // rules is a list of rules, as text.
-func rules(text ...string) []netip.Prefix {
-	list := make([]netip.Prefix, 0, len(text))
+func rules(text ...string) []Rule {
+	list := make([]Rule, 0, len(text))
 	for _, t := range text {
 		list = append(list, rule(t))
 	}
 	return list
 }
 
+// byAddress is what the rule set says of an address by itself: of a packet
+// that is known by its address alone, as Why is asked of it.
+func byAddress(set *ruleSet, remote netip.Addr) Verdict {
+	var p Packet
+	return set.verdict(remote, &p, 0)
+}
+
 // TestVerdict is the table of the lists (playbook, M3, "done when"): allow
 // only, deny only, overlapping ranges, IPv4 and IPv6, the first and the
 // last address of a range, and an empty list with each default. The
-// address is the one at the other end of a packet.
+// address is the one at the other end of a packet. The rules say no
+// protocol: those that say one are in TestVerdictOfARuleWithAProtocolAndAPort.
 func TestVerdict(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -115,8 +123,8 @@ func TestVerdict(t *testing.T) {
 		{"empty lists, default deny, IPv6", Rules{}, "fd00::1", Deny},
 		{"empty lists, default allow", Rules{Default: Allow}, "10.10.0.1", Allow},
 		{"empty lists, default allow, IPv6", Rules{Default: Allow}, "fd00::1", Allow},
-		{"an empty allow list, default deny: nothing passes", Rules{Allow: []netip.Prefix{}}, "10.10.0.1", Deny},
-		{"an empty deny list, default allow: everything passes", Rules{Default: Allow, Deny: []netip.Prefix{}}, "10.10.0.1", Allow},
+		{"an empty allow list, default deny: nothing passes", Rules{Allow: []Rule{}}, "10.10.0.1", Deny},
+		{"an empty deny list, default allow: everything passes", Rules{Default: Allow, Deny: []Rule{}}, "10.10.0.1", Allow},
 
 		// What a packet never has, and what a rule was never meant to be.
 		{"the zero value of Rules denies", Rules{}, "10.10.0.1", Deny},
@@ -130,7 +138,7 @@ func TestVerdict(t *testing.T) {
 			if tt.remote != "" {
 				remote = addr(tt.remote)
 			}
-			got := compile(tt.set).verdict(remote)
+			got := byAddress(compile(tt.set), remote)
 			if got != tt.want {
 				t.Errorf("the verdict for %s is %v, want %v", tt.remote, got, tt.want)
 			}
@@ -146,8 +154,8 @@ func TestAVerdictOfAnAddressInIPv6FormIsTheVerdictOfTheIPv4Address(t *testing.T)
 	for _, tc := range []struct{ v4, v6 string }{
 		{"10.2.3.4", "::ffff:10.2.3.4"}, {"10.1.2.3", "::ffff:10.1.2.3"},
 	} {
-		got := set.verdict(addr(tc.v6))
-		if want := set.verdict(addr(tc.v4)); got != want {
+		got := byAddress(set, addr(tc.v6))
+		if want := byAddress(set, addr(tc.v4)); got != want {
 			t.Errorf("%s gets %v, and %s gets %v: both are one address", tc.v6, got, tc.v4, want)
 		}
 	}
@@ -200,7 +208,24 @@ func TestParseRuleRefusesWhatIsNoRule(t *testing.T) {
 		{"::ffff:10.0.0.0/104", "write it as 10.0.0.0/8"},
 		{"::ffff:10.10.0.1", "write it as 10.10.0.1"},
 		{"fe80::1%eth0", "has a zone"},
-		{strings.Repeat("1", 100), "longer than any address"},
+		{strings.Repeat("1", 100), "longer than any rule"},
+		{"10.10.0.1 tcp 443 udp", `a rule is an address or a network, a protocol and a port`},
+		{"tcp", "neither an address nor a network"},
+		{"10.0.0.0/8 sctp", `is a protocol, "tcp", "udp" or "icmp"`},
+		{"10.0.0.0/8 TCP", `is a protocol, "tcp", "udp" or "icmp"`},
+		{"10.0.0.0/8 443", `is a protocol, "tcp", "udp" or "icmp"`},
+		{"10.0.0.0/8 icmp 8", "icmp has no port"},
+		{"fd00::/64 icmp 0", "icmp has no port"},
+		{"10.0.0.0/8 tcp 0", `the port is one, "443"`},
+		{"10.0.0.0/8 tcp 65536", `the port is one, "443"`},
+		{"10.0.0.0/8 tcp -443", `the port is one, "443"`},
+		{"10.0.0.0/8 tcp 443-", `the port is one, "443"`},
+		{"10.0.0.0/8 tcp 8443-443", "the first port of the row is after its last one"},
+		{"10.0.0.0/8 tcp 443-8443-9443", `the port is one, "443"`},
+		{"10.0.0.0/8 tcp 443 8443", `a rule is an address or a network, a protocol and a port`},
+		{"10.0.0.0/8 tcp +443", `the port is one, "443"`},
+		{"10.0.0.0/8 tcp 4_43", `the port is one, "443"`},
+		{"fe80::1%eth0 tcp", "has a zone"},
 	}
 	for _, tt := range tests {
 		_, err := ParseRule(tt.text)
@@ -263,29 +288,70 @@ func TestCheck(t *testing.T) {
 			"the allow list has the rule 10.10.0.1/32 twice",
 		},
 		{
+			"a rule with a port twice in one list",
+			Rules{Allow: rules("10.0.0.0/8 tcp 443", "10.0.0.0/8 tcp 443-443")},
+			"the allow list has the rule 10.0.0.0/8 tcp 443 twice",
+		},
+		{
+			"the same network with another protocol, and with another port, in both lists: nothing is refused",
+			Rules{Allow: rules("10.0.0.0/8 tcp", "10.0.0.0/8 tcp 80"),
+				Deny: rules("10.0.0.0/8 udp", "10.0.0.0/8 tcp 443")},
+			"",
+		},
+		{
 			"the same rule in both lists: deny wins, and nothing is refused",
 			Rules{Allow: rules("10.10.0.1"), Deny: rules("10.10.0.1")},
 			"",
 		},
 		{
 			"a rule with bits after the network",
-			Rules{Deny: []netip.Prefix{netip.MustParsePrefix("10.10.0.9/24")}},
+			Rules{Deny: []Rule{{Net: netip.MustParsePrefix("10.10.0.9/24")}}},
 			"rule 1 of the deny list: 10.10.0.9/24 has bits after the network",
 		},
 		{
 			"a rule in the IPv6 form of an IPv4 network",
-			Rules{Allow: []netip.Prefix{netip.MustParsePrefix("::ffff:10.0.0.0/104")}},
+			Rules{Allow: []Rule{{Net: netip.MustParsePrefix("::ffff:10.0.0.0/104")}}},
 			"rule 1 of the allow list: ::ffff:10.0.0.0/104 is an IPv6 form",
 		},
 		{
 			"a rule that is no network",
-			Rules{Deny: []netip.Prefix{{}}},
+			Rules{Deny: []Rule{{}}},
 			"rule 1 of the deny list: it is not a network",
 		},
 		{
 			"a rule that is no network, in the allow list",
-			Rules{Allow: []netip.Prefix{{}}},
+			Rules{Allow: []Rule{{}}},
 			"rule 1 of the allow list: it is not a network",
+		},
+		{
+			"a rule with bits after the network, and a port",
+			Rules{Deny: []Rule{{Net: netip.MustParsePrefix("10.10.0.9/24"), Proto: protoTCP, First: 80, Last: 80}}},
+			"rule 1 of the deny list: 10.10.0.9/24 has bits after the network",
+		},
+		{
+			"a port without a protocol",
+			Rules{Deny: []Rule{{Net: rule("10.0.0.0/8").Net, First: 443, Last: 443}}},
+			"rule 1 of the deny list: 10.0.0.0/8 443: a port without a protocol",
+		},
+		{
+			"a port with icmp",
+			Rules{Deny: []Rule{{Net: rule("10.0.0.0/8").Net, Proto: protoICMP, First: 8, Last: 8}}},
+			"rule 1 of the deny list: 10.0.0.0/8 icmp 8: only tcp and udp have a port in a rule",
+		},
+		{
+			"a row whose last port is before its first",
+			Rules{Deny: []Rule{{Net: rule("10.0.0.0/8").Net, Proto: protoUDP, First: 6999, Last: 6881}}},
+			"rule 1 of the deny list: 10.0.0.0/8 udp 6999-6881: the ports of the rule are not a row",
+		},
+		{
+			"a row that begins at port zero",
+			Rules{Deny: []Rule{{Net: rule("10.0.0.0/8").Net, Proto: protoUDP, First: 0, Last: 1024}}},
+			"rule 1 of the deny list: 10.0.0.0/8 udp 0-1024: the ports of the rule are not a row",
+		},
+		{
+			"a protocol that a rule cannot name",
+			Rules{Deny: []Rule{{Net: rule("10.0.0.0/8").Net, Proto: protoESP}}},
+			"rule 1 of the deny list: 10.0.0.0/8 50: the protocol is tcp, udp or icmp",
 		},
 		{
 			"too many rules in the allow list",
@@ -321,11 +387,11 @@ func TestCheck(t *testing.T) {
 }
 
 // manyRules makes n rules of single addresses, all different.
-func manyRules(n int) []netip.Prefix {
-	list := make([]netip.Prefix, 0, n)
+func manyRules(n int) []Rule {
+	list := make([]Rule, 0, n)
 	for i := 0; i < n; i++ {
-		list = append(list, netip.PrefixFrom(
-			netip.AddrFrom4([4]byte{10, byte(i >> 8), byte(i), 1}), 32))
+		list = append(list, Rule{Net: netip.PrefixFrom(
+			netip.AddrFrom4([4]byte{10, byte(i >> 8), byte(i), 1}), 32)})
 	}
 	return list
 }
@@ -351,10 +417,10 @@ func TestCompileKeepsItsOwnLists(t *testing.T) {
 	allow := rules("10.10.0.1")
 	set := compile(Rules{Allow: allow})
 	allow[0] = rule("10.10.0.2")
-	if got := set.verdict(addr("10.10.0.1")); got != Allow {
+	if got := byAddress(set, addr("10.10.0.1")); got != Allow {
 		t.Errorf("a change to the list of the caller changed the rule set: 10.10.0.1 gets %v", got)
 	}
-	if got := set.verdict(addr("10.10.0.2")); got != Deny {
+	if got := byAddress(set, addr("10.10.0.2")); got != Deny {
 		t.Errorf("10.10.0.2 gets %v, want deny: it was never in the rule set", got)
 	}
 }
@@ -369,16 +435,25 @@ func TestVerdictString(t *testing.T) {
 }
 
 // FuzzParseRule gives ParseRule whatever text the source of fuzzing makes
-// of the rules of the tests. It must give a rule or an error, and never
-// panic. A rule it gives is one that Check takes, and reads back as
-// itself.
+// of the rules of the tests, with a protocol and a port among them
+// (M-Fixing, part 2). It must give a rule or an error, and never panic.
+// A rule it gives is one that Check takes, and reads back as itself. What
+// the lists do with it must not panic either, for any end of a packet.
+//
+//	go test -fuzz=FuzzParseRule -fuzztime=10m ./internal/filter
+//
+// Without -fuzz, as tools/check runs it, the seeds alone are checked.
 func FuzzParseRule(f *testing.F) {
 	for _, text := range []string{"10.10.0.1", "fd00::1", "10.10.0.0/24", "fd00::/64",
 		"0.0.0.0/0", "::/0", "10.10.0.9/24", "::ffff:10.0.0.0/104", "", "fe80::1%eth0",
-		"10.10.0.1:5201"} {
-		f.Add(text)
+		"10.10.0.1:5201",
+		"10.0.0.0/8 tcp", "10.0.0.0/8 udp", "10.0.0.0/8 icmp", "fd00::/64 icmp",
+		"10.0.0.0/8 tcp 443", "0.0.0.0/0 udp 6881-6999", "fd00::/64 tcp 1-65535",
+		"10.0.0.0/8 443", "10.0.0.0/8 icmp 8", "10.0.0.0/8 tcp 8443-443", "10.0.0.0/8 sctp",
+		"  10.0.0.0/8\ttcp   443 "} {
+		f.Add(text, uint8(0), uint16(0), false)
 	}
-	f.Fuzz(func(t *testing.T, text string) {
+	f.Fuzz(func(t *testing.T, text string, proto uint8, port uint16, fragment bool) {
 		r, err := ParseRule(text)
 		if err != nil {
 			return
@@ -386,12 +461,22 @@ func FuzzParseRule(f *testing.F) {
 		if err := CheckRule(r); err != nil {
 			t.Fatalf("ParseRule(%q) gave %s, which CheckRule refuses: %v", text, r, err)
 		}
+		if err := (Rules{Allow: []Rule{r}, Deny: []Rule{r}}).Check(); err != nil {
+			t.Fatalf("ParseRule(%q) gave %s, which Check refuses: %v", text, r, err)
+		}
 		back, err := ParseRule(r.String())
 		if err != nil || back != r {
 			t.Fatalf("%s does not read back as itself: %s, %v", r, back, err)
 		}
-		// What the lists do with it must not panic either.
-		compile(Rules{Allow: []netip.Prefix{r}, Deny: []netip.Prefix{r}}).
-			verdict(netip.MustParseAddr("10.10.0.1"))
+		// What the lists do with it must not panic, and must say one of
+		// the two verdicts, for any end of a packet.
+		p := Packet{Proto: proto, Fragment: fragment}
+		set := compile(Rules{Allow: []Rule{r}, Deny: []Rule{r}})
+		if v := set.verdict(netip.MustParseAddr("10.10.0.1"), &p, port); v != Allow && v != Deny {
+			t.Fatalf("the verdict of a packet is %v", v)
+		}
+		if v := compile(Rules{Deny: []Rule{r}}).verdict(netip.MustParseAddr("fd00::1"), &Packet{}, 0); v != Deny && v != Allow {
+			t.Fatalf("the verdict of a packet of IPv6 is %v", v)
+		}
 	})
 }

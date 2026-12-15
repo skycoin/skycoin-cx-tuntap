@@ -71,8 +71,8 @@ None.
 
 ## 6. What ran, and what did not
 
-Ran on the hub (Windows 10), on 2026-12-10, with the build in a review
-folder and `tuntap run` in place of the service: `tuntap version`,
+Ran on the hub (Windows 10), on 2026-12-10, with the build in a folder
+of its own and `tuntap run` in place of the service: `tuntap version`,
 `tuntap status` and `tuntap up` in six ways, each with the whole answer
 and the right exit code: through pipes, in the console of cmd, to a file
 with `>`, with `start /wait`, with `start /wait cmd /c "..." > file`, and

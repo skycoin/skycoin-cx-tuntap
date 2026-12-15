@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skycoin/tuntap/internal/cli"
-	"github.com/skycoin/tuntap/internal/desktop"
-	"github.com/skycoin/tuntap/internal/version"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cli"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/desktop"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/version"
 )
 
 // whatRan is what a part of the program was asked to run, as the tests make
@@ -88,7 +88,7 @@ func TestTheWordsOfTheServiceGoToTheService(t *testing.T) {
 // terminal, "service start" too.
 func TestTheOtherWordsGoToTheCommands(t *testing.T) {
 	for _, words := range [][]string{
-		{"status"}, {"up"}, {"peer", "list"}, {"service", "start"},
+		{"status"}, {"up"}, {"allow", "list"}, {"service", "start"},
 		{"sign-in", "on"}, {"not-a-command"},
 	} {
 		ran := standInForTheParts(t)
@@ -123,7 +123,7 @@ func TestHelpSaysTheWindowTheServiceAndEveryCommand(t *testing.T) {
 	for _, want := range []string{
 		"Usage: tuntap", "tuntap hidden", "the window of tuntap, in the tray",
 		"service", "run", "install", "uninstall",
-		"status [-json]", "up", "peer add", "allow add", "deny add", "conns",
+		"status [-json]", "up", "allow add", "deny add", "conns",
 		"cx start", "cx run", "service start", "sign-in [on|off]",
 		"kill-switch [on|off]", "version",
 		"administrator rights", "start /wait tuntap",
@@ -141,7 +141,7 @@ func TestHelpSaysTheWindowTheServiceAndEveryCommand(t *testing.T) {
 	// repeat what the usage of the commands ends with.
 	for _, once := range []string{
 		"Every command needs administrator rights", "In cmd, a program without a console",
-		"An address in neither list gets the default", "Usage: tuntap",
+		"The deny list is asked first, and then the allow list.", "Usage: tuntap",
 	} {
 		if n := strings.Count(said, once); n != 1 {
 			t.Errorf("help says %q %d times, want once:\n%s", once, n, said)

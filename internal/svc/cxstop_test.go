@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 )
 
 // TestTheStopOfAProgramThatEndsWithItsInputIsNoError: a program that

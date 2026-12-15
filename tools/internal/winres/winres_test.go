@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/skycoin/tuntap/internal/sign"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/sign"
 )
 
 const manifest = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

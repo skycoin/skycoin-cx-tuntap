@@ -92,10 +92,6 @@ func TestSaveWritesWhatAnAdministratorCanReadAndEdit(t *testing.T) {
   ],
   "mtu": 1420,
   "up": true,
-  "role": "client",
-  "port": 51820,
-  "transport": "wireguard",
-  "peers": [],
   "filter": {
     "default": "deny",
     "allow": [],
@@ -206,12 +202,13 @@ func TestSetUpReadsAFileWithAByteOrderMark(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Address.String() != "10.10.0.1" || got.Role != RoleHub || got.Up {
+	if got.Address.String() != "10.10.0.1" || got.Up {
 		t.Fatalf("after SetUp(false): %+v", got)
 	}
-	// The server wrote the file again, without the mark.
-	if strings.HasPrefix(readFile(t, path), "\xef\xbb\xbf") {
-		t.Errorf("the file still has the byte order mark:\n%s", readFile(t, path))
+	// The server wrote the file again, without the mark and without what
+	// the file said of the tunnel.
+	if text := readFile(t, path); strings.HasPrefix(text, "\xef\xbb\xbf") || strings.Contains(text, `"role"`) {
+		t.Errorf("the file still has the byte order mark or the role of the tunnel:\n%s", text)
 	}
 }
 
@@ -334,23 +331,18 @@ func sameConfig(a, b Config) bool {
 		a.SecondAddress != b.SecondAddress || a.MTU != b.MTU || a.Up != b.Up {
 		return false
 	}
-	if a.Role != b.Role || a.Port != b.Port || a.Filter.Default != b.Filter.Default {
+	if a.Filter.Default != b.Filter.Default || !slices.Equal(a.LeftOut, b.LeftOut) {
 		return false
 	}
 	if !sameRules(a.Filter.Allow, b.Filter.Allow) ||
 		!sameRules(a.Filter.Deny, b.Filter.Deny) {
 		return false
 	}
-	if len(a.Routes) != len(b.Routes) || len(a.Peers) != len(b.Peers) {
+	if len(a.Routes) != len(b.Routes) {
 		return false
 	}
 	for i := range a.Routes {
 		if a.Routes[i] != b.Routes[i] {
-			return false
-		}
-	}
-	for i := range a.Peers {
-		if a.Peers[i] != b.Peers[i] {
 			return false
 		}
 	}
@@ -368,8 +360,7 @@ func sameInstances(a, b []CXInstance) bool {
 		if x.Name != y.Name || x.File != y.File || x.Autostart != y.Autostart ||
 			x.Restart != y.Restart || x.Memory != y.Memory ||
 			!slices.Equal(x.Args, y.Args) || !slices.Equal(x.Enable, y.Enable) ||
-			!slices.Equal(x.Events, y.Events) || !slices.Equal(x.Control, y.Control) ||
-			!slices.Equal(x.Remote, y.Remote) {
+			!slices.Equal(x.Events, y.Events) || !slices.Equal(x.Control, y.Control) {
 			return false
 		}
 	}
@@ -404,7 +395,7 @@ func TestSetFilterChangesOnlyTheLists(t *testing.T) {
 	}
 	if got.Address.String() != "10.10.0.99" || got.Up || !sameConfig(got, Config{
 		Version: ConfigVersion, Address: got.Address, Routes: got.Routes,
-		MTU: got.MTU, Role: got.Role, Port: got.Port, Filter: f}) {
+		MTU: got.MTU, Filter: f}) {
 		t.Errorf("after SetFilter the config is %+v", got)
 	}
 	// The file is now of the version of this program, and it keeps the lists.
@@ -419,7 +410,7 @@ func TestSetFilterChangesOnlyTheLists(t *testing.T) {
 	// What cannot be used is refused, and the file stays as it was.
 	before := readFile(t, filepath.Join(s.Dir(), ConfigFile))
 	bad := Filter{Default: DefaultDeny,
-		Deny: []Rule{Rule(netip.MustParsePrefix("10.0.0.9/24"))}}
+		Deny: []Rule{{Net: netip.MustParsePrefix("10.0.0.9/24")}}}
 	if err := s.SetFilter(bad); !errors.Is(err, ErrInvalid) {
 		t.Errorf("SetFilter gave %v for a rule with bits after the network", err)
 	}
@@ -453,8 +444,8 @@ func listDir(t *testing.T, dir string) []string {
 
 func TestErrorTexts(t *testing.T) {
 	// The text is what an administrator reads in the log and in "status".
-	_, err := ParseConfig([]byte(`{"version": 1, "address": "10.10.0.1", "role": "hub", "routes": ["0.0.0.0/0"]}`))
-	want := `invalid config: route 0.0.0.0/0 is a default route, which makes every other machine send all its traffic through the tunnel. A hub is where that traffic ends: it would send its own into the tunnel, where no machine waits for it`
+	_, err := ParseConfig([]byte(`{"version": 1, "address": "10.10.0.1", "routes": ["0.0.0.0/0"]}`))
+	want := `invalid config: "routes" has the route to everything and no network of the adapter: one route that is not to everything has the address 10.10.0.1 of this machine, next to the routes to everything, as ["0.0.0.0/0", "10.10.0.0/24"]. Nothing is sent on into that network`
 	if err == nil || err.Error() != want {
 		t.Fatalf("got %v\nwant %s", err, want)
 	}

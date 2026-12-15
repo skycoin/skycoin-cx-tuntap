@@ -2,18 +2,15 @@ package engine
 
 import (
 	"context"
-	"errors"
-	"net/netip"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/api"
-	"github.com/skycoin/tuntap/internal/lock"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
 )
 
-// What the firewall has of the lock (S6-12), and the hub found under a
-// lock that stays (S6-13).
+// What the firewall has of the lock (S6-12): it is read from it, and the
+// watcher puts the lock on again when the firewall took it off.
 
 // takeTheRulesOff is the firewall ending the session that holds the rules
 // of a kill switch that is off, as it does when its engine is restarted:
@@ -31,7 +28,7 @@ func takeTheRulesOff(l *fakeLock) {
 func TestStatusSaysWhatTheFirewallHasOfTheLock(t *testing.T) {
 	te := newTestEngine(t, fullTunnel(false))
 	l := &fakeLock{}
-	wire(te, l, newFinder())
+	wire(te, l)
 	if err := te.e.Up(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -73,46 +70,45 @@ func TestStatusSaysWhatTheFirewallHasOfTheLock(t *testing.T) {
 	}
 }
 
-// TestTheLockIsPutOnAgainWhenTheFirewallTookItOff (S6-12): the tunnel is
+// TestTheLockIsPutOnAgainWhenTheFirewallTookItOff (S6-12): the adapter is
 // up, and the firewall ends the session that holds the rules. The watcher
-// of the server finds it, and the lock is put on again with the tunnel,
+// of the server finds it, and the lock is put on again with the adapter,
 // in a few moments.
 func TestTheLockIsPutOnAgainWhenTheFirewallTookItOff(t *testing.T) {
 	cfg := fullTunnel(false)
 	cfg.Up = true
 	te := newTestEngine(t, cfg)
 	l := &fakeLock{}
-	wire(te, l, newFinder())
+	wire(te, l)
 	te.e.askEvery = 10 * time.Millisecond
 	runEngine(t, te)
-	waitFor(t, "the tunnel up", func() bool { return te.e.Status().State == api.StateUp })
+	waitFor(t, "the adapter up", func() bool { return te.e.Status().State == api.StateUp })
 	if on := l.on(); len(on) != 2 {
 		t.Fatalf("the lock was asked %v; want twice", on)
 	}
 	takeTheRulesOff(l)
 	waitFor(t, "the lock on again", func() bool { return len(l.on()) == 3 })
-	// (A device of a test has no tunnel identifier, so the lock cannot be
-	// asked for it: the hub and the mode are what is checked.)
-	if on := l.on(); on[2].Stay || on[2].Hub != hubFound {
-		t.Errorf("the lock was put on again with %+v; want not staying, the hub %v", on[2], hubFound)
+	// (A device of a test has no adapter identifier, so the lock cannot
+	// be asked for it: what it is asked with is what was checked.)
+	if on := l.on(); on[2].Stay || on[2].Tunnel != 0 {
+		t.Errorf("the lock was put on again with %+v; want not staying, with no adapter of its own", on[2])
 	}
 	if st := te.e.Status(); !st.Lock || st.LockError != "" {
 		t.Errorf("the status says lock %v, %q; want on, nothing", st.Lock, st.LockError)
 	}
 }
 
-// TestTheWatcherAsksOnlyWhileTheLockIsOn (S6-12): with the lock off, as on
-// a hub, nothing is asked of the firewall; and when the firewall does not
-// answer, the asking is not a storm.
+// TestTheWatcherAsksOnlyWhileTheLockIsOn (S6-12): with the lock off,
+// nothing is asked of the firewall.
 func TestTheWatcherAsksOnlyWhileTheLockIsOn(t *testing.T) {
 	cfg := fullTunnel(true)
 	cfg.Up = true
 	te := newTestEngine(t, cfg)
 	l := &fakeLock{}
-	wire(te, l, newFinder())
+	wire(te, l)
 	te.e.askEvery = 5 * time.Millisecond
 	runEngine(t, te)
-	waitFor(t, "the tunnel up", func() bool { return te.e.Status().State == api.StateUp })
+	waitFor(t, "the adapter up", func() bool { return te.e.Status().State == api.StateUp })
 	if err := te.e.Down(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -136,10 +132,10 @@ func TestTheWatcherDoesNotStormWhenTheFirewallIsSilent(t *testing.T) {
 	cfg.Up = true
 	te := newTestEngine(t, cfg)
 	l := &fakeLock{}
-	wire(te, l, newFinder())
+	wire(te, l)
 	te.e.askEvery = 5 * time.Millisecond
 	runEngine(t, te)
-	waitFor(t, "the tunnel up", func() bool { return te.e.Status().State == api.StateUp })
+	waitFor(t, "the adapter up", func() bool { return te.e.Status().State == api.StateUp })
 	l.mu.Lock()
 	l.stateErr = errNoLock
 	before := l.reads
@@ -163,181 +159,5 @@ func TestTheWatcherDoesNotStormWhenTheFirewallIsSilent(t *testing.T) {
 	// growing it is a handful.
 	if reads > 10 {
 		t.Errorf("the firewall was asked %d times while it does not answer; want a handful: the asking waits longer each time", reads)
-	}
-}
-
-// TestTheTunnelComesBackByTheHubInTheRules (S6-13): with the kill switch
-// on, a lock that stays is on from before, and it stops the name service:
-// the name of the hub is not looked up. The hub is where the rules permit
-// it, and the tunnel comes up at the start of the server, and after the
-// transport stopped by itself.
-func TestTheTunnelComesBackByTheHubInTheRules(t *testing.T) {
-	// At the start of the server, after a crash or a restart of Windows.
-	cfg := fullTunnel(true)
-	cfg.Up = true
-	te := newTestEngine(t, cfg)
-	l := &fakeLock{rulesOn: true, enabled: []lock.Options{{Stay: true, Hub: hubFound}}}
-	f := &finder{at: hubFound, err: errNotFound} // the name service is stopped by the lock
-	wire(te, l, f)
-	runEngine(t, te)
-	waitFor(t, "the tunnel up", func() bool { return te.e.Status().State == api.StateUp })
-	if len(f.asked) != 0 {
-		t.Errorf("the hub was looked for by name %v times under the lock; want never: the rules say where it is", len(f.asked))
-	}
-	if got := endpointOf(te.lastTransport()); got != hubFound.String() {
-		t.Errorf("the transport was given the endpoint %q; want the hub of the rules, %q", got, hubFound)
-	}
-	// The first entry is what the firewall has from before. Then the
-	// lock is asked twice: without the tunnel, and with it. (A device of
-	// a test has no tunnel identifier, so both say 0.)
-	if on := l.on(); len(on) != 3 || !on[1].Stay || on[1].Hub != hubFound || !on[2].Stay || on[2].Hub != hubFound {
-		t.Errorf("the lock was asked %v; want what was there, and then twice more, staying, with the hub of the rules", on)
-	}
-	applied, _ := te.net.calls()
-	if outside := addresses(te.net.applied[applied-1].Outside); len(outside) != 1 || outside[0] != hubFound.Addr().String() {
-		t.Errorf("the way to the hub was kept outside the tunnel for %v; want the hub of the rules", outside)
-	}
-	if st := te.e.Status(); !st.Lock || st.LockError != "" {
-		t.Errorf("the status says lock %v, %q; want on, nothing", st.Lock, st.LockError)
-	}
-
-	// After the transport stopped by itself: the lock stays, and so does
-	// the lock's hub. The name is not looked up again either.
-	cfg = fullTunnel(true)
-	cfg.Up = true
-	te = newTestEngine(t, cfg)
-	l, f = &fakeLock{}, newFinder()
-	wire(te, l, f)
-	te.e.restartAfter = 0
-	runEngine(t, te)
-	waitFor(t, "the tunnel up", func() bool { return te.e.Status().State == api.StateUp })
-	te.lastTransport().stopByItself(errReadFailure)
-	waitFor(t, "the tunnel up again", func() bool {
-		return te.e.Status().State == api.StateUp && len(l.on()) == 4
-	})
-	if len(f.asked) != 1 {
-		t.Errorf("the hub was looked for by name %d times; want once, before the lock was on", len(f.asked))
-	}
-	if on := l.on(); on[2].Hub != hubFound || on[3].Hub != hubFound || !on[3].Stay {
-		t.Errorf("the lock was put on again with %v; want the hub of the rules, staying", on[2:])
-	}
-	if got := endpointOf(te.lastTransport()); got != hubFound.String() {
-		t.Errorf("the transport was given the endpoint %q; want the hub of the rules, %q", got, hubFound)
-	}
-}
-
-// TestTheHubInTheRulesIsNotUsedWhenTheLockIsNotStaying: without the kill
-// switch, or with no lock on, the hub is looked for as always, whatever
-// the firewall would say of rules that are not there.
-func TestTheHubInTheRulesIsNotUsedWhenTheLockIsNotStaying(t *testing.T) {
-	te := newTestEngine(t, fullTunnel(false))
-	l := &fakeLock{rulesOn: true, enabled: []lock.Options{{Stay: true, Hub: netip.MustParseAddrPort("198.51.100.9:51820")}}}
-	f := newFinder()
-	wire(te, l, f)
-	if err := te.e.Up(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.asked) != 1 {
-		t.Errorf("with the kill switch off the hub was looked for %d times; want once, by name", len(f.asked))
-	}
-	// With the kill switch on and nothing on in the firewall: by name.
-	te = newTestEngine(t, fullTunnel(true))
-	l, f = &fakeLock{}, newFinder()
-	wire(te, l, f)
-	if err := te.e.Up(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	got := endpointOf(te.lastTransport())
-	if len(f.asked) != 1 || got != hubFound.String() {
-		t.Errorf("with nothing on in the firewall the hub was looked for %d times and the transport given %q; want once, and the hub found",
-			len(f.asked), got)
-	}
-	// The rules cannot be read: by name, and that fails closed when the
-	// name cannot be looked up either (the "up" tries the name again, as
-	// it does for any name that is not found, until its time is over).
-	te = newTestEngine(t, fullTunnel(true))
-	l, f = &fakeLock{stateErr: errNoLock}, &finder{err: errNotFound}
-	wire(te, l, f)
-	err := te.e.Up(context.Background())
-	if !errors.Is(err, errNotFound) || len(f.asked) == 0 {
-		t.Errorf("with the rules unreadable and the name not found, up gave %v and the name was looked for %d times; want the error of the name, after looking for it",
-			err, len(f.asked))
-	}
-}
-
-// TestTheKillSwitchIsAskedAgainUnderALockThatStays (S6-13): "kill-switch
-// on" again while the tunnel is down and the lock stays. The hub is the
-// one the engine kept, or, when it kept none, the one of the rules: the
-// name cannot be looked up under the lock.
-func TestTheKillSwitchIsAskedAgainUnderALockThatStays(t *testing.T) {
-	for _, kept := range []bool{true, false} {
-		te := newTestEngine(t, fullTunnel(true))
-		l, f := &fakeLock{}, newFinder()
-		wire(te, l, f)
-		te.e.restartAfter = time.Hour
-		if err := te.e.Up(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		te.lastTransport().stopByItself(errReadFailure)
-		waitFor(t, "the adapter taken down", func() bool { return te.e.transport() == nil })
-		if !kept {
-			// The engine kept no hub: as after an "up" that made the
-			// lock stay and then failed before the tunnel.
-			te.e.mu.Lock()
-			te.e.pin = pinned{}
-			te.e.mu.Unlock()
-		}
-		f.mu.Lock()
-		f.err = errNotFound // the name service is stopped by the lock
-		f.mu.Unlock()
-		if err := te.e.SetKillSwitch(context.Background(), true); err != nil {
-			t.Fatalf("kept %v: kill-switch on under a lock that stays: %v", kept, err)
-		}
-		if len(f.asked) != 1 {
-			t.Errorf("kept %v: the hub was looked for by name %d times; want once, before the lock was on", kept, len(f.asked))
-		}
-		if on := l.on(); len(on) != 3 || !on[2].Stay || on[2].Hub != hubFound {
-			t.Errorf("kept %v: the lock was asked %v; want once more, staying, with the hub of the rules", kept, on)
-		}
-	}
-}
-
-// TestAnUpWithNoHubToBeMadeToIsNotTriedAgain (found on a machine): a
-// client in full tunnel with no peer has no hub to be made to. "up" says so
-// at once, and nothing is looked up: trying again cannot change it, and it
-// held the one lock of operations for five minutes, so that "peer add" got
-// no answer. After the peer is added, "up" makes the tunnel.
-func TestAnUpWithNoHubToBeMadeToIsNotTriedAgain(t *testing.T) {
-	cfg := fullTunnel(false)
-	cfg.Peers = nil
-	te := newTestEngine(t, cfg)
-	f := newFinder()
-	wire(te, &fakeLock{}, f)
-	began := time.Now()
-	err := te.e.Up(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "no hub to be made to: a client has one peer with an endpoint") {
-		t.Fatalf("up gives %v; want that there is no hub to be made to", err)
-	}
-	if took := time.Since(began); took > 2*time.Second {
-		t.Errorf("up took %v to say that there is no hub; want it at once: it is not tried again", took)
-	}
-	if len(f.asked) != 0 {
-		t.Errorf("with no hub in the config the name was looked for %d times; want never", len(f.asked))
-	}
-	// The engine is free: "down" answers at once, and with a peer "up"
-	// makes the tunnel.
-	if err := te.e.Down(context.Background()); err != nil {
-		t.Fatalf("down after an up that said there is no hub: %v", err)
-	}
-	cfg = fullTunnel(false)
-	te = newTestEngine(t, cfg)
-	f = newFinder()
-	wire(te, &fakeLock{}, f)
-	if err := te.e.Up(context.Background()); err != nil {
-		t.Fatalf("up with a hub: %v", err)
-	}
-	if len(f.asked) != 1 || endpointOf(te.lastTransport()) != hubFound.String() {
-		t.Errorf("with a hub the name was looked for %d times and the transport given %q; want once and %q",
-			len(f.asked), endpointOf(te.lastTransport()), hubFound)
 	}
 }

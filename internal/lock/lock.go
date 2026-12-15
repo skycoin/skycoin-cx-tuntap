@@ -1,9 +1,6 @@
 package lock
 
-import (
-	"errors"
-	"net/netip"
-)
+import "errors"
 
 // Options is what the lock needs to know.
 type Options struct {
@@ -17,21 +14,17 @@ type Options struct {
 	// at "down", at "kill-switch off" and at uninstall. Off, they go
 	// when the server that made them ends.
 	Stay bool
-	// Hub is where the transport of this machine reaches the hub: the
-	// address and the port it was given, as numbers. The program itself
-	// is let through for that one connection, as UDP (or as TCP, see
-	// TCP), and for nothing else. So it must be an address and never a
-	// name: a name would be looked up by the DNS service of the system,
-	// which the lock stops.
+	// With no tunnel between machines (M-Fixing: the adapter ends in the
+	// program, and nothing goes to another machine) the program itself
+	// sends on for the machine by the network card, from sockets that are
+	// bound to it: it is let through for TCP and UDP, and for the ping of
+	// IPv4, to every address, on every interface but the tunnel (package
+	// netcfg, Bound).
 	//
-	// A lock always has a hub. Only a client is locked, and the
-	// connection to the hub is what brings the tunnel back when the lock
-	// is on without one.
-	Hub netip.AddrPort
-	// TCP says that the transport reaches the hub over TCP, as the one
-	// on SSH does: then the program is let through to the hub as TCP,
-	// and not as UDP. It is one or the other, never both.
-	TCP bool
+	// The permit names no address, so it has no twin for the start of
+	// Windows: where the packets go by, a rule names no program, and a
+	// twin would let any program through until the filtering engine
+	// started (S6-14).
 }
 
 // State is what the firewall has of the lock, read from it (S6-12).
@@ -44,12 +37,6 @@ type State struct {
 	// Stays says whether the lock that is on is one that stays when the
 	// server ends (the kill switch). False when none is on.
 	Stays bool
-	// Hub is the way to the hub that the lock permits: the address and
-	// the port of the hub, as the rules have them. Zero when no lock is
-	// on. A server that starts finds it there, and reaches the hub by it
-	// when the name of the hub cannot be looked up under the lock
-	// (S6-13).
-	Hub netip.AddrPort
 }
 
 // ErrUnsupported says that this system has no network lock yet: it comes
@@ -60,11 +47,10 @@ var ErrUnsupported = errors.New("the network lock is not supported on this syste
 // The zero value is ready.
 //
 // Enable puts the rules on: nothing leaves the machine but loopback
-// traffic, what goes out on the tunnel, the program's own UDP to the hub
-// (its TCP, with the transport on SSH),
-// and what a network needs to work (DHCP, and the neighbour discovery of
-// IPv6). It is asked for when the tunnel is up and all traffic goes
-// through it.
+// traffic, what goes out on the tunnel, what the program itself sends on
+// for the machine by the network card, and what a network needs to work
+// (DHCP, and the neighbour discovery of IPv6). It is asked for when the
+// tunnel is up and all traffic goes through it.
 //
 // Enable says whether the rules are on when it returns. Enable again
 // changes them where they are. Every change of the rules is one change of

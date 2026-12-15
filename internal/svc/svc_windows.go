@@ -22,9 +22,9 @@ import (
 	"golang.org/x/sys/windows/svc/eventlog"
 	"golang.org/x/sys/windows/svc/mgr"
 
-	"github.com/skycoin/tuntap/internal/device"
-	"github.com/skycoin/tuntap/internal/lock"
-	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/device"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/lock"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // ProgramFolder is the one folder where the program files may be: "tuntap"
@@ -122,15 +122,14 @@ func install(opts InstallOptions) (err error) {
 	}
 	// What is there must be usable, or the service starts with the
 	// adapter down. Say it now.
-	cfg, err := store.Load()
-	if err != nil {
+	if _, err := store.Load(); err != nil {
 		return err
 	}
-	// The firewall rule of a hub goes with the config: a hub needs one
-	// for its UDP port, and a client needs none. Made here, before the
-	// service is: when it cannot be made, nothing is installed. The rule
-	// of the tunnel is made by the engine when the adapter comes up.
-	if err := firewallFor(cfg); err != nil {
+	// The rule of a hub's port, which a program of before M-Fixing, part
+	// 6, made, goes: it is taken away here, before the service is, and
+	// when that cannot be done, nothing is installed. The rule of the
+	// tunnel is made by the engine when the adapter comes up.
+	if err := (Firewall{}).RemoveRule(); err != nil {
 		return err
 	}
 	// When the install fails from here on and no server of tuntap runs,

@@ -3,7 +3,6 @@ package cxmgr
 import (
 	"errors"
 	"fmt"
-	"net/netip"
 	"path"
 	"slices"
 	"strconv"
@@ -33,11 +32,6 @@ const (
 	// MaxLibraries is how many system libraries of cx an instance may
 	// enable.
 	MaxLibraries = 16
-	// MaxRemote is the most addresses that an instance can be open to.
-	MaxRemote = 16
-	// RemoteAny, alone in "remote", opens an instance to every peer of
-	// the machine.
-	RemoteAny = "any"
 
 	// DefaultMemory is the most a CX process may use when its instance
 	// names no limit: 256 MiB. cx allocates a heap of 64 MiB when a
@@ -119,21 +113,15 @@ type Instance struct {
 	// program reaches no file, no network and no command.
 	Enable []string `json:"enable"`
 	// Events names what the process is told of, as lines on its standard
-	// input: "tunnel", "peers" and "conns"
+	// input: "tunnel" and "conns"
 	// (docs/design/CX-and-the-tunnel.md, section 4). With none it is told
 	// nothing.
 	Events []string `json:"events"`
 	// Control names what the program may ask of the server, with a line
 	// that begins with "@tuntap " on its standard output: "status",
-	// "lists", "peers" and "tunnel" (docs/design/CX-and-the-tunnel.md,
+	// "lists" and "tunnel" (docs/design/CX-and-the-tunnel.md,
 	// section 5). With none it may ask nothing.
 	Control []string `json:"control"`
-	// Remote names the peers that may start, stop and restart the
-	// instance and read its state and its log from their own machine, by
-	// their addresses in the tunnel, or is the one word "any" for every
-	// peer of the machine (docs/design/CX-and-the-tunnel.md, section 6).
-	// With none, no other machine can do anything with it.
-	Remote []string `json:"remote"`
 }
 
 // Filled is the instance as the server writes it: every field that may be
@@ -157,9 +145,6 @@ func (i Instance) Filled() Instance {
 	}
 	if i.Control == nil {
 		i.Control = []string{}
-	}
-	if i.Remote == nil {
-		i.Remote = []string{}
 	}
 	return i
 }
@@ -230,128 +215,28 @@ func (i Instance) Validate() error {
 	if err := checkWords(i.Control, controlWords); err != nil {
 		return fmt.Errorf("%shas the control %s", what, err)
 	}
-	if err := checkRemote(i.Remote); err != nil {
-		return fmt.Errorf("%sis open to %s", what, err)
-	}
-	return nil
-}
-
-// checkRemote says what is wrong with what an instance is open to: the
-// word "any" alone, or addresses. An address is one address of a peer in
-// the tunnel, written as the server writes it: no network, no name, and
-// none twice.
-func checkRemote(addresses []string) error {
-	if len(addresses) > MaxRemote {
-		return fmt.Errorf("%d addresses, and at most %d are allowed", len(addresses), MaxRemote)
-	}
-	if slices.Contains(addresses, RemoteAny) {
-		if len(addresses) > 1 {
-			return fmt.Errorf("%q and addresses: %q alone is every peer", RemoteAny, RemoteAny)
+	// "forward" and "process" are answers to "ask" questions, which only
+	// an instance with "decide" is asked (M-Fixing, part 4, section 14).
+	hasDecide := slices.Contains(i.Control, ControlDecide)
+	for _, needDecide := range []string{ControlForward, ControlProcess} {
+		if slices.Contains(i.Control, needDecide) && !hasDecide {
+			return fmt.Errorf("%shas the control %q without %q: a program gives a %s "+
+				"answer only when it decides. Add %q to its control",
+				what, needDecide, ControlDecide, needDecide, ControlDecide)
 		}
-		return nil
 	}
-	for n, text := range addresses {
-		addr, err := netip.ParseAddr(text)
-		switch {
-		case err != nil || addr.Zone() != "" || addr.Is4In6():
-			return fmt.Errorf("%q: it is the address of a peer in the tunnel, "+
-				"as 10.10.0.2 or fd00::2, or %q for every peer", text, RemoteAny)
-		case addr.IsUnspecified() || addr.IsMulticast() || addr.IsLoopback():
-			return fmt.Errorf("%q: it is the address of one peer in the tunnel", text)
-		case addr.String() != text:
-			return fmt.Errorf("%q: the address is written as %s", text, addr)
-		case slices.Contains(addresses[:n], text):
-			return fmt.Errorf("%q twice", text)
+	// An instance that decides or opens ports is never named what a
+	// decision says (part 3, section 4.6; part 4, section 5.3): "conns"
+	// says who handled the connection, and the name would be read two ways.
+	if hasDecide || slices.Contains(i.Control, ControlPorts) {
+		switch i.Name {
+		case ByAllow, ByDeny, ByDefault:
+			return fmt.Errorf("%sis named %q, and decides or opens ports. \"conns\" says who "+
+				"decided, and the name would be read two ways: the name of such an "+
+				"instance is not %q", what, i.Name, i.Name)
 		}
 	}
 	return nil
-}
-
-// OpenTo says whether the instance is open to the peer with the address
-// in the tunnel.
-func (i Instance) OpenTo(addr netip.Addr) bool {
-	return slices.Contains(i.Remote, RemoteAny) ||
-		slices.Contains(i.Remote, addr.Unmap().WithZone("").String())
-}
-
-// OpenedTo is what the instance is open to after it is opened to more:
-// addresses of peers in the tunnel, or "any". An address may be written
-// in any form; the list has it as the server writes it. Open to every
-// peer, the instance stays so.
-func (i Instance) OpenedTo(more []string) ([]string, error) {
-	more, err := remoteAddresses(more)
-	switch {
-	case err != nil:
-		return nil, err
-	case len(more) == 0:
-		return nil, fmt.Errorf("say who the instance is opened to: the address of a peer "+
-			"in the tunnel, or %q for every peer", RemoteAny)
-	case slices.Contains(more, RemoteAny) || slices.Contains(i.Remote, RemoteAny):
-		return []string{RemoteAny}, nil
-	}
-	next := slices.Clone(i.Remote)
-	for _, addr := range more {
-		if !slices.Contains(next, addr) {
-			next = append(next, addr)
-		}
-	}
-	if err := checkRemote(next); err != nil {
-		return nil, fmt.Errorf("the instance would be open to %v", err)
-	}
-	return next, nil
-}
-
-// ClosedTo is what the instance is open to after it is closed to fewer:
-// with none, or with "any", it is closed to everybody.
-func (i Instance) ClosedTo(fewer []string) ([]string, error) {
-	fewer, err := remoteAddresses(fewer)
-	switch {
-	case err != nil:
-		return nil, err
-	case len(fewer) == 0 || slices.Contains(fewer, RemoteAny):
-		return []string{}, nil
-	case slices.Contains(i.Remote, RemoteAny):
-		return nil, fmt.Errorf("the instance is open to every peer, and cannot be closed to " +
-			"one of them. Close it to all, and open it to those that may ask")
-	}
-	next := slices.Clone(i.Remote)
-	for _, addr := range fewer {
-		at := slices.Index(next, addr)
-		if at < 0 {
-			return nil, fmt.Errorf("the instance is not open to %s", addr)
-		}
-		next = slices.Delete(next, at, at+1)
-	}
-	if next == nil {
-		next = []string{}
-	}
-	return next, nil
-}
-
-// remoteAddresses is what an administrator typed for "remote", each as
-// the server writes it.
-func remoteAddresses(typed []string) ([]string, error) {
-	out := make([]string, 0, len(typed))
-	for _, text := range typed {
-		if text != RemoteAny {
-			addr, err := netip.ParseAddr(text)
-			if err != nil {
-				return nil, fmt.Errorf("%q is no address of a peer in the tunnel, as 10.10.0.2 "+
-					"or fd00::2, and not %q", text, RemoteAny)
-			}
-			text = addr.Unmap().String()
-		}
-		if !slices.Contains(out, text) {
-			out = append(out, text)
-		}
-	}
-	if slices.Contains(out, RemoteAny) && len(out) > 1 {
-		return nil, fmt.Errorf("%q is every peer already: give it alone", RemoteAny)
-	}
-	if err := checkRemote(out); err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 // checkWords says what is wrong with a list of words that an instance

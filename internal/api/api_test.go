@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -28,19 +26,16 @@ type fakeBackend struct {
 	status        Status
 	upErr         error
 	downErr       error
-	addErr        error
-	removeErr     error
 	addRuleErr    error
 	removeRuleErr error
 	conns         []Conn
 	calls         []string
-	added         []PeerConfig  // what AddPeer was asked for
-	removed       []string      // what RemovePeer was asked for
 	rulesAdded    []askedRule   // what AddRule was asked for
 	rulesRemoved  []askedRule   // what RemoveRule was asked for
 	block         chan struct{} // when not nil, Up waits until it is closed
 	killAsked     []bool        // what SetKillSwitch was asked for
 	killErr       error
+	captureAsked  []bool // what Capture was asked for (part 5)
 
 	cx        []CXStatus // what the CX paths answer
 	cxErr     error      // what every CX path answers that can fail
@@ -49,10 +44,6 @@ type fakeBackend struct {
 	cxRuns    []CXRun    // what CXRun was asked for
 	cxRemoved []string   // what CXRemove was asked for
 	cxFiles   []string   // what "cx files" answers
-
-	cxAccess       [][]string     // the peers that CXOpen and CXClose were asked for
-	cxRemoteAsked  []CXRemote     // what CXRemote was asked for
-	cxRemoteAnswer CXRemoteAnswer // what "cx remote" answers
 }
 
 // askedRule is a rule that the backend was asked for, and its list.
@@ -93,23 +84,19 @@ func (b *fakeBackend) SetKillSwitch(_ context.Context, on bool) error {
 	b.calls = append(b.calls, "kill-switch")
 	b.killAsked = append(b.killAsked, on)
 	b.status.KillSwitch = on
+	b.status.KillSwitch = on
 	return b.killErr
 }
 
-func (b *fakeBackend) AddPeer(_ context.Context, peer PeerConfig) error {
+// Capture turns the capture of the traffic of the machine (M-Fixing,
+// part 5): remembered, and the status follows it.
+func (b *fakeBackend) Capture(_ context.Context, on bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.calls = append(b.calls, "add")
-	b.added = append(b.added, peer)
-	return b.addErr
-}
-
-func (b *fakeBackend) RemovePeer(_ context.Context, publicKey string) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.calls = append(b.calls, "remove")
-	b.removed = append(b.removed, publicKey)
-	return b.removeErr
+	b.calls = append(b.calls, "capture")
+	b.captureAsked = append(b.captureAsked, on)
+	b.status.Capture = on
+	return b.killErr
 }
 
 func (b *fakeBackend) Rules(list List) []string {
@@ -226,38 +213,6 @@ func (b *fakeBackend) CXFiles() ([]string, error) {
 	return b.cxFiles, nil
 }
 
-func (b *fakeBackend) CXOpen(_ context.Context, name string, addresses []string) (CXStatus, error) {
-	return b.cxAccessed("open", name, addresses)
-}
-
-func (b *fakeBackend) CXClose(_ context.Context, name string, addresses []string) (CXStatus, error) {
-	return b.cxAccessed("close", name, addresses)
-}
-
-func (b *fakeBackend) cxAccessed(action, name string, addresses []string) (CXStatus, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.calls = append(b.calls, "cx "+action+" "+name)
-	b.cxAccess = append(b.cxAccess, addresses)
-	if b.cxErr != nil {
-		return CXStatus{}, b.cxErr
-	}
-	st := b.cxOf(name)
-	st.Remote = addresses
-	return st, nil
-}
-
-func (b *fakeBackend) CXRemote(_ context.Context, ask CXRemote) (CXRemoteAnswer, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.calls = append(b.calls, "cx remote "+ask.Address+" "+ask.Command)
-	b.cxRemoteAsked = append(b.cxRemoteAsked, ask)
-	if b.cxErr != nil {
-		return CXRemoteAnswer{}, b.cxErr
-	}
-	return b.cxRemoteAnswer, nil
-}
-
 // cxOf is the instance with the name as the test says of it.
 func (b *fakeBackend) cxOf(name string) CXStatus {
 	for _, st := range b.cx {
@@ -280,53 +235,34 @@ func (b *fakeBackend) setUp(err error, block chan struct{}) {
 	b.upErr, b.block = err, block
 }
 
-// Two public keys, made up: 32 bytes of 11 and 32 bytes of 22. The first
-// is the one of the server in the tests, the second the one of its hub.
-var (
-	ownKey  = strings.Repeat("11", 32)
-	hubKey  = strings.Repeat("22", 32)
-	hubPeer = PeerStatus{
-		PublicKey:     hubKey,
-		Address:       "10.10.0.1",
-		Endpoint:      "192.0.2.1:51820",
-		LastHandshake: "2026-12-07T10:00:00Z",
-		TxBytes:       1000,
-		RxBytes:       2500,
-	}
-	// upFilter is what a status says of the filter with every field set.
-	upFilter = FilterStatus{
-		Default: VerdictDeny,
-		Allow:   []string{"10.10.0.0/24"},
-		Deny:    []string{"10.20.0.1/32", "fd00::/8"},
-	}
-)
+// upFilter is what a status says of the filter with every field set.
+var upFilter = FilterStatus{
+	Default: VerdictDeny,
+	Allow:   []string{"10.10.0.0/24"},
+	Deny:    []string{"10.20.0.1/32", "fd00::/8"},
+}
 
 // upStatus is a status with every field set.
 var upStatus = Status{
-	Version:   "1.2.3",
-	State:     StateUp,
-	Adapter:   "tuntap",
-	Address:   "10.10.0.2",
-	Routes:    []string{"10.10.0.0/24"},
-	MTU:       1420,
-	Role:      "client",
-	PublicKey: ownKey,
-	Peers:     []PeerStatus{hubPeer},
-	Filter:    upFilter,
-	DNS:       []string{},
+	Version: "1.2.3",
+	State:   StateUp,
+	Adapter: "tuntap",
+	Address: "10.10.0.2",
+	Routes:  []string{"10.10.0.0/24"},
+	MTU:     1420,
+	Filter:  upFilter,
+	DNS:     []string{},
 }
 
 // sameStatus reports whether a and b say the same.
 func sameStatus(a, b Status) bool {
 	same := a.Version == b.Version && a.State == b.State && a.Busy == b.Busy && a.Adapter == b.Adapter &&
 		a.Address == b.Address && a.MTU == b.MTU && a.Error == b.Error &&
-		a.Role == b.Role && a.PublicKey == b.PublicKey && a.UDPPort == b.UDPPort &&
 		a.Warning == b.Warning && a.Filter.Default == b.Filter.Default &&
-		a.FullTunnel == b.FullTunnel && a.KillSwitch == b.KillSwitch &&
+		a.Capture == b.Capture && a.KillSwitch == b.KillSwitch &&
 		a.Lock == b.Lock && a.LockError == b.LockError
 	return same && strings.Join(a.Routes, " ") == strings.Join(b.Routes, " ") &&
 		strings.Join(a.DNS, " ") == strings.Join(b.DNS, " ") &&
-		samePeers(a.Peers, b.Peers) &&
 		strings.Join(a.Filter.Allow, " ") == strings.Join(b.Filter.Allow, " ") &&
 		strings.Join(a.Filter.Deny, " ") == strings.Join(b.Filter.Deny, " ")
 }
@@ -389,240 +325,12 @@ func TestStatusJSONIsWhatTheDocumentSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{"version":"1.2.3","state":"up","busy":false,"adapter":"tuntap","address":"10.10.0.2","routes":["10.10.0.0/24"],"mtu":1420,"error":"",` +
-		`"role":"client","public_key":"` + ownKey + `","udp_port":0,"transport":"",` +
-		`"peers":[{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"192.0.2.1:51820","last_handshake":"2026-12-07T10:00:00Z","tx_bytes":1000,"rx_bytes":2500,"online":false}],` +
 		`"filter":{"default":"deny","allow":["10.10.0.0/24"],"deny":["10.20.0.1/32","fd00::/8"]},` +
 		`"warning":"",` +
-		// Full-tunnel mode (M6).
-		`"full_tunnel":false,"kill_switch":false,"dns":[],"lock":false}`
+		// The capture of the traffic of the machine (M-Fixing, part 5).
+		`"capture":false,"kill_switch":false,"dns":[],"lock":false}`
 	if string(data) != want {
 		t.Fatalf("the status is sent as:\n%s\nwant:\n%s", data, want)
-	}
-}
-
-// TestAPeerWithNoHandshakeSaysSo: no handshake and no counters are sent
-// as nothing and zero, and not left out.
-func TestAPeerWithNoHandshakeSaysSo(t *testing.T) {
-	data, err := json.Marshal(PeerStatus{PublicKey: hubKey, Address: "10.10.0.1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"","last_handshake":"","tx_bytes":0,"rx_bytes":0,"online":false}`
-	if string(data) != want {
-		t.Fatalf("the peer is sent as:\n%s\nwant:\n%s", data, want)
-	}
-	// A client of a hub, online: what the lists of the hub say of each of
-	// its addresses is sent with it (S6-05). A peer of a client has no
-	// such part, as above.
-	data, err = json.Marshal(PeerStatus{PublicKey: hubKey, Address: "10.10.0.2", Online: true,
-		Use: []PeerUse{
-			{Address: "10.10.0.2", Forwarded: false, DeniedBy: "10.10.0.2/32", Hub: false, By: "deny", Rule: "10.10.0.2/32"},
-			{Address: "fd00::2", Forwarded: true, Hub: true, By: "allow", Rule: "::/0"},
-			{Address: "fd00::9", Forwarded: true, Hub: false, By: "default"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want = `{"public_key":"` + hubKey + `","address":"10.10.0.2","endpoint":"","last_handshake":"","tx_bytes":0,"rx_bytes":0,"online":true,` +
-		`"use":[{"address":"10.10.0.2","forwarded":false,"denied_by":"10.10.0.2/32","hub":false,"by":"deny","rule":"10.10.0.2/32"},` +
-		`{"address":"fd00::2","forwarded":true,"hub":true,"by":"allow","rule":"::/0"},` +
-		`{"address":"fd00::9","forwarded":true,"hub":false,"by":"default"}]}`
-	if string(data) != want {
-		t.Fatalf("the client of a hub is sent as:\n%s\nwant:\n%s", data, want)
-	}
-}
-
-func TestPeersAnswerWithTheListOfTheStatus(t *testing.T) {
-	b := &fakeBackend{status: upStatus}
-	s := NewServer(b, t.Logf)
-
-	rec := serve(t, s, http.MethodGet, PeersPath, "", false)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("peers answered %d: %s", rec.Code, rec.Body.String())
-	}
-	want := `[{"public_key":"` + hubKey + `","address":"10.10.0.1","endpoint":"192.0.2.1:51820","last_handshake":"2026-12-07T10:00:00Z","tx_bytes":1000,"rx_bytes":2500,"online":false}]` + "\n"
-	if got := rec.Body.String(); got != want {
-		t.Fatalf("the answer is:\n%s\nwant:\n%s", got, want)
-	}
-}
-
-// TestNoPeersAreAnEmptyList: the answer is a list, and not null, also when
-// the backend has none to say.
-func TestNoPeersAreAnEmptyList(t *testing.T) {
-	s := NewServer(&fakeBackend{}, t.Logf)
-	rec := serve(t, s, http.MethodGet, PeersPath, "", false)
-	if rec.Code != http.StatusOK || rec.Body.String() != "[]\n" {
-		t.Fatalf("peers answered %d: %q, want an empty list", rec.Code, rec.Body.String())
-	}
-}
-
-func TestAddPeerGivesThePeerOfTheBodyToTheBackend(t *testing.T) {
-	b := &fakeBackend{status: upStatus}
-	s := NewServer(b, t.Logf)
-	body := `{"public_key": "` + hubKey + `", "address": "10.10.0.1", "endpoint": "hub.example.com:51820"}`
-
-	rec := serve(t, s, http.MethodPost, PeersPath, body, false)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("peer add answered %d: %s", rec.Code, rec.Body.String())
-	}
-	var st Status
-	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
-		t.Fatal(err)
-	}
-	if !sameStatus(st, upStatus) {
-		t.Errorf("after peer add the status is %+v", st)
-	}
-	want := PeerConfig{PublicKey: hubKey, Address: "10.10.0.1",
-		Endpoint: "hub.example.com:51820"}
-	if len(b.added) != 1 || b.added[0] != want {
-		t.Errorf("the backend was asked for %+v, want %+v", b.added, want)
-	}
-	if calls := b.called(); strings.Join(calls, " ") != "add status" {
-		t.Errorf("the backend got %v", calls)
-	}
-
-	// Without an endpoint, as for a peer of a hub.
-	serve(t, s, http.MethodPost, PeersPath,
-		`{"public_key": "`+hubKey+`", "address": "10.10.0.3"}`, true)
-	if len(b.added) != 2 || b.added[1].Endpoint != "" {
-		t.Errorf("the backend was asked for %+v", b.added)
-	}
-}
-
-// TestAddPeerRefusesABodyThatIsNotAPeer: nothing comes to the backend
-// before the body is read and found to be one peer.
-func TestAddPeerRefusesABodyThatIsNotAPeer(t *testing.T) {
-	good := `{"public_key": "` + hubKey + `", "address": "10.10.0.1"}`
-	tests := []struct {
-		name string
-		body string
-		want string
-	}{
-		{"nothing", "", "empty"},
-		{"not JSON", "public_key=" + hubKey, "not what it takes"},
-		{"a list", "[" + good + "]", "not what it takes"},
-		{"a field that is not known", `{"pubkey": "x"}`, "not what it takes"},
-		{"a field of the wrong kind", `{"public_key": 22}`, "not what it takes"},
-		{"two values", good + " " + good, "more than one value"},
-		{"larger than a body may be", strings.Repeat(" ", MaxRequestBytes+10) + good,
-			"not what it takes"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			b := &fakeBackend{status: upStatus}
-			s := NewServer(b, t.Logf)
-			rec := serve(t, s, http.MethodPost, PeersPath, tt.body, false)
-			if rec.Code != http.StatusBadRequest {
-				t.Fatalf("peer add answered %d, want 400: %s", rec.Code, rec.Body.String())
-			}
-			if e := decodeError(t, rec); !strings.Contains(e.Message, tt.want) {
-				t.Errorf("the error is %q; it must say %q", e.Message, tt.want)
-			}
-			if calls := b.called(); len(calls) != 0 {
-				t.Errorf("the backend got %v; a body that is no peer must not come to it", calls)
-			}
-		})
-	}
-}
-
-// TestAddPeerRefusesABodyThatCannotBeRead: as with "up", a body of which
-// nothing can be read is not taken for one.
-func TestAddPeerRefusesABodyThatCannotBeRead(t *testing.T) {
-	b := &fakeBackend{status: upStatus}
-	s := NewServer(b, t.Logf)
-	req := httptest.NewRequest(http.MethodPost, "http://tuntap"+PeersPath, nil)
-	req.Body = io.NopCloser(failingReader{err: errors.New("the connection broke")})
-	req.ContentLength = -1
-	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "the connection broke") {
-		t.Fatalf("peer add with a body that cannot be read answered %d: %s", rec.Code, rec.Body.String())
-	}
-	if calls := b.called(); len(calls) != 0 {
-		t.Errorf("the backend got %v", calls)
-	}
-}
-
-func TestRemovePeerTakesTheKeyFromThePath(t *testing.T) {
-	b := &fakeBackend{status: upStatus}
-	s := NewServer(b, t.Logf)
-
-	rec := serve(t, s, http.MethodDelete, PeerPath+hubKey, "", false)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("peer remove answered %d: %s", rec.Code, rec.Body.String())
-	}
-	var st Status
-	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
-		t.Fatal(err)
-	}
-	if !sameStatus(st, upStatus) {
-		t.Errorf("after peer remove the status is %+v", st)
-	}
-	if len(b.removed) != 1 || b.removed[0] != hubKey {
-		t.Errorf("the backend was asked to remove %v, want %s", b.removed, hubKey)
-	}
-	if calls := b.called(); strings.Join(calls, " ") != "remove status" {
-		t.Errorf("the backend got %v", calls)
-	}
-}
-
-// TestRemovePeerRefusesWhatIsNoPeer: the backend says what is wrong with
-// a key it cannot use. A path that is no peer at all is no API path.
-func TestRemovePeerRefusesWhatIsNoPeer(t *testing.T) {
-	b := &fakeBackend{status: upStatus}
-	b.removeErr = Invalid("the public key is no public key")
-	s := NewServer(b, t.Logf)
-
-	rec := serve(t, s, http.MethodDelete, PeerPath+"nonsense", "", false)
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("peer remove with a key that is none answered %d: %s", rec.Code, rec.Body.String())
-	}
-	for _, path := range []string{PeerPath, PeerPath + "aa/bb", PeerPath + hubKey + "/x"} {
-		b.removed = nil
-		rec := serve(t, s, http.MethodDelete, path, "", false)
-		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "no API path") {
-			t.Errorf("DELETE %s answered %d: %s, want 404 and no API path", path, rec.Code, rec.Body.String())
-		}
-		if b.removed != nil {
-			t.Errorf("DELETE %s came to the backend: %v", path, b.removed)
-		}
-	}
-	// A key in base64 that is no key at all is for the backend to say, as
-	// any other: it is one part of the path, with its slash escaped.
-	b.removed = nil
-	rec = serve(t, s, http.MethodDelete, PeerPath+"aa%2Fbb", "", false)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "no public key") {
-		t.Errorf("peer remove with %q in base64 answered %d: %s, want 400 and "+
-			"what is wrong with the key", "aa/bb", rec.Code, rec.Body.String())
-	}
-	if len(b.removed) != 1 || b.removed[0] != "aa/bb" {
-		t.Errorf("the backend was asked to remove %v, want aa/bb as it was sent",
-			b.removed)
-	}
-}
-
-// TestPeerRequestsTakeTheMethodsTheyTake
-func TestPeerRequestsTakeTheMethodsTheyTake(t *testing.T) {
-	s := NewServer(&fakeBackend{status: upStatus}, t.Logf)
-	tests := []struct{ method, path, allow string }{
-		{http.MethodPut, PeersPath, "GET, POST"},
-		{http.MethodDelete, PeersPath, "GET, POST"},
-		{http.MethodGet, PeerPath + hubKey, "DELETE"},
-		{http.MethodPost, PeerPath + hubKey, "DELETE"},
-	}
-	for _, tt := range tests {
-		rec := serve(t, s, tt.method, tt.path, "", false)
-		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != tt.allow {
-			t.Errorf("%s %s answered %d with Allow %q, want 405 and %q",
-				tt.method, tt.path, rec.Code, rec.Header().Get("Allow"), tt.allow)
-		}
-		// The Allow header has the methods as they are written, with a
-		// comma; the message says them in a sentence.
-		for _, method := range strings.Split(tt.allow, ", ") {
-			if e := decodeError(t, rec); !strings.Contains(e.Message, method) {
-				t.Errorf("%s %s: the error is %q; it must say that %s is allowed",
-					tt.method, tt.path, e.Message, method)
-			}
-		}
 	}
 }
 
@@ -636,21 +344,22 @@ func TestWhatTheRequestGotWrongKeepsItsCode(t *testing.T) {
 		code int
 	}{
 		{"what cannot be used", Invalid("%q is no address", "x"), http.StatusBadRequest},
-		{"what is there already", Conflict("there is a peer with the key already"), http.StatusConflict},
-		{"what is not there", NotFound("there is no such peer"), http.StatusNotFound},
-		{"wrapped on the way", fmt.Errorf("peer add: %w", Conflict("there it is already")), http.StatusConflict},
+		{"what is there already", Conflict("the list has the rule already"), http.StatusConflict},
+		{"what is not there", NotFound("there is no such rule"), http.StatusNotFound},
+		{"wrapped on the way", fmt.Errorf("deny add: %w", Conflict("the list has the rule already")), http.StatusConflict},
 	}
 	requests := []struct{ method, path, body string }{
-		{http.MethodPost, PeersPath, `{"public_key": "` + hubKey + `", "address": "10.10.0.1"}`},
-		{http.MethodDelete, PeerPath + hubKey, ""},
 		{http.MethodPost, DenyPath, `{"rule": "10.10.0.3"}`},
 		{http.MethodDelete, AllowPath + "/10.10.0.3", ""},
+		{http.MethodPut, KillSwitchPath, `{"on": true}`},
+		{http.MethodPost, CXPath, `{"name": "worker", "file": "worker.cx"}`},
+		{http.MethodDelete, CXNamePath + "worker", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			b := &fakeBackend{status: upStatus}
-			b.addErr, b.removeErr = tt.err, tt.err
 			b.addRuleErr, b.removeRuleErr = tt.err, tt.err
+			b.killErr, b.cxErr = tt.err, tt.err
 			s := NewServer(b, t.Logf)
 			for _, req := range requests {
 				rec := serve(t, s, req.method, req.path, req.body, false)
@@ -773,10 +482,10 @@ func TestEveryErrorHasTheOneForm(t *testing.T) {
 		{http.MethodPut, StatusPath},
 		{http.MethodGet, UpPath},
 		{http.MethodDelete, DownPath},
-		{http.MethodPost, DownPath}, // fails in the backend
-		{http.MethodPut, PeersPath},
-		{http.MethodGet, PeerPath},   // no peer in the path
-		{http.MethodPost, PeersPath}, // with no peer in the body
+		{http.MethodPost, DownPath},      // fails in the backend
+		{http.MethodPut, KillSwitchPath}, // with no body
+		{http.MethodPost, CXPath},        // with no instance in the body
+		{http.MethodPost, CXRunPath},     // with no program in the body
 		{http.MethodPut, AllowPath},
 		{http.MethodDelete, DenyPath},
 		{http.MethodGet, AllowPath + "/10.10.0.3"}, // a rule is taken, not asked for
@@ -1148,92 +857,24 @@ func TestClientThroughTheAPI(t *testing.T) {
 	}
 }
 
-// TestPeersThroughTheAPI: the client asks for the list, adds a peer and
-// removes one, over a connection.
-func TestPeersThroughTheAPI(t *testing.T) {
-	b := &fakeBackend{status: upStatus}
-	c := clientServer(t, b)
-	ctx := context.Background()
-
-	peers, err := c.Peers(ctx)
-	if err != nil || !samePeers(peers, []PeerStatus{hubPeer}) {
-		t.Fatalf("peers: %+v, %v", peers, err)
-	}
-	peer := PeerConfig{PublicKey: hubKey, Address: "10.10.0.1",
-		Endpoint: "192.0.2.1:51820"}
-	st, err := c.AddPeer(ctx, peer)
-	if err != nil || !sameStatus(st, upStatus) {
-		t.Fatalf("peer add: %+v, %v", st, err)
-	}
-	if len(b.added) != 1 || b.added[0] != peer {
-		t.Errorf("the backend was asked for %+v, want %+v", b.added, peer)
-	}
-	st, err = c.RemovePeer(ctx, hubKey)
-	if err != nil || !sameStatus(st, upStatus) {
-		t.Fatalf("peer remove: %+v, %v", st, err)
-	}
-	if len(b.removed) != 1 || b.removed[0] != hubKey {
-		t.Errorf("the backend was asked to remove %v, want %s", b.removed, hubKey)
-	}
-	if calls := b.called(); strings.Join(calls, " ") != "status add status remove status" {
-		t.Errorf("the backend got %v", calls)
-	}
-}
-
-// TestAPeerIsRemovedByItsKeyInBase64ThroughTheAPI: "peer remove" takes a
-// key as "wg" writes it, 44 characters of base64. About one key in two has
-// a slash in it, which the client sends as %2F. The server read the path
-// decoded, saw a slash, and answered that there is no such path (R2-09). Now
-// the backend gets the key whole, slash or plus.
-func TestAPeerIsRemovedByItsKeyInBase64ThroughTheAPI(t *testing.T) {
-	b := &fakeBackend{status: upStatus}
-	c := clientServer(t, b)
-	// Two keys, as "wg" writes them: one whose base64 is all slashes (32
-	// bytes of 0xff), and one with pluses (the bytes 0xfb, 0xef, 0xbe).
-	allOnes := make([]byte, 32)
-	for i := range allOnes {
-		allOnes[i] = 0xff
-	}
-	plus := make([]byte, 32)
-	for i := range plus {
-		plus[i] = [3]byte{0xfb, 0xef, 0xbe}[i%3]
-	}
-	for _, tc := range []struct{ key, has string }{
-		{string(allOnes), "/"}, {string(plus), "+"}} {
-		inBase64 := base64.StdEncoding.EncodeToString([]byte(tc.key))
-		if !strings.Contains(inBase64, tc.has) {
-			t.Fatalf("the example %q has no %q in base64", tc.key, tc.has)
-		}
-		b.removed = nil
-		if _, err := c.RemovePeer(context.Background(), inBase64); err != nil {
-			t.Errorf("peer remove with the key %q in base64 gave %v", inBase64,
-				err)
-		}
-		if len(b.removed) != 1 || b.removed[0] != inBase64 {
-			t.Errorf("the backend was asked to remove %v, want %q", b.removed,
-				inBase64)
-		}
-	}
-}
-
 // TestTheClientKeepsTheCodeOfWhatTheRequestGotWrong: the CLI tells a
 // request that cannot be used (400) from one that is not allowed (409) by
 // the code.
 func TestTheClientKeepsTheCodeOfWhatTheRequestGotWrong(t *testing.T) {
 	b := &fakeBackend{status: Status{State: StateDown}}
-	b.addErr = Conflict("there is a peer with the public key already")
-	b.removeErr = NotFound("there is no peer with the public key")
+	b.addRuleErr = Conflict("the deny list has the rule already")
+	b.removeRuleErr = NotFound("the deny list has no rule 10.10.0.3")
 	c := clientServer(t, b)
 
-	_, err := c.AddPeer(context.Background(), PeerConfig{PublicKey: hubKey, Address: "10.10.0.1"})
+	_, err := c.AddRule(context.Background(), ListDeny, "10.10.0.3")
 	var e *Error
 	if !errors.As(err, &e) || e.Code != http.StatusConflict ||
-		e.Message != "there is a peer with the public key already" {
-		t.Errorf("peer add gave %v (%T)", err, err)
+		e.Message != "the deny list has the rule already" {
+		t.Errorf("deny add gave %v (%T)", err, err)
 	}
-	_, err = c.RemovePeer(context.Background(), hubKey)
+	_, err = c.RemoveRule(context.Background(), ListDeny, "10.10.0.3")
 	if !errors.As(err, &e) || e.Code != http.StatusNotFound {
-		t.Errorf("peer remove gave %v (%T)", err, err)
+		t.Errorf("deny remove gave %v (%T)", err, err)
 	}
 }
 
@@ -1664,8 +1305,59 @@ func TestAnErrorAnswerThatCannotBeSentIsSaid(t *testing.T) {
 	}
 }
 
-// samePeers says whether two lists of peers say the same. A peer has a
-// list in it (Use), so the lists are not compared with ==.
-func samePeers(a, b []PeerStatus) bool {
-	return slices.EqualFunc(a, b, func(x, y PeerStatus) bool { return reflect.DeepEqual(x, y) })
+// TestCapturePathGoesThroughTheServer: PUT /v1/capture turns the capture
+// of the traffic of the machine, and answers with the status (M-Fixing,
+// part 5).
+func TestCapturePathGoesThroughTheServer(t *testing.T) {
+	b := &fakeBackend{status: upStatus}
+	s := NewServer(b, t.Logf)
+
+	rec := serve(t, s, http.MethodPut, CapturePath, `{"on":true}`, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("capture on answered %d: %s", rec.Code, rec.Body.String())
+	}
+	var st Status
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.Capture {
+		t.Errorf("after capture on the status says the capture is off: %+v", st)
+	}
+	rec = serve(t, s, http.MethodPut, CapturePath, `{"on":false}`, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("capture off answered %d: %s", rec.Code, rec.Body.String())
+	}
+	if asked := b.captureAsked; len(asked) != 2 || asked[0] != true || asked[1] != false {
+		t.Errorf("the backend was asked for %v, and not for on and then off", asked)
+	}
+	// Another method is not allowed.
+	rec = serve(t, s, http.MethodPost, CapturePath, `{"on":true}`, false)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST capture answered %d; want 405", rec.Code)
+	}
+	// A body that is no switch is refused.
+	rec = serve(t, s, http.MethodPut, CapturePath, `{"maybe":true}`, false)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("capture with a body that is no switch answered %d; want 400", rec.Code)
+	}
+	// A switch that is not said is refused: what is not asked for is
+	// never done (R-Fixing-13).
+	for _, body := range []string{`{}`, `null`, `{"on":null}`} {
+		rec = serve(t, s, http.MethodPut, CapturePath, body, false)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("capture with the body %s answered %d; want 400", body, rec.Code)
+		}
+	}
+	if asked := b.captureAsked; len(asked) != 2 {
+		t.Errorf("the backend was asked %d times by the refused bodies; want none of them", len(asked)-2)
+	}
+	// The kill switch refuses what the capture refuses: the same switch.
+	rec = serve(t, s, http.MethodPut, KillSwitchPath, `{}`, false)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("kill-switch with an empty body answered %d; want 400", rec.Code)
+	}
+	rec = serve(t, s, http.MethodPut, KillSwitchPath, `{"on":true}`, false)
+	if rec.Code != http.StatusOK {
+		t.Errorf("kill-switch on answered %d: %s", rec.Code, rec.Body.String())
+	}
 }

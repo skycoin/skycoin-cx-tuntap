@@ -88,6 +88,12 @@ type Options struct {
 	// process, with no mutex of the manager held. nil answers every
 	// command with an error.
 	Control func(Command) string
+	// OnEnd is called whenever a process of an instance ends (by itself, by
+	// Stop, by Restart, or by Close), with the instance name and the process
+	// identifier (Command.ProcID). It is called with no mutex of the manager
+	// held and before Stop/Restart returns, so open ports of that process are
+	// closed before a stop finishes or a new start runs (M-Fixing, section 5.3).
+	OnEnd func(name string, procID uint64)
 	// Logger is where the manager logs. nil is log.Default().
 	Logger *log.Logger
 
@@ -120,6 +126,7 @@ type Manager struct {
 
 	mu        sync.Mutex
 	instances map[string]*instance
+	nextProc  uint64
 	closed    bool
 	// runners counts the goroutines that look after a process
 	// (lookAfter). Close waits for them.
@@ -261,12 +268,6 @@ func (m *Manager) Run(def Instance) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	// Another machine starts only what the administrator of this one
-	// saved (docs/design/CX-and-the-tunnel.md, section 6).
-	if len(def.Remote) > 0 {
-		return Status{}, fmt.Errorf("%w: %q is a run, and a run is open to no other machine",
-			ErrInvalid, def.Name)
-	}
 	if old, err := m.the(def.Name); err == nil {
 		switch {
 		case !old.run:
@@ -308,6 +309,29 @@ func (m *Manager) Start(name string) (Status, error) {
 	}
 	m.cancelRestart(inst)
 	return m.start(inst)
+}
+
+// deciderRuns says whether another instance that decides runs, while the
+// one that is being started would decide too: one instance that decides
+// runs at a time (M-Fixing, part 3, section 4.3). Every way to start a
+// process comes through launch, which asks here: a start by hand, a run,
+// the autostart of the server, and the start again after an exit.
+func (m *Manager) deciderRuns(inst *instance) error {
+	if !slices.Contains(inst.def.Control, ControlDecide) {
+		return nil
+	}
+	for _, other := range m.instances {
+		if other == inst {
+			continue
+		}
+		if slices.Contains(other.def.Control, ControlDecide) &&
+			other.proc != nil && !other.proc.stop {
+			return fmt.Errorf("the instance %q decides already: "+
+				"one instance that decides runs at a time. Stop it first, "+
+				"with \"cx stop %q\"", other.def.Name, other.def.Name)
+		}
+	}
+	return nil
 }
 
 // Stop asks the process of the instance to end, waits for it up to
@@ -474,32 +498,6 @@ func (m *Manager) open() error {
 }
 
 // the is the instance with the name. The mutex is held.
-// SetRemote changes who the instance is open to (Instance.Remote), also
-// while it runs: it is nothing of the process. The caller saves it in
-// config.json. A run is open to nobody, and stays so (ErrInvalid).
-func (m *Manager) SetRemote(name string, remote []string) (Status, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	inst, err := m.the(name)
-	if err != nil {
-		return Status{}, err
-	}
-	if inst.run {
-		return Status{}, fmt.Errorf("%w: %q is a run, and a run is open to no other machine",
-			ErrInvalid, name)
-	}
-	def := inst.def
-	def.Remote = slices.Clone(remote)
-	if def.Remote == nil {
-		def.Remote = []string{}
-	}
-	if err := def.Validate(); err != nil {
-		return Status{}, fmt.Errorf("%w: %v", ErrInvalid, err)
-	}
-	inst.def = def
-	return inst.status(), nil
-}
-
 func (m *Manager) the(name string) (*instance, error) {
 	if err := m.open(); err != nil {
 		return nil, err

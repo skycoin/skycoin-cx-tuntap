@@ -72,6 +72,17 @@ type instance struct {
 
 	// proc is the process while it runs or is stopped, and nil then.
 	proc *process
+	// pending are the questions that wait for their answer, by their
+	// number (ask.go). They are closed when the process ends: the
+	// connections get the default at once. nextAsk is the number that the
+	// next question takes. refusedQuestions counts what got the default
+	// for a full queue of questions, since saidRefusedAt.
+	pending          map[uint64]chan string
+	nextAsk          uint64
+	refusedQuestions int
+	saidRefusedAt    time.Time
+	droppedProcess   int
+	saidDroppedAt    time.Time
 	// waiting says that the process ended by itself, and that its runner
 	// waits to start it again. wake is closed when that wait should end:
 	// a start by hand came, or a stop.
@@ -85,6 +96,7 @@ type instance struct {
 
 // process is a process of an instance, and what the manager opened for it.
 type process struct {
+	id   uint64
 	tree Tree
 	// stdin is the end of the pipe that the process reads from. The
 	// manager closes it to say that there is no more input.
@@ -199,6 +211,9 @@ func (m *Manager) launch(inst *instance) (*process, error) {
 		return nil, errors.New("this server has no cx program to start an " +
 			"instance with: it was not told where cx is")
 	}
+	if err := m.deciderRuns(inst); err != nil {
+		return nil, err
+	}
 	if _, err := os.Stat(m.opts.Program); err != nil {
 		return nil, fmt.Errorf("the cx program is not next to the program of "+
 			"the server, where the build puts it: %w", err)
@@ -241,17 +256,23 @@ func (m *Manager) launch(inst *instance) (*process, error) {
 	}
 	// What the process is told, and what it may ask. A command is a line
 	// of its output, so the output goes through the one who reads them.
+	// An answer is a line of its output too, and goes through the one who
+	// gives it to who waits for it (ask.go).
 	var (
-		in     *input
-		asker  *asker
-		stdout io.Writer = log
+		in        *input
+		asker     *asker
+		answersOf *answering
+		stdout    io.Writer = log
 	)
+	m.nextProc++
+	procID := m.nextProc
 	if len(inst.def.Events) > 0 || len(inst.def.Control) > 0 {
 		in = newInput()
 	}
 	if len(inst.def.Control) > 0 {
-		asker = newAsker(inst.def.Name, inst.def.Control, in, m.log.Printf)
-		stdout = &asks{log: log, asker: asker}
+		asker = newAsker(inst.def.Name, procID, inst.def.Control, in, m.log.Printf)
+		answersOf = &answering{m: m, name: inst.def.Name, in: in, logf: m.log.Printf}
+		stdout = &asks{log: log, asker: asker, answers: answersOf}
 	}
 	tree, err := m.opts.System.Start(Run{
 		Name:    inst.def.Name,
@@ -271,7 +292,7 @@ func (m *Manager) launch(inst *instance) (*process, error) {
 		}
 		return nil, errors.Join(fmt.Errorf("starting cx: %w", err))
 	}
-	proc := &process{tree: tree, stdin: writer, log: log, input: in,
+	proc := &process{id: procID, tree: tree, stdin: writer, log: log, input: in,
 		gone: make(chan struct{}), done: make(chan struct{})}
 	if in != nil {
 		// One goroutine writes what the process is told. It ends with the
@@ -469,8 +490,9 @@ func (m *Manager) lookAfter(inst *instance, proc *process, gen uint64) {
 func (m *Manager) ended(inst *instance, proc *process, exit Exit) (
 	wait time.Duration, wake <-chan struct{}, again bool) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	name := inst.def.Name
+	procID := proc.id
+	onEnd := m.opts.OnEnd
 	for _, c := range []struct {
 		what string
 		file io.Closer
@@ -485,25 +507,41 @@ func (m *Manager) ended(inst *instance, proc *process, exit Exit) (
 	if proc.input != nil {
 		proc.input.end() // the goroutines that work for its input end
 	}
+	// The questions that wait for the answer of the process get none: the
+	// connections get the default at once (section 4.4).
+	m.resolvePendingAnswers(inst)
 	inst.proc, inst.pid, inst.endedAt = nil, 0, time.Now()
 	if proc.stop {
 		inst.state = StateStopped
+		m.mu.Unlock()
+		if onEnd != nil {
+			onEnd(name, procID)
+		}
 		close(proc.done)
 		return 0, nil, false
 	}
 	inst.state, inst.exit = StateExited, exit
 	if !policyRestarts(inst.def, exit) {
 		m.log.Printf("cx %s: the process ended by itself %s", name, exit)
+		m.mu.Unlock()
+		if onEnd != nil {
+			onEnd(name, procID)
+		}
 		close(proc.done)
 		return 0, nil, false
 	}
 	wait = m.backoff(inst)
 	inst.restartAt = time.Now().Add(wait)
 	inst.waiting, inst.wake = true, make(chan struct{})
+	wake = inst.wake
 	m.log.Printf("cx %s: the process ended by itself %s. It is started again "+
 		"in %v, as its policy says", name, exit, wait.Round(time.Millisecond))
+	m.mu.Unlock()
+	if onEnd != nil {
+		onEnd(name, procID)
+	}
 	close(proc.done)
-	return wait, inst.wake, true
+	return wait, wake, true
 }
 
 // closerFunc makes a function an io.Closer.

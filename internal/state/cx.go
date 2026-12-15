@@ -1,6 +1,6 @@
 package state
 
-import "github.com/skycoin/tuntap/internal/cxmgr"
+import "github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 
 // The limits of the CX instances (docs/design/M4-cx-manager.md,
 // sections 3 and 7), owned by cxmgr so cxmgr does not depend on state
@@ -27,24 +27,42 @@ type CX struct {
 	// Instances are the CX program instances, in the order in which they
 	// are written: those with autostart start in that order.
 	Instances []CXInstance `json:"instances"`
-	// RemotePort is the TCP port at which the server takes what peers ask
-	// of the instances that are open to them, on the address of this
-	// machine in the tunnel (docs/design/CX-and-the-tunnel.md, section
-	// 6). 0, and a file without it, is DefaultCXRemotePort. Nothing
-	// listens while no instance is open to a peer.
-	RemotePort int `json:"remote_port,omitempty"`
+	// AskMs is how long the answer of the instance that decides may
+	// wait, in milliseconds: "cx.ask_ms" (M-Fixing, part 3, section
+	// 4.5). It is 2000 when it is not given, and from 100 to 10000 when
+	// it is.
+	AskMs int `json:"ask_ms,omitempty"`
 }
 
-// DefaultCXRemotePort is the port of CX.RemotePort when the file names
-// none: the one after the UDP port of a hub.
-const DefaultCXRemotePort = 51821
+// AskMsRange is what "cx.ask_ms" may be, next to the value of a new
+// installation.
+const (
+	AskMsDefault = 2000
+	AskMsLeast   = 100
+	AskMsMost    = 10000
+)
 
-// Port is the port that peers ask at.
-func (c CX) Port() uint16 {
-	if c.RemotePort == 0 {
-		return DefaultCXRemotePort
+// filledCX is the "cx" of the file as it is written: what may be left out
+// has its value.
+func (c CX) filled() CX {
+	if c.AskMs == 0 {
+		c.AskMs = AskMsDefault
 	}
-	return uint16(c.RemotePort)
+	return c
+}
+
+// validate says what cannot be used in c. The value that is not given is
+// the one of a new installation, and is not asked of.
+func (c CX) validate() error {
+	if c.AskMs == 0 {
+		return nil
+	}
+	if c.AskMs < AskMsLeast || c.AskMs > AskMsMost {
+		return invalid(`"cx": "ask_ms" is %d, and it is %d when it is not `+
+			`given, and from %d to %d when it is`,
+			c.AskMs, AskMsDefault, AskMsLeast, AskMsMost)
+	}
+	return nil
 }
 
 // Restart is what the manager does when an instance ended by itself.

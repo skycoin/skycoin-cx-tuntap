@@ -20,9 +20,9 @@ import (
 )
 
 // The lock at its three places (S6-17, S6-04), the user on the exception
-// to the hub (S6-10), the sublayer (S6-11), what the firewall has of the
-// lock (S6-12), the rules for the start of Windows (S6-14), and how the
-// rules are read (S6-15).
+// for the program (S6-10), the sublayer (S6-11), what the firewall has of
+// the lock (S6-12), the rules for the start of Windows (S6-14), and how
+// the rules are read (S6-15).
 
 // names gives the rules of a set by name, for each family.
 func names(rules []*wf.Rule) map[string][]*wf.Rule {
@@ -68,7 +68,7 @@ func sameConditions(a, b []*wf.Match) bool {
 // is permitted: a client forwards nothing.
 func TestWhatIsPermittedIsAskedAtBothPlaces(t *testing.T) {
 	for _, stay := range []bool{false, true} {
-		rules, err := makeRules(Options{Tunnel: 7, Stay: stay, Hub: hub})
+		rules, err := makeRules(Options{Tunnel: 7, Stay: stay})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -156,68 +156,6 @@ func TestWhatIsPermittedIsAskedAtBothPlaces(t *testing.T) {
 	}
 }
 
-// TestTheWayToTheHubIsOfOneProtocol: the program is let through to the hub
-// as UDP, which WireGuard uses, or as TCP, which the transport on SSH
-// uses, and never as both. Nothing else of the rules changes with it.
-func TestTheWayToTheHubIsOfOneProtocol(t *testing.T) {
-	protocolOf := func(r *wf.Rule) (wf.IPProto, bool) {
-		for _, c := range r.Conditions {
-			if c.Field == wf.FieldIPProtocol {
-				p, is := c.Value.(wf.IPProto)
-				return p, is
-			}
-		}
-		return 0, false
-	}
-	names := func(rules []*wf.Rule) []string {
-		var out []string
-		for _, r := range rules {
-			if !strings.Contains(r.Name, hubRule) {
-				out = append(out, r.Layer.String()+" "+r.Name)
-			}
-		}
-		return out
-	}
-	var rest [][]string
-	for _, c := range []struct {
-		tcp  bool
-		want wf.IPProto
-	}{{false, wf.IPProtoUDP}, {true, wf.IPProtoTCP}} {
-		for _, stay := range []bool{false, true} {
-			rules, err := makeRules(Options{Tunnel: 7, Hub: hub, Stay: stay, TCP: c.tcp})
-			if err != nil {
-				t.Fatal(err)
-			}
-			toHub := 0
-			for _, r := range rules {
-				if !strings.Contains(r.Name, hubRule) {
-					continue
-				}
-				toHub++
-				if got, is := protocolOf(r); !is || got != c.want {
-					t.Errorf("TCP %v, stay %v: %q is for the protocol %v (%v); want %v",
-						c.tcp, stay, r.Name, got, is, c.want)
-				}
-				if r.Action != wf.ActionPermit {
-					t.Errorf("%q is not a permit", r.Name)
-				}
-			}
-			if want := map[bool]int{false: 4, true: 6}[stay]; toHub != want {
-				t.Errorf("TCP %v, stay %v: %d rules are the way to the hub; want %d", c.tcp, stay, toHub, want)
-			}
-			if got := hubOf(rules); got != hub {
-				t.Errorf("TCP %v, stay %v: the hub is read from the rules as %v; want %v", c.tcp, stay, got, hub)
-			}
-			if !stay {
-				rest = append(rest, names(rules))
-			}
-		}
-	}
-	if !slices.Equal(rest[0], rest[1]) {
-		t.Errorf("the rules that are not the way to the hub differ with the protocol:\n%v\n%v", rest[0], rest[1])
-	}
-}
-
 // sameFamily and wayOf tell a family and a way of a layer.
 func sameFamily(a, b wf.LayerID) bool {
 	a4 := strings.Contains(a.String(), "V4")
@@ -232,16 +170,16 @@ func wayOf(layer wf.LayerID) string {
 	return "inbound"
 }
 
-// TestTheExceptionToTheHubIsForThisUserOnly (S6-10): the rules that name
-// the program name its user too, and the user is the one this program
-// runs as, and no other. Where the packets go by neither is named. And
-// without a user there is no lock.
-func TestTheExceptionToTheHubIsForThisUserOnly(t *testing.T) {
+// TestTheExceptionForTheProgramIsForThisUserOnly (S6-10): the rules that
+// name the program name its user too, and the user is the one this
+// program runs as, and no other. Where the packets go by neither is
+// named. And without a user there is no lock.
+func TestTheExceptionForTheProgramIsForThisUserOnly(t *testing.T) {
 	sid, err := userSID()
 	if err != nil {
 		t.Fatal(err)
 	}
-	rules, err := makeRules(Options{Tunnel: 7, Hub: hub})
+	rules, err := makeRules(Options{Tunnel: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +213,7 @@ func TestTheExceptionToTheHubIsForThisUserOnly(t *testing.T) {
 			}
 		}
 		switch {
-		case strings.Contains(r.Name, hubRule):
+		case strings.Contains(r.Name, programRule):
 			ours++
 			if placeOf(r.Layer) != "connect" {
 				others++
@@ -284,20 +222,20 @@ func TestTheExceptionToTheHubIsForThisUserOnly(t *testing.T) {
 				t.Errorf("%q names the program %v and the user %v; want both, at the connection", r.Name, program, user)
 			}
 		case user || program:
-			t.Errorf("%q names a program or a user, and is not the way to the hub", r.Name)
+			t.Errorf("%q names a program or a user, and is no permit of the program", r.Name)
 		}
 	}
-	// Out to the hub and its answers in, where the connection is made,
-	// and the two where the packets go by.
-	if ours != 4 || others != 2 {
-		t.Errorf("%d rules are the way to the hub, %d of them where the packets go by; want 4 and 2", ours, others)
+	// Ten where the connection is made, and the ten where the packets go
+	// by.
+	if ours != 20 || others != 10 {
+		t.Errorf("%d rules are the program's, %d of them where the packets go by; want 20 and 10", ours, others)
 	}
 
 	// Without a user there is no lock: the exception would be anyone's.
 	old := userSID
 	userSID = func() (string, error) { return "", errRefused }
 	defer func() { userSID = old }()
-	if _, err := makeRules(Options{Tunnel: 7, Hub: hub}); !errors.Is(err, errRefused) {
+	if _, err := makeRules(Options{Tunnel: 7}); !errors.Is(err, errRefused) {
 		t.Errorf("makeRules without a user gives %v; want the error of the user, and no rules", err)
 	}
 }
@@ -321,7 +259,7 @@ func TestTheSublayerIsTheHighestAndAnOldOneIsReplaced(t *testing.T) {
 		m := modeOf(stay)
 		f := newFakeFirewall()
 		install(t, f)
-		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub}); !on || err != nil {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay}); !on || err != nil {
 			t.Fatalf("stay %v: the first set: on %v, %v", stay, on, err)
 		}
 		// 65535 is the highest weight there is: the number itself is
@@ -337,7 +275,7 @@ func TestTheSublayerIsTheHighestAndAnOldOneIsReplaced(t *testing.T) {
 		install(t, f)
 		f.leftByAnOldVersion(t, m)
 		before := f.total()
-		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub}); !on || err != nil || !f.oneSet(m) || !f.whole() {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay}); !on || err != nil || !f.oneSet(m) || !f.whole() {
 			t.Fatalf("stay %v: Enable says on %v, %v; %d rules and %d objects are there; want on, nothing, one whole set",
 				stay, on, err, f.total(), f.objects())
 		}
@@ -360,7 +298,7 @@ func TestTheSublayerIsTheHighestAndAnOldOneIsReplaced(t *testing.T) {
 		install(t, f)
 		f.leftByAnOldVersion(t, m)
 		f.failRemove = true
-		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub}); !on || !errors.Is(err, errRefused) {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay}); !on || !errors.Is(err, errRefused) {
 			t.Errorf("stay %v: Enable says on %v, %v; want on (the old set is still the lock), and the refusal", stay, on, err)
 		}
 		if f.total() != before || !f.covered() || weight(f, m) != 0 || !f.wholeOrNone() {
@@ -370,12 +308,12 @@ func TestTheSublayerIsTheHighestAndAnOldOneIsReplaced(t *testing.T) {
 		// A block that will not go is refused too, at the end.
 		f.failRemove = false
 		f.refuseKey = allKeys()[3]
-		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub}); !on || !errors.Is(err, errRefused) || f.total() != before {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay}); !on || !errors.Is(err, errRefused) || f.total() != before {
 			t.Errorf("stay %v: a block that will not go: Enable says on %v, %v, and %d rules are there; want on, the refusal, %d",
 				stay, on, err, f.total(), before)
 		}
 		f.refuseKey = ""
-		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay, Hub: hub}); !on || err != nil || !f.oneSet(m) {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: stay}); !on || err != nil || !f.oneSet(m) {
 			t.Errorf("stay %v: Enable after that says on %v, %v; %d rules and %d objects are there; want on, nothing, one whole set",
 				stay, on, err, f.total(), f.objects())
 		}
@@ -389,21 +327,21 @@ func TestTheSublayerIsTheHighestAndAnOldOneIsReplaced(t *testing.T) {
 // lock is read from it, and not taken from what this process did. When
 // the firewall drops the rules of a set that goes with the process, the
 // state says that no lock is on. What a server before this one left is
-// read with its hub. When the firewall cannot be asked, it is an error:
-// what is on is not known.
+// read as what is there. When the firewall cannot be asked, it is an
+// error: what is on is not known.
 func TestTheStateIsReadFromTheFirewall(t *testing.T) {
 	f := newFakeFirewall()
 	install(t, f)
-	if state, err := (Locker{}).State(); err != nil || state.On || state.Stays || state.Hub.IsValid() {
+	if state, err := (Locker{}).State(); err != nil || state.On || state.Stays {
 		t.Fatalf("with nothing there the state is %+v, %v; want no lock", state, err)
 	}
 	for _, stay := range []bool{false, true} {
-		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub}); !on || err != nil {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay}); !on || err != nil {
 			t.Fatalf("stay %v: the set: on %v, %v", stay, on, err)
 		}
 		state, err := (Locker{}).State()
-		if err != nil || !state.On || state.Stays != stay || state.Hub != hub {
-			t.Errorf("stay %v: the state is %+v, %v; want on, stays %v, the hub %v", stay, state, err, stay, hub)
+		if err != nil || !state.On || state.Stays != stay {
+			t.Errorf("stay %v: the state is %+v, %v; want on, stays %v", stay, state, err, stay)
 		}
 		if on, err := (Locker{}).Disable(); on || err != nil {
 			t.Fatalf("stay %v: Disable says on %v, %v", stay, on, err)
@@ -418,7 +356,7 @@ func TestTheStateIsReadFromTheFirewall(t *testing.T) {
 	// are gone, and no call of this process made them go.
 	f = newFakeFirewall()
 	install(t, f)
-	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: false, Hub: hub}); !on || err != nil {
+	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: false}); !on || err != nil {
 		t.Fatalf("the set: on %v, %v", on, err)
 	}
 	f.mu.Lock()
@@ -429,19 +367,18 @@ func TestTheStateIsReadFromTheFirewall(t *testing.T) {
 	}
 	// This process still believes it has them: the next request finds
 	// the session gone, and makes one whole set.
-	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: false, Hub: hub}); !on || err != nil || !f.oneSet(offMode) {
+	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: false}); !on || err != nil || !f.oneSet(offMode) {
 		t.Errorf("Enable says on %v, %v; %d rules are there; want on, nothing, one whole set", on, err, f.total())
 	}
 
-	// What a server that died left, with another hub: it is read.
+	// What a server that died left, with no tunnel in its set: it is read.
 	f = newFakeFirewall()
 	install(t, f)
-	other := netip.MustParseAddrPort("198.51.100.7:51821")
 	f.mu.Lock()
 	f.providers[onMode.provider] = &wf.Provider{ID: onMode.provider, Persistent: true}
 	f.sublayers[onMode.sublayer] = &wf.Sublayer{ID: onMode.sublayer, Provider: onMode.provider, Persistent: true,
 		Weight: sublayerDepth}
-	old, err := makeRules(Options{Tunnel: 0, Stay: true, Hub: other})
+	old, err := makeRules(Options{Tunnel: 0, Stay: true})
 	f.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -452,8 +389,8 @@ func TestTheStateIsReadFromTheFirewall(t *testing.T) {
 		f.rules[r.ID] = r
 	}
 	f.mu.Unlock()
-	if state, err := (Locker{}).State(); err != nil || !state.On || !state.Stays || state.Hub != other {
-		t.Errorf("the state is %+v, %v; want on, stays, the hub %v", state, err, other)
+	if state, err := (Locker{}).State(); err != nil || !state.On || !state.Stays {
+		t.Errorf("the state is %+v, %v; want on, stays", state, err)
 	}
 	// The firewall cannot be asked: not known, and an error.
 	f.failOpen = true
@@ -470,7 +407,7 @@ func TestTheStateIsReadFromTheFirewall(t *testing.T) {
 // would not be there at the start of Windows at all.
 func TestTheRulesAreThereAtTheStartOfWindows(t *testing.T) {
 	for _, tunnel := range []uint64{0, 7} {
-		rules, err := makeRules(Options{Tunnel: tunnel, Stay: true, Hub: hub})
+		rules, err := makeRules(Options{Tunnel: tunnel, Stay: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -487,9 +424,12 @@ func TestTheRulesAreThereAtTheStartOfWindows(t *testing.T) {
 			t.Errorf("tunnel %d: %d rules are for the start of Windows; want %d", tunnel, len(boot), twins)
 		}
 		// Each rule that needs no tunnel has its twin: the same, where
-		// the packets go by.
+		// the packets go by. The permit of the program is apart: it needs
+		// no tunnel and has no twin (M-Fixing, section 2.5), for at the
+		// start of Windows the program does not run, and it puts the lock
+		// on itself. TestThePermitOfTheProgramHasNoTwin counts the twins.
 		for _, r := range rules {
-			if r.BootTime || placeOf(r.Layer) == "connect" {
+			if r.BootTime || placeOf(r.Layer) == "connect" || strings.Contains(r.Name, programRule) {
 				continue
 			}
 			needsTunnel := false
@@ -516,7 +456,7 @@ func TestTheRulesAreThereAtTheStartOfWindows(t *testing.T) {
 			}
 		}
 	}
-	rules, err := makeRules(Options{Tunnel: 7, Stay: false, Hub: hub})
+	rules, err := makeRules(Options{Tunnel: 7, Stay: false})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +472,7 @@ func TestTheRulesAreThereAtTheStartOfWindows(t *testing.T) {
 	for _, stay := range []bool{false, true} {
 		f := newFakeFirewall()
 		install(t, f)
-		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay, Hub: hub}); !on || err != nil {
+		if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: stay}); !on || err != nil {
 			t.Fatalf("stay %v: the set: on %v, %v", stay, on, err)
 		}
 		m := modeOf(stay)
@@ -551,10 +491,10 @@ func TestTheRulesAreThereAtTheStartOfWindows(t *testing.T) {
 func TestWhatIsListedIsTheRulesOfOneProvider(t *testing.T) {
 	f := newFakeFirewall()
 	install(t, f)
-	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true, Hub: hub}); !on || err != nil || !f.oneSet(onMode) {
+	if on, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true}); !on || err != nil || !f.oneSet(onMode) {
 		t.Fatalf("Enable says on %v, %v; want on, nothing, one whole set", on, err)
 	}
-	if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: false, Hub: hub}); !on || err != nil || !f.oneSet(offMode) || !f.nothingOf(onMode.provider) {
+	if on, err := (Locker{}).Enable(Options{Tunnel: 8, Stay: false}); !on || err != nil || !f.oneSet(offMode) || !f.nothingOf(onMode.provider) {
 		t.Fatalf("Enable says on %v, %v; want on, and one whole set of the other mode", on, err)
 	}
 	// A rule of another product is there, naming a field and a value that
@@ -585,8 +525,8 @@ func TestWhatIsListedIsTheRulesOfOneProvider(t *testing.T) {
 	if rules, err := s.Rules(other); err != nil || len(rules) != 1 {
 		t.Errorf("the other provider has %d rules, %v; want its one", len(rules), err)
 	}
-	if state, err := (Locker{}).State(); err != nil || !state.On || state.Hub != hub {
-		t.Errorf("the state is %+v, %v with a rule of another product there; want on, the hub %v", state, err, hub)
+	if state, err := (Locker{}).State(); err != nil || !state.On {
+		t.Errorf("the state is %+v, %v with a rule of another product there; want on", state, err)
 	}
 }
 
@@ -684,35 +624,26 @@ func TestAValueIsReadAsItWasMade(t *testing.T) {
 	runtime.KeepAlive(v6mask)
 
 	// A rule, as the firewall gives it: what is not read is left out.
-	name := windows.StringToUTF16Ptr("permit outbound of the program to the hub (IPv4)")
+	name := windows.StringToUTF16Ptr("permit outbound of the program to the network, UDP (IPv4)")
 	conditions := []fwpmCondition{
 		{field: wf.FieldIPProtocol, match: 0, value: number(kindUint8, 17)},
 		{field: wf.FieldALEUserID, match: 0, value: fwpValue{kind: 14}},
-		{field: wf.FieldIPRemoteAddress, match: 0, value: number(kindUint32, 0xcb007101)},
-		{field: wf.FieldIPRemotePort, match: 0, value: number(kindUint16, 51820)},
+		{field: wf.FieldIPLocalInterface, match: 0, value: number(kindUint64, 7)},
+		{field: wf.FieldALEAppID, match: 0, value: fwpValue{kind: 12}},
 	}
 	provider := wf.ProviderID{Data1: 1}
 	r := readRule(&fwpmFilter{id: wf.RuleID{Data1: 9}, name: name, flags: ruleStays, provider: (*windows.GUID)(&provider),
 		layer: wf.LayerALEAuthConnectV4, sublayer: wf.SublayerID{Data1: 3}, conditions: 4, list: &conditions[0],
 		action: fwpmAction{kind: uint32(wf.ActionPermit)}, kernel: 77, weight: number(kindUint8, 15)})
-	want := &wf.Rule{ID: wf.RuleID{Data1: 9}, KernelID: 77, Name: "permit outbound of the program to the hub (IPv4)",
+	want := &wf.Rule{ID: wf.RuleID{Data1: 9}, KernelID: 77, Name: "permit outbound of the program to the network, UDP (IPv4)",
 		Layer: wf.LayerALEAuthConnectV4, Sublayer: wf.SublayerID{Data1: 3}, Provider: provider, Weight: 15,
 		Action: wf.ActionPermit, Persistent: true,
 		Conditions: []*wf.Match{
 			{Field: wf.FieldIPProtocol, Op: 0, Value: uint8(17)},
-			{Field: wf.FieldIPRemoteAddress, Op: 0, Value: netip.MustParseAddr("203.0.113.1")},
-			{Field: wf.FieldIPRemotePort, Op: 0, Value: uint16(51820)},
+			{Field: wf.FieldIPLocalInterface, Op: 0, Value: uint64(7)},
 		}}
 	if fmt.Sprint(*r) != fmt.Sprint(*want) {
 		t.Errorf("the rule is read %+v; want %+v", *r, *want)
-	}
-	// So the hub is found again.
-	if got := hubOf([]*wf.Rule{r}); got != hub {
-		t.Errorf("the hub is read as %v; want %v", got, hub)
-	}
-	if got := hubOf([]*wf.Rule{readRule(&fwpmFilter{id: wf.RuleID{Data1: 1}, name: windows.StringToUTF16Ptr("block outbound that is not allowed (IPv4)"),
-		layer: wf.LayerALEAuthConnectV4, action: fwpmAction{kind: uint32(wf.ActionBlock)}})}); got.IsValid() {
-		t.Errorf("a block gives the hub %v; want none", got)
 	}
 }
 
@@ -731,7 +662,7 @@ func TestALongPathIsAnErrorAndNotAPanic(t *testing.T) {
 	old := executable
 	executable = func() (string, error) { return strings.Repeat("a", 2048), nil }
 	defer func() { executable = old }()
-	rules, err := makeRules(Options{Tunnel: 7, Hub: hub})
+	rules, err := makeRules(Options{Tunnel: 7})
 	if err == nil || rules != nil || !strings.Contains(err.Error(), "too long") {
 		t.Errorf("makeRules with a long path gives %d rules and %v; want none, and that the path is too long", len(rules), err)
 	}

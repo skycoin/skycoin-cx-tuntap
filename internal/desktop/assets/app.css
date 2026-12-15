@@ -10,7 +10,7 @@
    Three faces: the sign face (Bahnschrift on Windows, DIN Alternate on
    macOS) for the plate, the tabs, the addresses and the numbers; the
    face of the system for the text; monospace only for what is typed at
-   the CLI: keys, commands and logs. */
+   the CLI: commands, arguments and logs. */
 
 .tt {
   /* Sign colours: the same in light and dark, as a road sign is. */
@@ -306,29 +306,6 @@
   line-height: 1.35;
   opacity: 0.86;
   white-space: nowrap;
-}
-
-.p-r {
-  text-align: right;
-}
-
-.p-arrow {
-  display: flex;
-  align-items: center;
-  min-width: 40px;
-  height: 14px;
-}
-
-.p-arrow i {
-  flex: 1;
-  height: 0;
-  margin-right: -1px;
-  border-top: 2.5px solid currentColor;
-}
-
-.p-arrow.dashed i {
-  border-top-style: dashed;
-  opacity: 0.85;
 }
 
 .p-text {
@@ -631,11 +608,6 @@
   color: var(--ink);
 }
 
-.r-key {
-  font: 11.5px var(--f-mono);
-  color: var(--ink-3);
-}
-
 .r-num {
   font: 600 13px/1.2 var(--f-sign);
   white-space: nowrap;
@@ -807,34 +779,6 @@
   justify-content: center;
   gap: 8px;
   margin-top: 14px;
-}
-
-.keyline {
-  margin: 18px 12px 0;
-  padding: 10px 10px 10px 12px;
-  border-radius: 6px;
-  background: var(--sunk);
-  text-align: left;
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 3px 10px;
-  align-items: center;
-}
-
-.keyline b {
-  font: 600 13px/1.2 var(--f-sign);
-}
-
-.keyline code {
-  grid-column: 1;
-  font: 11.5px/1.35 var(--f-mono);
-  color: var(--ink-2);
-  word-break: break-all;
-}
-
-.keyline .btn {
-  grid-row: 1 / span 2;
-  grid-column: 2;
 }
 
 /* Buttons */
@@ -1271,25 +1215,16 @@ select.field {
   font: 600 14px/1.25 var(--f-sign);
 }
 
-.facts code {
-  font: 11.5px/1.45 var(--f-mono);
-}
-
+/* A value with a button next to it, as the kill switch */
 .facts .with-btn {
   display: flex;
-  align-items: flex-start;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
 }
 
 .facts .with-btn > :first-child {
   flex: 1;
   min-width: 0;
-}
-
-.facts .iconbtn {
-  width: 24px;
-  height: 22px;
-  margin-top: -2px;
 }
 
 /* The log */
@@ -1705,76 +1640,6 @@ select.field {
 
 .tt .m-ring {
   stroke: var(--ring);
-}
-
-.mark.inl {
-  display: inline-block;
-  vertical-align: -2px;
-  margin-right: 3px;
-}
-
-/* This machine, at the end of the peers */
-
-.me {
-  margin: 4px 12px 16px;
-  padding: 10px 12px 6px;
-  border-radius: 6px;
-  background: var(--sunk);
-}
-
-.me-h {
-  display: flex;
-  align-items: center;
-  margin-bottom: 2px;
-}
-
-.me-h h3 {
-  flex: 1;
-  font: 700 14.5px/1.2 var(--f-sign);
-}
-
-.me-h .btn {
-  margin-right: -6px;
-}
-
-.me-facts {
-  margin: 0;
-  display: grid;
-  grid-template-columns: 84px 1fr;
-  align-items: center;
-  font-size: 12.5px;
-}
-
-.me-facts dt,
-.me-facts dd {
-  margin: 0;
-  min-height: 30px;
-  display: flex;
-  align-items: center;
-  border-top: 1px solid var(--line);
-}
-
-.me-facts dt:first-of-type,
-.me-facts dt:first-of-type + dd {
-  border-top: 0;
-}
-
-.me-facts dt {
-  color: var(--ink-2);
-}
-
-.me-facts .sign {
-  font: 600 14px/1.2 var(--f-sign);
-}
-
-.me-facts .with-btn {
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.me-facts code {
-  font: 11.5px var(--f-mono);
-  color: var(--ink-2);
 }
 
 /* ---------- The program: the sign is the title bar of the flyout ---------- */

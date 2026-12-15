@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/svc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/svc"
 )
 
 // The local commands: they need no service, and ask none.
@@ -168,10 +168,8 @@ func TestTheWindowRunsALocalCommandToo(t *testing.T) {
 // task of the machine is touched.
 func TestParseReadsACommandAndRunsNothing(t *testing.T) {
 	calls := standInForTheLocalCommands(t, false, nil)
-	peerKey := strings.Repeat("A", 43) + "="
 	for _, args := range [][]string{
-		{"status"}, {"status", "-json"}, {"key"}, {"conns"}, {"up"}, {"down"},
-		{"peer", "list"}, {"peer", "add", peerKey, "10.10.0.7"}, {"peer", "remove", peerKey},
+		{"status"}, {"status", "-json"}, {"conns"}, {"up"}, {"down"},
 		{"allow", "list"}, {"allow", "add", "10.10.0.0/24"}, {"deny", "remove", "10.10.0.9"},
 		{"kill-switch"}, {"kill-switch", "on"}, {"kill-switch", "off"},
 		{"cx", "list"}, {"cx", "files"}, {"cx", "logs", "relay"},

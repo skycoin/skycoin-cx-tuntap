@@ -22,20 +22,33 @@ import (
 
 // The words that an instance may name in "control".
 const (
-	// ControlStatus: the program may read the status, the peers and the
-	// two lists.
+	// ControlStatus: the program may read the status and the two lists.
 	ControlStatus = "status"
 	// ControlLists: the program may change the allow list and the deny
 	// list.
 	ControlLists = "lists"
-	// ControlPeers: the program may add and remove peers.
-	ControlPeers = "peers"
 	// ControlTunnel: the program may bring the tunnel up and down.
 	ControlTunnel = "tunnel"
+	// ControlDecide: the program decides of every connection that the
+	// lists do not name (M-Fixing, part 3, section 4.3). One instance
+	// that has it runs at a time.
+	ControlDecide = "decide"
+	// ControlForward: the program that decides may answer "forward
+	// <address> <port>" (M-Fixing, part 4, section 5.2). Requires decide.
+	ControlForward = "forward"
+	// ControlProcess: the program that decides may answer "process <own
+	// port>" (M-Fixing, part 4, section 5.1). Requires decide.
+	ControlProcess = "process"
+	// ControlPorts: the program may open, close and list ports at the
+	// address of tuntap (M-Fixing, part 4, section 5.3). Needs no decide.
+	ControlPorts = "ports"
 )
 
 // controlWords are the words, in the order in which they are said.
-var controlWords = []string{ControlStatus, ControlLists, ControlPeers, ControlTunnel}
+var controlWords = []string{
+	ControlStatus, ControlLists, ControlTunnel, ControlDecide,
+	ControlForward, ControlProcess, ControlPorts,
+}
 
 // The limits of the commands.
 const (
@@ -63,6 +76,9 @@ const (
 type Command struct {
 	// Instance is the name of the instance that asked.
 	Instance string
+	// ProcID identifies the running process of the instance that asked, so
+	// what it opens is tied to that process alone and closes when it ends.
+	ProcID uint64
 	// May are the words of the control of the instance: what it may ask.
 	May []string
 	// Text is the command, without the prefix: plain text of at most
@@ -88,6 +104,7 @@ const (
 // (serve).
 type asker struct {
 	name     string
+	procID   uint64
 	may      []string
 	in       *input
 	commands chan string
@@ -103,8 +120,8 @@ type asker struct {
 	saidAt  time.Time
 }
 
-func newAsker(name string, may []string, in *input, logf func(string, ...any)) *asker {
-	return &asker{name: name, may: may, in: in, logf: logf,
+func newAsker(name string, procID uint64, may []string, in *input, logf func(string, ...any)) *asker {
+	return &asker{name: name, procID: procID, may: may, in: in, logf: logf,
 		commands: make(chan string, commandsWaiting),
 		tokens:   commandsAtOnce, last: time.Now()}
 }
@@ -184,7 +201,7 @@ func (m *Manager) serve(a *asker) {
 			}
 			answer := answerNoControl
 			if m.opts.Control != nil {
-				answer = m.opts.Control(Command{Instance: a.name, May: a.may, Text: command})
+				answer = m.opts.Control(Command{Instance: a.name, ProcID: a.procID, May: a.may, Text: command})
 			}
 			if !validAnswer(answer) {
 				m.log.Printf("cx %s: the answer to %q was no line of at most %d bytes "+
@@ -221,13 +238,16 @@ func short(answer string) string {
 // asks is the writer that the output of a process goes through when its
 // instance has a control. Every byte goes on to the log of the instance
 // as it is. Each whole line that begins with the prefix is a command
-// besides.
+// besides, or an answer of the one that decides (ask.go).
 //
 // One goroutine writes here: the one that copies the output of the
 // process.
 type asks struct {
 	log   io.Writer
 	asker *asker
+	// answers takes the answers of the program, for the instance that
+	// decides. It is never nil when asker is not.
+	answers *answering
 	// line is the line that is not whole yet, as far as it may be a
 	// command: no more than the prefix and the longest command.
 	line []byte
@@ -259,7 +279,9 @@ func (w *asks) Write(p []byte) (int, error) {
 }
 
 // whole is called at the end of a line: a line that began with the prefix
-// is given on as a command.
+// is a command, or an answer of the one that decides. An answer does not
+// go through the queue of the commands, which takes ten a second: it goes
+// to who waits for its number (section 4.4).
 func (w *asks) whole() {
 	line, skip, long := w.line, w.skip, w.long
 	w.line, w.skip, w.long = w.line[:0], false, false
@@ -267,5 +289,19 @@ func (w *asks) whole() {
 		return
 	}
 	command := strings.TrimSuffix(string(line[len(CommandPrefix):]), "\r")
-	w.asker.asked(command, long || len(command) > MaxCommand)
+	tooLong := long || len(command) > MaxCommand
+	if rest, is := strings.CutPrefix(command, answerWord); is {
+		// "answer <number> <place> ..." (section 4.4). A number that
+		// cannot be read is an answer for none.
+		word, rest2, _ := strings.Cut(rest, " ")
+		number, err := strconv.ParseUint(word, 10, 64)
+		if err != nil {
+			w.answers.unknown(time.Now(),
+				"error answer "+strconv.Quote(word)+" is no number")
+			return
+		}
+		w.answers.got(number, rest2, tooLong)
+		return
+	}
+	w.asker.asked(command, tooLong)
 }

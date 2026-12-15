@@ -82,14 +82,9 @@ func TestPrivateFolderIsMadeAndKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Everything that the server makes is protected: the folder, the
-	// config, the private key and the log.
+	// config and the log.
 	c := DefaultConfig()
 	if err := s.Save(c); err != nil {
-		t.Fatal(err)
-	}
-	// The private key (M2) has the strictest protection there is: the
-	// same as the config, SYSTEM and Administrators and nobody else.
-	if _, err := s.Private(); err != nil {
 		t.Fatal(err)
 	}
 	lg, err := s.OpenLog()
@@ -104,10 +99,9 @@ func TestPrivateFolderIsMadeAndKept(t *testing.T) {
 	}
 
 	for path, sddl := range map[string]string{
-		dir:                                dirSDDL,
-		filepath.Join(dir, ConfigFile):     fileSDDL,
-		filepath.Join(dir, PrivateKeyFile): fileSDDL,
-		filepath.Join(dir, LogFile):        fileSDDL,
+		dir:                            dirSDDL,
+		filepath.Join(dir, ConfigFile): fileSDDL,
+		filepath.Join(dir, LogFile):    fileSDDL,
 	} {
 		h, err := openItem(path, strings.EqualFold(path, dir))
 		if err != nil {

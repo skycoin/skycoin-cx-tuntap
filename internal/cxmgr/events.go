@@ -25,8 +25,6 @@ import (
 const (
 	// EventTunnel: the tunnel came up, or went down.
 	EventTunnel = "tunnel"
-	// EventPeers: a peer came online, or went offline.
-	EventPeers = "peers"
 	// EventConns: a connection was first seen, or left the table.
 	EventConns = "conns"
 )
@@ -37,17 +35,22 @@ const (
 	MaxLine = 512
 	// queueLines is how many events wait for a process at the most.
 	queueLines = 256
+	// queueQuestions is how many questions wait to be written to a
+	// process, at the most (M-Fixing, part 3, section 4.4). The answers
+	// to commands go first, then the questions, then the events. When the
+	// queue is full, the connection that asked gets the default at once,
+	// and it is not counted as a lost event.
+	queueQuestions = 64
 	// lostLine begins the line that says how many lines were lost.
 	lostLine = "event lost "
 )
 
 // eventKinds are the kinds, in the order in which they are said.
-var eventKinds = []string{EventTunnel, EventPeers, EventConns}
+var eventKinds = []string{EventTunnel, EventConns}
 
 // Event is one line for the processes that are told of its kind.
 type Event struct {
-	// Kind is the kind of the event: EventTunnel, EventPeers or
-	// EventConns.
+	// Kind is the kind of the event: EventTunnel or EventConns.
 	Kind string
 	// Line is what the process reads, without the end of the line: plain
 	// text of at most MaxLine bytes.
@@ -67,13 +70,15 @@ func validLine(line string) bool {
 // input is what a process is still to be told on its standard input:
 // the lines that wait, and how many did not fit. The events have a queue
 // and the answers to what the process asked (control.go) have another, so
-// that many events do not keep an answer waiting.
+// that many events do not keep an answer waiting. The questions of the
+// one that decides (ask.go) have one between the two.
 type input struct {
 	mu sync.Mutex
-	// events and answers have the lines that wait. Only tell takes from
-	// them.
-	events  chan string
-	answers chan string
+	// events, questions and answers have the lines that wait. Only tell
+	// takes from them.
+	events    chan string
+	questions chan string
+	answers   chan string
 	// lost counts the lines that did not fit since the last one that did.
 	lost uint64
 	// over says that the process is told nothing more: it ended, or its
@@ -84,9 +89,10 @@ type input struct {
 
 func newInput() *input {
 	return &input{
-		events:  make(chan string, queueLines),
-		answers: make(chan string, answerLines),
-		done:    make(chan struct{}),
+		events:    make(chan string, queueLines),
+		questions: make(chan string, queueQuestions),
+		answers:   make(chan string, answerLines),
+		done:      make(chan struct{}),
 	}
 }
 
@@ -94,6 +100,24 @@ func newInput() *input {
 // answer in its own. Neither ever waits.
 func (in *input) event(line string)  { in.put(in.events, line) }
 func (in *input) answer(line string) { in.put(in.answers, line) }
+
+// question puts the line of a question in its queue, and says whether it
+// fits. A question is no event: what does not fit is not counted as a
+// lost one, and the connection that asked gets the default at once
+// (section 4.4).
+func (in *input) question(line string) bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if in.over {
+		return false
+	}
+	select {
+	case in.questions <- line:
+		return true
+	default:
+		return false
+	}
+}
 
 // put puts line in the queue, and never waits. When the queue is full the
 // line is dropped and counted; the count goes in front of the next line
@@ -133,10 +157,10 @@ func (in *input) end() {
 }
 
 // tell writes the lines that wait to the input of the process, one after
-// another, an answer before an event. It is the one goroutine that writes
-// there. It ends when the process ended (ended says so), or when a line
-// cannot be written: the input is closed then, at a stop, or the process
-// is gone.
+// another: an answer before a question, and a question before an event
+// (section 4.4). It is the one goroutine that writes there. It ends when
+// the process ended (ended says so), or when a line cannot be written:
+// the input is closed then, at a stop, or the process is gone.
 //
 // A program that does not read keeps this goroutine in its write. The
 // close of the input ends that, and so does the end of the process; the
@@ -150,10 +174,15 @@ func (m *Manager) tell(proc *process) {
 		case line = <-in.answers:
 		default:
 			select {
-			case <-in.done:
-				return
-			case line = <-in.answers:
-			case line = <-in.events:
+			case line = <-in.questions:
+			default:
+				select {
+				case <-in.done:
+					return
+				case line = <-in.answers:
+				case line = <-in.questions:
+				case line = <-in.events:
+				}
 			}
 		}
 		if _, err := io.WriteString(proc.stdin, line+"\n"); err != nil {
@@ -166,7 +195,7 @@ func (m *Manager) tell(proc *process) {
 }
 
 // EventKinds are the kinds of events that a process which runs now is
-// told of, in the order tunnel, peers, conns. None when no such process
+// told of, in the order tunnel, conns. None when no such process
 // runs: the engine looks at nothing then.
 func (m *Manager) EventKinds() []string {
 	m.mu.Lock()

@@ -9,7 +9,8 @@ import (
 	"net"
 
 	"golang.org/x/sys/windows"
-	"golang.zx2c4.com/wireguard/ipc/namedpipe"
+
+	"github.com/skycoin/skycoin-cx-tuntap/internal/ipc/namedpipe"
 )
 
 // The named pipe of the server.

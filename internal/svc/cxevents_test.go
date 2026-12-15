@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/cxmgr"
-	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // Use 3 of CX (docs/design/CX-and-the-tunnel.md, section 4): a CX program
@@ -14,8 +14,8 @@ import (
 // os.InputLineRead of cx, and the process is one of the manager: on
 // Windows it has the account of CX (S4-01).
 
-// cxKinds are the three kinds of events.
-var cxKinds = []string{cxmgr.EventTunnel, cxmgr.EventPeers, cxmgr.EventConns}
+// cxKinds are the two kinds of events.
+var cxKinds = []string{cxmgr.EventTunnel, cxmgr.EventConns}
 
 // withEvents names the events that the instance is told of.
 func withEvents(kinds ...string) func(*state.CXInstance) {
@@ -31,21 +31,19 @@ func TestACXProgramReadsTheEventsItIsTold(t *testing.T) {
 
 	ct.m.Events(cxKinds, []cxmgr.Event{
 		{Kind: cxmgr.EventTunnel, Line: "event tunnel up"},
-		{Kind: cxmgr.EventPeers, Line: "event peer online 10.10.0.2"},
 	}, nil)
 	ct.printed("watch", "1: event tunnel up")
-	ct.printed("watch", "2: event peer online 10.10.0.2")
 
-	conn := "event conn open allow in tcp 10.10.0.2 51691 10.10.0.1 7007"
+	conn := "event conn open allow in tcp 10.10.0.2 51691 104.20.23.154 443"
 	ct.m.Events(cxKinds, nil, []cxmgr.Event{{Kind: cxmgr.EventConns, Line: conn}})
-	ct.printed("watch", "3: "+conn)
+	ct.printed("watch", "2: "+conn)
 
 	// The stop closes the input. The program reads that, and ends by
 	// itself: it is not killed.
 	if st := ct.stop("watch"); st.State != cxmgr.StateStopped || st.Error != nil {
 		t.Errorf("after the stop the instance is %+v", st)
 	}
-	ct.printed("watch", "the input ended after 3 lines")
+	ct.printed("watch", "the input ended after 2 lines")
 	noProcessLeft(t, pid)
 }
 

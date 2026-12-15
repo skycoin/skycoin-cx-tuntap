@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// TestTheNetworksOfIPv6ThatTheRoutesReach: of the routes of a machine, a
-// hub is given the networks of IPv6 that the machine has a way to. The
+// TestTheNetworksOfIPv6ThatTheRoutesReach: of the routes of a machine, the
+// stack is given the networks of IPv6 that the machine has a way to. The
 // route to everything, a route for the machine itself, a route of an
 // interface that is down and a route of IPv4 are not among them, and a
 // network with two routes is there once.

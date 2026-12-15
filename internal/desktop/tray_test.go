@@ -3,27 +3,19 @@ package desktop
 import (
 	"slices"
 	"testing"
-	"time"
 
-	"github.com/skycoin/tuntap/internal/api"
-	"github.com/skycoin/tuntap/internal/sign"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/sign"
 )
 
 // What the tray says of the tunnel: the title of its menu, the one thing
 // to do from there, and the icon.
 
-// trayWorld is a world as the service gives it when the tunnel is up: a
-// client with its hub, heard a moment ago.
+// trayWorld is a world as the service gives it when the tunnel is up.
 func trayWorld() world {
 	return world{
 		Status: statusOf(api.Status{
 			Version: "1.2.3", State: api.StateUp, Address: "10.10.0.2",
-			Role: "client", PublicKey: ownKey,
-			Peers: []api.PeerStatus{{
-				PublicKey: hubKey, Address: "10.10.0.1",
-				LastHandshake: time.Now().UTC().Add(-20 * time.Second).
-					Format(time.RFC3339),
-			}},
 		}),
 		CX: []cx{{Name: "worker", State: api.CXStateRunning}, {Name: "ticker", State: "exited"}},
 	}
@@ -31,26 +23,18 @@ func trayWorld() world {
 
 // TestTheTraySaysWhatTheTunnelIs: for every state of the tunnel, the
 // menu of the tray has the title, the one thing to do from there with
-// the command that does it, and the icon has the state. A hub is not
-// taken down from the tray, and nothing is asked of a service that is
-// not there but to start it.
+// the command that does it, and the icon has the state. Nothing is
+// asked of a service that is not there but to start it.
 func TestTheTraySaysWhatTheTunnelIs(t *testing.T) {
 	up := trayWorld()
 	busy := trayWorld()
 	busy.Status.Busy = true
-	hub := trayWorld()
-	hub.Status.Role = "hub"
-	hub.Status.Peers = append(hub.Status.Peers, peer{
-		PublicKey: ownKey, Address: "10.10.0.3",
-		LastHandshake: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC).UnixMilli()})
-	lonely := trayWorld()
-	lonely.Status.Peers = nil
 	down := trayWorld()
 	down.Status.State = api.StateDown
 	failed := trayWorld()
 	failed.Status.State, failed.Status.Error = api.StateDown, "wintun.dll was not found"
 	badconfig := failed
-	badconfig.Status.Role, badconfig.Badconfig = "", true
+	badconfig.Badconfig = true
 
 	for _, test := range []struct {
 		what             string
@@ -70,11 +54,7 @@ func TestTheTraySaysWhatTheTunnelIs(t *testing.T) {
 		{"config.json has an error", badconfig, "config.json has an error", "", "", nil, sign.Failed},
 		{"the adapter could not come up", failed, "The adapter could not come up", "",
 			"Try again", []string{"up"}, sign.Failed},
-		{"a client is up", up, "tuntap is up", "10.10.0.2, hub 10.10.0.1", "Take down",
-			[]string{"down"}, sign.Up},
-		{"a hub is up", hub, "tuntap is up", "10.10.0.2, 1 of 2 clients heard", "", nil, sign.Up},
-		{"up without a peer", lonely, "tuntap is up", "10.10.0.2", "Take down",
-			[]string{"down"}, sign.Up},
+		{"up", up, "tuntap is up", "10.10.0.2", "Take down", []string{"down"}, sign.Up},
 		{"down", down, "tuntap is down", "10.10.0.2", "Bring up", []string{"up"}, sign.Down},
 	} {
 		title, sub, main, arg := trayTexts(&test.w)
@@ -86,20 +66,6 @@ func TestTheTraySaysWhatTheTunnelIs(t *testing.T) {
 		if trayOf(test.w) != test.icon {
 			t.Errorf("%s: the icon is %v, want %v", test.what, trayOf(test.w), test.icon)
 		}
-	}
-}
-
-// TestHeardCountsThePeersOfTheLastThreeMinutes.
-func TestHeardCountsThePeersOfTheLastThreeMinutes(t *testing.T) {
-	w := trayWorld()
-	w.Status.Peers = []peer{
-		{PublicKey: "a", LastHandshake: time.Now().Add(-3*time.Minute + 5*time.Second).UnixMilli()},
-		{PublicKey: "b", LastHandshake: time.Now().Add(-3*time.Minute - time.Second).UnixMilli()},
-		{PublicKey: "c"}, // never heard
-		{PublicKey: "d", LastHandshake: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC).UnixMilli()},
-	}
-	if got := heard(&w); got != 1 {
-		t.Errorf("heard says %d, want 1", got)
 	}
 }
 

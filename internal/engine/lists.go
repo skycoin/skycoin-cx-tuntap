@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/api"
-	"github.com/skycoin/tuntap/internal/filter"
-	"github.com/skycoin/tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/filter"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // AddRule gives a rule to one list, the allow list or the deny list
@@ -73,8 +73,8 @@ func (e *Engine) changeRule(ctx context.Context, list api.List, text string,
 	// While the adapter is up, the filter has the lists it was made with,
 	// and those are what "allow list" says and what decides that a rule is
 	// there. While it is down there is no filter, and the file decides.
-	_, flt, cfg, tr := e.parts()
-	live := flt != nil && !stopped(tr)
+	_, flt, cfg, stack := e.parts()
+	live := flt != nil && !stopped(stack)
 	applied := cfg.Filter
 	decides := inFile.Filter
 	if live {
@@ -119,6 +119,11 @@ func (e *Engine) changeRule(ctx context.Context, list api.List, text string,
 	if live {
 		e.log.Printf("%s %s: the rule %s is %s in the filter and in config.json",
 			list, verb, rule, said)
+		// The open connections are asked of the lists again (M-Fixing,
+		// section 4.1): what the deny list names now is closed, and what
+		// the allow list had accepted, and that no rule names any more,
+		// is closed too.
+		e.reask()
 	} else {
 		e.log.Printf("%s %s: the rule %s is %s in config.json; the adapter is "+
 			"down, and the filter gets it at the next \"up\"", list, verb, rule, said)
@@ -152,6 +157,12 @@ func (e *Engine) Conns() []api.Conn {
 			DstPort:   c.DstPort,
 			Fragment:  c.Fragment,
 			ICMP:      c.ICMPText(),
+			// By is who decided (M-Fixing, section 4.6): the allow list,
+			// the deny list, the default, or the name of the instance.
+			// To is where a forwarded, processed or open-port connection
+			// went (part 4).
+			By:        c.By,
+			To:        c.To,
 			FirstSeen: c.FirstSeen.UTC().Format(time.RFC3339),
 			LastSeen:  c.LastSeen.UTC().Format(time.RFC3339),
 			Packets:   c.Packets,
@@ -226,7 +237,7 @@ func withRule(f state.Filter, list api.List, rule state.Rule, add bool) state.Fi
 		rules = slices.DeleteFunc(rules, func(r state.Rule) bool { return r == rule })
 	}
 	slices.SortFunc(rules, func(a, b state.Rule) int {
-		return filter.Compare(a.Prefix(), b.Prefix())
+		return filter.Compare(filter.Rule(a), filter.Rule(b))
 	})
 	*target = rules
 	return f

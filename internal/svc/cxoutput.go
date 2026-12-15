@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 )
 
 // cxOutputGrace is how long the output of a process is waited for after

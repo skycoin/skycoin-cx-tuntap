@@ -12,12 +12,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/skycoin/tuntap/internal/api"
-	"github.com/skycoin/tuntap/internal/cli"
-	"github.com/skycoin/tuntap/internal/cxmgr"
-	"github.com/skycoin/tuntap/internal/ipc"
-	"github.com/skycoin/tuntap/internal/sign"
-	"github.com/skycoin/tuntap/internal/version"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cli"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/ipc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/sign"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/version"
 )
 
 // The bridge between the page and the service (docs/design/
@@ -74,7 +74,7 @@ const (
 // Call of pageBridge, and not of Bridge: Wails binds every exported method
 // of the type it is given, so the page is given pageBridge, which has that
 // one method.
-const BridgeName = "github.com/skycoin/tuntap/internal/desktop.pageBridge.Call"
+const BridgeName = "github.com/skycoin/skycoin-cx-tuntap/internal/desktop.pageBridge.Call"
 
 // Hooks is what the program does outside the service. The app gives the
 // real ones (app_windows.go); a test gives fakes.
@@ -509,12 +509,12 @@ func changes(argv []string) bool {
 		return false
 	}
 	switch argv[0] {
-	case "status", "key", "version", "help", "conns",
+	case "status", "version", "help", "conns",
 		"-h", "--help", "-v", "--version":
 		return false
-	case "peer", "allow", "deny":
+	case "allow", "deny":
 		return len(argv) < 2 || argv[1] != "list"
-	case "kill-switch", "sign-in":
+	case "kill-switch", "capture", "sign-in":
 		return len(argv) > 1 // alone it only says whether it is on
 	case "cx":
 		return len(argv) < 2 ||
@@ -605,7 +605,7 @@ func (w watch) check() error {
 
 // world is what the window shows, in the shape of the design of the
 // window (new-app-ui/data.js): the fields of the API, with the times in
-// milliseconds since 1970. The private key is nowhere in it.
+// milliseconds since 1970.
 type world struct {
 	Status *status             `json:"status"`
 	Conns  []conn              `json:"conns"`
@@ -639,52 +639,31 @@ type failure struct {
 	Text string `json:"text"`
 }
 
-// status, peer, filter, conn, cx and cxExit are what the API sends, with
-// the times in milliseconds since 1970, and 0 when there was none.
+// status, filter, conn, cx and cxExit are what the API sends, with the
+// times in milliseconds since 1970, and 0 when there was none.
 type status struct {
 	Version string `json:"version"`
 	State   string `json:"state"`
 	Busy    bool   `json:"busy"`
 	Adapter string `json:"adapter"`
-	// Address is the address of this machine in the tunnel; Address6 or
+	// Address is the address of this machine on the adapter; Address6 or
 	// Address4 its second address when it has one (R6-02).
-	Address   string   `json:"address"`
-	Address6  string   `json:"address6,omitempty"`
-	Address4  string   `json:"address4,omitempty"`
-	Routes    []string `json:"routes"`
-	MTU       int      `json:"mtu"`
-	Error     string   `json:"error"`
-	Role      string   `json:"role"`
-	PublicKey string   `json:"public_key"`
-	UDPPort   int      `json:"udp_port"`
-	// Transport is "wireguard" or "ssh", and TCPPort the port that the
-	// transport on SSH listens on, on a hub.
-	Transport string `json:"transport"`
-	TCPPort   int    `json:"tcp_port"`
-	Peers     []peer `json:"peers"`
-	Filter    filter `json:"filter"`
-	Warning   string `json:"warning"`
-	// What full-tunnel mode adds (M6).
-	FullTunnel bool     `json:"full_tunnel"`
+	Address  string   `json:"address"`
+	Address6 string   `json:"address6,omitempty"`
+	Address4 string   `json:"address4,omitempty"`
+	Routes   []string `json:"routes"`
+	MTU      int      `json:"mtu"`
+	Error    string   `json:"error"`
+	Filter   filter   `json:"filter"`
+	Warning  string   `json:"warning"`
+	// The capture of the traffic of the machine (M-Fixing, part 5), and
+	// the instance that decides of the connections.
+	Capture    bool     `json:"capture"`
+	Decider    string   `json:"decider,omitempty"`
 	KillSwitch bool     `json:"kill_switch"`
 	DNS        []string `json:"dns"`
 	Lock       bool     `json:"lock"`
 	LockError  string   `json:"lock_error,omitempty"`
-}
-
-type peer struct {
-	PublicKey     string `json:"public_key"`
-	Address       string `json:"address"`
-	Address6      string `json:"address6,omitempty"`
-	Address4      string `json:"address4,omitempty"`
-	Endpoint      string `json:"endpoint"`
-	LastHandshake int64  `json:"last_handshake"`
-	TxBytes       uint64 `json:"tx_bytes"`
-	RxBytes       uint64 `json:"rx_bytes"`
-	// Online and Use are as the API gives them: whether the peer is there
-	// now and, on a hub, what the lists say of this client (S6-05).
-	Online bool          `json:"online"`
-	Use    []api.PeerUse `json:"use,omitempty"`
 }
 
 type filter struct {
@@ -694,7 +673,13 @@ type filter struct {
 }
 
 type conn struct {
-	Verdict   string `json:"verdict"`
+	Verdict string `json:"verdict"`
+	// By is who decided of the connection, when somebody did (M-Fixing,
+	// part 3): the allow list, the deny list, the default, or the name of
+	// the instance. To is where a forwarded or processed connection went
+	// (part 4). The page says more of them with part 5.
+	By        string `json:"by,omitempty"`
+	To        string `json:"to,omitempty"`
 	Direction string `json:"direction"`
 	Protocol  string `json:"protocol"`
 	Src       string `json:"src"`
@@ -717,12 +702,15 @@ type cx struct {
 	Memory    uint64   `json:"memory"`
 	Enable    []string `json:"enable"`
 	// What the instance may do for as long as its program runs: the kinds
-	// of events it is told, the words of what it may ask of tuntap, and
-	// the peers that may start and stop it from their machine ("any" for
-	// every peer). The page prints them under the program (CXT-01).
-	Events    []string `json:"events"`
-	Control   []string `json:"control"`
-	Remote    []string `json:"remote"`
+	// of events it is told, and the words of what it may ask of tuntap.
+	// The page prints them under the program (CXT-01).
+	Events  []string `json:"events"`
+	Control []string `json:"control"`
+	// Ports are the ports the program has open at the address of tuntap,
+	// and Decides whether it decides of the connections now (M-Fixing,
+	// part 5).
+	Ports     []string `json:"ports"`
+	Decides   bool     `json:"decides"`
 	Run       bool     `json:"run,omitempty"`
 	State     string   `json:"state"`
 	PID       int      `json:"pid"`
@@ -764,7 +752,9 @@ func (b *Bridge) world(w watch) world {
 		return out
 	}
 	out.Status = statusOf(st)
-	out.Badconfig = st.Role == "" && st.Error != ""
+	// The default of the filter is empty only when config.json could not
+	// be read: then the status says what is wrong with it.
+	out.Badconfig = st.Filter.Default == "" && st.Error != ""
 	if instances, err := b.client.CXList(ctx); err != nil {
 		out.CXError = err.Error()
 	} else {
@@ -817,26 +807,17 @@ func failureOf(err error) *failure {
 func statusOf(st api.Status) *status {
 	out := &status{
 		Version: st.Version, State: st.State, Busy: st.Busy, Adapter: st.Adapter,
-		Address: st.Address, MTU: st.MTU, Error: st.Error, Role: st.Role,
+		Address: st.Address, MTU: st.MTU, Error: st.Error,
 		Address6: st.Address6, Address4: st.Address4,
-		PublicKey: st.PublicKey, UDPPort: st.UDPPort, Warning: st.Warning,
-		Transport: st.Transport, TCPPort: st.TCPPort,
-		Peers: []peer{}, Filter: filter{Default: st.Filter.Default},
+		Warning: st.Warning, Filter: filter{Default: st.Filter.Default},
 	}
-	out.FullTunnel, out.KillSwitch, out.Lock = st.FullTunnel, st.KillSwitch, st.Lock
+	out.Capture, out.Decider = st.Capture, st.Decider
+	out.KillSwitch, out.Lock = st.KillSwitch, st.Lock
 	out.LockError = st.LockError
 	out.Routes = listOrEmpty(st.Routes)
 	out.DNS = listOrEmpty(st.DNS)
 	out.Filter.Allow = listOrEmpty(st.Filter.Allow)
 	out.Filter.Deny = listOrEmpty(st.Filter.Deny)
-	for _, p := range st.Peers {
-		out.Peers = append(out.Peers, peer{
-			PublicKey: p.PublicKey, Address: p.Address, Endpoint: p.Endpoint,
-			Address6: p.Address6, Address4: p.Address4,
-			LastHandshake: millis(p.LastHandshake),
-			TxBytes:       p.TxBytes, RxBytes: p.RxBytes,
-			Online: p.Online, Use: p.Use})
-	}
 	return out
 }
 
@@ -854,7 +835,7 @@ func connsOf(conns []api.Conn) []conn {
 	out := make([]conn, 0, len(conns))
 	for _, c := range conns {
 		out = append(out, conn{
-			Verdict: c.Verdict, Direction: c.Direction, Protocol: c.Protocol,
+			Verdict: c.Verdict, By: c.By, To: c.To, Direction: c.Direction, Protocol: c.Protocol,
 			Src: c.Src, Dst: c.Dst, SrcPort: c.SrcPort, DstPort: c.DstPort,
 			ICMP: c.ICMP, FirstSeen: millis(c.FirstSeen), LastSeen: millis(c.LastSeen),
 			Packets: c.Packets, Bytes: c.Bytes})
@@ -870,7 +851,8 @@ func cxsOf(list []api.CXStatus) []cx {
 			Name: i.Name, File: i.File, Args: listOrEmpty(i.Args),
 			Autostart: i.Autostart, Restart: i.Restart, Memory: i.Memory,
 			Enable: listOrEmpty(i.Enable), Events: listOrEmpty(i.Events),
-			Control: listOrEmpty(i.Control), Remote: listOrEmpty(i.Remote),
+			Control: listOrEmpty(i.Control),
+			Ports:   listOrEmpty(i.Ports), Decides: i.Decides,
 			Run: i.Run, State: i.State, PID: i.PID,
 			Error: i.Error, Warning: i.Warning,
 			StartedAt: millis(i.StartedAt), EndedAt: millis(i.EndedAt),

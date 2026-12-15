@@ -61,3 +61,56 @@ third_party/wintun/0.14.1/LICENSE.txt | 0.14.1 | https://www.wintun.net/builds/w
 third_party/cx/v0.9.0-alpha2/amd64/cx.exe | v0.9.0-alpha2 | https://github.com/skycoin/skycoin-cx/releases/download/v0.9.0-alpha2/cx-v0.9.0-alpha2-windows-amd64.zip (bin/cx.exe) | 7c3af5f8221682570238e7857cac0a8fd8f0ef212ab343253b72d3dd8a8f87c4 | Licence of CX, in third_party/cx/v0.9.0-alpha2/LICENSE.txt
 third_party/cx/v0.9.0-alpha2/arm64/cx.exe | v0.9.0-alpha2 | https://github.com/skycoin/skycoin-cx/releases/download/v0.9.0-alpha2/cx-v0.9.0-alpha2-windows-arm64.zip (bin/cx.exe) | 9c810810435b529a7657e0bfa90b8955f227bfee11ebf6e12e461034cbaa9a45 | Licence of CX, in third_party/cx/v0.9.0-alpha2/LICENSE.txt
 third_party/cx/v0.9.0-alpha2/LICENSE.txt | v0.9.0-alpha2 | https://github.com/skycoin/skycoin-cx/releases/download/v0.9.0-alpha2/cx-v0.9.0-alpha2-windows-amd64.zip (LICENSE) | 1c45da506b0bc072f719fdfac8d943ccd6cf597bee2dbecc505ad4b4f71c4484 | Licence of CX: this is the licence text
+
+# Go code from others, in internal/
+#
+# These files are not under third_party/, for they are packages of the
+# program. They were taken over from two modules of the WireGuard project on
+# 2026-12-15, and none of them has the WireGuard protocol in it: they are the
+# library of the adapter, the named pipe of Windows, and the addresses and
+# the routes of Windows. Each file keeps its copyright line, and the licence
+# stands next to the files. The modules themselves are not in vendor/.
+#
+#   A  golang.zx2c4.com/wireguard v0.0.0-20261024220952-b3bc704ef0ee
+#   B  golang.zx2c4.com/wireguard/windows v1.1.1
+#
+# our file                                     | from | file there
+# internal/tun/checksum.go                     | A | tun/checksum.go
+# internal/tun/errors.go                       | A | tun/errors.go
+# internal/tun/offload_linux.go                | A | tun/offload_linux.go (1)
+# internal/tun/operateonfd.go                  | A | tun/operateonfd.go
+# internal/tun/tun.go                          | A | tun/tun.go
+# internal/tun/tun_darwin.go                   | A | tun/tun_darwin.go
+# internal/tun/tun_linux.go                    | A | tun/tun_linux.go (1)
+# internal/tun/tun_windows.go                  | A | tun/tun_windows.go
+# internal/tun/rwcancel/rwcancel.go            | A | rwcancel/rwcancel.go
+# internal/tun/tuntest/tuntest.go              | A | tun/tuntest/tuntest.go (2)
+# internal/ipc/namedpipe/file_windows.go       | A | ipc/namedpipe/file.go
+# internal/ipc/namedpipe/namedpipe_windows.go  | A | ipc/namedpipe/namedpipe.go
+# internal/netcfg/winipcfg/interface_change_handler_windows.go        | B | tunnel/winipcfg/interface_change_handler.go
+# internal/netcfg/winipcfg/luid_windows.go                            | B | tunnel/winipcfg/luid.go
+# internal/netcfg/winipcfg/route_change_handler_windows.go            | B | tunnel/winipcfg/route_change_handler.go
+# internal/netcfg/winipcfg/types_windows.go                           | B | tunnel/winipcfg/types.go
+# internal/netcfg/winipcfg/types_32_windows.go                        | B | tunnel/winipcfg/types_32.go
+# internal/netcfg/winipcfg/types_64_windows.go                        | B | tunnel/winipcfg/types_64.go
+# internal/netcfg/winipcfg/unicast_address_change_handler_windows.go  | B | tunnel/winipcfg/unicast_address_change_handler.go
+# internal/netcfg/winipcfg/winipcfg_windows.go                        | B | tunnel/winipcfg/winipcfg.go
+# internal/netcfg/winipcfg/zwinipcfg_windows.go                       | B | tunnel/winipcfg/zwinipcfg_windows.go
+#
+# The licences: MIT, in internal/tun/LICENSE (also for its folders rwcancel
+# and tuntest) and internal/netcfg/winipcfg/LICENSE; and for the two files of
+# internal/ipc/namedpipe the BSD licence with three clauses, of the Go
+# Authors and of Microsoft, as their headers say, in the LICENSE there.
+#
+# The names of the files changed where rule C1 asks for it (*_windows.go).
+# What changed in the files:
+#
+#   (1) The import of "conn" of module A is gone, and its constant
+#       conn.IdealBatchSize is idealBatchSize, which is ours
+#       (internal/tun/batch_linux.go, 128 as there). In tun_linux.go the
+#       import of "rwcancel" names our package, and stands where gofmt puts
+#       it.
+#   (2) The import of "tun" names our package.
+#
+# Nothing else changed. What vet and staticcheck say of the lines is in
+# tools/check/taken.go.

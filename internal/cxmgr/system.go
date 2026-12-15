@@ -1,6 +1,7 @@
 package cxmgr
 
 import (
+	"errors"
 	"io"
 	"os"
 	"strconv"
@@ -81,6 +82,26 @@ type Tree interface {
 	// example that it is in no job object, so that its limits are not
 	// set and what it started may outlive it. "" when all is as asked.
 	Problem() string
+}
+
+// ErrPortCheckUnsupported says that the system cannot check which process owns
+// a local port, so "process" and "port open" fail closed (M-Fixing, section 5.1).
+var ErrPortCheckUnsupported = errors.New("checking port ownership is not supported on this system")
+
+// PortOwner is an optional interface that a Tree may implement on systems that
+// can verify whether a local loopback listener, UDP socket or established TCP
+// peer belongs to the process tree (Windows job object; M-Fixing, section 5.1).
+// Where a Tree does not implement PortOwner, the manager refuses the port.
+type PortOwner interface {
+	// OwnsListener reports whether 127.0.0.1:<port> for proto ("tcp" or "udp")
+	// has at least one listener or socket, and every process bound to
+	// 127.0.0.1:<port> belongs to this tree. Wildcard listeners (0.0.0.0) are
+	// not accepted.
+	OwnsListener(proto string, port uint16) (bool, error)
+	// OwnsTCPPeer reports whether the established loopback TCP socket on the
+	// peer side (local 127.0.0.1:<ownPort>, remote 127.0.0.1:<clientPort>) is
+	// owned by a process of this tree.
+	OwnsTCPPeer(ownPort, clientPort uint16) (bool, error)
 }
 
 // System starts the processes of the instances as the system needs it, and

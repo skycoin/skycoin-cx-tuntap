@@ -23,10 +23,10 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/skycoin/tuntap/internal/cli"
-	"github.com/skycoin/tuntap/internal/desktop"
-	"github.com/skycoin/tuntap/internal/server"
-	"github.com/skycoin/tuntap/internal/version"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cli"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/desktop"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/server"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/version"
 )
 
 // Name is the name of the program.
@@ -143,7 +143,7 @@ func usage(w io.Writer) {
 
 %s is the window of tuntap, in the tray. A double-click starts it: Windows
 asks once for the rights of an administrator, and the icon of tuntap is in
-the tray. A click opens the window: the sign of the tunnel, the peers, the
+the tray. A click opens the window: whether the adapter is up, the
 lists, the traffic and the CX programs. Under its tabs is the command line,
 with every command below.
 

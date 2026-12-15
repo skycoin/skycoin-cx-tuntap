@@ -276,9 +276,10 @@ func TestATableWithNothingSaysAnEmptyList(t *testing.T) {
 	}
 }
 
-// TestTheTableFromManyGoroutines: the adapter is read and written by two
-// goroutines of WireGuard, and the table is asked for meanwhile. With the
-// race detector, nothing may be seen twice.
+// TestTheTableFromManyGoroutines: the adapter is read and written from
+// more than one goroutine, as the stack behind the adapter does, and the
+// table is asked for meanwhile. With the race detector, nothing may be
+// seen twice.
 func TestTheTableFromManyGoroutines(t *testing.T) {
 	tbl := smallTable(200, time.Minute)
 	var wg sync.WaitGroup
@@ -331,6 +332,33 @@ func TestTheTableFromManyGoroutines(t *testing.T) {
 		if n != 1 {
 			t.Errorf("a connection (%v) has %d entries", k, n)
 		}
+	}
+}
+
+// TestDecidedICMPCountsRequestsAndReplies: an ICMP connection is decided
+// once (without an ICMP type), and both outbound echo requests and inbound
+// echo replies after the verdict count into that single entry (R-Fixing-16).
+func TestDecidedICMPCountsRequestsAndReplies(t *testing.T) {
+	tbl := smallTable(10, time.Minute)
+	k := connKey2{proto: protoICMP, src: addr(src4), dst: addr(dst4)}
+	tbl.decided(k, true, "decide", "", start)
+
+	req := parsed(t, ping(dst4, src4))
+	tbl.counted(&req, Out, start.Add(time.Second))
+	rep := parsed(t, ip4(dst4, src4, protoICMP, icmp4(icmpEchoReply, 0, 1, 1)))
+	tbl.counted(&rep, In, start.Add(2*time.Second))
+
+	conns := tbl.conns(start.Add(3 * time.Second))
+	if len(conns) != 1 {
+		t.Fatalf("the table has %d entries; want 1", len(conns))
+	}
+	c := conns[0]
+	if c.Packets != 2 || c.Bytes != uint64(req.Length+rep.Length) {
+		t.Errorf("counted %d packets / %d bytes; want 2 / %d",
+			c.Packets, c.Bytes, req.Length+rep.Length)
+	}
+	if c.ICMPType != icmpEchoRequest {
+		t.Errorf("ICMPType is %d; want echo request (%d)", c.ICMPType, icmpEchoRequest)
 	}
 }
 

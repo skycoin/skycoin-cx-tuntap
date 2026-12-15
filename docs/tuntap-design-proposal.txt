@@ -1,12 +1,52 @@
 TUNTAP: DESIGN PROPOSAL AND OPTIONS
-Version 2, 2026-12-04
+Version 3, 2026-12-14
 
 
 ======================================================================
-0. WHAT CHANGED SINCE VERSION 1
+0. WHAT CHANGED SINCE VERSION 1 AND 2
 ======================================================================
 
-Version 2 adds your answers of 2026-12-04:
+Version 3, 2026-12-14, adds the direction of the boss, who saw the
+first release on 2026-12-13 and wrote that it is not what he asked
+for. In his words, and read as five facts (the playbook, M-Fixing):
+
+  F1. tuntap is what captures the traffic of the machine: an adapter
+      (TUN) and the program behind it, on one machine. What goes into
+      the adapter comes to the program, and not to another machine.
+      It is no VPN.
+  F2. A CX program says what happens to what came in: accept, block,
+      process (the program takes it itself) or forward (it goes on,
+      to where it was going or to another place).
+  F3. A CX program handles connections: it can be the end of one.
+  F4. The filter, the control and the open ports are driven from CX.
+      The allow and deny lists of the CLI stay, as the first message
+      asks for them.
+  F5. WireGuard and SSH are no part of it, and not as an option
+      either.
+
+What this makes of version 2:
+
+  - The transport between machines (WireGuard, SSH) is taken out of
+    the program, with the hub, the clients, the peers and the keys of
+    the peers. Section 6 says "a separate, replaceable part"; it is
+    replaced by nothing: the adapter ends in the program. What section
+    6, 12 and the parts of the summary say of the tunnel is the
+    history of the design, not what the program does.
+  - The traffic of the machine is decided where the adapter ends: the
+    network stack that a hub had for its clients stands behind the
+    adapter of the machine itself, the lists are asked there, and a CX
+    program is asked once about each connection the lists do not
+    name, while its first packet waits.
+  - Section 9 (control of all system traffic) is as it is written:
+    the capture, the network lock and the kill switch are that, on one
+    machine, with no tunnel behind it.
+  - The cgo answer holds. The adapter is TUN only: TAP is a question
+    that stays open with the boss.
+
+Where the work stands is in tuntap-playbook.txt (M-Fixing) and
+docs/design/M-Fixing.md.
+
+Version 2 added your answers of 2026-12-04:
 
   - Platforms: Windows, macOS, Android, Linux, in this order.
     Version 1 assumed Linux first and had no Android.
@@ -390,7 +430,12 @@ Option C: HTTP on a localhost TCP port with a token
 Recommendation: Option A. In version 1 only administrators (root)
 may open the socket.
 
-Sketch of the CLI:
+Sketch of the CLI as this proposal wrote it on 2026-12-04 — a sketch of
+the design of that day, not of the program as it is. Version 3 (2026-12-14)
+takes the transport between machines out, and with it `peer`; the
+program today has one command, `tuntap`, with `capture`, `kill-switch`,
+`sign-in`, `service` and `install` beside what is sketched here
+(tuntap-playbook.txt, M-Fixing):
 
   tuntap-cli status
   tuntap-cli up | down
@@ -701,7 +746,7 @@ Linux
 13. BUILD ORDER
 ======================================================================
 
-The details, with tests and reviews for each step, are in
+The details, with the tests for each step, are in
 tuntap-playbook.txt.
 
   M0.  Repo and offline build.
@@ -716,10 +761,7 @@ tuntap-playbook.txt.
   M9.  Linux.
   M10. Hardening and release.
 
-Each milestone M<n> is followed by two review gates: R<n>, the tech
-and code review, and S<n>, the security review. The order is M0, R0,
-S0, M1, R1, S1, and so on. The short list of all steps is in
-steps.txt.
+The short list of all steps is in steps.txt.
 
 
 ======================================================================

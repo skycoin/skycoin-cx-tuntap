@@ -19,7 +19,7 @@ package main
 import (
 	"os"
 
-	"github.com/skycoin/tuntap/internal/program"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/program"
 )
 
 func main() {
