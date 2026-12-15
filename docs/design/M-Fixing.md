@@ -2061,3 +2061,105 @@ runs is gone on both.
 
 What the runs on the pair showed is in 12.1, of part 2 in 12.2, of part 6
 in 12.3, of part 3 in 12.4, and of part 4 in 12.5, of part 5 in 12.6.
+
+## 15. What the R-Fixing review found, and what was fixed (2026-12-15)
+
+The independent review of commit `20a2586` (docs/reviews/R-Fixing.md)
+said fail, with 18 findings. The code, test and document findings were
+fixed on `m-fixing`; the two gate blockers stay with the owner. What
+was done, by finding:
+
+- 01: the handoff of a TCP request to its connection is serialized. The
+  maker of the endpoint claims the request first (`claim`); `Cancel`
+  leaves the request to the maker from then on, and the maker completes
+  it once, however the handshake ends — a second `Complete` cannot
+  panic the stack. Test: TestTheListsCancelWhileTheHandshakeIsMade (50
+  rounds of cancel during the handshake).
+- 02: `netcfg.LocalRoutes` no longer reports under its own mutex: what
+  went wrong is collected and said after `l.mu` is free, so a failing
+  route cannot deadlock the refresh, and with it `capture off` or
+  `down`.
+- 03: the reader of a UDP flow ends with the relay (`flowDone`), also
+  where the relay never starts or leaves early; a queued datagram is
+  not sent after the flow was cancelled. Close cannot hang on it. Tests:
+  TestTheReaderOfARefusedFlowEnds, TestTheListsCancelWhileTheHandshake-
+  IsMade.
+- 04: the engine takes a timed-out question back from the CX manager
+  (`RetireQuestion`): what waits is bounded by what the engine still
+  waits for, and a late answer is one to a number that no question
+  waits for. Tests: TestARetiredQuestionIsNotWaitedFor (cxmgr), the
+  engine's own timeout tests.
+- 05: the engine publishes the filter before the stack is started, so
+  the first decision sees it; after the decision is registered, the
+  lists are read again — a deny added in the window, or an allow rule
+  taken away in it, closes the connection (reask cannot see one that is
+  not registered yet). A cancelled UDP flow sends nothing of what it
+  had kept. Tests: TestFilterVisibleBeforeStackStarts, TestDecideRe-
+  checksRemovedAllowAtHandoff, TestTheReaderOfARefusedFlowEnds.
+- 06: `enter` no longer counts a refusal: what is refused leaves no
+  place behind, and the flows of the stack recover after a busy moment.
+  Test: TestARefusedFlowLeavesNoPlaceBehind.
+- 07: the question of a ping is numbered by the allocator of the stack,
+  and not by the id of the wire — TCP, UDP and ping draw from one
+  sequence, and no question of one number replaces another. Test:
+  TestTheQuestionsAreNumberedByOneAllocator.
+- 08: a capture that cannot be put on is put back: the routes of the
+  adapter are applied again from the config of before, config.json says
+  them again, and the lock goes off when it was not on before — the
+  machine is not left locked or half-configured while status says
+  capture is off. A capture off that fails puts the routes of the
+  capture back on the adapter and watches the local networks again; a
+  lock that cannot follow the routes off is said, and not read as a
+  success. Tests: TestCaptureOnThatFailsPutsTheLockOff, TestCaptureOff-
+  ThatFailsStaysCaptured, TestCaptureOffWithTheLockStuckSaysSo.
+- 09: Close waits for the decision workers of TCP and ping (they are
+  counted with the workers), so no decision outlives the stack. Tests:
+  TestCloseWaitsForDecisionWorkers, and the tracked forwarder of TCP.
+- 12: the flaky answer test reads the written line with a select and a
+  time limit, and not the length of a channel the input goroutine may
+  have drained already.
+- 13: a body that turns something on or off must say the switch —
+  `{}`, `null` and `{"on": null}` are refused with 400 for the capture
+  and the kill switch. Test: TestCapturePathGoesThroughTheServer.
+- 14: a route that Windows took away is asked of the adapter and made
+  again; a delete that fails keeps the route in what was made, to try
+  again and to say so at Close, which also reports what unregistering
+  the callbacks left. The close of a UDP backend is reported where it
+  can say something (the rest is a close of a flow that is over).
+- 15: the documents and the words follow the program: BUILD.md has the
+  capture endpoint, the strict switch, the conns and CX contracts and
+  "versions 1 to 14"; the lists section says what is decided per
+  connection and what a list change closes; the tutorial stops one
+  decider before the next is started and takes the catch-all allow out
+  first; `conns` says `verdict (by)` and not the by in place of the
+  verdict; the window and the consent box say that the `tunnel` word
+  takes the adapter up and down; the sketch of the proposal is marked
+  as the design of 2026-12-04, with `tuntap-cli peer` of a day that is
+  gone.
+- 16: a request and its reply of ICMP count into the entry that was
+  decided (the key of a packet of ICMP says no type); the reset test
+  asserts sequence, acknowledgement and checksum; `ParseConfig` has a
+  fuzz target, and the read of version 12 has its fixture.
+- 17: the flows of UDP that came to an open port end when the process
+  ends (`ForgetUDPPort`), and the reply side of a process flow checks
+  the ownership of the port before it delivers — a port that changed
+  owner answers nothing more.
+- 18: `capture on` puts the route to everything of a family in only
+  when the adapter has an address of it: an adapter of IPv6 alone is
+  captured with ::/0 alone. Test: TestCaptureOnWithAnAdapterOfIPv6-
+  Alone.
+
+What was not fixed, and stays with the owner:
+
+- 10: the Windows acceptance runs of playbook lines 976 and 999 (a page
+  in a browser under capture with the correlated `conns` and the
+  capture outside; the leak check while locked; the forced kill of the
+  service with the kill switch on) need a person at the console of the
+  machine. They are the owner's, as they were.
+- 11: the gate of playbook line 1005 fails for `wireguard/conn` on
+  Linux, which the retained `tun` package imports there for
+  `IdealBatchSize`. The playbook line was written before that was
+  known; the owner decides between an approved amendment of the gate
+  (with CI checking the boundary) and a separately justified removal of
+  the dependency. R-Fixing is not ticked in steps.txt until both gates
+  are decided.

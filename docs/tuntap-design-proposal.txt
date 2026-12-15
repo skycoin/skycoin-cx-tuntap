@@ -430,7 +430,12 @@ Option C: HTTP on a localhost TCP port with a token
 Recommendation: Option A. In version 1 only administrators (root)
 may open the socket.
 
-Sketch of the CLI:
+Sketch of the CLI as this proposal wrote it on 2026-12-04 — a sketch of
+the design of that day, not of the program as it is. Version 3 (2026-12-14)
+takes the transport between machines out, and with it `peer`; the
+program today has one command, `tuntap`, with `capture`, `kill-switch`,
+`sign-in`, `service` and `install` beside what is sketched here
+(tuntap-playbook.txt, M-Fixing):
 
   tuntap-cli status
   tuntap-cli up | down

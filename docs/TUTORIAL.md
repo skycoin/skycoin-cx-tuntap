@@ -220,7 +220,7 @@ the capture changed in `config.json` is the routes: `capture off`
 takes the routes to everything out, and keeps the networks of the
 adapter.
 
-Manual: [The capture](BUILD.md#the-capture), [Full-tunnel mode and the kill switch](BUILD.md#full-tunnel-mode-and-the-kill-switch-m6).
+Manual: [The capture, and the kill switch](BUILD.md#the-capture-and-the-kill-switch-m6).
 
 ## 6. The window
 
@@ -262,7 +262,7 @@ away, whatever the switch says. `tuntap kill-switch off` works also
 when the service does not run: with the switch on and the server dead,
 nothing leaves the machine, and that is the way back.
 
-Manual: [Full-tunnel mode and the kill switch](BUILD.md#full-tunnel-mode-and-the-kill-switch-m6).
+Manual: [The capture, and the kill switch](BUILD.md#the-capture-and-the-kill-switch-m6).
 
 ## 8. A first CX program
 
@@ -317,8 +317,12 @@ list stands over it: what a rule of the deny list names is dropped
 whatever the program says.
 
 The example decides by the port at the other end: a ping, a name, and
-the ports 80 and 443 are accepted, everything else is blocked.
+the ports 80 and 443 are accepted, everything else is blocked. The
+decider is asked about what the lists do not name: if the catch-all
+allow of part 5 is still in the file, nothing is ever asked, so take it
+out first, unless the lists name something of their own.
 
+    tuntap allow remove 0.0.0.0/0
     tuntap cx run -control decide examples/decide.cx
     tuntap cx list
 
@@ -334,15 +338,17 @@ refused at once, and `tuntap conns` says who decided:
 
     tuntap conns
 
-    Verdict  Dir  Protocol  Source            Destination              First seen  Last seen  Packets  Bytes
-    decide   out  tcp       10.10.0.2:52970   104.20.23.154:443        1s ago      now        10       837 B
-    default  out  tcp       10.10.0.2:53000   192.0.2.9:25             4s ago      2s ago     6        312 B
+    Verdict         Dir  Protocol  Source            Destination              First seen  Last seen  Packets  Bytes
+    allow (decide)  out  tcp       10.10.0.2:52970   104.20.23.154:443        1s ago      now        10       837 B
+    deny (default)  out  tcp       10.10.0.2:53000   192.0.2.9:25             4s ago      2s ago     6        312 B
 
 The rule of the lists stands over the program: with
 `tuntap deny add 0.0.0.0/0 tcp 80` on, a page over plain HTTP does not
 load although the program would accept it.
 
-Only one instance decides at a time. A program that answers nothing
+Only one instance decides at a time: stop `decide` before starting
+another decider in the parts that follow (`tuntap cx stop decide && tuntap cx remove decide`).
+A program that answers nothing
 within the time limit (2 seconds, `cx.ask_ms` in `config.json`) leaves
 the connection to the default, which is "deny": a program that is slow,
 stuck or dead holds nothing.
@@ -356,6 +362,8 @@ with `process <its own port>`: tuntap joins the connection to the
 program listening there, and the program is the end of it. The example
 answers every connection with a short page.
 
+    tuntap cx stop decide
+    tuntap cx remove decide
     tuntap cx run -enable net -control decide,process examples/process.cx
     tuntap cx logs process
 
@@ -371,7 +379,7 @@ program decides, tuntap joins the connection to the CX program, and
 
     tuntap conns
 
-    process  out  tcp  10.10.0.2:60811  10.10.0.9:8080 -> 127.0.0.1:60810  ...
+    allow (process)  out  tcp  10.10.0.2:60811  10.10.0.9:8080 -> 127.0.0.1:60810  ...
 
 The port of the program is checked: only a listener of the instance's
 own process is taken, and one that another program of the machine
@@ -412,8 +420,11 @@ ports".
 With the words `decide,forward`, the program can answer with
 `forward <address> <port>`: tuntap sends the connection to another
 place, of the machine or of the network, and keeps the protocol. The
-example forwards everything to one place:
+example forwards everything to one place (stop the `process` decider
+first, since only one instance decides at a time):
 
+    tuntap cx stop process
+    tuntap cx remove process
     tuntap cx run -control decide,forward examples/forward.cx 192.0.2.7 8443
 
 A connection of the machine is decided by the program and comes out
@@ -494,8 +505,10 @@ server".
 
 ## 15. Capture off, and take it off again
 
-Before the uninstall, the capture off:
+Before the uninstall, the capture off — and any rule of part 5 that
+stayed, with it:
 
+    tuntap allow remove 0.0.0.0/0
     tuntap capture off
 
     The traffic of the machine is not captured: what its programs send

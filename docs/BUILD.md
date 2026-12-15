@@ -451,6 +451,7 @@ window (M5) runs the CLI in its own process. Every path starts with `/v1`:
 | `POST /v1/up`        | none                    | the status that follows |
 | `POST /v1/down`      | none                    | the status that follows |
 | `PUT /v1/kill-switch` | `{"on": true}` or `{"on": false}` | the status that follows |
+| `PUT /v1/capture` | `{"on": true}` or `{"on": false}` | the status that follows |
 | `GET /v1/allow`, `/v1/deny` | none              | the rules of the list   |
 | `POST /v1/allow`, `/v1/deny` | `{"rule": ...}`  | the status that follows |
 | `DELETE /v1/allow/{rule}`, `/v1/deny/{rule}` | none | the status that follows |
@@ -464,7 +465,8 @@ window (M5) runs the CLI in its own process. Every path starts with `/v1`:
 | `DELETE /v1/cx/{name}` | none                  | the instances that follow |
 
 A body has at most 1 MiB, and a field that the API does not know is an
-error. `GET /v1/cx/{name}/logs` caps its JSON answer to 2 MiB (keeping
+error. A body that turns something on or off must say the switch:
+`{}`, `null` and `{"on": null}` are refused (R-Fixing-13). `GET /v1/cx/{name}/logs` caps its JSON answer to 2 MiB (keeping
 the newest lines), so even a control-character flood fits inside the
 client's 4 MiB response limit.
 
@@ -481,6 +483,16 @@ both lists), `warning`, `capture` (M-Fixing, part 5: the field was
 `kill_switch`, `dns` (the servers of the adapter), `lock` and
 `lock_error`. `tuntap status -json` prints it as the API sends it.
 There is no field for a key.
+
+`GET /v1/conns` returns a list of connection objects (`verdict`,
+optional `by` and `to`, `direction`, `protocol`, `src`, `dst`, optional
+`src_port`, `dst_port`, `fragment`, `icmp`, `first_seen`, `last_seen`,
+`packets` and `bytes`). `GET /v1/cx` and the CX mutation paths return
+instances (`name`, `file`, `args`, `autostart`, `restart`, `memory`,
+`libraries`, `events`, `control`, `state`, `pid`, `since`, `exit_code`,
+`error`, `decides` and `ports`); there is no `remote` field.
+`tuntap conns -json` and `tuntap cx list -json` print those objects as
+the API sends them.
 
 ### What is where
 
@@ -626,7 +638,10 @@ cx
   libraries or `lib.Operation` names), `events` (what the program is
   told of: `tunnel`, the adapter that goes up or down, and `conns`; none
   when left out), and `control` (what the program may ask the server:
-  `status`, `lists`, `tunnel`; none when left out). `tuntap cx add` and
+  `status`, `lists`, `tunnel`, `decide`, `forward`, `process`, `ports`;
+  none when left out. `decide` needs no other word, `forward` and
+  `process` need `decide`, and `ports` opens ports at the address of
+  tuntap). `tuntap cx add` and
   `cx remove` update `config.json`; hand edits apply at the next start
   of the server.
 
@@ -662,19 +677,25 @@ If Windows reports an address conflict, choose a different address in
 ### The lists
 
 The filter sits around the adapter. Every packet that leaves the
-machine and every packet that arrives passes it, and it decides by the
-address of the other end: the destination of a packet that leaves, the
-source of a packet that arrives. The first line that applies is the
-verdict:
+machine and every packet that arrives passes it. What cannot be parsed
+is dropped, and the deny list is asked of every packet, by the address
+of the other end, its protocol and its port: the destination of a
+packet that leaves, the source of a packet that arrives. What the deny
+list does not name goes to the connection that the stack is making, and
+is decided there, once:
 
-1. The packet is not IP, or its header cannot be parsed: it is dropped.
-2. The address is in the deny list: dropped.
-3. The address is in the allow list: passed.
+1. The deny list names the connection: dropped.
+2. The allow list names it: passed.
+3. An instance that decides runs: what it answers is done.
 4. Otherwise the default, "deny" or "allow" in `config.json`.
 
-So the deny list makes exceptions inside an allowed network, and a new
-installation, with empty lists and the default "deny", passes nothing
-until an administrator allows something.
+When the lists change, the open connections are asked of them again:
+what the deny list names now, or what the allow list had accepted and
+no rule names any more, is closed. What a program or the default
+accepted stays, unless the deny list names it. So the deny list makes
+exceptions inside an allowed network, and a new installation, with
+empty lists and the default "deny", passes nothing until an
+administrator allows something or a program that decides answers.
 
 A rule is an address (`10.10.0.9`) or a network (`10.10.0.0/24`), and,
 when they are given, a protocol (`tcp`, `udp` or `icmp`) and a port:
@@ -1076,6 +1097,12 @@ the code 0 when the answer is `ok`, and with 1 when it is not:
 | `status` | `status`, `allow list`, `deny list` |
 | `lists` | `allow add <rule>`, `allow remove <rule>`, `deny add <rule>`, `deny remove <rule>` |
 | `tunnel` | `up`, `down` |
+| `ports` | `port open <proto> <port> <own port>`, `port close <proto> <port>`, `port list` |
+
+The words `decide`, `forward` and `process` are not asked here: they
+say what the program may answer when a connection is asked of it, and
+what it may answer with ("A program that decides"). `forward` and
+`process` need `decide`.
 
 Each command does what the command of `tuntap` with the same words
 does, and `config.json` is written as for it. One thing is apart (from
@@ -1601,7 +1628,7 @@ or **'config.json: invalid config: the allow list has the rule
 in `config.json` cannot be read. The adapter does not come up, so
 nothing passes. Correct the file as the message says.
 
-**"config.json: invalid config: it has version 13, and this program
-reads versions 1 to 12"** (from `tuntap up`, or in `status`). The file
+**"config.json: invalid config: it has version N, and this program
+reads versions 1 to 14"** (from `tuntap up`, or in `status`). The file
 was written by a program that is newer than this one. Put back a file
-this program reads: a file of version 1 to 12.
+this program reads: a file of version 1 to 14.

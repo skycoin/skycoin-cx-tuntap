@@ -1788,6 +1788,16 @@ The adapter ends in a program, and CX decides
              machine printed tuntap 0.0.0.
   [ ] R-Fixing
            Tech and code review of M-Fixing.
+           The review (docs/reviews/R-Fixing.md, 2026-12-14, commit
+           20a2586) said fail, with 18 findings. The 16 code, test and
+           document findings were fixed on m-fixing on 2026-12-15, with
+           their tests; what was done is written in section 15 of
+           docs/design/M-Fixing.md. Not ticked: the two gate blockers
+           stay with the owner — R-Fixing-10 (the Windows runs of
+           playbook lines 976 and 999, which need a person at the
+           console) and R-Fixing-11 (the gate of line 1005 for
+           wireguard/conn on Linux, which the kept tun package imports
+           there; amendment or removal is the owner's decision).
   [ ] S-Fixing
            Security review of M-Fixing (full).
            Areas: CX in the decision, the filter, the network lock
