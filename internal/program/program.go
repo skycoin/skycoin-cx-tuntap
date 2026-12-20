@@ -3,11 +3,12 @@
 // every command of the terminal. The first word of the command line decides
 // what runs:
 //
-//	tuntap                    the window of the tray. A click opens it
+//	tuntap                    the window of the tray. A click opens it (not
+//	                          on macOS until after M7: usage_darwin.go)
 //	tuntap hidden             the same, without opening the window
 //	tuntap help               print what the program does
 //	tuntap version            print the version
-//	tuntap service            run as the Windows service
+//	tuntap service            run as the service of the system
 //	tuntap run                run the service in this console
 //	tuntap install            install the service
 //	tuntap uninstall          stop and remove the service
@@ -85,7 +86,7 @@ func Run(opts Options) int {
 		fmt.Fprintln(out.Out, Name, version.Version)
 		return 0
 	}
-	// "service" alone is the service, which Windows starts. With a word
+	// "service" alone is the service, which the system starts. With a word
 	// after it ("service start") it is a command of the terminal.
 	if args[0] == "service" && len(args) == 1 {
 		return service(args, out.Out, out.Err)
@@ -132,35 +133,12 @@ func orDiscard(w io.Writer) io.Writer {
 }
 
 // usage is what the program does: the window, the service, and every command
-// of the terminal.
+// of the terminal. What is of one system alone is in usage_*.go: the top
+// of the usage, and a note at its end.
 func usage(w io.Writer) {
-	fmt.Fprintf(w, `Usage: %s                      the window of tuntap, in the tray
-       %s hidden               the same, without opening the window
-       %s <command>            a command of the terminal, as below
-       %s service | run | install | uninstall
-                              the service of tuntap
-       %s version              print the version
-
-%s is the window of tuntap, in the tray. A double-click starts it: Windows
-asks once for the rights of an administrator, and the icon of tuntap is in
-the tray. A click opens the window: whether the adapter is up, the
-lists, the traffic and the CX programs. Under its tabs is the command line,
-with every command below.
-
-The service of tuntap (the server needs administrator rights too):
-  service               run as the Windows service; Windows starts the program
-  run                   run the service in this console, for debugging
-  install               install the service and start it
-  uninstall             stop the service and remove it
-
-`, Name, Name, Name, Name, Name, Name)
+	usageHead(w)
 	// The usage of the commands ends with what every command needs: the
 	// rights of an administrator. It is not said a second time here.
 	cli.Usage(w)
-	fmt.Fprint(w, `
-In cmd, a program without a console is not waited for: the prompt comes
-back at once. "start /wait tuntap <command>" waits, and gives the exit code.
-In PowerShell, "tuntap <command> | Out-Host" waits, and $LASTEXITCODE has
-the exit code.
-`)
+	usageNote(w)
 }

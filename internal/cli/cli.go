@@ -226,7 +226,7 @@ func prepare(args []string, stdout, stderr io.Writer) (*plan, int) {
 			return nil, 2
 		}
 	case "service":
-		// "service" alone is the service itself, which Windows starts
+		// "service" alone is the service itself, which the system starts
 		// (package server). Here it has "start" after it.
 		if len(rest) != 1 || rest[0] != "start" {
 			fmt.Fprintf(stderr, "%s: service takes start, as \"service "+
@@ -581,19 +581,18 @@ func failed(stderr io.Writer, err error, wait time.Duration) int {
 	return 1
 }
 
-// explain says an error of the server in words.
+// explain says an error of the server in words. How the service is
+// started, how a command gets its rights, and what is not on the system
+// yet is said in the words of the system (words_*.go).
 func explain(err error, wait time.Duration) string {
 	var apiErr *api.Error
 	switch {
 	case errors.Is(err, ipc.ErrNotRunning):
-		return `The tuntap service is not running. ` +
-			`Start it with "net start tuntap".`
+		return "The tuntap service is not running. " + startHint
 	case errors.Is(err, ipc.ErrDenied):
-		return `Access is denied. Only an administrator can control tuntap: ` +
-			`start the command prompt with "Run as administrator".`
+		return "Access is denied. " + rightsHint
 	case errors.Is(err, ipc.ErrUnsupported), errors.Is(err, svc.ErrUnsupported):
-		return "tuntap does not run on this system yet: " +
-			"macOS comes with M7 and Linux with M9."
+		return unsupportedHint
 	case errors.Is(err, svc.ErrNotInstalled):
 		return `The tuntap service is not installed on this machine. ` +
 			`Install it with "tuntap install".`

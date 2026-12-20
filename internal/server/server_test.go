@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,7 +24,8 @@ func keepLogger(t *testing.T) {
 	})
 }
 
-// driverSays is what the Wintun driver says to the standard logger.
+// driverSays is what the driver of the adapter says to the standard
+// logger (the Wintun driver on Windows).
 func driverSays() {
 	log.Print(`2026/12/05 19:53:38 Removed orphaned adapter "tuntap"`)
 }
@@ -55,28 +57,22 @@ func TestUninstallThatGoesWellSaysNothingOfTheDriver(t *testing.T) {
 	}
 }
 
-// TestUninstallSaysEverythingThatStays: the message named the program files
-// and the state folder, and not the driver of Wintun, which stays in the
-// driver store of Windows (R2-04). It says now what stays and where, and
-// what takes the driver away. The program makes no key from M-Fixing,
-// part 6: a private.key that a program of before left is named as that.
+// TestUninstallSaysEverythingThatStays: the message names the program
+// files and the state folder, and what else stays on the system
+// (staysSaid): on Windows the driver of Wintun, which stays in the driver
+// store (R2-04), with what takes it away, and a private.key that a program
+// of before left. The program makes no key from M-Fixing, part 6.
 func TestUninstallSaysEverythingThatStays(t *testing.T) {
 	keepLogger(t)
 	var out, errOut bytes.Buffer
 
 	uninstallWith(&out, &errOut, func() error { return nil })
 	said := out.String()
-	for _, want := range []string{
+	for _, want := range slices.Concat([]string{
 		"the program files stay",
 		"the state folder " + state.DefaultDir(),
 		"config.json and the log",
-		"a private.key where a program of before left one",
-		"the driver of Wintun stays in the driver store of Windows",
-		"another program may use it",
-		"pnputil /enum-drivers",
-		"wintun.inf",
-		"pnputil /delete-driver oem<N>.inf",
-	} {
+	}, staysSaid) {
 		if !strings.Contains(strings.ToLower(said), strings.ToLower(want)) {
 			t.Errorf("uninstall did not say %q:\n%s", want, said)
 		}
@@ -97,7 +93,7 @@ func TestUninstallThatFailedSaysWhatTheDriverSaid(t *testing.T) {
 	}
 	said := errOut.String()
 	for _, want := range []string{
-		"the Wintun driver said:",
+		driverHeader,
 		`Removed orphaned adapter "tuntap"`,
 		cause.Error(),
 	} {
@@ -121,8 +117,8 @@ func TestUninstallThatFailedSaysNoHeaderWithoutTheDriver(t *testing.T) {
 	if code != 1 {
 		t.Errorf("uninstall gave exit code %d; want 1", code)
 	}
-	if strings.Contains(errOut.String(), "the Wintun driver said") {
-		t.Errorf("uninstall began a list of what the driver said, "+
-			"although it said nothing:\n%s", errOut.String())
+	if strings.Contains(errOut.String(), driverHeader) {
+		t.Errorf("uninstall began a list of what was logged, "+
+			"although nothing was:\n%s", errOut.String())
 	}
 }
