@@ -12,8 +12,14 @@ import (
 	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 )
 
-// cxProgram is the cx program in the folder of the programs.
+// cxProgram is the cx program in the folder of the programs: the name it
+// has in the release of the CX project.
 const cxProgram = "cx"
+
+// cxPrograms is the folder that the .cx files come from, next to the
+// program (cxproc.go). It is not "cx", as on Windows: the program has that
+// name here, and a file and a folder cannot have one name in one folder.
+const cxPrograms = "cx-files"
 
 // cxNice is the nice value given to the process group of a CX instance on
 // macOS and Linux, so CX CPU load yields to the tunnel while still using

@@ -2,35 +2,365 @@
 
 package state
 
-import "os"
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"syscall"
+)
+
+// The state folder of macOS (playbook, section 5.5), and its protection.
+//
+//	DefaultDir   /Library/Application Support/tuntap
+//
+// The protection, as macOS keeps it:
+//
+//	owner root, group wheel   only root may change the protection
+//	a folder      0711         only root reads and writes it. Another
+//	                            account can do nothing in it but pass
+//	                            through: a CX process comes by this path to
+//	                            the folder of its instance, which is below
+//	                            cx and is its own (package svc). It reads
+//	                            nothing there.
+//	a file        0600         only root reads and writes it
+//
+// So no other account can read or change anything in the folder.
+const (
+	privateDirMode  fs.FileMode = 0o711
+	privateFileMode fs.FileMode = 0o600
+	// privateUID is root: the account that everything in the state folder
+	// belongs to.
+	privateUID = 0
+)
 
 // DefaultDir returns the state folder of macOS (playbook, section 5.5).
 func DefaultDir() string { return "/Library/Application Support/tuntap" }
 
-// The state folder of macOS comes with M7. Until then, Open fails with
-// ErrUnsupported.
-
 // MaxMTU is the largest MTU of the adapter that config.json may name
-// here: 65503 bytes on macOS and on Linux. It was the limit of the
-// transport of the tunnel between machines, which went with M-Fixing,
-// part 6; it stays, so that a config.json that was right before is right
-// still.
-// The adapter of macOS comes with M7, and may carry less: that is said
-// there.
+// here: 65503 bytes, as it was the limit of the transport of the tunnel
+// between machines, which went with M-Fixing, part 6. It stays, so that a
+// config.json that was right before is right still. The adapter of macOS
+// takes up to 65535 (utun sets what it is given, under IF_MAXMTU), so
+// nothing of the file is refused for the sake of the adapter.
 const MaxMTU = 65503
 
-func ensurePrivateDir(string) error { return ErrUnsupported }
+// ErrNotAdmin says that this process does not have administrator rights.
+var ErrNotAdmin = errors.New(
+	`this needs the rights of an administrator, which is root on macOS: ` +
+		`run the command with "sudo"`)
 
-func createPrivateFile(string) (*os.File, error) {
-	return nil, ErrUnsupported
+// requireAdmin returns an error when this process is not root.
+func requireAdmin() error {
+	if os.Geteuid() != privateUID {
+		return ErrNotAdmin
+	}
+	return nil
 }
 
-func appendPrivateFile(string) (*os.File, int64, error) {
-	return nil, 0, ErrUnsupported
+// IsAdmin reports whether this process has administrator rights: on macOS,
+// whether it is root.
+func IsAdmin() bool { return os.Geteuid() == privateUID }
+
+// ensurePrivateDir makes dir when there is none. It also makes sure that
+// dir, and everything in it, belongs to root and can be used by no other
+// account.
+//
+// It does not take over a folder that install did not make. Another account
+// could have made the folder and put a config.json in it, with routes of its
+// choosing, and the server runs as root and would apply them. So a folder
+// that exists with another owner, or that lets another account read or
+// write in it, is refused: an administrator must remove it, or give it the
+// protection of the server, and run install again (docs/BUILD.md).
+func ensurePrivateDir(dir string) error {
+	if err := requireAdmin(); err != nil {
+		return err
+	}
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("%s is not an absolute path", dir)
+	}
+	instances := filepath.Join(dir, CXFolder)
+	// The folders of the CX instances are left as they are: each is given
+	// to the process of its instance (package svc), which is not root, and
+	// what is in it is of that process. Were they walked, a link that a CX
+	// program left in its folder would stop the server from starting.
+	leave := func(path string) bool { return filepath.Dir(path) == instances }
+	if err := secureTree(dir, privateUID, privateRights, privateDirMode,
+		func() error { return checkStateDir(dir) }, leave); err != nil {
+		return fmt.Errorf("the state folder: %w", err)
+	}
+	return nil
 }
 
-func SecureTree(dir, dirSDDL, fileSDDL string) error { return ErrUnsupported }
+// privateRights is the rights that path is to have in the state folder:
+// those of a folder for a folder, and those of a private file for the rest.
+func privateRights(path string, info fs.FileInfo) fs.FileMode {
+	if info.IsDir() {
+		return privateDirMode
+	}
+	return privateFileMode
+}
 
-func MakePrivateDir(string) error { return ErrUnsupported }
+// checkStateDir makes sure that dir is either not there yet, or is already
+// the protected folder that install made. The server does not take over a
+// folder that another account made: that account could have put a
+// config.json in it, and the server runs as root and would apply it.
+// A link in its place is refused.
+func checkStateDir(dir string) error {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // secureTree makes it
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a link, and must be the folder itself: "+
+			"remove the link and run install again", dir)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a folder", dir)
+	}
+	return checkPrivate(info, dir, privateUID, privateDirMode)
+}
 
-func IsAdmin() bool { return false }
+// checkPrivate checks the owner and the rights of a folder, as a test gives
+// them without the system: it is to belong to the account uid, and to let
+// nobody else do anything that mode does not say. A folder that lets
+// another account read or write is refused: that account could have put a
+// config.json in it.
+func checkPrivate(info fs.FileInfo, dir string, uid int, mode fs.FileMode) error {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("reading the owner of %s: it is not a file of this system", dir)
+	}
+	if int(st.Uid) != uid {
+		return fmt.Errorf("%s belongs to the account with the ID %d, and must belong "+
+			"to the account with the ID %d. Remove the folder, or give it to that "+
+			"account, and run install again", dir, st.Uid, uid)
+	}
+	if extra := info.Mode().Perm() &^ mode.Perm(); extra != 0 {
+		return fmt.Errorf("%s lets other accounts in (it has the rights %v): only "+
+			"root may read it, and other accounts may do nothing in it but pass "+
+			"through. As root, run \"chmod %o %s\" and run install again",
+			dir, info.Mode().Perm(), mode.Perm(), dir)
+	}
+	return nil
+}
+
+// The protection of the folder of the programs (playbook, section 8.2:
+// "Program files are in a folder only administrators can write"):
+// everything belongs to root, a folder is 0755, a program 0755 and another
+// file 0644. Another account can read and run what is in it, and change
+// nothing.
+const (
+	programDirMode  fs.FileMode = 0o755
+	programFileMode fs.FileMode = 0o644
+)
+
+// programRights is the rights that path is to have in the folder of the
+// programs. What runs keeps the right to run: a program or a script that
+// has it gets 0755, and the rest 0644.
+func programRights(_ string, info fs.FileInfo) fs.FileMode {
+	if info.IsDir() || info.Mode()&0o111 != 0 {
+		return programDirMode
+	}
+	return programFileMode
+}
+
+// SecureProgramTree makes dir when there is none, and gives dir and every
+// file in it, also below it, the protection of the folder of the programs.
+// What already has the protection is not changed; what belongs to another
+// account becomes root's, as an owner can always change the rights of his
+// file. A link in the tree is refused: the service runs no path that
+// another account can change.
+//
+// "install" uses it for the folder of the programs (package svc), which
+// only root can make a folder in, so no other account can have put a file
+// there first.
+func SecureProgramTree(dir string) error {
+	return secureTree(dir, privateUID, programRights, programDirMode, nil, nil)
+}
+
+// MakePrivateDir makes dir when there is none, and makes sure that only
+// root reaches it: it gets the protection of the state folder. A folder
+// that another account made is refused, as the state folder is: that
+// account could have put a file in it, and whatever uses the folder would
+// use it as root.
+//
+// Only the folder itself is protected, not what is below it. It is for a
+// program of tuntap that keeps files of its own there: they get the
+// protection of the folder as they are made. It needs administrator rights.
+func MakePrivateDir(dir string) error {
+	if err := requireAdmin(); err != nil {
+		return err
+	}
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("%s is not an absolute path", dir)
+	}
+	created, err := makeDir(dir, privateDirMode)
+	if err != nil {
+		return err
+	}
+	if !created {
+		// The folder was there, or it appeared between the look of the
+		// caller and the making: it is checked, so that a folder of another
+		// account is refused instead of being taken over (S5).
+		return checkStateDir(dir)
+	}
+	return nil
+}
+
+// rightsOf says the rights that a path is to have, by what it is.
+type rightsOf func(path string, info fs.FileInfo) fs.FileMode
+
+// secureTree makes dir when there is none, owned by uid and with the rights
+// dirMode, and gives everything in it, also below it, to uid with the
+// rights that rightsOf names for it. What already has them is not changed.
+// What belongs to another account becomes uid's, as an owner can always
+// change the rights of his file. A link in the tree is refused: the server
+// follows no path that another account can change. A folder that leave says
+// yes to is not touched, and neither is what is in it; nil leaves none.
+//
+// existing is checked when the folder was there before this call, although
+// the caller saw it absent: nil where no account but root can make it.
+func secureTree(dir string, uid int, rights rightsOf, dirMode fs.FileMode,
+	existing func() error, leave func(string) bool) error {
+	created, err := makeDir(dir, dirMode)
+	if err != nil {
+		return err
+	}
+	if !created {
+		if existing != nil {
+			if err := existing(); err != nil {
+				return err
+			}
+		}
+		// What is below may change, and the folder with it; what has the
+		// rights already is not changed (secureItem).
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return err
+		}
+		if err := secureItem(dir, info, uid, rights); err != nil {
+			return err
+		}
+	}
+	return secureDir(dir, uid, rights, leave)
+}
+
+// makeDir makes dir with the rights mode when there is none, and says
+// whether it made it. The rights are set again after the making: macOS
+// takes from them what the umask of the process names, and the folder is
+// to have them as they are.
+func makeDir(dir string, mode fs.FileMode) (created bool, err error) {
+	err = os.Mkdir(dir, mode)
+	switch {
+	case err == nil:
+	case errors.Is(err, fs.ErrExist):
+		return false, nil
+	default:
+		return false, fmt.Errorf("making the folder %s: %w", dir, err)
+	}
+	if err := os.Chmod(dir, mode); err != nil {
+		return false, fmt.Errorf("giving %s the rights %o: %w", dir, mode.Perm(), err)
+	}
+	return true, nil
+}
+
+// secureDir gives what is below dir to uid, with the rights that rightsOf
+// names. leave is as of secureTree.
+func secureDir(dir string, uid int, rights rightsOf, leave func(string) bool) error {
+	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if path == dir {
+			return nil
+		}
+		if leave != nil && leave(path) && d.IsDir() {
+			return fs.SkipDir
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a link. Nothing below %s may be one, for "+
+				"tuntap would follow it: remove it and run install again", path, dir)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return secureItem(path, info, uid, rights)
+	})
+}
+
+// secureItem gives path to uid with the rights that rightsOf names for it.
+// What has them already is not changed.
+func secureItem(path string, info fs.FileInfo, uid int, rights rightsOf) error {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != uid {
+		if err := os.Chown(path, uid, -1); err != nil {
+			return fmt.Errorf("giving %s to the account with the ID %d: %w",
+				path, uid, err)
+		}
+	}
+	if want := rights(path, info).Perm(); info.Mode().Perm() != want {
+		if err := os.Chmod(path, want); err != nil {
+			return fmt.Errorf("giving %s the rights %o: %w", path, want, err)
+		}
+	}
+	return nil
+}
+
+// createPrivateFile makes a new file that only root can read and write.
+// The file must not exist.
+func createPrivateFile(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, privateFileMode)
+	if err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return nil, fmt.Errorf("%s already exists", path)
+		}
+		return nil, fmt.Errorf("making %s: %w", path, err)
+	}
+	return privateFile(f, path)
+}
+
+// appendPrivateFile opens the file path at its end for writing, makes it
+// when there is none, and sees that only root can read and write it, as
+// createPrivateFile does. It returns the size of the file.
+//
+// Other programs may read, change and rename the file while it is open, as
+// the log needs when it rotates.
+func appendPrivateFile(path string) (*os.File, int64, error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, privateFileMode)
+	if err != nil {
+		return nil, 0, fmt.Errorf("making %s: %w", path, err)
+	}
+	if _, err := privateFile(f, path); err != nil {
+		return nil, 0, err
+	}
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		err = fmt.Errorf("finding the end of %s: %w", path, err)
+		if cerr := f.Close(); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
+		return nil, 0, err
+	}
+	return f, size, nil
+}
+
+// privateFile gives the open file f the rights of a private file, and f
+// itself: macOS took from them what the umask of the process named when
+// the file was made, and a file that was there may have had others. When
+// they cannot be given, the file is closed and not given back.
+func privateFile(f *os.File, path string) (*os.File, error) {
+	if err := f.Chmod(privateFileMode); err != nil {
+		err = fmt.Errorf("giving %s the rights %o: %w", path, privateFileMode.Perm(), err)
+		if cerr := f.Close(); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
+		return nil, err
+	}
+	return f, nil
+}

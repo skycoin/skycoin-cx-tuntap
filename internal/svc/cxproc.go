@@ -29,8 +29,9 @@ type CXProcesses struct{}
 // cxPrograms is the folder in the folder of the programs that the .cx
 // files come from: the only folder that a CX instance may run a program
 // from, and one that only administrators can change, as the folder around
-// it.
-const cxPrograms = "cx"
+// it. It is named in the files of each system (cxproc_*.go): "cx" on
+// Windows, where the program is cx.exe; and "cx-files" on macOS and on
+// Linux, where the program has its official name, cx.
 
 // CXPlace says where the cx program is and where the .cx files come from.
 type CXPlace struct {

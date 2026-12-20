@@ -37,6 +37,11 @@ const (
 // config.json that was right before is right still.
 const MaxMTU = 1984
 
+// ErrNotAdmin says that this process does not have administrator rights.
+var ErrNotAdmin = errors.New(
+	`this needs administrator rights: start the program from a command ` +
+		`prompt that was started with "Run as administrator"`)
+
 var (
 	privateFileSD = descriptor(fileSDDL)
 

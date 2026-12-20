@@ -20,6 +20,10 @@ import (
 // cxProgram is the cx program in the folder of the programs.
 const cxProgram = "cx.exe"
 
+// cxPrograms is the folder that the .cx files come from, next to the
+// program (cxproc.go).
+const cxPrograms = "cx"
+
 // cxKilled is the code a process ends with when a job object ends it.
 const cxKilled = 1
 
