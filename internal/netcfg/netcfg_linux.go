@@ -11,6 +11,10 @@ import (
 // Addresses, routes and DNS of Linux come with M9. Until then Apply and
 // Reset fail with ErrUnsupported.
 
+// routesFirst (netcfg.go) is of no account while Linux sets nothing; M9
+// says which order it is.
+const routesFirst = true
+
 func apply(context.Context, tun.Device, Config) error {
 	return ErrUnsupported
 }

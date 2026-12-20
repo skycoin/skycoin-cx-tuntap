@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !darwin
 
 package netcfg
 
@@ -6,8 +6,7 @@ import "net/netip"
 
 // noLocalRoutes is what keeps the routes of the local networks where the
 // system sets no addresses and routes of its own yet: it makes none, and
-// says nothing. macOS comes with M7 and Linux with M9 (the adapter itself
-// comes then too).
+// says nothing. Linux comes with M9 (the adapter itself comes then too).
 type noLocalRoutes struct{}
 
 // NewLocalRoutes makes it for the adapter tunnel, as TunnelID gives it.

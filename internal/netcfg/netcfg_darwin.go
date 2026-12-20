@@ -4,23 +4,439 @@ package netcfg
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
-// Addresses, routes and DNS of macOS come with M7. Until then Apply and
-// Reset fail with ErrUnsupported.
+// Addresses, routes and DNS servers of the adapter on macOS (playbook,
+// M7), set with the tools of the system: ifconfig, route and scutil, as
+// Tailscale does on a Mac (wgengine/router/osrouter/
+// router_userspace_bsd.go and net/dns/manager_darwin.go). There is no
+// library for it that needs no cgo.
+//
+// The adapter is a utun. It has one address of a family, as on a
+// point-to-point link with itself as the other end:
+//
+//	ifconfig utunN inet 10.10.0.2/32 10.10.0.2
+//	ifconfig utunN inet6 fd00::2/128 fd00::2
+//
+// The routes are interface routes:
+//
+//	route -q -n add -inet 10.10.0.0/24 -iface utunN
+//
+// Every route that has a bit to add is made as its two halves, one bit
+// more: 0.0.0.0/1 and 128.0.0.0/1 for a route to everything, ::/1 and
+// 8000::/1 for the one of IPv6. The table of macOS has room for one route
+// to a network, and the card has the default route and the network it is
+// in. And a socket that names no interface goes by the route of the
+// machine's primary interface, unless a longer route is there (bsd/net/
+// route.c, rt_lookup). The halves are longer: they win by their length,
+// from whatever the card has, and when it changes its network. The routes
+// of the local networks are made in halves for the same reason
+// (localnets_darwin.go).
+//
+// What is made is remembered, and exactly that is taken off when the
+// routes are replaced, and at Reset. What macOS makes on the adapter by
+// itself is not touched: the routes of the link-local address of IPv6
+// that a utun has from the first moment. With the adapter goes
+// everything on it: a utun ends with the process that opened it.
+//
+// The DNS servers are the default resolver of the machine, set in the
+// dynamic store of SystemConfiguration with scutil (net/dns/
+// manager_darwin.go in Tailscale does the same): the key below holds
+// them, and resolver #1 of "scutil --dns" is made from it. They are
+// reached by the routes of the adapter. The key is taken away at Reset
+// and when the adapter has no servers: it is the one thing that outlives
+// the adapter.
 
-func apply(context.Context, tun.Device, Config) error {
-	return ErrUnsupported
+const (
+	ifconfigTool = "/sbin/ifconfig"
+	routeTool    = "/sbin/route"
+	scutilTool   = "/usr/sbin/scutil"
+)
+
+// routesFirst says that the address comes before the routes on macOS, as
+// Windows has the routes first: a route on an interface is made through
+// an address of the interface (route.c, rt_getifa).
+const routesFirst = false
+
+// toolTimeout is how long a tool of the system may take. Each answers at
+// once, and an "up" that waits for one must not hang.
+const toolTimeout = 30 * time.Second
+
+// runTool runs one of the tools of the system with args, and returns what
+// it printed. A test stands in for it, and answers as the tools do.
+var runTool = runSystemTool
+
+// runSystemTool is runTool: the tool by its full path, so that no folder
+// of a normal account can give another program its name, and with an
+// environment of the system's own.
+func runSystemTool(tool string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, tool, args...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=C"}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("%s %s: %w: %s", tool, strings.Join(args, " "),
+			err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
 }
 
-func reset(tun.Device, Config) error { return ErrUnsupported }
+// apply sets the address, the routes, the DNS servers and the MTU of cfg on
+// the adapter (netcfg.go, setFamilies).
+func apply(ctx context.Context, dev tun.Device, cfg Config) error {
+	adapter, err := adapterOf(dev)
+	if err != nil {
+		return err
+	}
+	adapter.ctx = ctx
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := setFamilies(&adapter, cfg); err != nil {
+		return fmt.Errorf("setting the address and the routes of the adapter: %w", err)
+	}
+	return nil
+}
 
-// TunnelID is the ID of the adapter of dev as the network lock knows it.
-// There is none on this system yet.
-func TunnelID(tun.Device) uint64 { return 0 }
+// reset takes the routes and the DNS servers off the adapter. The address
+// and the MTU go with it right after. What matters is that nothing is
+// left, and not that every single entry answered when it was taken off.
+func reset(dev tun.Device, _ Config) error {
+	adapter, err := adapterOf(dev)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, route := range routesMadeOn(dev) {
+		if err := deleteRoute(adapter.name, route); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	forgetRoutes(dev)
+	if err := setDNS(nil); err != nil {
+		errs = append(errs, fmt.Errorf("taking the DNS servers off: %w", err))
+	}
+	return errors.Join(errs...)
+}
 
-// routes6 is the routes of IPv6 of the machine. They are not read on macOS
-// yet (M7): the machine there reaches the networks it is in.
-func routes6() ([]route6, error) { return nil, nil }
+// TunnelID is the interface index of the adapter of dev: what macOS names
+// an interface by, as IP_BOUND_IF takes it. 0 when dev is no utun.
+func TunnelID(dev tun.Device) uint64 {
+	adapter, err := adapterOf(dev)
+	if err != nil {
+		return 0
+	}
+	return uint64(adapter.index)
+}
+
+// routes6 is the routes of IPv6 of the machine, as the kernel has them,
+// each with whether its interface is up.
+func routes6() ([]route6, error) {
+	table, err := readRoutes()
+	if err != nil {
+		return nil, fmt.Errorf("reading the routes of the machine: %w", err)
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, fmt.Errorf("reading the interfaces of the machine: %w", err)
+	}
+	states := make(map[uint32]net.Flags, len(ifaces))
+	for _, iface := range ifaces {
+		states[uint32(iface.Index)] = iface.Flags
+	}
+	var out []route6
+	for _, r := range table {
+		if !r.to.Addr().Is6() || r.to.Addr().Is4In6() {
+			continue
+		}
+		flags := states[r.iface]
+		out = append(out, route6{to: r.to,
+			loopback: flags&net.FlagLoopback != 0, up: flags&net.FlagUp != 0})
+	}
+	return out, nil
+}
+
+// adapterOf returns the adapter of dev: its name and its interface index.
+func adapterOf(dev tun.Device) (darwinAdapter, error) {
+	native, ok := dev.(*tun.NativeTun)
+	if !ok {
+		return darwinAdapter{}, fmt.Errorf("%T is not a utun adapter", dev)
+	}
+	name, err := native.Name()
+	if err != nil {
+		return darwinAdapter{}, fmt.Errorf("the name of the adapter: %w", err)
+	}
+	iface, err := net.InterfaceByName(name)
+	if err != nil {
+		return darwinAdapter{}, fmt.Errorf("finding the interface %s: %w", name, err)
+	}
+	return darwinAdapter{dev: dev, name: name, index: uint32(iface.Index)}, nil
+}
+
+// darwinAdapter is the adapter with its name on macOS (onAdapter).
+type darwinAdapter struct {
+	// dev is the adapter itself: the routes made on it are kept by it.
+	dev   tun.Device
+	name  string
+	index uint32
+	// ctx says when the "up" or the "down" that asked for this ended.
+	ctx context.Context
+	// dns holds the servers of each family as they were asked for: one
+	// key of the dynamic store holds them all.
+	dns [2][]netip.Addr
+}
+
+// SetInterface sets the MTU and brings the adapter up. preferred, which on
+// Windows makes the adapter the first of the machine, does nothing here:
+// the routes to everything win by their length.
+func (a darwinAdapter) SetInterface(ipv4 bool, mtu uint32, preferred bool) error {
+	if _, err := runTool(ifconfigTool, a.name, "mtu", fmt.Sprint(mtu), "up"); err != nil {
+		return fmt.Errorf("setting the MTU and bringing %s up: %w", a.name, err)
+	}
+	return nil
+}
+
+// SetAddress gives the adapter its address, as on a point-to-point link
+// whose other end is itself.
+func (a darwinAdapter) SetAddress(ipv4 bool, address netip.Prefix) error {
+	kind := "inet6"
+	if ipv4 {
+		kind = "inet"
+	}
+	if _, err := runTool(ifconfigTool, a.name, kind, address.String(),
+		address.Addr().String()); err != nil {
+		return fmt.Errorf("setting the address %s: %w", address.Addr(), err)
+	}
+	return nil
+}
+
+// SetRoutes makes routes the routes of the family on the adapter: what
+// was made of the family goes first, then the new ones are made and
+// remembered. A route to everything is made as its two halves.
+func (a darwinAdapter) SetRoutes(ipv4 bool, routes []netip.Prefix) error {
+	for _, made := range routesMadeOn(a.dev) {
+		if made.Addr().Is4() != ipv4 {
+			continue
+		}
+		if err := deleteRoute(a.name, made); err != nil {
+			return fmt.Errorf("taking the routes off: %w", err)
+		}
+		forgetRoute(a.dev, made)
+	}
+	for _, route := range routes {
+		for _, half := range halves(route) {
+			if err := a.ready(); err != nil {
+				return err
+			}
+			if err := addRoute(a.name, half); err != nil {
+				return fmt.Errorf("setting the route %s: %w", route, err)
+			}
+			rememberRoute(a.dev, half)
+		}
+	}
+	return nil
+}
+
+// SetDNS gives the adapter its DNS servers of the family: with none, the
+// adapter has none, whatever it had before. One key holds the servers of
+// both families, so it is set with what both said, each time one does.
+func (a *darwinAdapter) SetDNS(ipv4 bool, servers []netip.Addr) error {
+	family := 1
+	if ipv4 {
+		family = 0
+	}
+	a.dns[family] = servers
+	if err := setDNS(slices.Concat(a.dns[0], a.dns[1])); err != nil {
+		return fmt.Errorf("setting the DNS servers of the adapter: %w", err)
+	}
+	return nil
+}
+
+// ready ends with the error of ctx when the "up" or the "down" that asked
+// for this ended: nothing more is made then.
+func (a darwinAdapter) ready() error {
+	return a.ctx.Err()
+}
+
+// addRoute makes the interface route to prefix on the interface name.
+// The local networks use it too (localnets_darwin.go).
+func addRoute(name string, prefix netip.Prefix) error {
+	_, err := runTool(routeTool, "-q", "-n", "add", familyFlag(prefix.Addr()),
+		prefix.String(), "-iface", name)
+	if err != nil {
+		return fmt.Errorf("the route %s on %s: %w", prefix, name, err)
+	}
+	return nil
+}
+
+// deleteRoute takes the interface route to prefix off the interface name.
+// One that is gone already is no error: nothing is left then.
+func deleteRoute(name string, prefix netip.Prefix) error {
+	out, err := runTool(routeTool, "-q", "-n", "delete", familyFlag(prefix.Addr()),
+		prefix.String(), "-iface", name)
+	if err != nil && !strings.Contains(out, "not in table") {
+		return fmt.Errorf("taking the route %s off %s: %w", prefix, name, err)
+	}
+	return nil
+}
+
+// familyFlag is how the route tool names the family of addr.
+func familyFlag(addr netip.Addr) string {
+	if addr.Is4() {
+		return "-inet"
+	}
+	return "-inet6"
+}
+
+// halves are the routes that are made on the adapter for route: its two
+// halves of one bit more, or route itself when it has no bit to add, as a
+// route to one address. They win by their length from what the card has
+// (see the top of this file). The local networks use them too
+// (localnets_darwin.go).
+func halves(route netip.Prefix) []netip.Prefix {
+	first, second, ok := split(route)
+	if !ok {
+		return []netip.Prefix{route}
+	}
+	return []netip.Prefix{first, second}
+}
+
+// split divides prefix into its two halves of one bit more. ok is false
+// when the prefix has no bit to add: it is for one address, or one bit
+// more is.
+func split(prefix netip.Prefix) (first, second netip.Prefix, ok bool) {
+	bits := prefix.Bits()
+	addr := prefix.Addr()
+	if bits+1 >= addr.BitLen() {
+		return netip.Prefix{}, netip.Prefix{}, false
+	}
+	// The first bit that the halves differ in, counted from the left: it
+	// is the bit number bits, in the byte bits/8.
+	at := bits / 8
+	bit := byte(1 << (7 - bits%8))
+	if addr.Is4() {
+		b := addr.As4()
+		other := b
+		other[at] |= bit
+		return netip.PrefixFrom(netip.AddrFrom4(b), bits+1).Masked(),
+			netip.PrefixFrom(netip.AddrFrom4(other), bits+1).Masked(), true
+	}
+	b := addr.As16()
+	other := b
+	other[at] |= bit
+	return netip.PrefixFrom(netip.AddrFrom16(b), bits+1).Masked(),
+		netip.PrefixFrom(netip.AddrFrom16(other), bits+1).Masked(), true
+}
+
+// made keeps, per adapter, the routes that were made on it (SetRoutes):
+// what Reset takes off. Keyed by the adapter itself: a new adapter, even
+// one with the name of an old one, starts with none. What a utun has on
+// it goes with it, so nothing is left behind by a server that died.
+var made = struct {
+	sync.Mutex
+	routes map[tun.Device][]netip.Prefix
+}{routes: map[tun.Device][]netip.Prefix{}}
+
+// routesMadeOn returns the routes that were made on dev.
+func routesMadeOn(dev tun.Device) []netip.Prefix {
+	made.Lock()
+	defer made.Unlock()
+	return slices.Clone(made.routes[dev])
+}
+
+// rememberRoute keeps route as made on dev.
+func rememberRoute(dev tun.Device, route netip.Prefix) {
+	made.Lock()
+	defer made.Unlock()
+	made.routes[dev] = append(made.routes[dev], route)
+}
+
+// forgetRoute says that route is no longer made on dev.
+func forgetRoute(dev tun.Device, route netip.Prefix) {
+	made.Lock()
+	defer made.Unlock()
+	made.routes[dev] = slices.DeleteFunc(made.routes[dev], func(r netip.Prefix) bool { return r == route })
+}
+
+// forgetRoutes says that no route is made on dev any more.
+func forgetRoutes(dev tun.Device) {
+	made.Lock()
+	defer made.Unlock()
+	delete(made.routes, dev)
+}
+
+// dnsService is the service of the dynamic store whose DNS servers are the
+// default resolver of the machine while the adapter has any. Its ID names
+// no real network service: it is one place that is ours, made once with
+// uuidgen.
+const dnsService = "B3F0F906-F74D-40F2-B4A0-58E48A17D229"
+
+// dnsKey is where the DNS servers of the adapter are in the dynamic store.
+var dnsKey = "State:/Network/Service/" + dnsService + "/DNS"
+
+// setDNS makes servers the default resolver of the machine, or takes the
+// one of the adapter away with none.
+var setDNS = setSystemDNS
+
+// setSystemDNS is setDNS, with scutil.
+func setSystemDNS(servers []netip.Addr) error {
+	if len(servers) == 0 {
+		out, err := runToolScript(scutilTool, "remove "+dnsKey+"\nquit\n")
+		if err != nil {
+			return err
+		}
+		if text := strings.TrimSpace(out); text != "" && text != "No such key" {
+			return fmt.Errorf("%s said: %s", scutilTool, text)
+		}
+		return nil
+	}
+	var script strings.Builder
+	script.WriteString("d.init\n")
+	// The order says how soon the resolver is asked: the lowest is the
+	// first. An empty entry in the list of the domains makes it a
+	// resolver for every name.
+	script.WriteString("d.add ServerAddresses *")
+	for _, server := range servers {
+		script.WriteString(" " + server.String())
+	}
+	script.WriteString("\n")
+	script.WriteString("d.add SupplementalMatchDomains * \"\"\n")
+	script.WriteString("d.add SearchOrder # 100000\n")
+	script.WriteString("set " + dnsKey + "\nquit\n")
+	if out, err := runToolScript(scutilTool, script.String()); err != nil {
+		return err
+	} else if text := strings.TrimSpace(out); text != "" {
+		return fmt.Errorf("%s said: %s", scutilTool, text)
+	}
+	return nil
+}
+
+// runToolScript runs scutil in its interactive mode, with script as its
+// input. A test stands in for it.
+var runToolScript = runSystemToolScript
+
+// runSystemToolScript is runToolScript.
+func runSystemToolScript(tool, script string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, tool)
+	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=C"}
+	cmd.Stdin = strings.NewReader(script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("%s: %w: %s", tool, err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
+}

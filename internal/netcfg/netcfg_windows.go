@@ -38,6 +38,10 @@ func apply(ctx context.Context, dev tun.Device, cfg Config) error {
 	return nil
 }
 
+// routesFirst: on Windows the routes are set before the address of their
+// family, as WireGuard for Windows does it (netcfg.go).
+const routesFirst = true
+
 // preferredMetric is the metric of the adapter when a route to everything
 // is on it (M6): smaller than that of any other network of the machine, so
 // that Windows sends everything through the tunnel and asks its DNS servers
