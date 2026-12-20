@@ -128,7 +128,9 @@ var (
 	admin           = state.IsAdmin
 	openState       = func(dir string) (stateStore, error) { return state.Open(dir) }
 	secureProgram   = state.SecureProgramTree
+	installLock     = func() error { return (lock.Locker{}).Install() }
 	disableLock     = func() (bool, error) { return (lock.Locker{}).Disable() }
+	uninstallLock   = func() error { return (lock.Locker{}).Uninstall() }
 	launchctl       = runLaunchctl
 	serverAnswers   = serverAnswersOnSocket
 	addToPath       = addFolderToPath
@@ -176,10 +178,14 @@ func install(opts InstallOptions) (err error) {
 		return err
 	}
 
-	// There is no rule of a firewall to make or to take away on macOS:
-	// the network lock keeps its rules in its own anchor of pf (package
-	// lock), as the engine asks for them.
-	//
+	// There is no rule of a firewall to make or to take away on macOS.
+	// The network lock keeps its rules in its own anchor of pf, which
+	// install makes known to pf, with its file: the rules come with the
+	// engine (package lock).
+	if err := installLock(); err != nil {
+		return err
+	}
+
 	// The plist comes before the service that may run is taken out of
 	// launchd: when it cannot be written, that one keeps running.
 	if err := writePlist(exe); err != nil {
@@ -570,6 +576,11 @@ func uninstall() (err error) {
 	if _, err := disableLock(); err != nil {
 		return fmt.Errorf("the service is gone, but the rules of the network "+
 			"lock could not all be taken off: %w", err)
+	}
+	// And the anchor of the lock goes out of pf with them (package lock).
+	if err := uninstallLock(); err != nil {
+		return fmt.Errorf("the service is gone, but the network lock could "+
+			"not be taken out of pf: %w", err)
 	}
 	// With the service gone the adapter is gone too: a utun ends with the
 	// process that opened it. removeTheDevice does nothing, and says so.

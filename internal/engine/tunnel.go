@@ -223,7 +223,7 @@ func (e *Engine) lockOff() {
 const askAtMost = time.Minute
 
 // errAsking says that the firewall is being asked and has not answered.
-var errAsking = errors.New("the firewall of Windows is being asked, and has not answered yet")
+var errAsking = errors.New("the firewall of the system is being asked, and has not answered yet")
 
 // lockSeen is one reading of the firewall: what it has of the lock, or why
 // it could not say, and when.
@@ -272,7 +272,7 @@ func inTime(ask func() (lock.State, error), howLong time.Duration) (lock.State, 
 	case a := <-got:
 		return a.state, a.err
 	case <-time.After(howLong):
-		return lock.State{}, errors.New("the firewall of Windows did not answer in time")
+		return lock.State{}, errors.New("the firewall of the system did not answer in time")
 	}
 }
 
@@ -287,8 +287,9 @@ func (e *Engine) lockedOn() bool {
 // on, as long as the engine has it on (S6-12). The firewall can take its
 // rules off without the engine: when its engine (the Base Filtering
 // Engine) is restarted it ends the sessions, and the rules of a kill
-// switch that is off go with the session. Found off, the lock is put on
-// again. The rules are gone for as long as that takes, and "status" says
+// switch that are off go with the session. On macOS the rules can be
+// loaded anew from their file, and then name no adapter (State.AsMade).
+// Found off, or not as made, the lock is put on again. The rules are gone for as long as that takes, and "status" says
 // what the firewall has meanwhile (readLock).
 //
 // Nothing is asked while the engine has the lock off. When the firewall
@@ -331,7 +332,7 @@ func (e *Engine) watchLock(ctx context.Context) {
 			if known {
 				e.log.Printf("whether the network lock is on is not known: %v", err)
 			}
-		case state.On:
+		case state.On && state.AsMade:
 			wait = e.askEvery
 			continue
 		case e.lockAgain():

@@ -4,7 +4,8 @@ import "errors"
 
 // Options is what the lock needs to know.
 type Options struct {
-	// Tunnel is the interface of the tunnel: on Windows its LUID. What
+	// Tunnel is the interface of the tunnel: its LUID on Windows, and its
+	// index on macOS. What
 	// goes out there is the tunnel itself, and is not stopped. 0 when
 	// there is no tunnel: then nothing goes through, as the lock is on
 	// because it should be (the kill switch) while the tunnel is not up.
@@ -37,10 +38,17 @@ type State struct {
 	// Stays says whether the lock that is on is one that stays when the
 	// server ends (the kill switch). False when none is on.
 	Stays bool
+	// AsMade says whether what is on is as the server made it. On macOS
+	// the system can load the rules from their file (at a boot, or by
+	// "pfctl -f"): then they name no adapter, and what would go out on
+	// the adapter is stopped, although a whole lock is on. The server
+	// puts the lock on again (S6-12). On Windows a lock that is on is
+	// always as made.
+	AsMade bool
 }
 
 // ErrUnsupported says that this system has no network lock yet: it comes
-// with M7 for macOS and M9 for Linux.
+// with M9 for Linux.
 var ErrUnsupported = errors.New("the network lock is not supported on this system yet")
 
 // Locker enables and disables the network lock (playbook, M6, part 2).

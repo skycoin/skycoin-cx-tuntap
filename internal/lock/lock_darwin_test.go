@@ -1,0 +1,642 @@
+//go:build darwin
+
+package lock
+
+import (
+	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// The tests of this file need no rights: pf is stood in for, the files of
+// the lock are written in a folder of the test, and the rules are read for
+// real by pfctl, which reads without loading (pfctl -n). What root alone
+// can do is in lock_darwin_root_test.go.
+
+// places points the files of the lock at a folder of the test: the main
+// ruleset, and the file of the anchor. It makes the state folder of the
+// test, and returns both paths.
+func places(t *testing.T) (main, anchor string) {
+	t.Helper()
+	root := t.TempDir()
+	main = filepath.Join(root, "pf.conf")
+	anchor = filepath.Join(root, "Application Support", "tuntap", "pf.conf")
+	oldMain, oldAnchor := mainRules, anchorAt
+	mainRules = main
+	anchorAt = func() string { return anchor }
+	t.Cleanup(func() { mainRules, anchorAt = oldMain, oldAnchor })
+	if err := os.MkdirAll(filepath.Dir(anchor), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The main ruleset of Apple, as it is on this machine.
+	apple, err := os.ReadFile("/etc/pf.conf")
+	if err != nil {
+		apple = []byte("#\n# com.apple anchor point\n#\nanchor \"com.apple/*\"\n" +
+			"load anchor \"com.apple\" from \"/etc/pf.anchors/com.apple\"\n")
+	}
+	if err := os.WriteFile(main, apple, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return main, anchor
+}
+
+// pf is pf as a test keeps it: what pfctl would load, flush and say.
+type pf struct {
+	mu      sync.Mutex
+	calls   []string
+	named   string // the name of the adapter that stands in
+	enabled bool   // what "pfctl -s info" says first
+	main    string // what "pfctl -sr" prints
+	anchor  string // what "pfctl -a com.skycoin.tuntap -sr" prints
+	// refuse is what pfctl says when it reads a file of rules, as of one
+	// it does not take.
+	refuse string
+}
+
+// use makes p what pfctl talks to for the test. mainText is the main
+// ruleset as the kernel has it.
+func (p *pf) use(t *testing.T, mainText string) {
+	t.Helper()
+	p.main = mainText
+	old := pfctl
+	pfctl = p.run
+	enabled, made = false, ""
+	t.Cleanup(func() { pfctl = old; enabled, made = false, "" })
+}
+
+func (p *pf) run(args ...string) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls = append(p.calls, strings.Join(args, " "))
+	return p.act(args)
+}
+
+// act is what pfctl does, as pf answers it.
+func (p *pf) act(args []string) (string, error) {
+	if args[0] == "-n" {
+		// Read, and nothing loaded.
+		if p.refuse != "" {
+			return p.refuse + "\n", errors.New("exit status 1")
+		}
+		return "", nil
+	}
+	switch strings.Join(args, " ") {
+	case "-s info":
+		if p.enabled {
+			return "Status: Enabled\nDebug: Urgent\n", nil
+		}
+		return "Status: Disabled\nDebug: Urgent\n", nil
+	case "-sr":
+		return p.main, nil
+	case "-E":
+		p.enabled = true
+		return "pf enabled\n", nil
+	case "-X":
+		p.enabled = false
+		return "", nil
+	case "-a " + Anchor + " -sr":
+		return p.anchor, nil
+	case "-a " + Anchor + " -F all":
+		p.anchor = ""
+		return "", nil
+	}
+	if len(args) == 4 && args[0] == "-a" && args[1] == Anchor && args[2] == "-f" {
+		data, err := os.ReadFile(args[3])
+		if err != nil {
+			return "", err
+		}
+		p.anchor = string(data)
+		return "", nil
+	}
+	if args[0] == "-f" {
+		// The main ruleset is loaded from its file, as at a boot: the
+		// anchors it names are loaded from their files with it.
+		data, err := os.ReadFile(args[1])
+		if err != nil {
+			return "", err
+		}
+		p.main = ""
+		for line := range strings.Lines(string(data)) {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			p.main += line
+			if from, ok := strings.CutPrefix(trimmed, `load anchor "`+Anchor+`" from `); ok {
+				data, err := os.ReadFile(strings.Trim(from, `"`))
+				if err != nil {
+					return "", err
+				}
+				p.anchor = string(data)
+			}
+		}
+		return "", nil
+	}
+	return "", errors.New("pfctl: the test knows no " + strings.Join(args, " "))
+}
+
+// asked is what pfctl was asked, one line for each call.
+func (p *pf) asked() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.calls...)
+}
+
+// rulesOfApple is the rules of Apple's main ruleset, as the kernel has
+// them: without the comments.
+func rulesOfApple(t *testing.T, main string) string {
+	t.Helper()
+	data, err := os.ReadFile(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rules strings.Builder
+	for line := range strings.Lines(string(data)) {
+		if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			rules.WriteString(line)
+		}
+	}
+	return rules.String()
+}
+
+// readPfctl makes pfctl read a file of rules, without loading it. It says
+// whether pf takes it.
+func readPfctl(t *testing.T, args ...string) bool {
+	t.Helper()
+	if _, err := os.Stat(pfctlTool); err != nil {
+		t.Skip("this machine has no pfctl")
+	}
+	out, err := exec.Command(pfctlTool, append([]string{"-n"}, args...)...).CombinedOutput()
+	if err == nil {
+		return true
+	}
+	// Before what pfctl says of -f: its warning that rules could be
+	// flushed, which -n does not do.
+	said, _, _ := strings.Cut(string(out), "\nanchor")
+	t.Logf("pfctl %s: %v: %s", strings.Join(args, " "), err, said)
+	return false
+}
+
+// TestTheRulesOfTheLockAreTakenByPf: what the lock writes is read by
+// pfctl, the tool of the system, for real.
+func TestTheRulesOfTheLockAreTakenByPf(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		stay bool
+	}{
+		{"utun3", false}, {"utun3", true}, {"", false}, {"", true},
+	} {
+		file := filepath.Join(t.TempDir(), "rules.conf")
+		if err := os.WriteFile(file, []byte(ruleset(c.name, c.stay)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !readPfctl(t, "-a", Anchor, "-f", file) {
+			t.Errorf("pf does not take the rules for the adapter %q (stay %v)", c.name, c.stay)
+		}
+	}
+}
+
+// TestWhatTheRulesOfTheLockSay: what goes through and what is stopped,
+// for every family and way, with the adapter and without.
+func TestWhatTheRulesOfTheLockSay(t *testing.T) {
+	for _, stay := range []bool{false, true} {
+		rules := strings.Split(strings.TrimSuffix(ruleset("utun3", stay), "\n"), "\n")
+		label := ` label "` + labelName + `"`
+		if stay {
+			label = ` label "` + stayLabel + `"`
+		}
+		var blocks, users, pings []string
+		sawAdapter, sawLoopback := false, false
+		for _, rule := range rules {
+			if strings.HasPrefix(rule, "#") {
+				continue
+			}
+			if !strings.Contains(rule, " quick ") {
+				t.Errorf("a rule is not quick, and what comes after it decides: %s", rule)
+			}
+			if !strings.HasSuffix(rule, label) {
+				t.Errorf("a rule is not known as ours (stay %v): %s", stay, rule)
+			}
+			switch {
+			case strings.HasPrefix(rule, "block"):
+				blocks = append(blocks, rule)
+			case strings.Contains(rule, " user "):
+				users = append(users, rule)
+			case strings.Contains(rule, "icmp"):
+				pings = append(pings, rule)
+			}
+			sawAdapter = sawAdapter || rule == "pass quick on utun3 all"+label
+			sawLoopback = sawLoopback || strings.HasPrefix(rule, "pass quick on lo0 all")
+		}
+		if !sawAdapter || !sawLoopback {
+			t.Errorf("the loopback and the adapter do not both go through (stay %v)", stay)
+		}
+		// A whole lock: a block for every family and way, for all that
+		// is left.
+		for _, want := range []string{
+			"block drop out quick inet all", "block drop in quick inet all",
+			"block drop out quick inet6 all", "block drop in quick inet6 all",
+		} {
+			if !containsRule(blocks, want+label) {
+				t.Errorf("the rules have no %q (stay %v)", want, stay)
+			}
+		}
+		// A connection is refused at once, and a datagram is told there
+		// is no way.
+		for _, want := range []string{
+			"block return-rst out quick inet proto tcp all",
+			"block return out quick inet proto udp all",
+			"block return-rst out quick inet6 proto tcp all",
+			"block return out quick inet6 proto udp all",
+		} {
+			if !containsRule(blocks, want+label) {
+				t.Errorf("the rules have no %q (stay %v)", want, stay)
+			}
+		}
+		// The user is asked of TCP and UDP alone, of what goes out.
+		if len(users) != 4 {
+			t.Errorf("%d rules name a user; want four, of TCP and UDP: %v", len(users), users)
+		}
+		for _, rule := range users {
+			if !strings.HasPrefix(rule, "pass out quick inet") ||
+				!(strings.Contains(rule, " proto tcp ") || strings.Contains(rule, " proto udp ")) ||
+				!strings.Contains(rule, "user root") || !strings.Contains(rule, "keep state") {
+				t.Errorf("a rule that names the user is not what the program sends on: %s", rule)
+			}
+		}
+		// The pings name no user: pf finds no socket for ICMP.
+		if len(pings) != 3 {
+			t.Errorf("%d rules are of ICMP; want the two pings and the neighbour discovery: %v", len(pings), pings)
+		}
+		for _, rule := range pings {
+			if strings.Contains(rule, " user ") {
+				t.Errorf("a rule of ICMP names a user, which pf cannot know: %s", rule)
+			}
+		}
+		// Without the adapter nothing passes on one.
+		for _, rule := range strings.Split(ruleset("", stay), "\n") {
+			if strings.HasPrefix(rule, "pass quick on utun") {
+				t.Errorf("the rules without an adapter pass on one: %s", rule)
+			}
+		}
+	}
+}
+
+// containsRule says whether rules has rule as it is.
+func containsRule(rules []string, rule string) bool {
+	for _, r := range rules {
+		if r == rule {
+			return true
+		}
+	}
+	return false
+}
+
+// TestTheAnchorIsNamedInTheMainRulesetBeforeTheFirstRule: install puts
+// the lines of the anchor before every rule of Apple's, once, and
+// uninstall takes them out again, leaving what was there. pfctl reads
+// the main ruleset with our lines in it for real.
+func TestTheAnchorIsNamedInTheMainRulesetBeforeTheFirstRule(t *testing.T) {
+	main, anchor := places(t)
+	apple, err := os.ReadFile(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	with, changed := withAnchor(string(apple))
+	if !changed {
+		t.Fatal("withAnchor changed nothing")
+	}
+	if again, changed := withAnchor(with); changed || again != with {
+		t.Error("a main ruleset that names the anchor is changed again")
+	}
+	// Before the first filtering rule of Apple's, and after its
+	// translation rules: pf takes them in that order.
+	ours := strings.Index(with, `anchor "`+Anchor+`"`)
+	theirs := strings.Index(with, "\nanchor \"com.apple/*\"") // not scrub-anchor and the other translation rules
+	translation := strings.Index(with, "dummynet-anchor")
+	if ours < 0 || theirs < 0 || ours > theirs || translation < 0 || ours < translation ||
+		!strings.Contains(with, `load anchor "`+Anchor+`" from "`+anchor+`"`) {
+		t.Errorf("the lines of the anchor are not between the translation rules of Apple's and its first filtering rule:\n%s", with)
+	}
+	if strings.Count(with, `anchor "`+Anchor+`"`) != 2 {
+		t.Errorf("the anchor is named %d times; want twice: by the anchor, and by its load",
+			strings.Count(with, `anchor "`+Anchor+`"`))
+	}
+	// Taken out again: what was there is as it was.
+	back, changed := withoutAnchor(with)
+	if !changed || back != string(apple) {
+		t.Errorf("taking the lines of the anchor out does not give the ruleset as it was:\n%s", back)
+	}
+	if same, changed := withoutAnchor(string(apple)); changed || same != string(apple) {
+		t.Error("a main ruleset without our lines is changed")
+	}
+	// A main ruleset with no rule at all, and one without its last newline.
+	onlyComments := "# a\n# b\n"
+	if with, _ := withAnchor(onlyComments); !strings.HasPrefix(with, onlyComments) ||
+		!strings.Contains(with, `anchor "`+Anchor+`"`) {
+		t.Errorf("in a ruleset of comments alone:\n%s", with)
+	}
+	if with, _ := withAnchor("pass quick on lo0 all"); !strings.HasSuffix(with, "\n\npass quick on lo0 all") ||
+		!strings.Contains(with, `anchor "`+Anchor+`"`) {
+		t.Errorf("in a ruleset of one rule, without its last newline:\n%s", with)
+	}
+	// Not before a translation rule: pf takes its rules in order.
+	if with, _ := withAnchor("nat-anchor \"com.apple/*\"\nanchor \"com.apple/*\"\n"); !strings.HasPrefix(with, "nat-anchor") {
+		t.Errorf("our lines came before a translation rule:\n%s", with)
+	}
+
+	// The system's pfctl reads what install writes: the main ruleset with
+	// our lines, and the file of the anchor with the rules in it.
+	if err := os.WriteFile(anchor, []byte(ruleset("utun3", true)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(main, []byte(with), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !readPfctl(t, "-f", main) {
+		t.Error("pf does not take the main ruleset with the lines of the anchor in it")
+	}
+}
+
+// TestWhatPfPrintsIsRead: a whole lock is one with a block for every
+// family and way, under an anchor the main ruleset names, with pf on.
+func TestWhatPfPrintsIsRead(t *testing.T) {
+	_, _ = places(t)
+	p := &pf{}
+	p.use(t, rulesOfApple(t, mainRules))
+	mainWith := rulesOfApple(t, mainRules) + "anchor \"" + Anchor + "\"\n"
+
+	// pf off: nothing is on.
+	if on, err := (Locker{}).State(); err != nil || on.On || on.Stays {
+		t.Errorf("with pf off: %+v, %v; want nothing on", on, err)
+	}
+	// pf on, and no anchor of ours in the main ruleset.
+	p.enabled = true
+	if on, err := (Locker{}).State(); err != nil || on.On {
+		t.Errorf("pf on without our anchor: %+v, %v; want nothing on", on, err)
+	}
+	// The anchor is named, and has the rules: on.
+	p.main = mainWith
+	p.anchor = printed(ruleset("utun3", false))
+	on, err := (Locker{}).State()
+	if err != nil || !on.On || on.Stays || !on.AsMade {
+		t.Errorf("the lock on, not staying: %+v, %v; want on, not staying", on, err)
+	}
+	// Rules that stay.
+	p.anchor = printed(ruleset("utun3", true))
+	if on, err := (Locker{}).State(); err != nil || !on.On || !on.Stays {
+		t.Errorf("the lock on, staying: %+v, %v; want on and staying", on, err)
+	}
+	// Part of a lock is no lock: a family missing, a way missing.
+	for _, missing := range []string{"block drop in quick inet all", "block drop out quick inet6 all"} {
+		p.anchor = withoutLine(printed(ruleset("", true)), printedLine(missing))
+		if on, err := (Locker{}).State(); err != nil || on.On {
+			t.Errorf("without %s: %+v, %v; want not on", missing, on, err)
+		}
+	}
+	// What this process loaded names an adapter, and what pf has names
+	// none: not as made.
+	made = "utun3"
+	p.anchor = printed(ruleset("", true))
+	if on, err := (Locker{}).State(); err != nil || !on.On || on.AsMade {
+		t.Errorf("the rules name no adapter, as made names one: %+v, %v; want on, not as made", on, err)
+	}
+	// pfctl that cannot be asked: an error, and not that the lock is off.
+	old := pfctl
+	pfctl = func(...string) (string, error) { return "", errors.New("pf is gone") }
+	if _, err := (Locker{}).State(); err == nil {
+		t.Error("State with a pfctl that fails gave no error")
+	}
+	pfctl = old
+}
+
+// printed is how pfctl prints a file of rules: without the comments.
+func printed(rules string) string {
+	var out strings.Builder
+	for line := range strings.Lines(rules) {
+		if !strings.HasPrefix(line, "#") {
+			out.WriteString(line)
+		}
+	}
+	return out.String()
+}
+
+// printedLine is one rule as pfctl prints it, with the label of the lock.
+func printedLine(rule string) string {
+	return rule + ` label "` + stayLabel + `"` + "\n"
+}
+
+// withoutLine is rules without one line of it.
+func withoutLine(rules, line string) string {
+	return strings.Replace(rules, line, "", 1)
+}
+
+// TestTheLockGoesOnAndOff: with pf standing in, enable puts the rules in
+// the anchor and makes pf on, and disable takes them off; the kill switch
+// leaves at a boot what needs no adapter, and only then.
+func TestTheLockGoesOnAndOff(t *testing.T) {
+	main, anchor := places(t)
+	apple := rulesOfApple(t, main)
+	p := &pf{}
+	p.use(t, apple)
+	adapted := standIn(t)
+	if iface, err := net.InterfaceByIndex(int(adapted)); err == nil {
+		p.named = iface.Name
+	}
+
+	// The lock goes on: pf learns the anchor, the rules are read and then
+	// loaded, and pf is enabled.
+	on, err := (Locker{}).Enable(Options{Tunnel: adapted})
+	if err != nil || !on {
+		t.Fatalf("Enable: on %v, %v", on, err)
+	}
+	want := []string{
+		"-sr",
+		"-f " + main,
+		"-n -a " + Anchor + " -f", // then the file of a moment
+		"-a " + Anchor + " -f",
+		"-s info",
+		"-E",
+		"-s info", "-sr", "-a " + Anchor + " -sr",
+	}
+	if got := p.asked(); !askedLike(got, want) {
+		t.Errorf("pfctl was asked %v; want %v", got, want)
+	}
+	if p.anchor != ruleset(p.named, false) {
+		t.Errorf("the anchor holds:\n%s\nwant the rules of the lock with the adapter", p.anchor)
+	}
+	if what, err := (Locker{}).State(); err != nil || !what.On || what.Stays || !what.AsMade {
+		t.Errorf("after Enable: %+v, %v; want on, not staying, as made", what, err)
+	}
+	if data, _ := os.ReadFile(anchor); len(data) != 0 {
+		t.Errorf("with the kill switch off the file of a boot holds %q; want nothing", data)
+	}
+	with, _ := os.ReadFile(main)
+	if !strings.Contains(string(with), `anchor "`+Anchor+`"`) || !strings.HasPrefix(string(with), "#") {
+		t.Errorf("the main ruleset does not name the anchor:\n%s", with)
+	}
+
+	// Enable again changes the rules where they are: the anchor is known.
+	on, err = (Locker{}).Enable(Options{Tunnel: adapted, Stay: true})
+	if err != nil || !on {
+		t.Fatalf("Enable with the kill switch: on %v, %v", on, err)
+	}
+	if p.anchor != ruleset(p.named, true) {
+		t.Error("the anchor was not loaded anew with the rules that stay")
+	}
+	// What a boot loads: the rules that stay, and no adapter.
+	if data, _ := os.ReadFile(anchor); string(data) != ruleset("", true) {
+		t.Errorf("the file of a boot holds:\n%s\nwant the rules that stay, with no adapter", data)
+	}
+	if what, err := (Locker{}).State(); err != nil || !what.On || !what.Stays || !what.AsMade {
+		t.Errorf("after Enable with the kill switch: %+v, %v; want on, staying, as made", what, err)
+	}
+	// A boot, or "pfctl -f", loads the file: a whole lock that stays, but
+	// not as made, as it names no adapter. The server puts it on again.
+	if _, err := p.run("-f", main); err != nil {
+		t.Fatal(err)
+	}
+	if what, err := (Locker{}).State(); err != nil || !what.On || !what.Stays || what.AsMade {
+		t.Errorf("after a load from the files: %+v, %v; want on, staying, not as made", what, err)
+	}
+
+	// Disable: the rules go, the file of a boot is emptied, and pf, which
+	// this process enabled, is let go.
+	on, err = (Locker{}).Disable()
+	if err != nil || on || p.enabled || p.anchor != "" {
+		t.Errorf("Disable: on %v, %v; pf enabled %v, the anchor holds %q; want off", on, err, p.enabled, p.anchor)
+	}
+	if data, _ := os.ReadFile(anchor); len(data) != 0 {
+		t.Errorf("after Disable the file of a boot holds %q; want nothing", data)
+	}
+	if !sawOnce(p.asked(), "-X") {
+		t.Errorf("pf was not let go after the rules were taken off: %v", p.asked())
+	}
+
+	// pf that another program has on is left on.
+	p.enabled = true
+	if on, err := (Locker{}).Enable(Options{}); err != nil || !on {
+		t.Fatalf("Enable with pf on already: on %v, %v", on, err)
+	}
+	if _, err := (Locker{}).Disable(); err != nil || !p.enabled {
+		t.Errorf("Disable with pf of another program: %v, enabled %v; want no error, and pf on", err, p.enabled)
+	}
+
+	// What pf refuses changes nothing: the rules that were on still are.
+	p.enabled = true
+	if on, err := (Locker{}).Enable(Options{}); err != nil || !on {
+		t.Fatalf("Enable: on %v, %v", on, err)
+	}
+	before := p.anchor
+	p.refuse = "rules.conf:3: syntax error"
+	on, err = (Locker{}).Enable(Options{Tunnel: adapted})
+	if err == nil || !strings.Contains(err.Error(), "pf does not take the rules") {
+		t.Errorf("Enable with rules pf does not take: %v; want it said", err)
+	}
+	if !on || p.anchor != before {
+		t.Errorf("a change that was refused changed something: on %v; the anchor holds %q", on, p.anchor)
+	}
+	p.refuse = ""
+
+	// An adapter that is not there.
+	if _, err := (Locker{}).Enable(Options{Tunnel: 65535}); err == nil ||
+		!strings.Contains(err.Error(), "finding the adapter") {
+		t.Errorf("Enable with an index that is no interface: %v; want it said", err)
+	}
+
+	// Uninstall: the rules, the lines of the main ruleset, and the file
+	// of the anchor go.
+	if err := (Locker{}).Uninstall(); err != nil {
+		t.Fatalf("Uninstall: %v", err)
+	}
+	if data, err := os.ReadFile(main); err != nil || string(data) != appleText(t) {
+		t.Errorf("the main ruleset after Uninstall is not as it was:\n%s", data)
+	}
+	if _, err := os.Stat(anchor); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the file of the anchor is still there: %v", err)
+	}
+	if !p.enabled {
+		t.Error("Uninstall let pf go although another program had it on")
+	}
+	// The kernel's main ruleset names the anchor no more.
+	for _, line := range strings.Split(p.main, "\n") {
+		if strings.TrimSpace(line) == `anchor "`+Anchor+`"` {
+			t.Errorf("the kernel's main ruleset names the anchor still:\n%s", p.main)
+		}
+	}
+}
+
+// appleText is the main ruleset of Apple as it is on this machine, as a
+// file holds it.
+func appleText(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile("/etc/pf.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// standIn is an interface of this machine that is not the loopback, to
+// stand in for the adapter: pfctl is not asked for it, and only its name
+// goes in the rules. It is kept in the stand-in of pf as named.
+func standIn(t *testing.T) uint64 {
+	t.Helper()
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagLoopback == 0 {
+			return uint64(iface.Index)
+		}
+	}
+	t.Skip("this machine has no interface but the loopback")
+	return 0
+}
+
+// askedLike says whether what pfctl was asked begins like want: a line of
+// want that ends before its end (a file of a moment) names the beginning
+// of the line.
+func askedLike(got, want []string) bool {
+	if len(got) < len(want) {
+		return false
+	}
+	for i, w := range want {
+		if !strings.HasPrefix(got[i], w) {
+			return false
+		}
+	}
+	return true
+}
+
+// sawOnce says whether calls has call.
+func sawOnce(calls []string, call string) bool {
+	for _, c := range calls {
+		if c == call {
+			return true
+		}
+	}
+	return false
+}
+
+// TestPfIsAskedForReal: pfctl is asked for real whether pf is on, which
+// needs no rights to fail: the error says that it was not permitted.
+func TestPfIsAskedForReal(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may ask pf; this is the answer of an account that may not")
+	}
+	_, err := runPfctl("-s", "info")
+	if err == nil || !strings.Contains(err.Error(), "pfctl -s info") {
+		t.Errorf("pfctl -s info: %v; want the error to say what was asked", err)
+	}
+	// A command that goes well needs no rights: reading, not loading.
+	if _, err := runPfctl("-n", "-a", Anchor, "-f", "/dev/null"); err != nil {
+		t.Errorf("pfctl -n with nothing to read: %v; want no error", err)
+	}
+}
