@@ -114,10 +114,10 @@ var pageWait = 2 * time.Second
 // start is the program of the tray. It returns when the user quit it.
 func start(opts Options) error {
 	// What the system asks of the program before it starts, and the folder
-	// that is its own.
+	// that is its own. Until then there is no log, so none is pointed at.
 	folder, err := begin()
 	if err != nil {
-		return said(err)
+		return shown(err, "tuntap does not start.")
 	}
 	// Without its log the program does not start: see openLog.
 	logFile, logger, err := openLog(folder)
