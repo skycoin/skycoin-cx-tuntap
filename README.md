@@ -22,18 +22,21 @@ the repository as a ZIP file and install Go 1.27.5. Nothing else is
 needed, and from then on no internet connection.
 
 > **State: before the first release (version 0.0.0).** Windows works
-> today. macOS, Android and Linux come next, in this order. There is no
-> installer and no signed download yet: you build the program and
-> install it with one command.
+> today. macOS has the program since M7, without its window: the
+> adapter, the service and every command. Android and Linux come next,
+> in this order. There is no installer and no signed download yet: you
+> build the program and install it with one command.
 
 - [What it does](#what-it-does)
 - [Three ways to use it](#three-ways-to-use-it)
 - [Where it runs](#where-it-runs)
 - [Quick start on Windows](#quick-start-on-windows)
+- [Quick start on macOS](#quick-start-on-macos)
 - [Using it](#using-it)
 - [CX programs](#cx-programs)
 - [Documents](#documents)
 - [What does not work on Windows today](#what-does-not-work-on-windows-today)
+- [What does not work on macOS today](#what-does-not-work-on-macos-today)
 - [Still to come on Windows](#still-to-come-on-windows)
 - [Roadmap](#roadmap)
 - [Security](#security)
@@ -132,9 +135,9 @@ commands of the terminal are described, with what to do in each, in
 | Windows 10, 64-bit | Works. Everything in this file was run there. |
 | Windows 11, 64-bit | Not run with the program as it is now, and no run was made with Memory Integrity on. |
 | Windows on ARM64, and 32-bit Windows | The program is built for them and was not run. The 32-bit build has the commands only: no window and no CX. |
-| macOS | Next (M7). The program is built and has every command, but there is no service and no adapter yet. |
+| macOS on Intel and on Apple Silicon | The program is there since M7: the `utun` adapter, a service of launchd, routes and DNS, a network lock with pf, and CX under an account of low rights. Its tests pass on a Mac, and the build without the network is proven for both processors. What only root can do is tried by tests that were not run when this was written, and the "done when" lists were not run on a Mac with root: see [`docs/steps.txt`](docs/steps.txt), M7. There is no window. |
 | Android | Planned (M8). |
-| Linux | Planned (M9). Built today as on macOS. |
+| Linux | Planned (M9). The program is built there today, as on macOS, and nothing runs. |
 
 ## Quick start on Windows
 
@@ -216,10 +219,52 @@ The whole way, with every step explained and with what to do when a
 step fails, is in the tutorial:
 [`docs/TUTORIAL.md`](docs/TUTORIAL.md).
 
+## Quick start on macOS
+
+You need one Mac, on Intel or on Apple Silicon, and the password of an
+administrator: on macOS the rights of an administrator are those of
+root, and every command that asks something of the service needs them.
+To build you need Go 1.27.5, on Windows, macOS or Linux.
+
+**1. Get the source and build.** As in step 1 for Windows, with
+
+    go run ./tools/build -arch arm64
+
+for Apple Silicon, and `-arch amd64` for Intel. The program is in
+`out/darwin_arm64/` (in `out/darwin_amd64/` for Intel), with `cx` and
+the example programs.
+
+**2. Install.** The program files must be in a folder that only root
+can change, and `install` wants them in one place:
+
+    sudo mkdir -p /Library/PrivilegedHelperTools/tuntap
+    sudo cp -R out/darwin_arm64/. /Library/PrivilegedHelperTools/tuntap/
+    sudo /Library/PrivilegedHelperTools/tuntap/tuntap install
+
+This makes the service `com.skycoin.tuntap` in launchd, and starts it:
+it runs as root, at every boot. It makes the account `_tuntap-cx` that
+CX programs run under, and it puts the anchor of the network lock into
+pf. From a new terminal `tuntap` can be typed from any folder.
+
+**3. See the state.**
+
+    sudo tuntap status
+
+It says `Adapter: tuntap`, as on Windows: macOS names its adapters
+itself (`utun3`, for example), and the name it gave is in the log.
+
+**4. and 5.** The same as on Windows, with `sudo` before each command.
+
+Take everything away with `sudo tuntap uninstall`: the service, the
+rules of the lock and their anchor in pf, the account of the CX
+processes, and the folder of the programs out of the PATH. The adapter
+needs no taking away: a utun ends with the process that opened it.
+
 ## Using it
 
-`tuntap` without a word opens the window. With a word it is a command.
-Every command needs the rights of an administrator.
+`tuntap` without a word opens the window, on Windows. On macOS it says
+that there is no window there. With a word it is a command. Every
+command needs the rights of an administrator.
 
 | Command | What it does |
 |---------|--------------|
@@ -324,6 +369,39 @@ for a decision; none is on the list of work below.
   keyboard, `tuntap capture off` gives the network back; when the
   service does not run, `tuntap kill-switch off` and `tuntap down` do.
 
+## What does not work on macOS today
+
+- **No window.** The window of tuntap needs cgo on macOS, and the
+  programs of tuntap are built without cgo. Whether that is allowed is
+  open with the owner (playbook, section 13); until then the terminal
+  has every command.
+- **Everything needs `sudo`.** The command line opens a socket that
+  only root can open.
+- **No signed programs, and no notarized ones.** macOS says so the
+  first time each runs; see [`docs/BUILD.md`](docs/BUILD.md#install-on-macos).
+- **All CX programs run under the one account, `_tuntap-cx`.** On
+  Windows each instance has a token of its own, so that one program
+  cannot reach the folder of another; on macOS it can. That is said
+  for the security review S7.
+- **A CX process that the server started is not ended when the server
+  dies.** macOS has no job object, as Windows has: what a CX program
+  started runs on, until the next server starts the instance anew.
+- **The limit of the memory of a CX process is kept by tuntap,** which
+  reads the memory of the process every second and ends it over the
+  limit. macOS keeps no limit of its own.
+- **The network lock lets every connection of root through,** not only
+  those of tuntap, and every ping: pf names no program for them. It is
+  said for the security review S7.
+- **The network lock goes on when the service starts,** and not at a
+  boot: what leaves the machine before that is not stopped, unless the
+  kill switch is on. With it on, a boot loads the rules that need no
+  adapter, and the service puts the rest on when it starts.
+- **The Intel build was not run.** It is built and proven without the
+  network, on a Mac with Apple Silicon.
+- **What only root can do was not run when this was written.** The
+  tests are there, and the commands for them are in
+  [`docs/steps.txt`](docs/steps.txt), under M7.
+
 ## Still to come on Windows
 
 This is work that is planned, most of it for the release (M10).
@@ -349,7 +427,8 @@ Work goes in milestones, and each has a "done when" list in the
 playbook. M0 to M6 and M-Fixing are closed: the repository and its
 offline build, Windows with the adapter and the service, the lists, the
 CX manager, the window, the one program and all traffic, and the adapter
-that ends in the program, with a CX program that decides.
+that ends in the program, with a CX program that decides. M7, macOS, is
+coded, and waits for its runs with root and for its reviews R7 and S7.
 
 | Milestone | What comes with it |
 |-----------|--------------------|
@@ -366,7 +445,8 @@ every step in [`docs/steps.txt`](docs/steps.txt).
 
 - The service runs as SYSTEM and owns the adapter. The command line and
   the window reach it over a named pipe that only administrators can
-  open.
+  open. On macOS the service runs as root under launchd, and the
+  command line reaches it over a Unix socket that only root can open.
 - Only SYSTEM and administrators can read the state folder, with
   `config.json` and the log. The service refuses to start on a folder
   that another account made.
@@ -377,6 +457,9 @@ every step in [`docs/steps.txt`](docs/steps.txt).
   or control only when an administrator gives it to that instance. What
   a program asks never takes the network lock off while the kill switch
   is on. The window says what an instance may ask before it is started.
+- On macOS the network lock keeps its rules in an anchor of pf that is
+  tuntap's own: `/etc/pf.conf` names it and nothing else is changed in
+  the rules of Apple, and `tuntap uninstall` takes the lines away.
 
 A `SECURITY.md` with how to report a problem comes with the release.
 
@@ -390,6 +473,7 @@ no Git, no make, no C compiler, and no internet connection.
 
     go run ./tools/build                           for this system, into out/
     go run ./tools/build -os windows -arch amd64
+    go run ./tools/build -os darwin -arch arm64    or amd64, for a Mac
     go run ./tools/check                           gofmt, dependencies, vet, staticcheck, tests
 
 The ZIP file was built and checked this way with no Git and with the
@@ -403,6 +487,7 @@ the checks, and how to add a dependency or a file from others are in
     cmd/            the one program, tuntap
     internal/       engine, device, filter, forward, netcfg, lock, api, ipc,
                     cxmgr, state, svc, cli, desktop, program
+                    (roottest: for the tests that need root on macOS)
     examples/cx/    example programs of CX; the build ships them
     new-app-ui/     the design of the window, with a page of samples
     tools/          build and check, written in Go
@@ -431,6 +516,7 @@ Wails v3 (MIT), which brings `coder/websocket` (ISC),
 `go-ole` (MIT), `purego` (Apache-2.0), `godbus` (BSD-2-Clause) and
 `golang.org/x/term` (BSD-3-Clause) into `vendor/`. The programs ship
 the official `wintun.dll` (WireGuard LLC) and `cx.exe`
-(`skycoin/skycoin-cx` `v0.9.0-alpha2`) with their licence texts. The
+(`skycoin/skycoin-cx` `v0.9.0-alpha2`), which is `cx` on macOS, with
+their licence texts. The
 network lock uses `github.com/tailscale/wf` (BSD-3) and the stack
 behind the adapter uses `gvisor.dev/gvisor` (Apache-2.0).

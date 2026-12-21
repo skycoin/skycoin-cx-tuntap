@@ -1100,6 +1100,59 @@ Read first: Tailscale cmd/tailscaled/install_darwin.go and
 wgengine/router/osrouter/router_darwin.go. Eddie
 src/Lib.Platform.MacOS/NetworkLockOsxPf.cs.
 
+State on 2026-12-21, with the code of M7 (the branch m7-macos; its
+code is that of 7705122):
+
+  Made, each in a commit of its own:
+    - device: the utun, with internal/tun and no cgo. macOS names it
+      itself (utun3, ...); "status" says "tuntap", and the log says
+      the name macOS gave. It ends with the process that opened it.
+    - netcfg: the address, the routes, the MTU and the DNS servers
+      with ifconfig, route and scutil, as Tailscale does it. Every
+      route that has a bit to add is made as its two halves, one bit
+      more, for the table of macOS has room for one route to a network
+      (bsd/net/route.c, rt_lookup). The sockets of the stack are bound
+      to the network card with IP_BOUND_IF and IPV6_BOUND_IF, and the
+      table of routes is read with sysctl.
+    - svc: a daemon of launchd (com.skycoin.tuntap) that runs as root,
+      from /Library/PrivilegedHelperTools/tuntap. install and
+      uninstall, as on Windows, with a file in /etc/paths.d for the
+      PATH.
+    - ipc: a Unix socket in the state folder, 0600.
+    - lock: the rules in an anchor of pf, com.skycoin.tuntap, that
+      /etc/pf.conf names; pf is enabled by its reference count.
+    - cxmgr: CX runs as _tuntap-cx, a hidden service account that
+      install makes; the folder of the instance is the account's. The
+      memory limit is kept by a watch (proc_info), for macOS keeps
+      none; "process" and "port open" work, by the sockets of the
+      processes (proc_info) read as the tables of Windows.
+    - cx of the release for darwin/amd64 and darwin/arm64 in
+      third_party, and tools/build copies it.
+    - The tests that need root, behind TUNTAP_SERVICE_TEST=1
+      (internal/roottest), for the engine, the lock, the socket and
+      the service.
+
+  Void: the hub with forwarding and NAT. M-Fixing took the tunnel
+  between machines out, and there is no hub (part 1).
+
+  Not made: the window. Wails v3 needs cgo for it on macOS, and B3
+  forbids that; the point is open with the owner (section 10). Without
+  a decision the terminal has every command on the Mac.
+
+  Ran, on a Mac with Apple Silicon (macOS 27.2, Go 1.27.5): tools/check
+  (gofmt, vet and staticcheck for the three systems, every test of
+  macOS); the packages of the adapter, the routes, the lock, the state
+  folder, the socket, the CX manager and the engine under the race
+  detector; the proof of the offline build for darwin/arm64 and
+  darwin/amd64, from a fresh clone with the network denied and an
+  empty module cache; the official cx of darwin/arm64 on the machine.
+
+  Not run, for sudo asks for a password where this was coded: the
+  "done when" lists of M1 to M6 and M-Fixing on a Mac with root, and
+  the tests that need root. Both are one command for the owner
+  (docs/steps.txt, M7). The Intel build was not run. R7 and S7 are
+  open.
+
 ----------------------------------------------------------------------
 M8. Android
 ----------------------------------------------------------------------

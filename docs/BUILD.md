@@ -51,9 +51,12 @@ For another target:
 three systems because the build uses no cgo. Without target flags,
 the default follows the installed Go toolchain's OS and architecture.
 For Windows the programs end with `.exe`, `wintun.dll` and its
-`LICENSE.txt` are copied next to them, and for `amd64` and `arm64`
-`cx.exe` and its `LICENSE-cx.txt` are copied next to them too, and the
-example programs of CX from `examples/cx` go into `cx/examples`.
+`LICENSE.txt` are copied next to them. For Windows `amd64` and `arm64`,
+and for macOS `amd64` and `arm64`, the cx program (`cx.exe` on Windows,
+`cx` on macOS) and its `LICENSE-cx.txt` are copied next to them too,
+and the example programs of CX from `examples/cx` go into `cx/examples`
+on Windows and into `cx-files/examples` on macOS: on macOS the program
+has the name `cx`, and a folder cannot have the name of a file.
 
 `tuntap` is built in two ways. For `windows/amd64` and
 `windows/arm64` it is the program of the tray, with no console
@@ -78,13 +81,15 @@ The build script does eight things, in this order:
    machine is in it.
 6. For Windows it copies `wintun.dll` for the target's architecture
    and its licence next to the programs, and checks their SHA-256 hashes.
-7. For Windows `amd64` and `arm64` it copies `cx.exe` and its licence
-   (`LICENSE-cx.txt`) next to the programs, and checks their SHA-256
-   hashes. `windows/386` has no `cx.exe`.
+7. For Windows `amd64` and `arm64`, and for macOS `amd64` and
+   `arm64`, it copies the cx program and its licence (`LICENSE-cx.txt`)
+   next to the programs, and checks their SHA-256 hashes. On macOS the
+   program gets the rights of a program, 0755. `windows/386` has no
+   `cx.exe`, and Linux no `cx`.
 8. For the same targets it copies the `.cx` files of `examples/cx` into
-   `cx/examples` under the output folder. They are ours, so
-   `MANIFEST.txt` does not list them; a test holds them equal to the
-   programs that the tests run.
+   `cx/examples` (Windows) or `cx-files/examples` (macOS) under the
+   output folder. They are ours, so `MANIFEST.txt` does not list them;
+   a test holds them equal to the programs that the tests run.
 
 ### The resource files of tuntap
 
@@ -164,7 +169,10 @@ runs these checks, in this order, and stops at the first that fails:
    system, where it cannot run. `tools/check` builds it once for this
    system instead, out of `vendor/`.
 8. `go test ./...`. The tests of the system that runs the check: a
-   Windows-only test runs only on Windows.
+   Windows-only test runs only on Windows, and one of macOS only on
+   macOS. The tests need no rights: what only root or an administrator
+   can do is stood in for. The few that do it for real skip themselves
+   (below).
 
 Some code was taken over from others and is kept as it was written
 ("Code from others in internal/", below). vet and staticcheck complain
@@ -192,6 +200,18 @@ through the whole path of a packet, out of the adapter and into it, and
 
 A failing input is written to `testdata/fuzz/<name>/`. Keep it there:
 every run of the tests goes through it, with the seeds.
+
+On macOS, the tests that need root:
+
+    TUNTAP_SERVICE_TEST=1 sudo -E env PATH="$PATH" go test -run AsRoot -v ./...
+
+They bring a utun up and down with the tools of the system, put the
+capture and the network lock on for some seconds, make the account of
+the CX processes, and hand a stand-in of the service to launchd. Run
+them at the Mac: while the capture is on the machine is cut off from
+the network. On a machine with the service of tuntap installed they
+skip, where they would take it out. "Tests that need root on macOS"
+says what each does.
 
     govulncheck ./...
 
@@ -223,10 +243,14 @@ GitHub Actions runs both commands for every pull request and for
 every push to the main branch. The workflow is
 `.github/workflows/ci.yml`.
 
-- `Check`: `go run ./tools/check`. It runs on Ubuntu and on Windows.
-  The Windows job is the only one that runs the Windows-only tests: the
-  named pipe, the protection of the state folder and the security
-  descriptors. Tests that need a real installation are skipped there.
+- `Check`: `go run ./tools/check`. It runs on Ubuntu, on Windows and
+  on macOS. The Windows job is the only one that runs the Windows-only
+  tests: the named pipe, the protection of the state folder and the
+  security descriptors. The macOS job is the only one that runs the
+  tests of macOS: the utun, the routes, the rules of pf as `pfctl -n`
+  reads them, launchd asked about a service that is not there, and
+  what the directory service says. Tests that need root are skipped on
+  every runner.
   Four of them run by hand on Windows, with administrator rights and
   `TUNTAP_SERVICE_TEST=1`: `TestInstallAndUninstall` and
   `TestTunnelFirewallRule` in `internal/svc`, and
@@ -245,7 +269,8 @@ every push to the main branch. The workflow is
 
 `actions/setup-go` puts the Go version of `go.mod` on each runner.
 Both jobs download nothing there either (rule B4). The `Build` jobs
-run on Ubuntu.
+run on Ubuntu. The macOS runner has Apple Silicon: the tests of the
+Intel build run by hand there, if there is an Intel Mac.
 
 ## What a built program says about itself
 
@@ -279,7 +304,8 @@ sends what passes on by the network card; a rule of the lists says a
 protocol and a port (parts 1 and 2). See "The capture, and the kill
 switch", `docs/design/M6-one-program.md`,
 `docs/design/M6-all-traffic.md` and `docs/design/M-Fixing.md`.
-macOS (M7) and Linux (M9) do not run yet; the program says so.
+macOS runs since M7, without the window ("Running on macOS", below).
+Linux (M9) does not run yet; the program says so.
 
 ### Install
 
@@ -963,9 +989,10 @@ moved there keeps the protection it had, and the program may not be
 able to read it. A program cannot read a file anywhere else that only
 administrators or one user can read.
 
-On macOS and Linux a CX process still has the account of the server;
-its own account comes with the service of each. The design note is in
-`docs/design/M4-cx-manager.md`.
+On macOS a CX process runs as the account `_tuntap-cx`, which
+`tuntap install` makes ("The account of the CX processes on macOS").
+On Linux it still has the account of the server; its own account comes
+with M9. The design note is in `docs/design/M4-cx-manager.md`.
 
 **The examples.** The build puts nine programs in
 `C:\Program Files\tuntap\cx\examples`, and `tuntap cx files` lists
@@ -1278,6 +1305,259 @@ run: a second one does not get the local socket. The rule of the
 adapter is made in the same way from a console; that needs the
 administrator rights too.
 
+## Running on macOS
+
+M7 brings the program to the Mac as M-Fixing leaves it: the adapter, the
+service and every command of the terminal, the lists, the capture and
+the CX programs. What is of Windows alone is not there: the window and
+the program of the tray, and "Start at sign-in". The window needs cgo
+on macOS, and the programs of tuntap are built without it (rule B3);
+whether that changes is open with the owner (playbook, section 10). Until
+then `tuntap` without a word says that there is no window, and the
+terminal has every command.
+
+What differs from Windows:
+
+- **The rights of an administrator are those of root.** Every command
+  that asks something of the service is run with `sudo`. The program
+  says so when it is not.
+- **The adapter is a utun.** macOS names it itself (`utun3`, for
+  example): "status" says `tuntap`, as on Windows, and the log says the
+  name macOS gave. It exists only while the service has it open, and it
+  takes its address and its routes with it when it goes. Nothing of it
+  can be left behind.
+- **The address, the routes, the MTU and the DNS servers are set with
+  the tools of the system:** `ifconfig`, `route` and `scutil`, as
+  Tailscale does it. A route that has a bit to add is made as its two
+  halves, one bit more: a route to everything is `0.0.0.0/1` and
+  `128.0.0.0/1`, and it is so in the table of routes. The table of
+  macOS has room for one route to a network, and a socket that names no
+  interface goes by the route of the primary interface unless a longer
+  one is there: the halves win by their length.
+- **The network lock keeps its rules in an anchor of pf** that is
+  tuntap's own ("The network lock on macOS").
+- **CX programs run under the account `_tuntap-cx`** ("The account of
+  the CX processes on macOS").
+
+The build for Intel was not run when this was written: there was no
+Intel Mac. It is built the same way as the one for Apple Silicon, and
+proven without the network as that one is ("Proof of the offline
+build").
+
+### Install on macOS
+
+1. Build for macOS (see "Build"). The folder `out/darwin_arm64/`, or
+   `out/darwin_amd64/` for Intel, holds `tuntap`, `cx`, `LICENSE-cx.txt`
+   and the folder `cx-files/examples` with a few programs of CX to try.
+2. Copy that folder, with what is in it, to
+   `/Library/PrivilegedHelperTools/tuntap`. It must be this one folder:
+   only root can change what is in it, and the service runs as root.
+   `install` refuses every other folder. It also gives the folder the
+   protection of a folder of programs: root owns everything, a folder
+   is 0755, a program 0755 and another file 0644, so that every account
+   can read and run what is in it and none but root can change it.
+3. In a terminal:
+
+       sudo mkdir -p /Library/PrivilegedHelperTools/tuntap
+       sudo cp -R out/darwin_arm64/. /Library/PrivilegedHelperTools/tuntap/
+       sudo /Library/PrivilegedHelperTools/tuntap/tuntap install
+
+   `install` does these things, in this order:
+
+   - It checks the folder of the programs: `tuntap` and `cx` must be in
+     it, and it gives the folder its protection.
+   - It makes the state folder `/Library/Application Support/tuntap`
+     with a `config.json` of default values: the address `10.10.0.2`,
+     the routes `["10.10.0.0/24"]`, `up`, and lists with the default
+     "deny" and no rule, as on Windows. What is there must be usable, or
+     `install` says so now, and not when the service starts.
+   - It puts the anchor of the network lock into `/etc/pf.conf` (two
+     lines) and makes the file of the anchor in the state folder.
+   - It makes the account `_tuntap-cx` and its group, for the CX
+     processes.
+   - It writes the property list of the service,
+     `/Library/LaunchDaemons/com.skycoin.tuntap.plist`, for root alone
+     to change. A service that launchd knows is taken out first, after
+     it ended: what ran is a version before this one. Then the new one
+     is handed to launchd, which starts it at once.
+   - It returns when the server answers on its socket: launchd has no
+     state to be told of, and a process is not a server. When the server
+     fails before it is ready, `install` says so, with how launchd says
+     the service ended.
+   - At the end it puts `/Library/PrivilegedHelperTools/tuntap` into the
+     PATH of the machine, with the file `/etc/paths.d/tuntap`: a new
+     terminal has it. When that fails, the service is installed all the
+     same, and `install` says what it could not do.
+
+   The service runs as root, starts at every boot, and launchd starts
+   it again when it ends with an error. To stop it, launchd sends
+   SIGTERM and waits 35 seconds: what the service gives the server to
+   stop, and five more. What the service prints before it has a log is
+   kept by launchd in `output.log` of the state folder; from then on it
+   is in `tuntap.log`.
+
+   The programs are not signed and not notarized (M10). A copy that
+   macOS marks as downloaded, as one taken from a browser, is refused at
+   its first start, until it is allowed under System Settings, Privacy
+   & Security. A build made on the machine itself is not marked.
+
+   An `install` over a service that runs stops it and starts it again,
+   so that the new program is the one that runs.
+
+Check it:
+
+    sudo launchctl print system/com.skycoin.tuntap
+    sudo tuntap status
+
+### The commands on macOS
+
+The same commands as on Windows, each with `sudo`. Two are of the
+service:
+
+- `sudo tuntap service start` starts the daemon when it does not run
+  (`launchctl kickstart`), and returns at once when it does. Of a
+  service that is not installed it says so.
+- `sudo tuntap run` runs the server in the terminal, for debugging: the
+  log goes to the terminal and to the log file. It needs root too, and
+  only one server can run: stop the service first with
+  `sudo launchctl stop com.skycoin.tuntap`. A program that was not
+  started by launchd does not say it is the service.
+
+`tuntap` without a word, and `tuntap sign-in on`, say that there is no
+window on macOS.
+
+### What is where on macOS
+
+    /Library/PrivilegedHelperTools/tuntap/           the programs, tuntap and cx
+    /Library/PrivilegedHelperTools/tuntap/cx-files/  the .cx programs (only root can change the folder), and examples/ in it
+    /Library/LaunchDaemons/com.skycoin.tuntap.plist  launchd: the service com.skycoin.tuntap
+    /Library/Application Support/tuntap/config.json  the configuration, with the lists and the CX instances
+    /Library/Application Support/tuntap/tuntap.log   the log: two files of 1 MiB at most, a line 4,096 bytes at most
+    /Library/Application Support/tuntap/output.log   what the service printed before it had a log, and what launchd keeps of it
+    /Library/Application Support/tuntap/tuntap.sock  the local socket, with the rights 0600
+    /Library/Application Support/tuntap/cx/<name>.log   the log of a CX instance: two files of 1 MiB at most
+    /Library/Application Support/tuntap/cx/<name>/      the folder of a CX instance: the account's, with the rights 0700
+    /Library/Application Support/tuntap/pf.conf      the rules of the lock that a boot loads
+    /etc/pf.conf                                    two lines that name the anchor com.skycoin.tuntap
+    /etc/paths.d/tuntap                             the folder of the programs, for the PATH
+    the account _tuntap-cx, and its group          in the directory service: dscl . -read /Users/_tuntap-cx
+
+Only root can read the state folder, and it is checked at every start
+of the server: it must belong to root and let no other account read or
+write in it, or the server refuses to start, as on Windows. Other
+accounts may pass through the folder and read nothing there: a CX
+process comes by this path to the folder of its instance, which is
+below `cx` and is its own.
+
+`tuntap uninstall` takes the service out of launchd and the property
+list away, takes the rules of the lock off and the anchor out of
+`/etc/pf.conf`, takes the account of the CX processes away, and the
+file of the PATH. The adapter needs no taking away. The folder of the
+programs and the state folder stay, with `config.json`, the logs and
+the folders of the CX instances: delete the two folders to remove
+everything.
+
+### The network lock on macOS
+
+The network lock (M6, part 2) is a set of rules in the packet filter of
+the system, pf. They are in an anchor of tuntap's own,
+`com.skycoin.tuntap`, as Apple asks of every program that uses pf:
+`/etc/pf.conf` names the anchor in two lines, before the first rule of
+Apple's that filters, and nothing else of Apple's rules is changed. The
+lines are made by `tuntap install` and taken away by `tuntap uninstall`.
+
+The rules are loaded when the capture goes on, and taken off when it
+goes off. pf is enabled for it and disabled again by its reference count
+(`pfctl -E` and `pfctl -X`), so that pf stays on for whoever else uses
+it. What goes through:
+
+- the loopback, and the adapter itself;
+- what tuntap sends on by the network card, from the sockets it bound
+  to it: TCP and UDP of root, and the pings of IPv4. pf names no
+  program, so another program of root passes too, and every ping does;
+- what a network needs to work: DHCP, and the neighbour discovery of
+  IPv6.
+
+Everything else is stopped: a connection of TCP is refused at once, a
+datagram of UDP gets no way, and the rest is dropped. Nothing comes in
+from outside. A CX process is not let through: it runs under an account
+of its own, so what it sends goes by the routes, into the adapter.
+
+To see the rules:
+
+    sudo pfctl -a com.skycoin.tuntap -sr
+    sudo tuntap status          says whether the lock is on, and whether it stays
+
+With the kill switch on, the file of the anchor holds the rules that
+need no adapter, and a boot loads them: nothing leaves the machine until
+the service is back. With it off, the file is empty, and a boot brings
+no lock. The rules name the adapter when the service puts them on: the
+server sees when what is on is not as it made it, and puts the lock on
+again.
+
+### The account of the CX processes on macOS
+
+A CX program is code from others, and the service runs as root: a CX
+process does not run as root (S4-01). `tuntap install` makes an account
+for every CX process, `_tuntap-cx`, as the accounts of Apple's services
+are: hidden, with no password (nobody can sign in with it), no shell and
+no home. Its number is the highest free below 499, under those of Apple
+and above those of people. The service makes the account when it is not
+there, and starts no CX process when it cannot be had. `tuntap uninstall`
+takes it away.
+
+The folder of an instance, `cx/<name>` of the state folder, is the
+account's, with what root made in it, and nothing else is: the process
+cannot read `config.json` or the log, cannot write in the folder of the
+programs, and cannot open the socket of the API. What a program gets
+with the tries `file` and `osproc` (see "CX programs") it has as that
+account. There is no server that is not root on macOS: the state
+folder and the utun are root's, so `tuntap run` needs `sudo` too.
+
+Less than Windows gives, and said for the security review S7:
+
+- Every instance runs as the one account. On Windows each has a token
+  of its own, so that one CX program cannot reach the folder of another;
+  on macOS it can.
+- macOS has no job object. A stop ends a process with all it started,
+  by a signal to its process group, but a server that dies leaves what
+  it started running, until the next server starts the instance anew.
+- macOS keeps no limit on the memory of a process. The server reads the
+  memory of each CX process every second, and ends it when it uses more
+  than it may: a process can use more than its limit for a second.
+
+### Tests that need root on macOS
+
+The tests need no rights, and `tools/check` passes without them: what
+only root can do is stood in for. What the system does for real is in
+tests that run when `TUNTAP_SERVICE_TEST` is set and the test is root:
+
+    TUNTAP_SERVICE_TEST=1 sudo -E env PATH="$PATH" go test -run AsRoot -v ./...
+
+(`internal/roottest` says when they skip.) Run them at the Mac: two of
+them cut the machine off from the network for some seconds. On a machine
+with the service of tuntap installed, those that would take it out skip.
+
+- `internal/engine`: the engine brings a utun up with the tools of the
+  system, and down. `ifconfig` shows its address, its netmask and its
+  MTU, the way to the network of the adapter is the adapter in both
+  halves of it, and `scutil --dns` shows its DNS server; after "down"
+  none of it is there. Under capture, both halves of everything are on
+  the adapter and the lock is on: a connection of root comes to tuntap
+  and is refused while the lists name it not, and goes on when they
+  allow it; "conns" shows the refused one.
+- `internal/lock`: the anchor goes into `/etc/pf.conf` and into pf, and
+  the lock goes on: a connection of nobody is refused at once, and one
+  of root is not. With the kill switch on, the file of a boot holds the
+  rules. Off and uninstalled, `/etc/pf.conf` is what it was.
+- `internal/ipc`: the socket is root's with the rights 0600. Nobody is
+  refused, a second server does not come up, and the file a dead server
+  left goes out of the way.
+- `internal/svc`: the account is made with `dscl`, read back and taken
+  away; a CX process started under it tries what S4-01 names; and a
+  stand-in of the service is handed to launchd, started again when it is
+  killed, and ended by the bootout.
+
 ## Proof of the offline build
 
 In M0 and before every release (playbook, section 4):
@@ -1328,6 +1608,14 @@ check about 1 GB.
 2026-12-12: this was run on macOS (Intel) with Go 1.27.4, on the ZIP of
 commit `07e3604` (made with `git archive`, as GitHub makes it: 2968
 files, 18 MB, no `.git`).
+
+2026-12-21, with M7: `darwin/arm64` and `darwin/amd64` were built on a
+Mac with Apple Silicon, with Go 1.27.5, from a fresh clone of the code
+of `7705122`, with the network denied by the sandbox and an empty module
+cache and build cache. Each built, and the module cache held one file
+after each, the version of the commit. The program for the machine ran:
+`tuntap version` printed `tuntap 0.0.0`, and its `cx` printed `CX
+version 0.9.0-alpha2 darwin/arm64`. The Intel build was not run.
 
 - The builds had the network denied by the sandbox of macOS, and a
   `PATH` with the folder of Go alone (`go` and `gofmt`): no Git and no
@@ -1532,7 +1820,8 @@ check its SHA-256 against wintun.net, add the files and their lines in
 ### CX
 
 `third_party/cx/v0.9.0-alpha2/` holds `cx.exe` for Windows `amd64` and
-`arm64` and its `LICENSE.txt`. The CX repository
+`arm64`, `cx` for macOS `amd64` and `arm64` (M7), and its
+`LICENSE.txt`. The CX repository
 (`https://github.com/skycoin/skycoin-cx`) dropped `make build-core`;
 its core binary is built without cgo by `make build` (`netgo osusergo`).
 
@@ -1550,12 +1839,25 @@ same command `skycoin-cx`'s `Makefile` uses for `release-archives`):
 
 Both outputs are byte-identical to the official release archives and
 match the SHA-256 hashes in `third_party/MANIFEST.txt`. CX publishes no
-`windows/386` binary.
+`windows/386` binary, and none for Linux.
 
-To run the real-CX tests (`internal/svc`) and CX-load benchmark
-(`internal/engine`) on macOS or Linux, build `cx` for the host OS with
-the same command (setting `GOOS` and `GOARCH` to the host) and pass its
-path in `TUNTAP_CX`:
+The two `cx` of macOS are the programs of the release archives for
+`darwin-amd64` and `darwin-arm64`, checked against `SHA256SUMS` and
+against the hashes in `MANIFEST.txt`. They were not built again from
+the sources: Go 1.27.4 could not be had on the machine that took them
+(the module proxy answered 403). What says where they come from is in
+the files: `go version -m cx` names the module
+`github.com/skycoin/skycoin-cx v0.9.0-alpha2`, the revision
+`020a6bf21557474977290dbf4029217b41eb8ce6` with nothing modified, Go
+1.27.4, `CGO_ENABLED=0` and `-trimpath`, as the build information of
+the two `cx.exe` does. To build them again as above, with `GOOS=darwin`
+and Go 1.27.4, is still to do.
+
+The real-CX tests (`internal/svc`) and the CX-load benchmark
+(`internal/engine`) take the `cx` of `third_party/` for the system and
+the processor of the machine, on Windows and on macOS. On another
+system build `cx` for the host with the command above and pass its path
+in `TUNTAP_CX`:
 
     TUNTAP_CX=/path/to/cx go test ./internal/svc ./internal/engine
 

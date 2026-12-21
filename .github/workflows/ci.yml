@@ -2,10 +2,10 @@
 # build of tools/build, for every pull request and every push to main.
 # docs/BUILD.md says what each of them does.
 #
-# The jobs run on Linux runners of GitHub, and the check also on Windows.
-# actions/setup-go puts the Go of go.mod on them. tools/check and
-# tools/build download nothing there (rule B4): what they need is in the
-# repository.
+# The jobs run on Linux runners of GitHub, and the check also on Windows
+# and on macOS. actions/setup-go puts the Go of go.mod on them.
+# tools/check and tools/build download nothing there (rule B4): what
+# they need is in the repository.
 name: CI
 
 on:
@@ -28,10 +28,12 @@ jobs:
       matrix:
         # tools/check runs the tests only of the system it runs on. So
         # the Windows-only tests (the named pipe, the security
-        # descriptors) need a Windows runner. vet and staticcheck run
-        # for every target system on every runner. macOS is the
-        # development system: its tests run there by hand.
-        os: [ubuntu-latest, windows-latest]
+        # descriptors) need a Windows runner, and the tests of macOS
+        # (the utun library, the routes as macOS writes them, the rules
+        # of pf as pfctl reads them, launchctl, dscl) a macOS runner,
+        # since M7. vet and staticcheck run for every target system on
+        # every runner. The tests of macOS that need root run by hand.
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

@@ -13,6 +13,10 @@ Everything needs the rights of an administrator. Nothing in the window
 is done in another way than by a command: every form shows the command
 that it runs, so the window also teaches the commands.
 
+On macOS there is no window: there the third way, the terminal, is the
+only one, and every command is typed with `sudo`
+([On macOS](#on-macos), below).
+
 The pictures were taken on 2026-12-16 on Windows 10. The adapter is up,
 and the traffic of the machine is not captured: the connections in the
 pictures are those of the network of the adapter (`10.10.0.0/24`).
@@ -240,3 +244,25 @@ black window. For the terminal this means:
 Every command with all its options, and what each message means, is in
 the manual: [The commands](BUILD.md#the-commands) and
 [When something fails](BUILD.md#when-something-fails).
+
+### On macOS
+
+The commands are the same, and there is no window: `tuntap` without a
+word says so. What is different:
+
+- **Every command is typed with `sudo`**, as `sudo tuntap status`: the
+  rights of an administrator are those of root on macOS, and a command
+  without them says what to do.
+- **The program is a console program** on macOS: the answer is on the
+  screen, and the prompt comes back when it is done.
+- **Install is three lines** (see [Install on
+  macOS](BUILD.md#install-on-macos) in the manual): the program files
+  go in `/Library/PrivilegedHelperTools/tuntap`, and from a new
+  terminal `tuntap` is found from any folder.
+- **`tuntap sign-in` does nothing there:** it is a setting of the
+  window.
+- **The adapter is named `tuntap` in "status"**, and macOS calls it
+  `utun` with a number, which the log says.
+- **To stop and start the service by hand:**
+  `sudo launchctl stop com.skycoin.tuntap` and
+  `sudo tuntap service start`.

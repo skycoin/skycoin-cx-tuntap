@@ -1,5 +1,5 @@
 TUNTAP: STEPS
-Version 6, 2026-12-09
+Version 7, 2026-12-21
 All milestones and review gates from tuntap-playbook.txt, in order.
 
 
@@ -1994,6 +1994,62 @@ macOS
   [ ] M7   utun adapter, launchd service, Unix socket, routes and
            DNS, pf lock, CX under a low-privilege user, builds for
            Intel and Apple Silicon.
+           2026-12-21: coded, on the branch m7-macos, in seven
+           commits: f3a26fb (the state folder, root's, 0711, and the
+           socket, 0600; the utun with internal/tun), 21ee68a (the
+           address, the routes in halves, the DNS servers with
+           scutil, the sockets bound to the card), 1a8ab1f (the
+           daemon of launchd, install and uninstall; what the program
+           says, in files of each system), 0cd6bcc (the rules of the
+           lock in the anchor com.skycoin.tuntap of pf), bbf5436 (CX
+           under _tuntap-cx, its folder, the limit of the memory kept
+           by proc_info, whose port it is by proc_info, and cx of the
+           release for darwin in third_party), 3b7251a (the tests
+           that need root, internal/roottest), 7705122 (what the
+           program says of the window on macOS, and what a second read
+           of the diff found).
+           Void: the hub with forwarding and NAT, for M-Fixing took
+           the tunnel between machines out.
+           Not made: the window. Wails v3 needs cgo on macOS, and B3
+           forbids it: open with the owner (playbook, section 10).
+           Ran, on a Mac with Apple Silicon (macOS 27.2, Go 1.27.5):
+           tools/check (gofmt, vet and staticcheck for windows, darwin
+           and linux, and every test of macOS: 19 packages); svc,
+           state, netcfg, lock, ipc and engine under the race
+           detector; the proof of the offline build for darwin/arm64
+           and darwin/amd64 from a fresh clone, with the network
+           denied by the sandbox and an empty module cache (one file
+           in it after each build, the version of the commit);
+           tuntap version and cx version of the arm64 build. With the
+           tools of the system, without root: plutil reads the plist;
+           launchctl says of a service it does not know; pfctl -n
+           reads the rules of the lock and the main ruleset with the
+           anchor; dscl lists the accounts; a read of the table of
+           routes with sysctl and a socket of the routes.
+           Not run: the "done when" lists of M1 to M6 and M-Fixing on
+           a Mac with root, and the tests that need root (sudo asks
+           for a password where this was coded). Both wait for the
+           owner:
+             TUNTAP_SERVICE_TEST=1 sudo -E env PATH="$PATH" \
+                 go test -run AsRoot -v ./internal/engine/ ./internal/lock/ \
+                 ./internal/ipc/ ./internal/svc/
+           and then, with the build of the machine copied to
+           /Library/PrivilegedHelperTools/tuntap: sudo tuntap
+           install; the list of M-Fixing by hand (the adapter, a page
+           under capture, a rule with a port, a CX program that
+           decides, forward, process, an open port, "conns", the
+           leak test with the kill switch, a boot); sudo tuntap
+           uninstall, and nothing of it left. The Intel build was not
+           run.
+           Findings written in the code, for S7: every CX instance
+           runs as the one account, where Windows gives each a token
+           of its own; macOS has no job object, so what a CX process
+           started outlives a server that dies; the limit of the
+           memory is kept a second late, and the process alone is
+           watched; pf lets every connection of root through and
+           every ping, for it names no program for them; the lock
+           goes on when the service starts, not at a boot, unless the
+           kill switch is on.
   [ ] R7   Tech and code review of M7.
   [ ] S7   Security review of M7 (light).
            Areas: service and files, local API, network lock, CX

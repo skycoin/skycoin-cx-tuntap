@@ -8,7 +8,7 @@ call it so. Start with the tutorial. The manual has everything else.
 | Document | What is in it |
 |----------|---------------|
 | [`TUTORIAL.md`](TUTORIAL.md) | One Windows machine, step by step, from the build to a CX program that changes the lists |
-| [`USING.md`](USING.md) | The three ways to use tuntap: the window tab by tab, the command line of the window (`Ctrl+K`), and the main commands of the terminal |
+| [`USING.md`](USING.md) | The three ways to use tuntap: the window tab by tab, the command line of the window (`Ctrl+K`), and the main commands of the terminal. On macOS only the terminal is there |
 | [`BUILD.md`](BUILD.md) | The manual. It began as the build instructions and kept the name |
 
 The manual, by what you want to do:
@@ -17,6 +17,8 @@ The manual, by what you want to do:
 |----|------|
 | Build the program, for any system | [Build](BUILD.md#build), [Build environment](BUILD.md#build-environment), [What must be installed](BUILD.md#what-must-be-installed) |
 | Install it on Windows | [Install](BUILD.md#install) |
+| Install it on macOS, and see what differs there | [Running on macOS](BUILD.md#running-on-macos), [Install on macOS](BUILD.md#install-on-macos), [What is where on macOS](BUILD.md#what-is-where-on-macos) |
+| Run the tests that need root on macOS | [Tests that need root on macOS](BUILD.md#tests-that-need-root-on-macos) |
 | Look up a command | [The commands](BUILD.md#the-commands) |
 | Find a file, a log, a rule or a task of tuntap on the machine | [What is where](BUILD.md#what-is-where) |
 | Change a setting | [config.json](BUILD.md#configjson) |
@@ -42,6 +44,7 @@ The manual, by what you want to do:
 | [`design/M6-all-traffic.md`](design/M6-all-traffic.md) | Full-tunnel mode, the network lock and the kill switch. A dated line at its top says that the tunnel between machines was taken out |
 | [`design/SSH-transport.md`](design/SSH-transport.md) | The transport over SSH. A dated line at its top says that the tunnel between machines was taken out |
 | [`design/M-Fixing.md`](design/M-Fixing.md) | The next step, written before its code: the adapter ends in the program on the same machine, a CX program decides about each connection, and the tunnel between machines is taken out. Parts 1 to 6 are coded |
+| [`BUILD.md`](BUILD.md), "Running on macOS" | What M7 brings to the Mac, and what is not there: the service of launchd, the lock in pf, the account of the CX processes |
 
 ## To know what was done, and what was found
 
