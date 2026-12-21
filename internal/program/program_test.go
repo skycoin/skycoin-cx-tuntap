@@ -112,6 +112,9 @@ func TestTheOtherWordsGoToTheCommands(t *testing.T) {
 // paragraph is said once: the part of the program does not repeat what the
 // usage of the commands ends with.
 func TestHelpSaysTheServiceAndEveryCommand(t *testing.T) {
+	// On Windows a command finds the console by itself: here it is to
+	// write to what the test gives it.
+	asGivenToTheProgram(t)
 	var out, errOut bytes.Buffer
 	if code := Run(Options{Args: []string{"help"}, Stdout: &out, Stderr: &errOut}); code != 0 {
 		t.Fatalf("the exit code is %d; want 0", code)

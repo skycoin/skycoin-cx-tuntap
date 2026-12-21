@@ -233,7 +233,9 @@ func TestCopyCX(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(mac, "cx")); string(data) != "the cx program of macOS for arm64" {
 		t.Errorf("the copy of cx for macOS holds %q", data)
 	}
-	if copied.Mode().Perm()&0o111 != 0o111 {
+	// Windows has no rights for a file to run: there the copy is not
+	// one that runs.
+	if runtime.GOOS != "windows" && copied.Mode().Perm()&0o111 != 0o111 {
 		t.Errorf("cx on macOS has the rights %v; want those of a program", copied.Mode())
 	}
 

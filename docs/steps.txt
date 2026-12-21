@@ -2008,6 +2008,13 @@ macOS
            that need root, internal/roottest), 7705122 (what the
            program says of the window on macOS, and what a second read
            of the diff found).
+           The CI of the pull request (#10) was the first to run the
+           check on a runner of macOS: it passed. On its runner of
+           Windows two tests failed, which only Windows can fail: the
+           test of the usage had lost the line that makes a command
+           write to what the test gives it (on Windows it finds the
+           console by itself), and the test of the build read rights of
+           a program from a file, which has none there. Both are fixed.
            Void: the hub with forwarding and NAT, for M-Fixing took
            the tunnel between machines out.
            Not made: the window. Wails v3 needs cgo on macOS, and B3
