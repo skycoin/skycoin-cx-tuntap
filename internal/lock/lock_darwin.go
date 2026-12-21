@@ -479,6 +479,10 @@ func writeAnchorFile(rules string) error {
 func writeFile(name string, data []byte, rights fs.FileMode) (err error) {
 	tmp, err := os.CreateTemp(filepath.Dir(name), "."+filepath.Base(name)+"-*")
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("making %s: the folder %s is not there. Run \"tuntap "+
+				"install\" as root", name, filepath.Dir(name))
+		}
 		return err
 	}
 	from := tmp.Name()

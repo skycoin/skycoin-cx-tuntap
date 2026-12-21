@@ -11,19 +11,16 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/skycoin/skycoin-cx-tuntap/internal/roottest"
 )
 
-// What only root can do, for real: the service is handed to launchd of
-// this machine and taken out of it again, with the tools of the system.
-// It runs when TUNTAP_SERVICE_TEST is set and the test is root:
-//
-//	export TUNTAP_SERVICE_TEST=1
-//	sudo -E env PATH="$PATH" go test ./internal/svc/ -run AsRoot -v
-//
-// A machine with the service of tuntap on it is left alone (the test
-// would take it out). The program of the service is a script that stands
-// in for tuntap. The plist is written where launchd reads it, and taken
-// away at the end, with the service.
+// What only root can do, for real (roottest): the service is handed to
+// launchd of this machine and taken out of it again, with the tools of
+// the system. A machine with the service of tuntap on it is left alone
+// (the test would take it out). The program of the service is a script
+// that stands in for tuntap. The plist is written where launchd reads
+// it, and taken away at the end, with the service.
 
 // serviceScript is the stand-in for "tuntap service": it says that it
 // runs, under which account and with which name of a service, and stays
@@ -38,7 +35,7 @@ while :; do sleep 1; done
 // root with the name of the service, starts it again when it ends with an
 // error, and ends it when the service is taken out.
 func TestTheServiceRunsUnderLaunchdAsRoot(t *testing.T) {
-	onlyAsRoot(t)
+	roottest.Asked(t)
 	if j, err := askJob(); err != nil {
 		t.Fatal(err)
 	} else if j.loaded {

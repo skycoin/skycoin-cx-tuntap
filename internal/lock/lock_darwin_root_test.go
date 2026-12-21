@@ -1,0 +1,146 @@
+//go:build darwin
+
+package lock
+
+import (
+	"context"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/skycoin/skycoin-cx-tuntap/internal/roottest"
+)
+
+// What only root can do, for real (roottest): the anchor is put into pf
+// of this machine, the lock goes on and off, and the anchor goes out
+// again. The main ruleset of pf is the real one, /etc/pf.conf; what it
+// was is put back. A machine with the service of tuntap on it is left
+// alone: the test would take the anchor out.
+
+// internet is an address to try a connection to: the lock refuses the
+// connection before the internet is asked.
+const internet = "1.1.1.1:80"
+
+// TestTheLockGoesOnAndOffInPfAsRoot: "tuntap install" makes the anchor
+// known to pf; the lock lets root's connections through and refuses those
+// of another account at once; with the kill switch on the rules that need
+// no adapter are what a boot loads; off, and uninstalled, nothing of the
+// lock is left in the system.
+func TestTheLockGoesOnAndOffInPfAsRoot(t *testing.T) {
+	roottest.Asked(t)
+	pf := func(arg ...string) roottest.Says { return roottest.Tool(pfctlTool, arg...) }
+	if main := pf("-sr"); main.Err == nil && strings.Contains(main.Out, `anchor "`+Anchor+`"`) {
+		t.Skip("the lock of tuntap is installed on this machine: the test would take it out")
+	}
+	before := roottest.OfFile(mainRules)
+	if before.Err != nil {
+		t.Fatal(before.Err)
+	}
+	wasOn := strings.Contains(pf("-s", "info").Out, "Status: Enabled")
+	// The file of the anchor is one of the test. The main ruleset is the
+	// real one, and goes back to what it was.
+	oldAt := anchorAt
+	anchorAt = func() string { return filepath.Join(t.TempDir(), "pf.conf") }
+	t.Cleanup(func() {
+		anchorAt = oldAt
+		if err := (Locker{}).Uninstall(); err != nil {
+			t.Error(err)
+		}
+		if after := roottest.OfFile(mainRules); after.Err != nil || after.Out != before.Out {
+			if err := os.WriteFile(mainRules, []byte(before.Out), 0o644); err != nil {
+				t.Error(err)
+			}
+			pf("-f", mainRules).Ran(t, "making pf read the main ruleset again")
+		}
+	})
+
+	l := Locker{}
+	if err := l.Install(); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	pf("-sr").Has(t, "pf after the install", `anchor "`+Anchor+`"`)
+	roottest.OfFile(mainRules).Has(t, "the main ruleset",
+		`anchor "`+Anchor+`"`, `load anchor "`+Anchor+`" from "`)
+	roottest.OfFile(anchorAt()).Empty(t, "the file of the anchor")
+	if info, err := os.Stat(anchorAt()); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the file of the anchor: %v, %v; want the rights 0600", err, info)
+	}
+
+	// On, with no adapter: nothing goes through but what the rules permit.
+	on, err := l.Enable(Options{})
+	if err != nil || !on {
+		t.Fatalf("the lock is on: %v, %v; want on, nil", on, err)
+	}
+	what, err := l.State()
+	if err != nil || !what.On || !what.AsMade || what.Stays {
+		t.Errorf("the state of the lock is %+v, %v; want on, as made, and not staying", what, err)
+	}
+	pf("-s", "info").Has(t, "pf", "Status: Enabled")
+	pf("-a", Anchor, "-sr").Has(t, "the rules of the lock",
+		"block drop out quick inet all", "block drop in quick inet all", "user root keep state")
+
+	// A connection of another account is refused at once: it does not
+	// wait for a time-out, as it would with no answer.
+	started := time.Now()
+	out, err := asNobody("/usr/bin/nc", "-zv", "-G", "5", "1.1.1.1", "80")
+	took := time.Since(started)
+	if err == nil || took > 4*time.Second {
+		t.Errorf("a program of nobody reached %s, or waited for it (%v, %q) in %v; want that "+
+			"the lock refuses the connection at once", internet, err, out, took.Round(time.Millisecond))
+	}
+	// One of root goes through the lock: the internet answers it, or does
+	// not answer in time; the lock does not refuse it.
+	conn, err := net.DialTimeout("tcp", internet, 3*time.Second)
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if roottest.Refused(err) {
+		t.Errorf("a connection of root to %s was refused: the rules that let root through "+
+			"did not", internet)
+	}
+
+	// With the kill switch on, the rules stay, and a boot loads those
+	// that need no adapter.
+	if on, err := l.Enable(Options{Stay: true}); err != nil || !on {
+		t.Fatalf("the lock with the kill switch is on: %v, %v", on, err)
+	}
+	if what, err := l.State(); err != nil || !what.On || !what.Stays || !what.AsMade {
+		t.Errorf("the state of the lock is %+v, %v; want on, staying, as made", what, err)
+	}
+	roottest.OfFile(anchorAt()).Has(t, "the file of a boot", "block drop out quick inet all")
+
+	// Off.
+	if on, err := l.Disable(); err != nil || on {
+		t.Fatalf("the lock is off: %v, %v; want off, nil", on, err)
+	}
+	if what, err := l.State(); err != nil || what.On {
+		t.Errorf("the state of the lock is %+v, %v; want off", what, err)
+	}
+	roottest.OfFile(anchorAt()).Empty(t, "the file of a boot after the lock went off")
+	if !wasOn {
+		pf("-s", "info").Has(t, "pf after the lock went off", "Status: Disabled")
+	}
+
+	// And out: nothing of the lock is left in the system.
+	if err := l.Uninstall(); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	pf("-sr").HasNot(t, "pf after the uninstall", Anchor)
+	roottest.OfFile(mainRules).HasNot(t, "the main ruleset", Anchor)
+	roottest.OfFile(anchorAt()).Gone(t, "the file of the anchor")
+}
+
+// asNobody runs the tool name as nobody, and gives what it printed.
+func asNobody(name string, arg ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, arg...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
+	roottest.AsNobody(cmd)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}

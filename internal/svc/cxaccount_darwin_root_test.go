@@ -12,31 +12,17 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/skycoin/skycoin-cx-tuntap/internal/roottest"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // The tests of the account of the CX processes that need root, as the
-// service has it: the account is made for real, and a process is started
-// under it. They run when TUNTAP_SERVICE_TEST is set and the test is root:
-//
-//	export TUNTAP_SERVICE_TEST=1
-//	sudo -E go test ./internal/svc/ -run AsRoot -v
+// service has it (roottest): the account is made for real, and a process
+// is started under it.
 //
 // They change nothing that stays: an account that was not there is taken
 // away at the end, and one that was there (a machine with the service on
 // it) is left as it is, and not made anew.
-
-// onlyAsRoot skips the test unless it is asked for and runs as root.
-func onlyAsRoot(t *testing.T) {
-	t.Helper()
-	if os.Getenv("TUNTAP_SERVICE_TEST") == "" {
-		t.Skip("it runs only when TUNTAP_SERVICE_TEST is set: it changes what " +
-			"is on this machine while it runs")
-	}
-	if os.Geteuid() != 0 {
-		t.Skip("it needs root")
-	}
-}
 
 // theAccount is the account of the CX processes, made when it is not
 // there. One that the test made is taken away at its end.
@@ -59,27 +45,6 @@ func theAccount(t *testing.T) cxUser {
 		t.Fatalf("the account of the CX processes: %v", err)
 	}
 	return user
-}
-
-// openToAll makes a folder of the test that every account may pass
-// through and read, as the folders of the system are: under /private/tmp,
-// by root, and no other account can put anything in it. It goes when the
-// test ends.
-func openToAll(t *testing.T) string {
-	t.Helper()
-	root, err := os.MkdirTemp("/private/tmp", "tuntap-as-root-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(root); err != nil {
-			t.Error(err)
-		}
-	})
-	if err := os.Chmod(root, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return root
 }
 
 // standInCopy is a copy of the test binary, which stands in for cx, in the
@@ -138,7 +103,7 @@ func withoutTheAccount(t *testing.T) {
 // TestTheAccountIsMadeAndTakenAwayAsRoot: what the directory service says
 // of the account is as it is made.
 func TestTheAccountIsMadeAndTakenAwayAsRoot(t *testing.T) {
-	onlyAsRoot(t)
+	roottest.Asked(t)
 	withoutTheAccount(t)
 	user, err := ensureCXUser()
 	if err != nil {
@@ -193,12 +158,12 @@ func TestTheAccountIsMadeAndTakenAwayAsRoot(t *testing.T) {
 // not read the config, does not open the socket of the API, does not write
 // the folder of the programs, and does not reach the server process.
 func TestACXProcessIsNotTheServerAsRoot(t *testing.T) {
-	onlyAsRoot(t)
+	roottest.Asked(t)
 	user := theAccount(t)
 	// The folders of the server, under a folder that every account may
 	// pass through, as the folders of the system are: the account must
 	// come to its program and to its folder.
-	root := openToAll(t)
+	root := roottest.OpenToAll(t)
 	// The state folder as the server makes it, with the config.
 	dir := filepath.Join(root, "state")
 	s, err := state.Open(dir)
@@ -356,7 +321,7 @@ func (r accountLines) let(try, why string) {
 // TestGiveCXFolderGivesForRealAsRoot: the folder of an instance becomes
 // the account's, with what root made in it.
 func TestGiveCXFolderGivesForRealAsRoot(t *testing.T) {
-	onlyAsRoot(t)
+	roottest.Asked(t)
 	user := theAccount(t)
 	inst := filepath.Join(t.TempDir(), "one")
 	if err := os.MkdirAll(filepath.Join(inst, "sub"), 0o700); err != nil {
