@@ -6,13 +6,20 @@ import (
 	"net"
 	"os"
 	"testing"
+	"time"
 )
 
 // A process of an instance that has ports, for the tests of whose port it
 // is (cxport_windows_test.go, cxport_darwin_test.go). It is the test
-// binary, started as a CX program is.
+// binary, started as a CX program is. Given "late" after its flag, it
+// takes a moment before it accepts a connection, after it said its ports,
+// as a program does that is busy (cxport_darwin_test.go).
 
-func runPortHelper() int {
+// lateAccept is how long the helper waits before it accepts, when it is
+// asked to accept late: within peerWait, and long enough to be seen.
+const lateAccept = 100 * time.Millisecond
+
+func runPortHelper(late bool) int {
 	tcpLn, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -33,6 +40,9 @@ func runPortHelper() int {
 	defer udpConn.Close()
 
 	go func() {
+		if late {
+			time.Sleep(lateAccept) // its ports are said meanwhile
+		}
 		for {
 			c, err := tcpLn.Accept()
 			if err != nil {
@@ -57,8 +67,12 @@ func runPortHelper() int {
 // port ownership of a system (cxport_windows_test.go,
 // cxport_darwin_test.go); it does nothing when run normally.
 func TestPortHelperChild(t *testing.T) {
-	if len(os.Args) != 2 || os.Args[1] != "-test.run=^TestPortHelperChild$" {
+	const flag = "-test.run=^TestPortHelperChild$"
+	if len(os.Args) < 2 || os.Args[1] != flag {
 		return
 	}
-	os.Exit(runPortHelper())
+	if len(os.Args) > 3 || (len(os.Args) == 3 && os.Args[2] != "late") {
+		return
+	}
+	os.Exit(runPortHelper(len(os.Args) == 3))
 }

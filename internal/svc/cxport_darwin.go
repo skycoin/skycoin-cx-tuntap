@@ -10,6 +10,7 @@ import (
 	"net"
 	"strconv"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
@@ -89,6 +90,13 @@ var stateOfRow = [11]uint32{
 	10:              0, // TIME_WAIT: the connection is over
 }
 
+// OwnsTCPPeer asks again for the end of the program, peerWait long at
+// most, and the first peerQuick asks come one right after the other.
+const (
+	peerWait  = 250 * time.Millisecond
+	peerQuick = 20
+)
+
 // cxProcess implements cxmgr.PortOwner on macOS.
 var _ cxmgr.PortOwner = (*cxProcess)(nil)
 
@@ -136,11 +144,33 @@ func (t *cxProcess) OwnsTCPPeer(ownPort, clientPort uint16) (bool, error) {
 	if err != nil || len(pids) == 0 {
 		return false, err
 	}
-	tcp, _, err := socketTable()
-	if err != nil {
-		return false, err
+	// The table is read from the descriptors of the processes, and the end
+	// of a program, in a connection that came to its listener, is one of
+	// its descriptors only once it accepted the connection. The stack asks
+	// whose end it is as soon as its own dial is answered, and on a machine
+	// with a load that is before the program accepted: the connection was
+	// refused (the runner of the CI on macOS, 21 December 2026). So it is
+	// asked again until the end is there. A program that does not accept is
+	// not waited for longer than peerWait, and then it is no, as before.
+	// Only the sockets of the tree are read: one of them is what is looked
+	// for, and the whole table is not needed for that.
+	deadline := time.Now().Add(peerWait)
+	for try := 1; ; try++ {
+		var tcp []tcpRow
+		for _, pid := range pids {
+			rows, _ := socketsOf(pid)
+			tcp = append(tcp, rows...)
+		}
+		if ownsLoopbackTCPPeer(tcp, ownPort, clientPort, pids) {
+			return true, nil
+		}
+		if try >= peerQuick {
+			if !time.Now().Before(deadline) {
+				return false, nil
+			}
+			time.Sleep(time.Millisecond)
+		}
 	}
-	return ownsLoopbackTCPPeer(tcp, ownPort, clientPort, pids), nil
 }
 
 // protocolOf is the number of the protocol that "tcp" and "udp" name.

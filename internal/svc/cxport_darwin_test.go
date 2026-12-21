@@ -187,8 +187,9 @@ type portChild struct {
 	tcp, udp, wild uint16
 }
 
-// startPortChild starts it. The test ends it.
-func startPortChild(t testing.TB) *portChild {
+// startPortChild starts it, with extra after its flag ("late": it takes a
+// moment before it accepts a connection). The test ends it.
+func startPortChild(t testing.TB, extra ...string) *portChild {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -207,7 +208,7 @@ func startPortChild(t testing.TB) *portChild {
 	tree, err := (CXProcesses{}).Start(cxmgr.Run{
 		Name:    "portcheck-test",
 		Program: exe,
-		Args:    []string{"-test.run=^TestPortHelperChild$"},
+		Args:    append([]string{"-test.run=^TestPortHelperChild$"}, extra...),
 		Dir:     t.TempDir(),
 		Stdin:   inR,
 		Stdout:  outW,
@@ -333,6 +334,56 @@ func TestOwnPortVerificationOnMacOS(t *testing.T) {
 	}
 	if owned, err := tree.OwnsTCPPeer(tcpPort, localPort); err != nil || owned {
 		t.Errorf("a tree of no process, the connection: got (%v, %v); want (false, nil)", owned, err)
+	}
+}
+
+// TestTheEndOfAConnectionIsWaitedForUntilTheProgramAcceptsIt: the table
+// is read from the descriptors of the processes, and the end of a program
+// in a connection that came to its listener is one of them only once it
+// accepted the connection. The stack asks whose end it is as soon as its
+// own dial is answered. So the question is asked again for a while
+// (peerWait). Without that it failed on the runner of the CI on macOS, on
+// 21 December 2026: the helper had not accepted yet, and the connection
+// was said to be nobody's. A program that is not of the tree is not
+// found after the wait either (the fourth step of the test above).
+func TestTheEndOfAConnectionIsWaitedForUntilTheProgramAcceptsIt(t *testing.T) {
+	child := startPortChild(t, "late")
+	owner, tcpPort := child.owner, child.tcp
+	conn, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", tcpPort), 5*time.Second)
+	if err != nil {
+		t.Fatalf("dialing the child's TCP port %d: %v", tcpPort, err)
+	}
+	defer conn.Close()
+	localPort := uint16(conn.LocalAddr().(*net.TCPAddr).Port)
+
+	// The handshake is done, and the program has not accepted: its end of
+	// the connection is no descriptor of the tree yet.
+	proc, ok := owner.(*cxProcess)
+	if !ok {
+		t.Fatalf("the owner of the ports is a %T, want *cxProcess", owner)
+	}
+	pids, err := groupPIDs(proc.PID())
+	if err != nil || len(pids) == 0 {
+		t.Fatalf("the group of the helper: %v, %v", pids, err)
+	}
+	var rows []tcpRow
+	for _, pid := range pids {
+		r, _ := socketsOf(pid)
+		rows = append(rows, r...)
+	}
+	if ownsLoopbackTCPPeer(rows, tcpPort, localPort, pids) {
+		t.Fatal("the end of the helper is among the descriptors of its group before it accepted")
+	}
+
+	began := time.Now()
+	owned, err := owner.OwnsTCPPeer(tcpPort, localPort)
+	waited := time.Since(began)
+	if err != nil || !owned {
+		t.Errorf("OwnsTCPPeer(%d, %d) for a helper that accepts late: got (%v, %v) after %v; want (true, nil)",
+			tcpPort, localPort, owned, err, waited)
+	}
+	if waited < lateAccept/2 {
+		t.Errorf("it took %v; want that the helper is waited for, about %v", waited, lateAccept)
 	}
 }
 
