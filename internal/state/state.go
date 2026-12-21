@@ -30,8 +30,8 @@ const (
 	CXLogSuffix = ".log"
 )
 
-// ErrUnsupported says that this system has no state folder yet: it comes
-// with M7 for macOS and M9 for Linux.
+// ErrUnsupported says that this system has no state folder yet: it
+// comes with M9 for Linux. macOS has it (dir_darwin.go).
 var ErrUnsupported = errors.New("not supported on this system yet")
 
 // ErrNotAdmin says that this process does not have administrator rights,

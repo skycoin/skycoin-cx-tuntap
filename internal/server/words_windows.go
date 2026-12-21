@@ -26,8 +26,8 @@ func saidWith(err error) string {
 	case errors.Is(err, state.ErrUnsupported),
 		errors.Is(err, ipc.ErrUnsupported),
 		errors.Is(err, svc.ErrUnsupported):
-		return "tuntap runs as a service on Windows only until macOS (M7) " +
-			"and Linux (M9)."
+		return "tuntap runs as a service on Windows and on macOS; Linux " +
+			"comes with M9."
 	case errors.Is(err, ipc.ErrRunning):
 		return "Only one tuntap service can run. Stop it first, or remove the " +
 			"pipe of a program that ended wrongly."

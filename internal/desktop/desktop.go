@@ -30,9 +30,13 @@ import (
 const Name = "tuntap"
 
 // ErrUnsupported says that the window does not run on this system yet.
+// On macOS and on Linux its engine needs cgo, and the programs of tuntap
+// are built without it (playbook, section 2, B3); whether that changes is
+// open with the owner (section 10).
 var ErrUnsupported = errors.New(
-	"the window of tuntap does not run on this system yet: it comes with " +
-		"M7 for macOS and with M9 for Linux, and it needs 64-bit Windows")
+	"the window of tuntap does not run on this system yet: it needs 64-bit " +
+		"Windows, and on macOS and Linux it needs cgo, which the programs " +
+		"of tuntap are built without")
 
 // Options says how tuntap starts.
 type Options struct {

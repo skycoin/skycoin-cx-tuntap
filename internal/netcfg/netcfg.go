@@ -119,7 +119,7 @@ func setFamilies(on onAdapter, cfg Config) error {
 // address of the interface.
 
 // ErrUnsupported says that this system sets no addresses and routes yet:
-// it comes with M7 for macOS and M9 for Linux.
+// they come with M9 for Linux. macOS has them (netcfg_darwin.go).
 var ErrUnsupported = errors.New(
 	"addresses and routes are not supported on this system yet")
 

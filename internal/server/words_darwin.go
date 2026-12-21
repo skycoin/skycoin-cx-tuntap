@@ -44,8 +44,8 @@ const driverHeader = "tuntap said:"
 // the service is stopped and started again.
 func afterInstall(w io.Writer) {
 	fmt.Fprintf(w, "%s\n",
-		`There is no window of tuntap on macOS until after M7: the commands `+
-			`are typed in a terminal, with "sudo" for the rights of root, as `+
+		`There is no window of tuntap on macOS: the commands are typed `+
+			`in a terminal, with "sudo" for the rights of root, as `+
 			`"sudo tuntap help" says what there is. The service stops with `+
 			`"sudo launchctl stop `+svc.Label+`" and starts again with `+
 			`"sudo tuntap service start".`)
@@ -55,6 +55,8 @@ func afterInstall(w io.Writer) {
 // driver stays: a utun is made by the service and ends with it.
 func afterUninstall(w io.Writer) {
 	fmt.Fprintf(w, "The program files stay in %s, and so does the state "+
-		"folder %s (config.json and the log). To remove everything, delete "+
+		"folder %s (config.json and the log, and the folders of the CX "+
+		"instances). The account of the CX processes, the lines of pf and "+
+		"the file of the PATH are taken away. To remove everything, delete "+
 		"the two folders.\n", svc.ProgramFolder, state.DefaultDir())
 }

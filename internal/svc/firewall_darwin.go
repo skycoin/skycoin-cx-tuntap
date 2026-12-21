@@ -2,7 +2,10 @@
 
 package svc
 
-// The service and what it needs of a firewall come with M7.
+// What the service of macOS (M7) needs of a firewall: nothing. The
+// adapter needs no rule that lets what the filter passed come in, as it
+// does on Windows: pf has no rule of the kind, and what comes in on the
+// adapter is the lock that decides (package lock).
 
 // RemoveRule does nothing: there is no rule to take away (see Firewall).
 func (Firewall) RemoveRule() error { return nil }

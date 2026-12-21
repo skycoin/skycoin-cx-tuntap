@@ -431,8 +431,9 @@ func closedToOthers(info fs.FileInfo, mode fs.FileMode) bool {
 // giveCXTree gives what the account from made below the open folder f to
 // the account uid, path being the name of f in what is said. Only a file
 // and a folder are opened, each by the folder it is in: a link is never
-// followed, and is left as it is. The error of one item does not keep the
-// others from being given; they are all returned (rule C4).
+// followed, and it and every other thing that is neither are left as
+// they are. The error of one item does not keep the others from being
+// given; they are all returned (rule C4).
 func giveCXTree(f *os.File, path string, uid, gid, from int) error {
 	entries, err := f.ReadDir(-1)
 	if err != nil {
@@ -440,6 +441,12 @@ func giveCXTree(f *os.File, path string, uid, gid, from int) error {
 	}
 	var errs []error
 	for _, entry := range entries {
+		// A link, a pipe, a socket or a device is not a thing of the
+		// instance: it is not opened, and is left as it is.
+		if t := entry.Type(); t&fs.ModeSymlink != 0 || t&fs.ModeType&(fs.ModeNamedPipe|
+			fs.ModeSocket|fs.ModeDevice|fs.ModeIrregular) != 0 {
+			continue
+		}
 		name := filepath.Join(path, entry.Name())
 		item, err := openBelow(f, name)
 		if errors.Is(err, syscall.ELOOP) {

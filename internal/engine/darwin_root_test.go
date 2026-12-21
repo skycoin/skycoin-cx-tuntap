@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/device"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/lock"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/roottest"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
@@ -115,10 +116,15 @@ func TestTheAdapterComesUpAndGoesDownAsRoot(t *testing.T) {
 		t.Fatalf("up: %v", err)
 	}
 	st := e.Status()
-	if st.State != api.StateUp || !strings.HasPrefix(st.Adapter, "utun") || st.Capture {
-		t.Fatalf("after up the status is %+v; want up, with a utun, and no capture", st)
+	if st.State != api.StateUp || st.Adapter != device.Name || st.Capture {
+		t.Fatalf("after up the status is %+v; want up, with the adapter %q, and no capture", st, device.Name)
 	}
-	name := st.Adapter
+	// macOS names its adapters itself: the status says the name that was
+	// asked for, and the system has a utun with a number.
+	name, err := e.device().Name()
+	if err != nil || !strings.HasPrefix(name, "utun") {
+		t.Fatalf("the adapter is named %q, %v; want a utun", name, err)
+	}
 	roottest.Tool("/sbin/ifconfig", name).Has(t, "the adapter, as ifconfig says of it",
 		"UP,POINTOPOINT,RUNNING", "inet 10.10.0.2", "netmask 0xffffffff", "mtu 1420")
 	// The route of the network of the adapter, as its two halves: what
@@ -195,7 +201,10 @@ func TestCaptureAndTheLockGoOnAndOffAsRoot(t *testing.T) {
 	if err := e.Up(ctx); err != nil {
 		t.Fatalf("up: %v", err)
 	}
-	name := e.Status().Adapter
+	name, err := e.device().Name()
+	if err != nil || !strings.HasPrefix(name, "utun") {
+		t.Fatalf("the adapter is named %q, %v; want a utun", name, err)
+	}
 	if err := e.Capture(ctx, true); err != nil {
 		t.Fatalf("capture on: %v", err)
 	}

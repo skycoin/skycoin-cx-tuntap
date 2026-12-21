@@ -158,7 +158,8 @@ func protocolOf(proto string) (int, error) {
 // those that are there, asking to share. It can only when a socket that
 // has the port asked to share too: then a connection may come to a
 // program that is not the tree's. Such a program may be one this account
-// cannot read, and so is not in the table.
+// cannot read, and so is not in the table. The socket of the probe holds
+// the port for a moment only, and goes at once.
 func shared(proto string, port uint16) bool {
 	network := "tcp4"
 	if proto == "udp" {

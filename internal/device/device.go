@@ -10,8 +10,8 @@ import (
 // always uses this one name, so that there is never a second adapter.
 const Name = "tuntap"
 
-// ErrUnsupported says that this system has no adapter yet: it comes with
-// M7 for macOS and M9 for Linux.
+// ErrUnsupported says that this system has no adapter yet: it comes
+// with M9 for Linux. macOS has it (device_darwin.go).
 var ErrUnsupported = errors.New(
 	"the adapter is not supported on this system yet")
 
