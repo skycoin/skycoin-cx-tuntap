@@ -1562,12 +1562,15 @@ the run: it is root's, empty, and does no harm.
 
 - `internal/engine`: the engine brings a utun up with the tools of the
   system, and down. `ifconfig` shows its address, its netmask and its
-  MTU, the way to the network of the adapter is the adapter in both
-  halves of it, and `scutil --dns` shows its DNS server; after "down"
-  none of it is there. Under capture, both halves of everything are on
-  the adapter and the lock is on: a connection of root comes to tuntap
-  and is refused while the lists name it not, and goes on when they
-  allow it; "conns" shows the refused one.
+  MTU, and the way to the network of the adapter is the adapter in both
+  halves of it; the DNS servers the machine is to ask (`scutil --dns`)
+  are what they were. After "down" the utun and its routes are gone.
+  Under capture, both halves of everything are on the adapter, the lock
+  is on, and the DNS servers of the adapter are the first resolvers of
+  the machine: a connection of root comes to tuntap and is refused while
+  the lists name it not, and goes on when they allow it; "conns" shows
+  the refused one. After "capture off" the routes, the lock and the
+  resolvers are what they were.
 - `internal/lock`: the anchor goes into `/etc/pf.conf` and into pf, and
   the lock goes on: a connection of nobody does not get through (refused
   at once, or dropped and timed out: see "The network lock on macOS"),

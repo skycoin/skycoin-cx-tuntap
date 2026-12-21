@@ -4,9 +4,9 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -106,32 +106,68 @@ func halfRoutes(t *testing.T, adapter string) int {
 	return n
 }
 
+// resolvers is what the system says of its resolvers (scutil --dns): the
+// lines that name a DNS server, those of the machine and those of a scope.
+// On macOS the DNS servers of the adapter are the default resolver of the
+// whole machine (netcfg), so "up" without capture is to leave these as
+// they were, and the capture is to put its own first. The rest of what
+// scutil says is not compared: a line of it says whether the way to a
+// server is there, and the system finds that again when the routes change.
+func resolvers(t *testing.T) []string {
+	t.Helper()
+	said := roottest.Tool("/usr/sbin/scutil", "--dns")
+	said.Ran(t, "the resolvers of the machine")
+	var lines []string
+	for line := range strings.Lines(said.Out) {
+		if strings.Contains(line, "nameserver[") {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	return lines
+}
+
+// resolversAgain waits until what the system says of its resolvers is
+// what it was, and says so when that does not happen in time.
+func resolversAgain(t *testing.T, before []string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		now := resolvers(t)
+		if slices.Equal(now, before) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("the DNS servers the machine is to ask are not what they were before. Before: %q\nNow: %q",
+				before, now)
+			return
+		}
+	}
+}
+
 // TestTheAdapterComesUpAndGoesDownAsRoot: "up" makes a utun with its
-// address, its MTU, the route of its network and its DNS servers; "down"
-// takes it away, and nothing of it stays in the system.
+// address, its MTU and the route of its network, and touches no resolver;
+// "down" takes it away, and nothing of it stays in the system.
+//
+// The file is the default one. It names no DNS server: one is valid only
+// where a route of the file reaches it outside the network of the adapter
+// (state.Config.Validate), which outside the capture is a route of its
+// own, and the file has none but the network of the adapter. The DNS
+// servers are looked at in the second test, under the capture. (The runs
+// of 21 December 2026 named a server in the network of the adapter, then
+// one in no route, then gave this test the route to everything so that
+// one was reached: that file captures, and "up" put the capture and the
+// lock on.)
 func TestTheAdapterComesUpAndGoesDownAsRoot(t *testing.T) {
 	roottest.Asked(t)
-	// A DNS server outside the network of the adapter and reached by a
-	// route, as config.json insists: in the network of the adapter nothing
-	// answers it, and with no route it would be asked around the adapter
-	// under capture. So the file is one that can capture: the route to
-	// everything, and the network of the adapter next to it. (The runs of
-	// 21 December 2026 named a server in the network of the adapter, then
-	// one in no route, then one in a network that is the adapter's when
-	// there is no route to everything: all three were refused.) Capture is
-	// off in this test: its routes come with the second one.
-	const dns = "192.0.2.53"
-	e, _ := newRootEngine(t, func(cfg *state.Config) {
-		cfg.Routes = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), cfg.Routes[0]}
-		cfg.DNS = []netip.Addr{netip.MustParseAddr(dns)}
-	})
+	before := resolvers(t)
+	e, _ := newRootEngine(t, nil)
 	ctx := context.Background()
 	if err := e.Up(ctx); err != nil {
 		t.Fatalf("up: %v", err)
 	}
 	st := e.Status()
-	if st.State != api.StateUp || st.Adapter != device.Name || st.Capture {
-		t.Fatalf("after up the status is %+v; want up, with the adapter %q, and no capture", st, device.Name)
+	if st.State != api.StateUp || st.Adapter != device.Name || st.Capture || st.Lock {
+		t.Fatalf("after up the status is %+v; want up, with the adapter %q, no capture and no lock",
+			st, device.Name)
 	}
 	// macOS names its adapters itself: the status says the name that was
 	// asked for, and the system has a utun with a number.
@@ -155,10 +191,10 @@ func TestTheAdapterComesUpAndGoesDownAsRoot(t *testing.T) {
 	}
 	roottest.Tool("/sbin/ping", "-c", "1", "-t", "3", "10.10.0.2").Ran(t,
 		"a ping of the address of the machine on the adapter")
-	// The DNS servers are the first resolver of the machine while the
-	// adapter is up.
-	roottest.Tool("/usr/sbin/scutil", "--dns").Has(t, "the resolvers of the machine",
-		"nameserver[0] : "+dns)
+	// The adapter has no DNS servers, and the resolvers of the machine are
+	// what they were: on macOS the servers of the adapter would be the
+	// default resolver of the whole machine.
+	resolversAgain(t, before)
 
 	if err := e.Down(ctx); err != nil {
 		t.Fatalf("down: %v", err)
@@ -174,14 +210,15 @@ func TestTheAdapterComesUpAndGoesDownAsRoot(t *testing.T) {
 	if way := wayTo(t, "10.10.0.5"); way == name {
 		t.Error("what goes to the network of the adapter still comes out of it after down")
 	}
-	roottest.Tool("/usr/sbin/scutil", "--dns").HasNot(t, "the resolvers of the machine after down", dns)
+	resolversAgain(t, before)
 }
 
 // TestCaptureAndTheLockGoOnAndOffAsRoot: "capture on" puts the routes to
-// everything on the adapter and the network lock on. A connection of the
-// machine comes to tuntap, and the lists say what becomes of it: refused
-// while they name it not, let through to the internet when they do.
-// "capture off" takes both off.
+// everything on the adapter and the network lock on, and the DNS servers
+// of the adapter are the first resolvers of the machine. A connection of
+// the machine comes to tuntap, and the lists say what becomes of it:
+// refused while they name it not, let through to the internet when they
+// do. "capture off" takes the routes, the lock and the resolvers off.
 func TestCaptureAndTheLockGoOnAndOffAsRoot(t *testing.T) {
 	roottest.Asked(t)
 	if roottest.ServiceInstalled() {
@@ -209,6 +246,7 @@ func TestCaptureAndTheLockGoOnAndOffAsRoot(t *testing.T) {
 		}
 	})
 
+	before := resolvers(t)
 	e, _ := newRootEngine(t, nil)
 	ctx := context.Background()
 	if err := e.Up(ctx); err != nil {
@@ -240,6 +278,27 @@ func TestCaptureAndTheLockGoOnAndOffAsRoot(t *testing.T) {
 		t.Errorf("the lock is %+v, %v; want on, as made", what, err)
 	}
 	roottest.Tool("/sbin/pfctl", "-a", lock.Anchor, "-sr").Has(t, "the rules of the lock", " on "+name+" ")
+	// With no DNS server in the file, the capture takes the defaults that
+	// the routes reach (Config.Servers); on macOS they are the default
+	// resolver of the machine, in the order of the file's defaults.
+	saved, err := e.opts.Store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var servers []string
+	for _, server := range state.DefaultDNS {
+		if saved.Reached(server) {
+			servers = append(servers, server.String())
+		}
+	}
+	if len(servers) == 0 {
+		t.Fatalf("no default DNS server is reached by the routes %v", saved.Routes)
+	}
+	words := make([]string, 0, len(servers))
+	for i, server := range servers {
+		words = append(words, fmt.Sprintf("nameserver[%d] : %s", i, server))
+	}
+	roottest.Tool("/usr/sbin/scutil", "--dns").Has(t, "the resolvers of the machine under capture", words...)
 
 	// A connection of the machine comes to tuntap: the lists name it not,
 	// and it is refused, as root's own is.
@@ -288,7 +347,11 @@ func TestCaptureAndTheLockGoOnAndOffAsRoot(t *testing.T) {
 	if what, err := (lock.Locker{}).State(); err != nil || what.On {
 		t.Errorf("the lock is %+v, %v; want off", what, err)
 	}
+	// The adapter has no DNS servers again, and the resolvers of the
+	// machine are what they were.
+	resolversAgain(t, before)
 	if err := e.Down(ctx); err != nil {
 		t.Fatalf("down: %v", err)
 	}
+	resolversAgain(t, before)
 }
