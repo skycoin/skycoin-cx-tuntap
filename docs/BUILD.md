@@ -1478,10 +1478,20 @@ it. What goes through:
 - what a network needs to work: DHCP, and the neighbour discovery of
   IPv6.
 
-Everything else is stopped: a connection of TCP is refused at once, a
-datagram of UDP gets no way, and the rest is dropped. Nothing comes in
+Everything else is stopped: a connection of TCP is to be refused at once,
+a datagram of UDP gets no way, and the rest is dropped. Nothing comes in
 from outside. A CX process is not let through: it runs under an account
 of its own, so what it sends goes by the routes, into the adapter.
+
+One thing is less than that, and said for the security review S7. The
+rules ask pf to answer a blocked connection of TCP with a reset, and pf
+does so only for a packet whose checksum it could check. A machine that
+leaves the checksum of what it sends to its network card (shown by
+`ifconfig en0` as `PARTIAL_CSUM`) does not pass that: there the
+connection is dropped, and the program waits for its own time-out
+instead of getting "connection refused" at once. Nothing gets through
+either way. The Mac on which M7 was tried (macOS 27.2, 21 December 2026)
+is of that kind, and the test of the lock accepts both answers.
 
 To see the rules:
 
@@ -1538,14 +1548,17 @@ tests that run when `TUNTAP_SERVICE_TEST` is set and the test is root:
 them cut the machine off from the network for some seconds. On a machine
 with the service of tuntap installed, those that would take it out skip.
 
-The packages are tested one after the other (`-p 1`). Without it `go
-test` runs them in parallel, and the tests of two packages change the
-same things on the machine: on 21 December 2026 the test of the engine,
-ending, took the rules out of the anchor of pf while the test of the
-lock asked whether a connection is refused, and it went through. Each
-test holds the machine for itself all the same (`roottest`, a lock of
-the system on `/var/run/tuntap-as-root.lock`), so that two never run at
-the same time, however they are started.
+The packages are tested one after the other (`-p 1`); the whole takes
+about a minute. Without `-p 1` `go test` runs them in parallel, and the
+tests of two packages change the same things on the machine: on 21
+December 2026 the test of the engine, ending, took the rules out of the
+anchor of pf while the test of the lock asked whether a connection is
+refused, and it went through. Each program of tests keeps the machine to
+itself all the same (`roottest`, a lock of the system on
+`/var/run/tuntap-as-root.lock`, from its first test to its end), so that
+two never run at the same time, however they are started. A program that
+waits five minutes for the lock says so and fails. The file stays after
+the run: it is root's, empty, and does no harm.
 
 - `internal/engine`: the engine brings a utun up with the tools of the
   system, and down. `ifconfig` shows its address, its netmask and its
@@ -1556,9 +1569,10 @@ the same time, however they are started.
   and is refused while the lists name it not, and goes on when they
   allow it; "conns" shows the refused one.
 - `internal/lock`: the anchor goes into `/etc/pf.conf` and into pf, and
-  the lock goes on: a connection of nobody is refused at once, and one
-  of root is not. With the kill switch on, the file of a boot holds the
-  rules. Off and uninstalled, `/etc/pf.conf` is what it was.
+  the lock goes on: a connection of nobody does not get through (refused
+  at once, or dropped and timed out: see "The network lock on macOS"),
+  and one of root does. With the kill switch on, the file of a boot
+  holds the rules. Off and uninstalled, `/etc/pf.conf` is what it was.
 - `internal/ipc`: the socket is root's with the rights 0600. Nobody is
   refused, a second server does not come up, and the file a dead server
   left goes out of the way.

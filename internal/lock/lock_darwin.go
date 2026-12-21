@@ -45,11 +45,20 @@ import (
 //   - what a network needs to work: DHCP, and the neighbour discovery of
 //     IPv6.
 //
-// Everything else is stopped: a connection of TCP is refused at once (the
-// program gets "connection refused", and does not wait), a datagram of
-// UDP gets no way, and the rest is dropped. What comes in unsolicited is
-// dropped. A connection that was made while the lock was off is cut when
-// the lock goes on: its packets find no state (S6-17).
+// Everything else is stopped: a connection of TCP is to be refused at
+// once, a datagram of UDP gets no way, and the rest is dropped. What
+// comes in unsolicited is dropped. A connection that was made while the
+// lock was off is cut when the lock goes on: its packets find no state
+// (S6-17).
+//
+// Less than was meant, and said for the security review (S7): the rules
+// ask pf to answer a blocked connection of TCP with a reset, and pf does
+// so only for a packet whose checksum it could check (pf_test_rule in
+// XNU). A machine that leaves the checksum of what it sends to its
+// network card does not pass that: there the connection is dropped, and
+// the program waits for its own time-out instead of getting "connection
+// refused" (macOS 27.2, 21 December 2026). Nothing gets through either
+// way; a program only learns it later.
 //
 // A change of the rules loads the whole anchor anew. pfctl reads the
 // rules first, without loading them (pfctl -n), so that what it refuses
@@ -393,9 +402,10 @@ func ruleset(name string, stay bool) string {
 	b.WriteString("pass out quick inet6 proto udp from any port 546 to any port 547 keep state" + tag + "\n")
 	b.WriteString("pass in quick inet6 proto udp from any port 547 to ff02::1:2 port 546" + tag + "\n")
 	b.WriteString("pass quick inet6 proto icmp6 from any to any icmp6-type { 130, 131, 132, 133, 134, 135, 136 }" + tag + "\n")
-	// Everything else. A connection of TCP is refused at once, and a
-	// datagram of UDP is told there is no way: a program does not wait.
-	// What comes in is dropped.
+	// Everything else. A connection of TCP is to be refused at once, and a
+	// datagram of UDP to be told there is no way: a program is not to wait.
+	// macOS does not always answer (see the top of this file). What comes
+	// in is dropped.
 	b.WriteString("block return-rst out quick inet proto tcp all" + tag + "\n")
 	b.WriteString("block return out quick inet proto udp all" + tag + "\n")
 	b.WriteString("block drop out quick inet all" + tag + "\n")

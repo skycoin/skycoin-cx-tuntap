@@ -16,9 +16,10 @@
 //
 // Run them one package at a time, with -p 1: "go test" runs the packages
 // in parallel otherwise, and the tests of two packages change the same
-// things, the anchor of the lock in pf above all. Asked holds a lock of
-// the machine for the test all the same (theMachine), so that two of them
-// never run at the same time, however they are started.
+// things, the anchor of the lock in pf above all. The first test of a
+// program that gets so far keeps the machine for the whole program
+// (Asked, theMachine), so that two of them never run at the same time,
+// however they are started.
 package roottest
 
 import (
@@ -28,6 +29,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -38,9 +40,9 @@ import (
 // servicePlist is where install puts the service (package svc).
 const servicePlist = "/Library/LaunchDaemons/com.skycoin.tuntap.plist"
 
-// Asked skips the test unless it is asked for and runs as root. A test that
-// runs holds the machine until it ends (theMachine): no other test that
-// needs root runs with it.
+// Asked skips the test unless it is asked for and runs as root. The first
+// test of the program that gets so far keeps the machine for the whole
+// program (theMachine): no other program of these tests runs with it.
 func Asked(t testing.TB) {
 	t.Helper()
 	if os.Getenv("TUNTAP_SERVICE_TEST") == "" {
@@ -50,21 +52,40 @@ func Asked(t testing.TB) {
 	if os.Geteuid() != 0 {
 		t.Skip("it needs root: run the tests with sudo")
 	}
-	t.Cleanup(theMachine(t))
+	if err := theMachine(openMachine, machineWait); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // machineLock is the file by which the tests that need root keep the
-// machine to one of them at a time. It is of root alone: no other account
-// makes it first. It is empty, and goes when the machine is started again.
+// machine to one program of them at a time. It is of root alone: no other
+// account makes it first. It is empty, and goes when the machine is
+// started again.
 const machineLock = "/var/run/tuntap-as-root.lock"
 
-// machineWait is how long a test waits for the machine, when another holds
-// it. A test takes a minute at most, and one that crashed lets go at once:
-// the lock goes with its process.
+// machineWait is how long a program waits for the machine, when another
+// holds it. The tests of a package take a minute at most, and a program
+// that crashed lets go at once: the lock goes with its process.
 var machineWait = 5 * time.Minute
 
-// theMachine keeps every other test that needs root from running while
-// this one does, and gives what lets go at the end.
+// openMachine opens the file of the lock. A test gives one of its own.
+var openMachine = func() (*os.File, error) {
+	return os.OpenFile(machineLock, os.O_RDWR|os.O_CREATE, 0o600)
+}
+
+// machine is the lock, once the program has it: the open file, by which it
+// is held until the program ends.
+var (
+	machineMu sync.Mutex
+	machine   *os.File
+)
+
+// theMachine keeps the machine to this program. Asked once, the lock is
+// kept for the whole program, and Asked again says nothing more: a test
+// and the helper it calls may both ask. (Taken once per test, the second
+// ask of the tests of the engine waited five minutes on the first, on 21
+// December 2026.) The tests of a package run one after the other, so the
+// program is one test at a time all the same.
 //
 // The tests change what is on the machine: the rules of the lock in the
 // anchor of pf, the references by which pf is enabled, /etc/pf.conf, the
@@ -76,23 +97,27 @@ var machineWait = 5 * time.Minute
 // another account is refused, and it went through.
 //
 // The lock is one of the system (flock): it goes with the process, so a
-// test that crashes holds the machine no longer than it lives.
-func theMachine(t testing.TB) (letGo func()) {
-	t.Helper()
-	f, err := os.OpenFile(machineLock, os.O_RDWR|os.O_CREATE, 0o600)
+// program that crashes holds the machine no longer than it lives.
+func theMachine(open func() (*os.File, error), wait time.Duration) error {
+	machineMu.Lock()
+	defer machineMu.Unlock()
+	if machine != nil {
+		return nil // this program has it
+	}
+	f, err := open()
 	if err != nil {
-		t.Fatalf("opening %s: %v", machineLock, err)
+		return fmt.Errorf("opening the file of the lock: %w", err)
 	}
-	if err := holdMachine(f, machineWait); err != nil {
-		_ = f.Close()
-		t.Fatal(err)
+	if err := holdMachine(f, wait); err != nil {
+		return errors.Join(err, f.Close())
 	}
-	return func() { _ = f.Close() }
+	machine = f // kept open: the lock goes when the program ends
+	return nil
 }
 
-// holdMachine keeps the machine by f, which is open on the file of the
-// lock: it waits for wait when another test holds it, and says so when
-// that goes on longer. The lock goes when f is closed.
+// holdMachine takes the lock by f, which is open on the file of it: it
+// waits for wait when another program holds it, and says so when that
+// goes on longer. The lock goes when f is closed.
 func holdMachine(f *os.File, wait time.Duration) error {
 	for deadline := time.Now().Add(wait); ; {
 		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
@@ -100,10 +125,10 @@ func holdMachine(f *os.File, wait time.Duration) error {
 			return nil
 		}
 		if !errors.Is(err, unix.EWOULDBLOCK) {
-			return fmt.Errorf("keeping the machine to this test: %w", err)
+			return fmt.Errorf("keeping the machine to this program: %w", err)
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("another test that needs root holds the machine for more than %v", wait)
+			return fmt.Errorf("another program of the tests that need root holds the machine for more than %v", wait)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
