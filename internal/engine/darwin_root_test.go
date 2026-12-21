@@ -111,12 +111,18 @@ func halfRoutes(t *testing.T, adapter string) int {
 // takes it away, and nothing of it stays in the system.
 func TestTheAdapterComesUpAndGoesDownAsRoot(t *testing.T) {
 	roottest.Asked(t)
-	// A DNS server outside the network of the adapter, as config.json
-	// insists: in the network of the adapter nothing answers it. (The
-	// first run named 10.10.0.3, which is in it, and the config was
-	// refused: 21 December 2026.)
+	// A DNS server outside the network of the adapter and reached by a
+	// route, as config.json insists: in the network of the adapter nothing
+	// answers it, and with no route it would be asked around the adapter
+	// under capture. So the file is one that can capture: the route to
+	// everything, and the network of the adapter next to it. (The runs of
+	// 21 December 2026 named a server in the network of the adapter, then
+	// one in no route, then one in a network that is the adapter's when
+	// there is no route to everything: all three were refused.) Capture is
+	// off in this test: its routes come with the second one.
 	const dns = "192.0.2.53"
 	e, _ := newRootEngine(t, func(cfg *state.Config) {
+		cfg.Routes = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), cfg.Routes[0]}
 		cfg.DNS = []netip.Addr{netip.MustParseAddr(dns)}
 	})
 	ctx := context.Background()

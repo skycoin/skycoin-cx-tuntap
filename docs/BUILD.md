@@ -203,7 +203,7 @@ every run of the tests goes through it, with the seeds.
 
 On macOS, the tests that need root:
 
-    TUNTAP_SERVICE_TEST=1 sudo -E env PATH="$PATH" go test -run AsRoot -v ./...
+    TUNTAP_SERVICE_TEST=1 sudo -E env PATH="$PATH" go test -p 1 -run AsRoot -v ./...
 
 They bring a utun up and down with the tools of the system, put the
 capture and the network lock on for some seconds, make the account of
@@ -1532,11 +1532,20 @@ The tests need no rights, and `tools/check` passes without them: what
 only root can do is stood in for. What the system does for real is in
 tests that run when `TUNTAP_SERVICE_TEST` is set and the test is root:
 
-    TUNTAP_SERVICE_TEST=1 sudo -E env PATH="$PATH" go test -run AsRoot -v ./...
+    TUNTAP_SERVICE_TEST=1 sudo -E env PATH="$PATH" go test -p 1 -run AsRoot -v ./...
 
 (`internal/roottest` says when they skip.) Run them at the Mac: two of
 them cut the machine off from the network for some seconds. On a machine
 with the service of tuntap installed, those that would take it out skip.
+
+The packages are tested one after the other (`-p 1`). Without it `go
+test` runs them in parallel, and the tests of two packages change the
+same things on the machine: on 21 December 2026 the test of the engine,
+ending, took the rules out of the anchor of pf while the test of the
+lock asked whether a connection is refused, and it went through. Each
+test holds the machine for itself all the same (`roottest`, a lock of
+the system on `/var/run/tuntap-as-root.lock`), so that two never run at
+the same time, however they are started.
 
 - `internal/engine`: the engine brings a utun up with the tools of the
   system, and down. `ifconfig` shows its address, its netmask and its
