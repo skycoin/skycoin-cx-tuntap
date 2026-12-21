@@ -12,12 +12,14 @@
 //   - checks every file in third_party/ against MANIFEST.txt (rule B5);
 //   - checks that the resource files of tuntap are the ones this tool
 //     makes from its manifest (resources.go);
-//   - builds tuntap into out/<os>_<arch>/ with -trimpath. For 64-bit
-//     Windows it is a program of windows, with no console, and a
-//     production build, in which the web engine has neither its developer
-//     tools nor its context menu; for every other target it is a program
-//     of the console that has every command, and says that the window
-//     does not run there yet;
+//   - builds tuntap into out/<os>_<arch>/ with -trimpath. Where the
+//     window runs it is a production build, in which the web engine has
+//     neither its developer tools nor its context menu: for 64-bit
+//     Windows a program of windows, with no console, and for macOS a
+//     program of the console with the tag purego, through which Wails
+//     makes its window there without cgo (rule B3). For every other
+//     target it is a program of the console that has every command, and
+//     says that the window does not run there yet;
 //   - copies wintun.dll and its licence next to them for Windows;
 //   - copies the cx program and its licence next to them for a target
 //     that CX is built for (playbook, M4): cx.exe on Windows, and cx on
@@ -45,8 +47,8 @@ import (
 // wintun is the folder of the Wintun DLL for it: empty when the target
 // is not Windows. cx is the folder of the cx program: empty for a target
 // that CX is not built for. window says that the window runs there, and
-// so that tuntap is a program of windows without a console: only on
-// 64-bit Windows.
+// so that tuntap is a production build: on 64-bit Windows, where it is a
+// program of windows without a console, and on macOS with the tag purego.
 type target struct {
 	osName string
 	arch   string
@@ -59,13 +61,13 @@ type target struct {
 // and Linux. "386" is what Go calls x86. Android is built another way.
 // CX publishes no cx for windows/386, and none for Linux.
 // The last field says where the window runs, and so where tuntap is a
-// program without a console.
+// production build.
 var targets = []target{
 	{"windows", "amd64", "amd64", "amd64", true},
 	{"windows", "arm64", "arm64", "arm64", true},
 	{"windows", "386", "x86", "", false},
-	{"darwin", "amd64", "", "amd64", false},
-	{"darwin", "arm64", "", "arm64", false},
+	{"darwin", "amd64", "", "amd64", true},
+	{"darwin", "arm64", "", "arm64", true},
 	{"linux", "amd64", "", "", false},
 	{"linux", "arm64", "", "", false},
 }
@@ -129,7 +131,9 @@ func run(args []string) error {
 		return fmt.Errorf("%s does not match the files in %s/:\n%w", manifestPath, thirdPartyDir, err)
 	}
 	fmt.Printf("%s: %d files match\n", manifestPath, len(entries))
-	if t.window {
+	if t.window && t.osName == "windows" {
+		// The resources (the manifest, the icon) are of the program of
+		// windows.
 		if err := checkResources(root); err != nil {
 			return err
 		}
@@ -190,17 +194,26 @@ func build(goBin, root string, t target, out string) error {
 // buildArgs is what go build is given for the target. out is the file of
 // the program.
 //
-// Where the window runs (target.window), tuntap is a program of windows: it
-// has no console, so that a double-click opens no black window, and it is a
-// production build, in which the web engine has neither its developer tools
-// nor its context menu (internal/desktop). The resource files in the folder
-// of the program are linked into it by their names. Anywhere else it is a
-// program of the console, which must keep its console: it says there that
-// the window does not run.
+// Where the window runs (target.window), tuntap is a production build, in
+// which the web engine has neither its developer tools nor its context
+// menu (internal/desktop). On macOS the tag purego goes with production:
+// through it Wails makes its window there without cgo (rule B3). On 64-bit
+// Windows tuntap is a program of windows besides: it has no console, so
+// that a double-click opens no black window, and the resource files in the
+// folder of the program are linked into it by their names. Anywhere else
+// it is a program of the console, which must keep its console: it says
+// there that the window does not run.
 func buildArgs(t target, out string) []string {
 	args := []string{"build", "-trimpath"}
 	if t.window {
-		args = append(args, "-tags", "production", "-ldflags", "-H=windowsgui")
+		tags := "production"
+		if t.osName == "darwin" {
+			tags += ",purego"
+		}
+		args = append(args, "-tags", tags)
+	}
+	if t.window && t.osName == "windows" {
+		args = append(args, "-ldflags", "-H=windowsgui")
 	}
 	return append(args, "-o", out, "./cmd/tuntap")
 }

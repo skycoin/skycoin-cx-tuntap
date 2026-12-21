@@ -14,8 +14,8 @@ import (
 
 // What the program says that is of macOS alone (words_*.go): the words of
 // every system are in server.go. The service is a daemon of launchd
-// (svc_darwin.go), and there is no driver to stay and no window: the
-// window of tuntap comes to the Mac after M7, as its engine needs cgo.
+// (svc_darwin.go), there is no driver to stay, and the window is started
+// from the terminal with sudo, for it needs the rights of root.
 
 // serviceLine is the usage of "service".
 const serviceLine = "run as the service of launchd; launchd starts the program with it"
@@ -40,15 +40,14 @@ func saidWith(err error) string {
 // uninstall ran. No driver speaks on macOS; the program does.
 const driverHeader = "tuntap said:"
 
-// afterInstall says how to go on without a window: the commands, and how
-// the service is stopped and started again.
+// afterInstall says how to go on: the window, started from the terminal,
+// the commands, and how the service is stopped and started again.
 func afterInstall(w io.Writer) {
 	fmt.Fprintf(w, "%s\n",
-		`There is no window of tuntap on macOS: the commands are typed `+
-			`in a terminal, with "sudo" for the rights of root, as `+
-			`"sudo tuntap help" says what there is. The service stops with `+
-			`"sudo launchctl stop `+svc.Label+`" and starts again with `+
-			`"sudo tuntap service start".`)
+		`Type "sudo tuntap" in a terminal to open the window, and "sudo `+
+			`tuntap help" for every command. The service stops with "sudo `+
+			`launchctl stop `+svc.Label+`" and starts again with "sudo `+
+			`tuntap service start".`)
 }
 
 // afterUninstall says what stays after the service is gone. Nothing of a

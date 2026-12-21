@@ -1,4 +1,4 @@
-//go:build !windows || (windows && 386)
+//go:build !((windows && (amd64 || arm64)) || (darwin && purego))
 
 package desktop
 
@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-// TestWhereTheGUIDDoesNotRunItSaysSo: started where there is no GUII yet,
-// the program says it, and ends with the code 1. (On 64-bit Windows it
-// opens the window instead, so the test is not built there.)
+// TestWhereTheGUIDoesNotRunItSaysSo: started where there is no window
+// yet, the program says it, and ends with the code 1. (Where the window
+// runs it opens the window instead, so the test is not built there.)
 func TestWhereTheGUIDoesNotRunItSaysSo(t *testing.T) {
 	var out, errOut strings.Builder
 	code := Main(Options{Args: nil, Stdout: &out, Stderr: &errOut})

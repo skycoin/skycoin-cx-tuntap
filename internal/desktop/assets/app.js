@@ -654,7 +654,13 @@
 
     function titlebar() {
       if (app.ui.platform === 'mac') {
-        return `<div class="titlebar"><span class="mac-lights" aria-hidden="true"><i></i><i></i><i></i></span><span class="titlebar-name">tuntap</span></div>`;
+        // The lights do what the buttons do on Windows: the red one closes,
+        // which brings back the flyout (the program goes on in the tray),
+        // and the yellow one minimizes. The window of macOS has none of its
+        // own here, for it is without a frame. The green one is drawn off:
+        // zooming is for a window that fills a screen, and this one is as
+        // narrow as the flyout.
+        return `<div class="titlebar"><span class="mac-lights"><button data-act="pin" aria-label="Close" title="Close"></button><button data-act="minimize" aria-label="Minimize" title="Minimize" tabindex="-1"></button><i class="off" aria-hidden="true"></i></span><span class="titlebar-name">tuntap</span></div>`;
       }
       return `<div class="titlebar"><span class="titlebar-name">tuntap</span>
         <button class="tb-btn" data-act="pin" aria-label="Back to the tray" title="Back to the tray">${icon('pin', 14)}</button>
@@ -697,7 +703,12 @@
       } else if (w.fail) {
         tone = 'info';
         m = mark('info', 24);
-        title = w.fail.code === 403 ? 'tuntap needs administrator rights' : 'The service did not answer';
+        title =
+          w.fail.code === 403
+            ? app.ui.platform === 'mac'
+              ? 'tuntap needs the rights of root'
+              : 'tuntap needs administrator rights'
+            : 'The service did not answer';
         body = `<p class="p-text p-err">${esc(w.fail.text)}</p>`;
         acts = `<button class="pbtn solid" data-act="${w.fail.code === 403 ? 'elevate' : 'retry'}" data-fk="plate-act">Try again</button>`;
       } else if (w.badconfig) {
@@ -958,14 +969,25 @@
           <p>The lists and the CX programs come back with the file; nothing in them is lost.</p></div>`;
       }
       if (w.fail.code === 503) {
+        if (app.ui.platform === 'mac') {
+          return `<div class="whole"><h3>Why this happens</h3>
+          <p>The service was stopped, or it is not installed on this Mac. Nothing can change until it runs again.</p>
+          <p>Start the service does what this does from a terminal with the rights of root:</p>${cli('sudo tuntap service start')}
+          <p>${cli('sudo tuntap install')} installs it, when it is not installed.</p>
+          <p>tuntap checks every second, and shows the adapter as soon as the service answers.</p></div>`;
+        }
         return `<div class="whole"><h3>Why this happens</h3>
           <p>The service was stopped, or it did not start with Windows. Nothing can change until it runs again.</p>
           <p>Start the service does what this does from a command prompt that runs as administrator:</p>${cli('net start tuntap')}
           <p>tuntap checks every second, and shows the adapter as soon as the service answers.</p></div>`;
       }
       if (w.fail.code === 403) {
+        const who =
+          app.ui.platform === 'mac'
+            ? 'The service answers only programs that have the rights of root. tuntap has them when it is started with sudo, from a terminal.'
+            : 'The service answers only programs that run as administrator. tuntap runs as administrator: Windows asks for it when the program starts.';
         return `<div class="whole"><h3>Why this happens</h3>
-          <p>The service answers only programs that run as administrator. tuntap runs as administrator: Windows asks for it when the program starts. So this is not expected to happen.</p>
+          <p>${who} So this is not expected to happen.</p>
           <p>Choose Try again. If it stays, the log of the service says why: tuntap.log, in the state folder.</p></div>`;
       }
       return `<div class="whole"><h3>Why this happens</h3>

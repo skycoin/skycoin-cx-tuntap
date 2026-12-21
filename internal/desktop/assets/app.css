@@ -188,20 +188,25 @@
   gap: 8px;
 }
 
-.mac-lights i {
+/* The red and the yellow light are buttons; the green one is drawn, and
+   off (zooming is for a window that fills a screen). */
+.titlebar .mac-lights button,
+.titlebar .mac-lights i {
   width: 12px;
   height: 12px;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
   background: #ff5f57;
   box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.2);
 }
 
-.mac-lights i:nth-child(2) {
+.titlebar .mac-lights button:nth-child(2) {
   background: #febc2e;
 }
 
-.mac-lights i:nth-child(3) {
-  background: #28c840;
+.titlebar .mac-lights i.off {
+  background: color-mix(in srgb, #28c840 40%, var(--bg));
 }
 
 .tt[data-platform="mac"] .titlebar-name {

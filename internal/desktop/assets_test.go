@@ -208,6 +208,68 @@ func TestThePageCallsTheBridgeByItsName(t *testing.T) {
 	}
 }
 
+// TestThePageTakesTheSystemFromTheWorldAndSaysWhenItIsDrawn: the window
+// has words and keys of its own for each system, and takes the one it is
+// on from what the program gave (platform), not from a guess. And once it
+// drew the window it says so (drawn): the program opens the window then,
+// for the web view is blank until the page is painted (seen white on
+// macOS, 21 December 2026). That is said also when the program did not
+// answer: the window opens, and says that.
+func TestThePageTakesTheSystemFromTheWorldAndSaysWhenItIsDrawn(t *testing.T) {
+	main, err := fs.ReadFile(&assets, "assets/main.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(main)
+	if !strings.Contains(text, "platform: first.platform || 'win',") {
+		t.Error("main.js does not give the window the system that the world says")
+	}
+	drawn := strings.Index(text, "call('drawn', {});")
+	mounted := strings.Index(text, "document.getElementById('window').textContent = 'tuntap cannot open its window")
+	if drawn < 0 || mounted < 0 || drawn < mounted {
+		t.Errorf("main.js does not say that the page is drawn after the window was drawn, whatever the " +
+			"program answered")
+	}
+	if strings.Count(text, "call('drawn'") != 1 {
+		t.Error("main.js does not say exactly once that the page is drawn")
+	}
+}
+
+// TestTheWindowHasTheWordsOfMac: where the service does not run, or does
+// not answer a program without the rights, the window says why and what to
+// do with the words of the system it is on.
+func TestTheWindowHasTheWordsOfMac(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+	for _, one := range []string{
+		"cli('sudo tuntap service start')",
+		"cli('sudo tuntap install')",
+		"tuntap needs the rights of root",
+		"tuntap has them when it is started with sudo, from a terminal",
+		"cli('net start tuntap')",
+	} {
+		if !strings.Contains(text, one) {
+			t.Errorf("the window does not say\n%s", one)
+		}
+	}
+	// On macOS the lights of the title bar do what the buttons do on
+	// Windows: closing brings back the flyout, and the yellow one minimizes.
+	start := strings.Index(text, "function titlebar() {")
+	end := strings.Index(text[start:], "\n    }\n")
+	if start < 0 || end < 0 {
+		t.Fatal("app.js has no function titlebar()")
+	}
+	bar := text[start : start+end]
+	if !strings.Contains(bar, `<button data-act="pin" aria-label="Close"`) ||
+		!strings.Contains(bar, `<button data-act="minimize"`) {
+		t.Errorf("the lights of the title bar on macOS are not the way back to the tray and to the taskbar:\n%s",
+			bar)
+	}
+}
+
 // TestAHeldWorldIsNotTakenForShown: a world that comes while somebody
 // types or selects is held and not drawn. It must not be remembered as
 // drawn: the program gives the same world again, and taken for drawn it
@@ -341,18 +403,22 @@ func TestTheNotesUnderTheProgramsSayTheAccountOfAProgram(t *testing.T) {
 	for _, want := range []string{
 		"A program does not have the rights of the tuntap service",
 		"runs as LOCAL SERVICE with low rights", "can write only in its own folder",
+		// Where the service starts the process as itself, the note says that.
+		"Programs run with the rights of the tuntap service",
 	} {
 		if !strings.Contains(rights, want) {
 			t.Errorf("cxRights does not say %q:\n%s", want, rights)
 		}
 	}
-	// The window runs on Windows, and is told so.
+	// The window is told which system it is on by the program (the world
+	// says pagePlatform, bridge_test.go), and the note follows: on Windows
+	// the account is the one above.
 	main, err := fs.ReadFile(&assets, "assets/main.js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(main), "platform: 'win',") {
-		t.Error("main.js does not start the page as on Windows: the note of the programs would be another")
+	if !strings.Contains(string(main), "platform: first.platform || 'win',") {
+		t.Error("main.js does not take the system from the world: the note of the programs would not follow it")
 	}
 	// Both notes of the tab say it: with no program, and under the list.
 	pane := part("function panePrograms() {")

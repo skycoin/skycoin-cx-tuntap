@@ -13,9 +13,13 @@
 // process itself (Wails v3), and nothing else is loaded: the page has a
 // content security policy that allows its own files only.
 //
-// On Windows the code is in app_windows.go, for 64-bit Windows only: Wails
-// v3 does not support 32-bit Windows. Everywhere else the program says
-// that it does not run there yet.
+// The code of the window is in app.go, which is the same on Windows and
+// on macOS, and in a file for each: app_windows.go, for 64-bit Windows,
+// and app_darwin.go, for a build of macOS with the tag purego, as
+// tools/build makes it (Wails v3 makes its window there without cgo
+// through that tag; rule B3; docs/design/M7-macos.md). On 32-bit
+// Windows, on a build of macOS without the tag and on Linux the program
+// says that it does not run there yet.
 package desktop
 
 import (
@@ -29,14 +33,14 @@ import (
 // Name is the name of the program.
 const Name = "tuntap"
 
-// ErrUnsupported says that the window does not run on this system yet.
-// On macOS and on Linux its engine needs cgo, and the programs of tuntap
-// are built without it (playbook, section 2, B3); whether that changes is
-// open with the owner (section 10).
+// ErrUnsupported says that the window does not run on this system. It
+// runs on 64-bit Windows and on macOS in a build with the tag purego, as
+// tools/build makes it. Wails v3 does not support 32-bit Windows; on
+// Linux its engine comes with M9.
 var ErrUnsupported = errors.New(
 	"the window of tuntap does not run on this system yet: it needs 64-bit " +
-		"Windows, and on macOS and Linux it needs cgo, which the programs " +
-		"of tuntap are built without")
+		"Windows, or macOS in a build with the tag purego, as tools/build " +
+		"makes it")
 
 // Options says how tuntap starts.
 type Options struct {
@@ -97,20 +101,19 @@ func usageError(stderr io.Writer, what, arg string) int {
 	return 2
 }
 
-// usage is what the program does, for a command prompt.
+// usage is what the program does, for a command prompt. How the program
+// is started is of the system (words_*.go).
 func usage(w io.Writer) {
-	fmt.Fprintf(w, `Usage: %s [hidden]
+	fmt.Fprintf(w, `Usage: %[1]s [hidden]
 
-%s is the window of tuntap, in the tray. It starts by a double-click:
-Windows asks once for the rights of an administrator, and then the icon
-of tuntap is in the tray. A click opens the window: whether the adapter
-is up, the lists, the traffic, and the CX programs. Under the tabs is
-the command line, with every command of tuntap.
+%[1]s is the window of tuntap, in the tray. %[2]s A click opens the
+window: whether the adapter is up, the lists, the traffic, and the CX
+programs. Under the tabs is the command line, with every command of
+tuntap.
 
-  hidden    start in the tray, without the window. The task that starts
-            tuntap at sign-in starts it so
+  hidden    start in the tray, without the window%[3]s
 
 Quit is in the menu of the tray; the service and the adapter go on when
 the program ends. "%[1]s help" says what else the program does.
-`, Name, Name)
+`, Name, howItStarts, hiddenNote)
 }

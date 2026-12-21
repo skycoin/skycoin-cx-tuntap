@@ -31,7 +31,7 @@ func TestParseTarget(t *testing.T) {
 		},
 		{
 			args: []string{"-os", "darwin", "-arch", "arm64"},
-			want: target{"darwin", "arm64", "", "arm64", false},
+			want: target{"darwin", "arm64", "", "arm64", true},
 		},
 		{
 			args:      []string{"-os", "windows", "-arch", "riscv64"},
@@ -107,8 +107,8 @@ func TestParseTargetNamesEveryTargetOnce(t *testing.T) {
 		if (tg.osName != "windows" && tg.osName != "darwin") && tg.cx != "" {
 			t.Errorf("the target %s/%s is neither Windows nor macOS but names the CX folder %q", tg.osName, tg.arch, tg.cx)
 		}
-		if tg.window != (tg.osName == "windows" && tg.arch != "386") {
-			t.Errorf("the target %s/%s has window = %v; the window runs on 64-bit Windows only",
+		if tg.window != (tg.arch != "386" && (tg.osName == "windows" || tg.osName == "darwin")) {
+			t.Errorf("the target %s/%s has window = %v; the window runs on 64-bit Windows and on macOS",
 				tg.osName, tg.arch, tg.window)
 		}
 	}
@@ -319,9 +319,10 @@ func TestCopyExamples(t *testing.T) {
 }
 
 // TestBuildArgsGivesEachTargetWhatItNeeds: where the window runs, tuntap is
-// built as a program of windows and as a production build; anywhere else it
-// is built like a program of the console, with no tag and no flag. Each
-// target gets the one program.
+// built as a production build, with the tag purego on macOS, where Wails
+// makes its window without cgo; on Windows it is besides a program of
+// windows, without a console. Anywhere else it is built like a program of
+// the console, with no tag and no flag. Each target gets the one program.
 func TestBuildArgsGivesEachTargetWhatItNeeds(t *testing.T) {
 	const out = "out/program"
 	for _, tt := range targets {
@@ -332,11 +333,19 @@ func TestBuildArgsGivesEachTargetWhatItNeeds(t *testing.T) {
 		}
 		tag, flags := indexOf(args, "-tags"), indexOf(args, "-ldflags")
 		if tt.window {
-			if tag < 0 || args[tag+1] != "production" {
-				t.Errorf("%s/%s: tuntap is built with %q, want a production build", tt.osName, tt.arch, args)
+			want := "production"
+			if tt.osName == "darwin" {
+				want = "production,purego"
 			}
-			if flags < 0 || args[flags+1] != "-H=windowsgui" {
-				t.Errorf("%s/%s: tuntap is built with %q, want a program of windows, without a console", tt.osName, tt.arch, args)
+			if tag < 0 || args[tag+1] != want {
+				t.Errorf("%s/%s: tuntap is built with %q, want the tags %q", tt.osName, tt.arch, args, want)
+			}
+			if tt.osName == "windows" {
+				if flags < 0 || args[flags+1] != "-H=windowsgui" {
+					t.Errorf("%s/%s: tuntap is built with %q, want a program of windows, without a console", tt.osName, tt.arch, args)
+				}
+			} else if flags >= 0 {
+				t.Errorf("%s/%s: tuntap is built with %q, want a program of the console, which sudo starts", tt.osName, tt.arch, args)
 			}
 		} else if tag >= 0 || flags >= 0 {
 			t.Errorf("%s/%s: tuntap is built with %q, want a program of the console",

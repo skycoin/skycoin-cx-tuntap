@@ -10,9 +10,6 @@ import (
 // The box in which the administrator says yes to a change that the page
 // asks for (consent.go).
 
-// confirmCaption is the title of the box.
-const confirmCaption = "tuntap asks before a change"
-
 // What the box of Windows answers for its two buttons.
 const (
 	idYes = 6

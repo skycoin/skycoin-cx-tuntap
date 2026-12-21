@@ -3,8 +3,9 @@
 // every command of the terminal. The first word of the command line decides
 // what runs:
 //
-//	tuntap                    the window of the tray. A click opens it (not
-//	                          on macOS until after M7: usage_darwin.go)
+//	tuntap                    the window of the tray. A click opens it. On
+//	                          macOS it is started as "sudo tuntap", for it
+//	                          needs the rights of root (usage_darwin.go)
 //	tuntap hidden             the same, without opening the window
 //	tuntap help               print what the program does
 //	tuntap version            print the version

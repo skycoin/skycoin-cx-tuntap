@@ -109,7 +109,8 @@ if (first && !first.error) {
     live,
     world: first,
     theme: dark(scheme),
-    platform: 'win',
+    // The program says which system this is: the window has words and keys of its own for each.
+    platform: first.platform || 'win',
     onRender: (mounted) => {
       app = mounted; // the window is drawn once before mount returns
       watchNow();
@@ -123,4 +124,8 @@ if (first && !first.error) {
 } else {
   document.getElementById('window').textContent = 'tuntap cannot open its window: the program did not answer.';
 }
+// The window is drawn. The program opens it now, and did not before: until
+// the page is painted the web view is blank, and white (seen on macOS,
+// 21 December 2026). A page that does not come this far is not waited for.
+call('drawn', {});
 window.tuntapApp = app; // for a test that drives the page

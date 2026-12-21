@@ -7,24 +7,29 @@ import (
 	"io"
 )
 
-// What the usage says that is of macOS alone (usage_*.go). tuntap is run
-// from the terminal: the window of tuntap does not run on macOS, as its
-// engine needs cgo there and the programs of tuntap are built without it
-// (playbook, section 2, B3). Whether that changes is open with the owner
-// (playbook, section 10).
+// What the usage says that is of macOS alone (usage_*.go): the window,
+// which has the rights of root and is started from the terminal with
+// sudo, and the service, a daemon of launchd.
 
-// usageHead is the usage at the top: the commands, and the service.
+// usageHead is the usage at the top: the window, and the service.
 func usageHead(w io.Writer) {
-	fmt.Fprintf(w, `Usage: %s <command>            a command of the terminal, as below
+	fmt.Fprintf(w, `Usage: %s                      the window of tuntap, in the tray
+       %s hidden               the same, without opening the window
+       %s <command>            a command of the terminal, as below
        %s service | run | install | uninstall
                               the service of tuntap
        %s version              print the version
        %s help                 print what the program does
 
-%s is run from the terminal on macOS: the window of tuntap does not run
-on the Mac, for its engine needs cgo there and the programs of tuntap are
-built without it. The commands that open the service need the rights of
-root, which "sudo" gives, as "sudo tuntap status" does.
+%s is the window of tuntap, in the tray. On macOS it has the rights of
+root, which "sudo" gives: it is started from the terminal, as "sudo %s",
+and sudo asks for the password of the administrator who types it. Then
+the icon of tuntap is in the bar of the menu. A click opens the window:
+whether the adapter is up, the lists, the traffic and the CX programs.
+Under its tabs is the command line, with every command below. "tuntap"
+without sudo says that it needs the rights, and ends.
+
+The commands that open the service need root too, as "sudo tuntap status".
 
 The service of tuntap (the server needs them too):
   service               run as the service of launchd; launchd starts the program
@@ -32,7 +37,7 @@ The service of tuntap (the server needs them too):
   install               install the service and start it
   uninstall             stop the service and remove it
 
-`, Name, Name, Name, Name, Name)
+`, Name, Name, Name, Name, Name, Name, Name, Name)
 }
 
 // usageNote says nothing on macOS: a command in Terminal waits, and gives

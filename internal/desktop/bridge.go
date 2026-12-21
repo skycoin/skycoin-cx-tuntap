@@ -97,6 +97,10 @@ type Hooks struct {
 	Minimize func()
 	Hide     func()
 	Quit     func()
+	// Drawn is told by the page that it has drawn the window once. The
+	// program opens the window then, and not before: the web view is blank
+	// until the page is painted.
+	Drawn func()
 	// Tray is told the state of the tunnel, when it changes.
 	Tray func(sign.State)
 	// Push gives the page a new world between two calls of it.
@@ -122,6 +126,7 @@ func (h Hooks) missing() error {
 		{"minimizing the window", h.Minimize != nil},
 		{"hiding the window", h.Hide != nil},
 		{"quitting", h.Quit != nil},
+		{"the page that says it is drawn", h.Drawn != nil},
 		{"the tray", h.Tray != nil},
 		{"the page", h.Push != nil},
 	} {
@@ -211,7 +216,10 @@ func (p *pageBridge) Call(token, name, args string) (string, error) {
 // A call that changes anything is made after the administrator said yes
 // to it in a box of this program (consent.go): a command of the CLI that
 // is more than a reading (changes), startService, openConfig and
-// setSignIn. The rest reads, or is of the window alone.
+// setSignIn. The rest reads, or is of the window alone. OpenConfig is a
+// change where an editor starts with the rights of this program
+// (openConfigChange); where none does, as on macOS, nothing is asked and
+// the answer says how the file is edited.
 //
 //	snapshot     {}                      the world, read now
 //	watch        {"conns": bool,         what the page looks at, and the world
@@ -220,13 +228,14 @@ func (p *pageBridge) Call(token, name, args string) (string, error) {
 //	              {"line": "..."}        said, and the world after it
 //	startService {}                      start the service, wait for it
 //	openFolder   {}                      the folder of the CX programs
-//	openConfig   {}                      config.json in Notepad
+//	openConfig   {}                      config.json in the editor of the system
 //	setSignIn    {"on": bool}            start at sign-in, or not
 //	setPinned    {"on": bool}            a window that stays, or the tray
 //	minimize     {}                      the window that stays goes to the taskbar
 //	copy         {"text": "..."}         to the clipboard
 //	hide         {}                      the window goes to the tray
 //	quit         {}                      the program ends
+//	drawn        {}                      the page has drawn the window once
 func (b *Bridge) Call(token, name, args string) (string, error) {
 	if subtle.ConstantTimeCompare([]byte(token), []byte(b.token)) != 1 {
 		return "", errors.New("this is not the page that the program opened")
@@ -249,8 +258,8 @@ func (b *Bridge) call(name, args string, page bool) (string, error) {
 	// refused is the answer to a change that the administrator did not
 	// say yes to, and whether there is one.
 	refused := func(change string) (string, bool) {
-		if !page {
-			return "", false
+		if !page || change == "" {
+			return "", false // no change of this system: nothing is asked
 		}
 		why := b.consent(change)
 		return why, why != ""
@@ -302,7 +311,7 @@ func (b *Bridge) call(name, args string, page bool) (string, error) {
 		// the desktop: nothing is changed, and nothing is asked.
 		open := b.hooks.OpenFolder
 		if name == "openConfig" {
-			if why, no := refused("open config.json in Notepad, with the rights of an administrator"); no {
+			if why, no := refused(openConfigChange); no {
 				return b.answer(failed{Error: why})
 			}
 			open = b.hooks.OpenConfig
@@ -375,6 +384,12 @@ func (b *Bridge) call(name, args string, page bool) (string, error) {
 			return "", err
 		}
 		b.hooks.Quit()
+		return "{}", nil
+	case "drawn":
+		if err := decode(args, &nothing); err != nil {
+			return "", err
+		}
+		b.hooks.Drawn()
 		return "{}", nil
 	}
 	return "", fmt.Errorf("%q is not something the page may ask", name)
@@ -624,6 +639,9 @@ type world struct {
 	// sign-in.
 	SignInErr string `json:"sign_in_error,omitempty"`
 	Pinned    bool   `json:"pinned"`
+	// Platform is the system the page is on, "win" or "mac": the page has
+	// words and keys of its own for each.
+	Platform string `json:"platform"`
 	// What could not be read, when a part of the service did not answer.
 	CXError    string `json:"cx_error,omitempty"`
 	FilesError string `json:"files_error,omitempty"`
@@ -735,7 +753,7 @@ func (b *Bridge) world(w watch) world {
 	defer cancel()
 	out := world{
 		Conns: []conn{}, CX: []cx{}, Logs: map[string][]string{},
-		Folder: []string{}, Version: version.Version,
+		Folder: []string{}, Version: version.Version, Platform: pagePlatform,
 	}
 	b.mu.Lock()
 	out.Pinned = b.pinned
