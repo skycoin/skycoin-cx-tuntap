@@ -3,8 +3,10 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -189,8 +191,60 @@ func TestTheAdapterComesUpAndGoesDownAsRoot(t *testing.T) {
 	if n := halfRoutes(t, name); n != 0 {
 		t.Errorf("%d routes to a half of everything are on the adapter, and capture is off", n)
 	}
+	// The address of the machine on the adapter answers, as on Windows,
+	// where the kernel loops a packet to it back. On macOS the packet comes
+	// out of the adapter, and the filter writes it back (filter.LoopBack):
+	// without that nothing answered it (21 December 2026, 13:20).
 	roottest.Tool("/sbin/ping", "-c", "1", "-t", "3", "10.10.0.2").Ran(t,
 		"a ping of the address of the machine on the adapter")
+	// A program of the machine connects to its own address on the adapter
+	// (the echo pair of M-Fixing, on one machine), and the connection
+	// stays on the machine: the lists are not asked of it, and "conns" has
+	// no line of it.
+	ln, err := net.Listen("tcp", net.JoinHostPort("10.10.0.2", "0"))
+	if err != nil {
+		t.Fatalf("listening at the address of the machine on the adapter: %v", err)
+	}
+	defer ln.Close()
+	hello := []byte("hello")
+	heard := make(chan error, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			heard <- err
+			return
+		}
+		defer conn.Close()
+		got := make([]byte, len(hello))
+		if _, err = io.ReadFull(conn, got); err == nil {
+			_, err = conn.Write(got)
+		}
+		heard <- err
+	}()
+	conn, err := net.DialTimeout("tcp", ln.Addr().String(), 5*time.Second)
+	if err != nil {
+		t.Fatalf("connecting to the address of the machine on its adapter: %v", err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Write(hello); err != nil {
+		t.Fatalf("sending to the address of the machine on its adapter: %v", err)
+	}
+	got := make([]byte, len(hello))
+	if _, err := io.ReadFull(conn, got); err != nil || !bytes.Equal(got, hello) {
+		t.Errorf("what came back from the address of the machine on its adapter is %q, %v; want %q",
+			got, err, hello)
+	}
+	if err := <-heard; err != nil {
+		t.Errorf("at the address of the machine on its adapter: %v", err)
+	}
+	for _, c := range e.Conns() {
+		if c.Src == "10.10.0.2" && c.Dst == "10.10.0.2" {
+			t.Errorf("\"conns\" has a line of the connection of the machine with itself: %+v", c)
+		}
+	}
 	// The adapter has no DNS servers, and the resolvers of the machine are
 	// what they were: on macOS the servers of the adapter would be the
 	// default resolver of the whole machine.

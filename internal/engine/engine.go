@@ -951,6 +951,10 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 		err = fmt.Errorf("making the filter: %w", err)
 		return nil, nil, nil, errors.Join(err, dev.Close(), e.releaseUnlessStaying(cfg))
 	}
+	// What the machine sends to its own address on the adapter is the
+	// machine's own, and does not cross the lists: the kernel loops it back
+	// on Windows, and on macOS the filter writes it back.
+	flt.LoopBack(cfg.Addresses())
 	// The filter is what the decisions see, from the first packet the
 	// stack takes: it is published before the stack is started, so that
 	// no decision is made without it (R-Fixing-05). If bringing the

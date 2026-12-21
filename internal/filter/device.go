@@ -19,7 +19,8 @@ import (
 // every packet between the adapter and the stack passes the lists here: in
 // Read, on its way from the system to the internet, and in Write, on its
 // way back. A packet that is dropped is gone before the other side sees
-// it.
+// it. What the machine sends to its own address on the adapter goes to
+// neither side, and the lists are not asked of it (LoopBack).
 //
 // The filter judges by packet, or by connection (DecideConnections). By
 // packet, every packet is asked of both lists and the default, and the
@@ -51,6 +52,10 @@ type Device struct {
 	// of every packet, and the table keeps what was decided.
 	byConnection atomic.Bool
 	table        *table
+	// own is the addresses of the machine on the adapter, as LoopBack said
+	// them. They are kept where the kernel does not loop back itself
+	// (loop.go).
+	own []netip.Addr
 }
 
 // Key is a connection as who decides names it: its protocol, and its two
@@ -189,12 +194,14 @@ func (d *Device) Ahead() int { return tun.Ahead(d.dev) }
 
 // Read is the read of the adapter, without the packets that the lists
 // drop (see tun.Device). What the adapter said, including its error, is
-// said here too: the packets it gave are those that passed.
+// said here too: the packets it gave are those that passed. On macOS, what
+// the machine sends to its own address on the adapter goes back into it
+// first, and is not among them (LoopBack).
 func (d *Device) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 	if offset < d.Ahead() {
 		return 0, io.ErrShortBuffer // the adapter would look before the buffer
 	}
-	n, err := d.dev.Read(bufs, sizes, offset)
+	n, err := d.read(bufs, sizes, offset)
 	return d.passOut(bufs, sizes, offset, n), err
 }
 

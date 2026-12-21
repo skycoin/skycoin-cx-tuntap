@@ -1334,6 +1334,16 @@ What differs from Windows:
   macOS has room for one route to a network, and a socket that names no
   interface goes by the route of the primary interface unless a longer
   one is there: the halves win by their length.
+- **What the machine sends to its own address on the adapter comes out
+  of the adapter.** On Windows and Linux the kernel loops such a packet
+  back itself, and the adapter never sees it. macOS has no way to: what
+  it has is the route that ARP makes for the address of a card, and a
+  utun has no ARP. So the packet comes out of the utun, and tuntap
+  writes it straight back in, as if it had come from the wire, as
+  Tailscale does. A ping of `10.10.0.2` is answered, and a program of
+  the machine (a CX program too) connects to the machine's own address,
+  as on Windows. The lists are not asked of it and `conns` has no line
+  of it: the connection stays on the machine.
 - **The network lock keeps its rules in an anchor of pf** that is
   tuntap's own ("The network lock on macOS").
 - **CX programs run under the account `_tuntap-cx`** ("The account of
@@ -1563,8 +1573,10 @@ the run: it is root's, empty, and does no harm.
 - `internal/engine`: the engine brings a utun up with the tools of the
   system, and down. `ifconfig` shows its address, its netmask and its
   MTU, and the way to the network of the adapter is the adapter in both
-  halves of it; the DNS servers the machine is to ask (`scutil --dns`)
-  are what they were. After "down" the utun and its routes are gone.
+  halves of it; a ping of the machine's own address on it is answered,
+  and a program of the machine connects to that address; the DNS servers
+  the machine is to ask (`scutil --dns`) are what they were. After
+  "down" the utun and its routes are gone.
   Under capture, both halves of everything are on the adapter, the lock
   is on, and the DNS servers of the adapter are the first resolvers of
   the machine: a connection of root comes to tuntap and is refused while

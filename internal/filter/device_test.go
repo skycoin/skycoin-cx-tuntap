@@ -51,11 +51,12 @@ type pipeDev struct {
 	// ahead is the room the adapter needs before its packet (Ahead).
 	ahead int
 
-	mu      sync.Mutex
-	out     [][]byte // what Write wrote, without the room in front
-	closed  bool
-	readErr error // what every Read gives after its packets
-	reads   int   // how many Reads came
+	mu       sync.Mutex
+	out      [][]byte // what Write wrote, without the room in front
+	closed   bool
+	readErr  error // what every Read gives after its packets
+	reads    int   // how many Reads came
+	writeErr error // what every Write gives, when it is set
 }
 
 func newPipe(batch int, room int) *pipeDev {
@@ -105,6 +106,9 @@ func (d *pipeDev) Write(bufs [][]byte, offset int) (int, error) {
 	defer d.mu.Unlock()
 	if d.closed {
 		return 0, os.ErrClosed
+	}
+	if d.writeErr != nil {
+		return 0, d.writeErr
 	}
 	if !d.drop {
 		for _, buf := range bufs {
