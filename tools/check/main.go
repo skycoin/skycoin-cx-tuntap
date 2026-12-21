@@ -18,7 +18,9 @@
 // production build is has that tag, and nothing else compiles it. For
 // macOS the GUI is built with the tags "production,purego" (Wails makes
 // its window there without cgo through purego), so vet and staticcheck
-// run with those too. The tests run only on this system, once without a
+// run with those too. On windows/386 the program has no window, and so
+// other files of the package are compiled: vet runs there too. The tests
+// run only on this system, once without a
 // tag and once with the tags tools/build gives: on macOS the tests of
 // the GUI run under "purego" besides, which is the build a developer
 // makes by hand.
@@ -111,6 +113,11 @@ func run() error {
 				return vet(goBin, root,
 					[]string{"-tags", "production,purego", "./internal/desktop/", "./cmd/tuntap/"},
 					"GOOS=darwin", "GOARCH=amd64")
+			}},
+		{"go vet for windows/386, where tuntap is built without the window",
+			func() error {
+				return vet(goBin, root, []string{"./internal/desktop/", "./cmd/tuntap/"},
+					"GOOS=windows", "GOARCH=386")
 			}},
 		{"go tool staticcheck ./...", func() error {
 			return runStaticcheck(exec.Command(goBin, "tool", "staticcheck", "./..."), root)

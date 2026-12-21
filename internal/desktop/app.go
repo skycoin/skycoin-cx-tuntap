@@ -57,9 +57,6 @@ const (
 	pinnedMin, pinnedMax = 480, 900
 )
 
-// confirmCaption is the title of the box that asks for a yes.
-const confirmCaption = "tuntap asks before a change"
-
 // gui is the program as it runs.
 type gui struct {
 	app    *application.App

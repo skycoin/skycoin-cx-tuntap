@@ -239,8 +239,12 @@ const (
 )
 
 // handle is the window of Windows that is the window of tuntap, as Wails
-// made it. It is false when the window is not made yet, or is gone.
+// made it. It is false when the window is not made yet, or is gone, and for
+// a gui that was not started (a test).
 func (g *gui) handle() (windows.HWND, bool) {
+	if g.win == nil {
+		return 0, false
+	}
 	hwnd := windows.HWND(g.win.NativeWindow())
 	return hwnd, hwnd != 0
 }

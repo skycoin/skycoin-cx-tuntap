@@ -233,9 +233,6 @@ func TestABoxThatIsUpKeepsTheWindow(t *testing.T) {
 		return true, nil
 	}
 	g := &gui{log: log.New(io.Discard, "", 0)}
-	if g.boxIsUp() && !keptByABox(g) {
-		t.Log("the window is said to be kept by a box of another kind, which is of the system")
-	}
 	answer := make(chan bool, 1)
 	go func() { answer <- g.confirm("Take the tunnel down?") }()
 	<-shown

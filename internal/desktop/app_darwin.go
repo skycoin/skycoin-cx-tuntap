@@ -206,6 +206,12 @@ func putAtTheIcon(tries int, wait time.Duration, place func() (int, error), away
 	}
 }
 
+// confirmCaption is the title of the box that asks for a yes. It is
+// defined here and in consent_windows.go, for every Windows, and not once
+// for both: app.go, where both could have it, is built only where the
+// window runs.
+const confirmCaption = "tuntap asks before a change"
+
 // askBoxOfSystem is askBox on macOS: an alert of macOS, as a sheet over the
 // window when it is on the screen. No is the button that a key pressed by
 // mistake reaches, and the one that Esc answers.
