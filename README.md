@@ -135,7 +135,7 @@ commands of the terminal are described, with what to do in each, in
 | Windows 10, 64-bit | Works. Everything in this file was run there. |
 | Windows 11, 64-bit | Not run with the program as it is now, and no run was made with Memory Integrity on. |
 | Windows on ARM64, and 32-bit Windows | The program is built for them and was not run. The 32-bit build has the commands only: no window and no CX. |
-| macOS on Intel and on Apple Silicon | The program is there since M7: the `utun` adapter, a service of launchd, routes and DNS, a network lock with pf, and CX under an account of low rights. Its tests pass on a Mac, and the build without the network is proven for both processors. What only root can do is tried by tests that were not run when this was written, and the "done when" lists were not run on a Mac with root: see [`docs/steps.txt`](docs/steps.txt), M7. There is no window. |
+| macOS on Intel and on Apple Silicon | The program is there since M7: the `utun` adapter, a service of launchd, routes and DNS, a network lock with pf, and CX under an account of low rights. Its tests pass on a Mac, and the build without the network is proven for both processors. The tests that need root pass there (seven runs, the last one whole). The "done when" lists and the window as root were not run on a Mac with root when this was written: see [`docs/steps.txt`](docs/steps.txt), M7. |
 | Android | Planned (M8). |
 | Linux | Planned (M9). The program is built there today, as on macOS, and nothing runs. |
 
@@ -262,9 +262,11 @@ needs no taking away: a utun ends with the process that opened it.
 
 ## Using it
 
-`tuntap` without a word opens the window, on Windows. On macOS it says
-that there is no window there. With a word it is a command. Every
-command needs the rights of an administrator.
+`tuntap` without a word opens the window, on Windows and on macOS. On
+macOS it is started as `sudo tuntap`, from a terminal: the window needs
+the rights of root, and nothing asks for them in the middle of a start.
+With a word it is a command. Every command needs the rights of an
+administrator.
 
 | Command | What it does |
 |---------|--------------|
@@ -371,10 +373,15 @@ for a decision; none is on the list of work below.
 
 ## What does not work on macOS today
 
-- **No window.** The window of tuntap needs cgo on macOS, and the
-  programs of tuntap are built without cgo. Whether that is allowed is
-  open with the owner (playbook, section 13); until then the terminal
-  has every command.
+- **The window is started from a terminal,** as `sudo tuntap`. macOS
+  has no prompt for the rights in the middle of a start, and nothing
+  may give the program root at a sign-in without a password: there is
+  no "Start at sign-in". The window runs as root, and so do the
+  processes of WebKit that show its page; that is said for the security
+  review S7 ([`docs/design/M7-macos.md`](docs/design/M7-macos.md)).
+- **One frame of the window is white when it opens.** WebKit paints a
+  view only once its window is on the screen. The window opens once its
+  page is drawn, so it is one frame at most.
 - **Everything needs `sudo`.** The command line opens a socket that
   only root can open.
 - **No signed programs, and no notarized ones.** macOS says so the

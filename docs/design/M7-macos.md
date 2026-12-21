@@ -1,0 +1,219 @@
+# M7 — macOS: design note
+
+- Date: 2026-12-21. Author: the M7 maintainer.
+- Status: written with the code, at the end of M7. The adapter, the
+  routes, the service, the socket, the lock and CX were made without a
+  note, each in a commit that says what and why; the window came last,
+  after the owner decided on cgo. This note says what was decided for
+  the window, what the runs as root found, and what is open.
+- It follows the playbook, "M7". The goal, the work list and the "done
+  when" are there, and are not said again here.
+- The decisions are the owner's, of 2026-12-21: no cgo anywhere, and the
+  window is part of M7.
+
+## 1. What is of macOS
+
+| What | Windows | macOS |
+| --- | --- | --- |
+| The adapter | wintun, a device | utun, named by the system (`tun.CreateTUN("utun")`) |
+| Addresses, routes, DNS | the API of Windows | `ifconfig`, `route`, `scutil`, as Tailscale does it |
+| The service | a service of Windows | a daemon of launchd, `com.skycoin.tuntap`, as root |
+| The socket | a named pipe | a Unix socket in the state folder, 0600 |
+| The lock | WFP | rules in an anchor of pf |
+| CX | a token of its own for each | the account `_tuntap-cx`, which `install` makes |
+| The window | WebView2, as administrator | WebKit, as root (section 2) |
+
+None of it needs cgo. The window was the one point that looked as if it
+did: the playbook had it open with the owner (section 10). Wails v3.1.0
+has a backend for macOS that calls AppKit and WebKit through purego, with
+the tag `purego`. `tools/build` makes the program for darwin with the
+tags `production,purego`, and `tools/check` vets, staticchecks and tests
+it with them. `CGO_ENABLED=0` stays as it was (B3).
+
+## 2. The window on macOS
+
+### 2.1 It runs as root
+
+Only root can open the socket of the service (`state.ErrNotAdmin`), and a
+program that is started from a terminal gets no prompt for the rights in
+the middle: macOS has none for that (design M5, section 6). So the window
+is started as `sudo tuntap`. Without root it says so, with the words of
+`state.ErrNotAdmin`, and ends with the code 1.
+
+**For S7.** With it, the processes of WebKit that show the page run as
+root too, where Windows keeps the processes of WebView2 below the
+administrator: on Windows the page reaches the elevated program only
+through the bridge, and here the page's own processes are elevated. What
+keeps it small is what kept it small on Windows: the page is ours and
+loads nothing else (design M5, section 3); it reaches Go through one
+method, with the word of the run; every change waits for the yes of the
+administrator in a box of this program (`consent.go`); and a production
+build has neither the context menu nor the inspector of the engine. The
+policy of what the page may load (`policy.go`) is the same on both.
+
+### 2.2 It does not start at sign-in
+
+Windows has a task that starts the program with the highest rights of the
+user, without a prompt. On macOS the program needs root, and nothing may
+give it root at a sign-in without a password being given. So there is no
+setting (`svc.ErrNoSignIn`), and the menu of the tray has no "Start at
+sign-in". The program is started from a terminal, and the words of the
+usage, of the CLI and of the server say so.
+
+### 2.3 What it does outside the service
+
+- **Start the service.** `sudo tuntap service start`, by launchd: nothing
+  when it runs, `ErrNotInstalled` when `tuntap install` did not run. The
+  page says both commands.
+- **Open the CX folder.** `open` hands the folder to Finder, which runs as
+  the user who is signed in: Finder gets nothing of root, as Explorer gets
+  nothing of the administrator's on Windows (S5-05).
+- **Open config.json.** No editor is started. An editor that a program
+  running as root could start would run as root too, within reach of the
+  page, and macOS has no one editor to name as Notepad on Windows. The
+  answer says how the file is edited from a terminal, `sudo nano`. The
+  page asks for no yes before it, for nothing is changed: what is asked
+  is of each system (`openConfigChange`).
+
+### 2.4 The tray
+
+- Wails on macOS keeps the last picture it is given and shows it on a
+  light bar and on a dark one, so the program gives one picture for both
+  appearances. The outline of Off takes an ink that is read on both.
+- Wails calls a click on the tray from inside its call of AppKit, on the
+  thread of the run loop, where nothing may wait for that loop: a call
+  that asks the window of anything waits for it. So the click is made in
+  a worker, as the menu of the tray does with its commands.
+- **The flyout opens under the icon.** For a moment after the start the
+  bar of the menu has not given the icon its place. Wails places a window
+  by the frame of the icon, which is zero then, and the window landed in
+  the corner of the screen. Measured on 21 December 2026: `ApplicationStarted`
+  at 249 ms, the window there already, and the icon in its place 100 to
+  200 ms later. No call of Wails says the frame; only the placement uses
+  it. So the window is placed and asked where it went, and in the corner
+  it is taken back at once and it is tried again (`atTrayIcon`,
+  `putAtTheIcon`). Three recorded starts showed no frame of it in the
+  corner.
+- A window that is kept open comes down from the level of a menu, where
+  the tray put it, to the level of the other windows of the desktop.
+  There is no taskbar whose button it would be without.
+
+### 2.5 The page
+
+The page has had words and keys of its own for a Mac since M5: the
+command key for the shortcuts, the rights of a CX program, a title bar
+with the lights of macOS. But its entry script said `win` come what may,
+so it said Ctrl, "a restart of Windows" and `net start tuntap`. The world
+says now which system the page is on (`platform`), and the page says:
+
+- `sudo tuntap service start`, and `sudo tuntap install` when the service
+  is not installed;
+- that tuntap needs the rights of root when the service says no;
+- the command key in what it says of the shortcuts.
+
+The lights of the title bar do what the buttons do on Windows: the red
+one brings back the flyout, and the yellow one minimizes. The green one
+is drawn off, for zooming is for a window that fills a screen.
+
+### 2.6 The window opens once the page is drawn
+
+On both systems. Until the page is painted the web view is blank, and
+white: a recording of the start on macOS, on 21 December 2026, showed the
+window white for four frames, 70 ms. The page says now when it has drawn
+the window (`drawn`, in the bridge), and the window opens then, and
+never later than two seconds after the start.
+
+**A limit that stays.** WebKit paints a view only once its window is on
+the screen, so the first frame of the window is that blank, one frame at
+most. With the page drawn first, four frames became one. Two ways would
+take it, and neither was taken:
+
+- the transparent backdrop of Wails. It makes the web view transparent
+  through a private key of WebKit, and the window non-opaque: a private
+  call that an update of the system may change, and a window that loses
+  its own shape, for one frame;
+- showing the window off the screen first, and moving it to the icon once
+  it is painted. Where "off the screen" is depends on the screens of the
+  machine.
+
+If the first frame is seen and matters, it is a decision for the owner.
+
+### 2.7 A development build
+
+A development build (without the tag `production`) shows its window
+without the rights when `TUNTAP_GUI_DEV` is set, for a developer without
+sudo at hand: the service answers it with 403, as it does any program
+without the rights, and the log goes to the cache of the user. A
+production build never says yes: the flag is a constant there, and the
+compiler takes the way out.
+
+## 3. What the runs as root found
+
+The tests that need root ran seven times on a Mac with Apple Silicon
+(macOS 27.2.1), by the owner, for sudo asks for a password where this was
+coded. The seventh passed nine of nine. What the others found is in the
+code, and in the commits:
+
+- **The adapter keeps the family of the packet before it.** The stack
+  behind the adapter read with no room for it: the first packet under
+  capture ended the server with a panic, and written with none, nothing of
+  the internet came back. An adapter says now what room it needs
+  (`tun.Ahead`), in files of ours; the files taken over from wireguard-go
+  are as they were (b5af14a).
+- **pfctl gives a token, and wants it back.** `pfctl -E` gives one and
+  `pfctl -X` needs it: with none, the lock could not let pf go (b5af14a).
+- **launchctl returns from bootout before launchd has forgotten the
+  service.** bootout waits for that now (b5af14a).
+- **The lock of macOS drops, and does not refuse at once.** pf answers a
+  blocked TCP connection with a reset only when it could check the
+  checksum of the packet (`pf_test_rule` in XNU). This Mac leaves the
+  checksum of what it sends to its network card, so the connection is
+  dropped and waits for its time-out. The test takes both (b5af14a).
+- **No two tests that need root may run at once.** `go test` runs the
+  packages in parallel: the test of one took the rules out of the anchor
+  while that of another asked whether a connection is refused. Every test
+  that needs root holds a lock of the system now (7e47436). And the lock
+  is per open file: taken by each test, and the tests of the engine ask
+  for it twice, it waited five minutes for itself. It is taken once by a
+  test program now (03cbb7c).
+- **What the machine sends to its own address on the adapter is not
+  answered.** A utun is a point-to-point link without ARP: the kernel has
+  no route that loops a packet of the machine back to itself, and it comes
+  out of the utun, where nothing had it. The filter writes it back into
+  the adapter, as if it came from the wire, before the lists (4526287).
+
+## 4. A finding for the owner
+
+`tuntap capture off` is refused on a file whose DNS server is reached only
+by the route to everything: `SetRoutes` saves the routes, the file is read
+again, and `Validate` says that the server "is not reached through the
+adapter". The capture stays on, which fails closed. It is the design of
+M6, and it is so on Windows too. A way to take it: let `capture off` add
+a route of one address for each such server, as `up` does. Not changed,
+for it is a decision on M6.
+
+## 5. What ran, and what did not
+
+Ran:
+
+- `tools/check`: gofmt, vet and staticcheck for windows, darwin and linux;
+  the tests of macOS, also with the tags `production,purego`; and on a
+  macOS host the tests of the window with the tag `purego`.
+- The tests that need root: the seventh run, nine of nine.
+- The window in a development build, as the user: the start recorded
+  five times (the icon's place, the corner, the first frame); a click on
+  the tray shows the flyout and hides it; without root the program says so
+  and ends.
+
+Not run, for sudo asks for a password: the window as root with the
+service, and the "done when" lists of M1 to M6 and M-Fixing by hand. Both
+are in `docs/steps.txt`, under M7, for the owner. Not run either: the
+Intel build, R7 and S7.
+
+## 6. What is not made
+
+- The hub with forwarding and NAT, which the work list names: M-Fixing
+  took the tunnel between machines out, and there is no hub.
+- Linux. The window is in files of Windows and of macOS, and its backend
+  without cgo is there for Linux too; that is M9.
+- Signing and notarization, for M10.

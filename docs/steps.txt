@@ -2017,11 +2017,18 @@ macOS
            a program from a file, which has none there. Both are fixed.
            Void: the hub with forwarding and NAT, for M-Fixing took
            the tunnel between machines out.
-           Not made: the window. Wails v3 needs cgo on macOS, and B3
-           forbids it: open with the owner (playbook, section 10).
+           The window: the owner decided on 2026-12-21 that there is no
+           cgo anywhere, and that the window is part of M7. Wails v3.1.0
+           has a backend for macOS that needs none (the tag purego). In
+           seven commits: b5af14a and 7e47436 (what the second and the
+           third run as root found), 03cbb7c, 07310e6 and 4526287 (what
+           the runs four to six found), b498b13 (what the service
+           package does for the window, where it runs as root) and
+           2afbf04 (the window: docs/design/M7-macos.md).
            Ran, on a Mac with Apple Silicon (macOS 27.2, Go 1.27.5):
            tools/check (gofmt, vet and staticcheck for windows, darwin
-           and linux, and every test of macOS: 19 packages); svc,
+           and linux, and every test of macOS: 19 packages, also with
+           the tags production,purego); svc,
            state, netcfg, lock, ipc and engine under the race
            detector; the proof of the offline build for darwin/arm64
            and darwin/amd64 from a fresh clone, with the network
@@ -2033,22 +2040,48 @@ macOS
            reads the rules of the lock and the main ruleset with the
            anchor; dscl lists the accounts; a read of the table of
            routes with sysctl and a socket of the routes.
-           Not run: the "done when" lists of M1 to M6 and M-Fixing on
-           a Mac with root, and the tests that need root (sudo asks
-           for a password where this was coded). Both wait for the
-           owner:
+           The tests that need root, run by the owner on the same Mac
+           (sudo asks for a password where this was coded), seven
+           times. The second (12:34): five of nine, and the first CX
+           process as its own account on a Mac; what it found is in
+           b5af14a. The third (12:48): six, and for the
+           first time the capture and the lock went on and off with a
+           real utun, and launchd started, killed, started and took
+           out the service; 7e47436. The fourth: each test waited
+           five minutes for a lock it held itself, for the lock is per
+           open file and the engine asks twice; 03cbb7c. The fifth
+           (13:12): the first test of the engine got a file that
+           captures; 07310e6. The sixth (13:20): a ping of the
+           machine's own address on the adapter was not answered, and
+           that was not the test: a utun has no ARP, and the kernel
+           does not loop the packet back; 4526287. The seventh (on
+           4526287): nine of nine, exit 0, 30 seconds. What the first
+           found was said by word, and is not written here.
+           Ran too, in a development build and as the user: the window
+           opens under the icon of the tray (three recorded starts
+           showed no frame of it in the corner of the screen), and
+           without root it says so and ends. One frame of it is white
+           at the start: WebKit paints a view only once its window is
+           on the screen (docs/design/M7-macos.md, 2.6).
+           Not run, and for the owner, with the build of the machine
+           copied to /Library/PrivilegedHelperTools/tuntap:
              TUNTAP_SERVICE_TEST=1 sudo -E env PATH="$PATH" \
-                 go test -run AsRoot -v ./internal/engine/ ./internal/lock/ \
+                 go test -p 1 -run AsRoot -v ./internal/engine/ ./internal/lock/ \
                  ./internal/ipc/ ./internal/svc/
-           and then, with the build of the machine copied to
-           /Library/PrivilegedHelperTools/tuntap: sudo tuntap
-           install; the list of M-Fixing by hand (the adapter, a page
-           under capture, a rule with a port, a CX program that
-           decides, forward, process, an open port, "conns", the
-           leak test with the kill switch, a boot); sudo tuntap
-           uninstall, and nothing of it left. The Intel build was not
-           run.
-           Findings written in the code, for S7: every CX instance
+           once more on the last commit; then sudo tuntap install;
+           sudo tuntap, the window, with the list of M5 by hand (the
+           lists, a CX program added, started, stopped and taken away,
+           run once, the tunnel up and down, the command line, Esc,
+           "Keep open as a window", the box that asks for a yes, the
+           menu of the tray); the list of M-Fixing by hand (the
+           adapter, a page under capture, a rule with a port, a CX
+           program that decides, forward, process, an open port,
+           "conns", the leak test with the kill switch, a boot); sudo
+           tuntap uninstall, and nothing of it left. The Intel build
+           was not run.
+           Findings written in the code, for S7: on macOS the
+           processes of WebKit that show the page run as root
+           (docs/design/M7-macos.md, 2.1); every CX instance
            runs as the one account, where Windows gives each a token
            of its own; macOS has no job object, so what a CX process
            started outlives a server that dies; the limit of the

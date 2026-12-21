@@ -372,6 +372,9 @@ Nothing else changed in the API, and the packet path was not touched.
   forbids cgo; its backend without cgo calls itself experimental. That
   is a decision for the owner, to take with M7 and M9 (playbook,
   "Open for the boss").
+  Decided on 2026-12-21: no cgo anywhere, and the backend without it.
+  The window runs on macOS since M7, as root and started with sudo
+  (`docs/design/M7-macos.md`).
 - **32-bit Windows.** Wails v3 does not support it.
 - **The place of a window that stays** is not kept from one start to the
   next. The design says it keeps its place; a small file is a later step

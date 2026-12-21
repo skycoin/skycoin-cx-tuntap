@@ -58,13 +58,17 @@ and the example programs of CX from `examples/cx` go into `cx/examples`
 on Windows and into `cx-files/examples` on macOS: on macOS the program
 has the name `cx`, and a folder cannot have the name of a file.
 
-`tuntap` is built in two ways. For `windows/amd64` and
+`tuntap` is built in three ways. For `windows/amd64` and
 `windows/arm64` it is the program of the tray, with no console
 (`-H=windowsgui`), and with the build tag `production`, which takes the
 developer tools and the context menu out of its web engine. A command
 finds the console of the program that started it (M6, "The commands").
-For every other target it is a console program that has every command,
-and says that the window does not run there yet.
+For `darwin/amd64` and `darwin/arm64` it is the program of the tray too,
+as a console program, for it is started from a terminal with `sudo`
+(M7, "Running on macOS"): with the tags `production` and `purego`, the
+second for the backend of Wails that needs no cgo. For every other
+target it is a console program that has every command, and says that
+the window does not run there yet.
 
 The build script does eight things, in this order:
 
@@ -304,7 +308,7 @@ sends what passes on by the network card; a rule of the lists says a
 protocol and a port (parts 1 and 2). See "The capture, and the kill
 switch", `docs/design/M6-one-program.md`,
 `docs/design/M6-all-traffic.md` and `docs/design/M-Fixing.md`.
-macOS runs since M7, without the window ("Running on macOS", below).
+macOS runs since M7, with the window ("Running on macOS", below).
 Linux (M9) does not run yet; the program says so.
 
 ### Install
@@ -825,7 +829,8 @@ The capture of the traffic of the machine is the routes to everything
 in `routes` (`0.0.0.0/0`, and `::/0` when the adapter has an address
 of IPv6). While the adapter is up, `tuntap capture on` and
 `tuntap capture off` apply them at once; while it is down, they write
-`config.json`, and `tuntap up` does the rest. Windows only, for now.
+`config.json`, and `tuntap up` does the rest. On Windows since M6, and
+on macOS since M7.
 
 1. Say what may pass first: with the default "deny" and no rule,
    nothing leaves while the capture is on. `tuntap allow add
@@ -1308,13 +1313,13 @@ administrator rights too.
 ## Running on macOS
 
 M7 brings the program to the Mac as M-Fixing leaves it: the adapter, the
-service and every command of the terminal, the lists, the capture and
-the CX programs. What is of Windows alone is not there: the window and
-the program of the tray, and "Start at sign-in". The window needs cgo
-on macOS, and the programs of tuntap are built without it (rule B3);
-whether that changes is open with the owner (playbook, section 10). Until
-then `tuntap` without a word says that there is no window, and the
-terminal has every command.
+service and every command of the terminal, the lists, the capture, the
+CX programs, and the window. The window is made with the backend of
+Wails that needs no cgo (the tag `purego`), as the owner decided on
+2026-12-21: the programs are built without cgo as before (rule B3). It
+is started from a terminal, as `sudo tuntap` ("The window on macOS",
+below), and it does not start at sign-in. What was decided and why is
+in `docs/design/M7-macos.md`.
 
 What differs from Windows:
 
@@ -1346,6 +1351,8 @@ What differs from Windows:
   of it: the connection stays on the machine.
 - **The network lock keeps its rules in an anchor of pf** that is
   tuntap's own ("The network lock on macOS").
+- **The window is started from a terminal,** as `sudo tuntap`, and it
+  runs as root. It does not start at sign-in ("The window on macOS").
 - **CX programs run under the account `_tuntap-cx`** ("The account of
   the CX processes on macOS").
 
@@ -1433,8 +1440,50 @@ service:
   `sudo launchctl stop com.skycoin.tuntap`. A program that was not
   started by launchd does not say it is the service.
 
-`tuntap` without a word, and `tuntap sign-in on`, say that there is no
-window on macOS.
+### The window on macOS
+
+    sudo tuntap
+
+The window needs the rights of root, for only root opens the socket of
+the service, and a program that is started from a terminal gets no
+prompt for the rights in the middle of a start. Without root it says so
+and ends with the code 1. Started while it runs already, the second
+program only opens the window of the first, as on Windows.
+
+What is not as on Windows:
+
+- **No "Start at sign-in."** The menu of the tray has no such item.
+  Nothing may give the program root at a sign-in without a password
+  being given. `tuntap sign-in on` says so.
+- **The window runs as root, and so do the processes of WebKit that
+  show its page.** On Windows WebView2 stays below the administrator.
+  What keeps it small is said for the security review S7, in
+  `docs/design/M7-macos.md`, section 2.1.
+- **"Open config.json" does not open it.** No editor is started from a
+  program that runs as root: the window says how to edit the file, with
+  `sudo nano`, and asks for no yes.
+- **The sign of the tunnel is the same picture on a light bar of the
+  menu and on a dark one.**
+- **One frame of the window is white when it opens.** WebKit paints a
+  view only once its window is on the screen. The window opens once its
+  page is drawn, so it is one frame at most (on both systems the window
+  waits for its page now).
+- The log of the program is
+  `/Library/Application Support/tuntap-gui/tuntap-gui.log`. An error
+  that ends the program is said on the terminal.
+
+A developer who has `sudo` at hand sees nothing more than that. One who
+has it not can build the window without the tag `production` and set
+`TUNTAP_GUI_DEV`:
+
+    go build -tags purego -o /tmp/tuntap ./cmd/tuntap
+    TUNTAP_GUI_DEV=1 /tmp/tuntap
+
+Then the window opens without the rights. The service answers it with
+403, as it does any program without the rights, so it says that the
+service is not running; the log goes to `~/Library/Caches/tuntap-gui/`.
+The build has the developer tools of the web engine. A production
+build never says yes to the variable.
 
 ### What is where on macOS
 
@@ -1450,6 +1499,7 @@ window on macOS.
     /Library/Application Support/tuntap/pf.conf      the rules of the lock that a boot loads
     /etc/pf.conf                                    two lines that name the anchor com.skycoin.tuntap
     /etc/paths.d/tuntap                             the folder of the programs, for the PATH
+    /Library/Application Support/tuntap-gui/        the folder of the window (tuntap without a word): its log, tuntap-gui.log
     the account _tuntap-cx, and its group          in the directory service: dscl . -read /Users/_tuntap-cx
 
 Only root can read the state folder, and it is checked at every start
@@ -1760,13 +1810,14 @@ message of their own, as D1 wants one):
   (WebView2 of Microsoft Edge) in the process and needs no cgo for
   that on Windows. For macOS and Linux its window needs cgo, or a
   backend that it calls experimental itself: that is why the GUI is for
-  64-bit Windows only in M5, and why it does not come to the other two
-  before the owner decides on cgo there (playbook, "Open for the
-  boss").
+  64-bit Windows only in M5. M7 takes that backend for macOS (the tag
+  `purego`), by the owner's decision of 2026-12-21
+  (`docs/design/M7-macos.md`); what it brings beside is `purego`
+  below.
 - What Wails brings: `github.com/coder/websocket` v1.8.14 (ISC),
   `github.com/go-ole/go-ole` v1.3.0 (MIT),
-  `github.com/ebitengine/purego` v0.11.1 (Apache-2.0; only for the
-  systems where the GUI does not run yet),
+  `github.com/ebitengine/purego` v0.11.1 (Apache-2.0; for the backend
+  of the window that needs no cgo, on macOS since M7),
   `github.com/godbus/dbus/v5` v5.2.2 (BSD-2-Clause) and
   `golang.org/x/term` v0.48.0 (BSD-3-Clause). None of them is imported
   by our code.
