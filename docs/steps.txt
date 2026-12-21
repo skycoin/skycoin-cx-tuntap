@@ -2071,22 +2071,25 @@ macOS
            that was not the test: a utun has no ARP, and the kernel
            does not loop the packet back; 4526287. The seventh (on
            4526287): nine of nine, exit 0, 30 seconds. What the first
-           found was said by word, and is not written here. None of
-           them ran on the code of the window: the service package
-           changed with it, so they are to run once more (below).
+           found was said by word, and is not written here. The eighth
+           (on f6dce62, the code of the window, at 19:40): eight passed
+           and one was skipped, and every package is ok. The one skipped
+           is the account: _tuntap-cx is on the machine, for the service
+           is installed or its account stayed, and the test does not
+           take away an account that is there.
            Ran too, in a development build and as the user: the window
            opens under the icon of the tray (three recorded starts
            showed no frame of it in the corner of the screen), and
            without root it says so and ends. One frame of it is white
            at the start: WebKit paints a view only once its window is
            on the screen (docs/design/M7-macos.md, 2.6).
-           Not run, and for the owner, with the build of the machine
-           copied to /Library/PrivilegedHelperTools/tuntap:
+           The command of the tests that need root is:
              TUNTAP_SERVICE_TEST=1 sudo -E env PATH="$PATH" \
                  go test -p 1 -run AsRoot -v ./internal/engine/ ./internal/lock/ \
                  ./internal/ipc/ ./internal/svc/
-           once more on the last commit; then sudo tuntap install;
-           sudo tuntap, the window, with the list of M5 by hand (the
+           Not run, and for the owner, with the build of the machine
+           copied to /Library/PrivilegedHelperTools/tuntap: sudo tuntap
+           install; sudo tuntap, the window, with the list of M5 by hand (the
            lists, a CX program added, started, stopped and taken away,
            run once, the tunnel up and down, the command line, Esc,
            "Keep open as a window", the box that asks for a yes, the

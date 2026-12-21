@@ -135,7 +135,7 @@ commands of the terminal are described, with what to do in each, in
 | Windows 10, 64-bit | Works. Everything in this file was run there. |
 | Windows 11, 64-bit | Not run with the program as it is now, and no run was made with Memory Integrity on. |
 | Windows on ARM64, and 32-bit Windows | The program is built for them and was not run. The 32-bit build has the commands only: no window and no CX. |
-| macOS on Intel and on Apple Silicon | The program is there since M7: the `utun` adapter, a service of launchd, routes and DNS, a network lock with pf, and CX under an account of low rights. Its tests pass on a Mac, and the build without the network is proven for both processors. The tests that need root pass there (seven runs, the last one whole). The "done when" lists and the window as root were not run on a Mac with root when this was written: see [`docs/steps.txt`](docs/steps.txt), M7. |
+| macOS on Intel and on Apple Silicon | The program is there since M7: the `utun` adapter, a service of launchd, routes and DNS, a network lock with pf, and CX under an account of low rights. Its tests pass on a Mac, and the build without the network is proven for both processors. The tests that need root pass there (eight runs). The "done when" lists and the window as root were not run on a Mac with root when this was written: see [`docs/steps.txt`](docs/steps.txt), M7. |
 | Android | Planned (M8). |
 | Linux | Planned (M9). The program is built there today, as on macOS, and nothing runs. |
 

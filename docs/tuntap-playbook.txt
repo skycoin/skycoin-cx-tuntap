@@ -1133,8 +1133,10 @@ decided for the window and what the runs found:
       third_party, and tools/build copies it.
     - The tests that need root, behind TUNTAP_SERVICE_TEST=1
       (internal/roottest), for the engine, the lock, the socket and
-      the service. The owner ran them seven times; the seventh passed
-      nine of nine. What the others found is in the commits and in the
+      the service. The owner ran them eight times; the seventh passed
+      nine of nine, and the eighth, on the code of the window, eight with
+      one that stepped aside, for the service was installed. What the
+      others found is in the commits and in the
       note (section 3): among it that the machine's own address on the
       adapter was not answered, for a utun has no ARP, and the filter
       writes the packet back now.

@@ -151,7 +151,10 @@ compiler takes the way out.
 
 The tests that need root ran seven times on a Mac with Apple Silicon
 (macOS 27.2.1), by the owner, for sudo asks for a password where this was
-coded. The seventh passed nine of nine. What the others found is in the
+coded. The seventh passed nine of nine. The eighth ran on the code of
+the window: eight passed, and one stepped aside, for the account
+`_tuntap-cx` was on the machine and the test takes no account away that
+is there. What the others found is in the
 code, and in the commits:
 
 - **The adapter keeps the family of the packet before it.** The stack
@@ -216,7 +219,9 @@ Ran:
 - `tools/check`: gofmt, vet and staticcheck for windows, darwin and linux;
   the tests of macOS, also with the tags `production,purego`; and on a
   macOS host the tests of the window with the tag `purego`.
-- The tests that need root: the seventh run, nine of nine.
+- The tests that need root: the seventh run, nine of nine, and the
+  eighth, on the code of the window: eight, and one stepped aside as
+  meant.
 - The CI of the pull request, on runners of macOS, of Windows and of
   Linux, after the three fixes: the tests of the window ran on Windows.
 - The proof of the offline build at the end of M7: darwin/arm64,
@@ -230,10 +235,8 @@ Ran:
 
 Not run, for sudo asks for a password: the window as root with the
 service, and the "done when" lists of M1 to M6 and M-Fixing by hand. Both
-are in `docs/steps.txt`, under M7, for the owner, with the tests that
-need root once more: the seven runs were on the code before the window,
-and the service package changed with it. Not run either: the Intel
-build, R7 and S7.
+are in `docs/steps.txt`, under M7, for the owner. Not run either: the
+Intel build, R7 and S7.
 
 ## 6. What is not made
 
