@@ -25,6 +25,11 @@ import (
 
 var procIsProcessInJob = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
 
+// accountNote is what a process says of its account while the server is
+// not root, as the tests are: nothing on Windows, where every server makes
+// a token for its processes.
+func accountNote() string { return "" }
+
 // currentProcessInJob reports whether the current process is already in a
 // Windows job object.
 func currentProcessInJob() bool {

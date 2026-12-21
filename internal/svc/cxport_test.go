@@ -2,11 +2,7 @@ package svc
 
 import (
 	"encoding/binary"
-	"errors"
-	"runtime"
 	"testing"
-
-	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 )
 
 func buildTCPTable(rows []tcpRow) []byte {
@@ -42,17 +38,17 @@ func TestParseAndMatchTCPListener(t *testing.T) {
 	job := []uint32{100, 101}
 
 	rows := []tcpRow{
-		{state: mibTCPStateListen, localAddr: loopbackV4, localPort: 7007, pid: 100},
-		{state: mibTCPStateListen, localAddr: wild, localPort: 7008, pid: 100},
-		{state: mibTCPStateListen, localAddr: lan, localPort: 7009, pid: 100},
-		{state: mibTCPStateListen, localAddr: loopbackV4, localPort: 7010, pid: 200},
+		{state: tcpListen, localAddr: loopbackV4, localPort: 7007, pid: 100},
+		{state: tcpListen, localAddr: wild, localPort: 7008, pid: 100},
+		{state: tcpListen, localAddr: lan, localPort: 7009, pid: 100},
+		{state: tcpListen, localAddr: loopbackV4, localPort: 7010, pid: 200},
 		// Mixed ownership on 7011 (SO_REUSEADDR hijack by another process): must fail.
-		{state: mibTCPStateListen, localAddr: loopbackV4, localPort: 7011, pid: 100},
-		{state: mibTCPStateListen, localAddr: loopbackV4, localPort: 7011, pid: 200},
+		{state: tcpListen, localAddr: loopbackV4, localPort: 7011, pid: 100},
+		{state: tcpListen, localAddr: loopbackV4, localPort: 7011, pid: 200},
 		// Non-LISTEN state on 7012 must not satisfy listener check.
-		{state: mibTCPStateEstab, localAddr: loopbackV4, localPort: 7012, pid: 100},
+		{state: tcpEstablished, localAddr: loopbackV4, localPort: 7012, pid: 100},
 		// Child process in same job on 7013.
-		{state: mibTCPStateListen, localAddr: loopbackV4, localPort: 7013, pid: 101},
+		{state: tcpListen, localAddr: loopbackV4, localPort: 7013, pid: 101},
 	}
 	parsed, ok := parseTCPTableOwnerPID(buildTCPTable(rows))
 	if !ok || len(parsed) != len(rows) {
@@ -92,11 +88,11 @@ func TestParseAndMatchTCPListener(t *testing.T) {
 func TestParseAndMatchTCPPeer(t *testing.T) {
 	job := []uint32{100}
 	rows := []tcpRow{
-		{state: mibTCPStateEstab, localAddr: loopbackV4, localPort: 7007, remoteAddr: loopbackV4, remotePort: 50123, pid: 100},
-		{state: mibTCPStateEstab, localAddr: loopbackV4, localPort: 7007, remoteAddr: loopbackV4, remotePort: 50124, pid: 200},
-		{state: mibTCPStateCloseWait, localAddr: loopbackV4, localPort: 7007, remoteAddr: loopbackV4, remotePort: 50125, pid: 100},
+		{state: tcpEstablished, localAddr: loopbackV4, localPort: 7007, remoteAddr: loopbackV4, remotePort: 50123, pid: 100},
+		{state: tcpEstablished, localAddr: loopbackV4, localPort: 7007, remoteAddr: loopbackV4, remotePort: 50124, pid: 200},
+		{state: tcpCloseWait, localAddr: loopbackV4, localPort: 7007, remoteAddr: loopbackV4, remotePort: 50125, pid: 100},
 		{state: 11 /* TIME_WAIT */, localAddr: loopbackV4, localPort: 7007, remoteAddr: loopbackV4, remotePort: 50126, pid: 100},
-		{state: mibTCPStateListen, localAddr: loopbackV4, localPort: 7007, remoteAddr: loopbackV4, remotePort: 50127, pid: 100},
+		{state: tcpListen, localAddr: loopbackV4, localPort: 7007, remoteAddr: loopbackV4, remotePort: 50127, pid: 100},
 	}
 	parsed, ok := parseTCPTableOwnerPID(buildTCPTable(rows))
 	if !ok {
@@ -153,18 +149,5 @@ func TestParseAndMatchUDPSocket(t *testing.T) {
 	}
 	if _, ok := parseUDPTableOwnerPID([]byte{1, 0, 0, 0, 1, 2}); ok {
 		t.Error("truncated UDP table was accepted")
-	}
-}
-
-func TestNonWindowsPortOwnerFailsClosed(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows has real port ownership checks")
-	}
-	var tree cxTree
-	if ok, err := tree.OwnsListener("tcp", 7007); ok || !errors.Is(err, cxmgr.ErrPortCheckUnsupported) {
-		t.Errorf("OwnsListener returned (%v, %v); want (false, ErrPortCheckUnsupported)", ok, err)
-	}
-	if ok, err := tree.OwnsTCPPeer(7007, 50000); ok || !errors.Is(err, cxmgr.ErrPortCheckUnsupported) {
-		t.Errorf("OwnsTCPPeer returned (%v, %v); want (false, ErrPortCheckUnsupported)", ok, err)
 	}
 }

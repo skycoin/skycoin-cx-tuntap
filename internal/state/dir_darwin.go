@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // The state folder of macOS (playbook, section 5.5), and its protection.
@@ -308,6 +310,206 @@ func secureItem(path string, info fs.FileInfo, uid int, rights rightsOf) error {
 		if err := os.Chmod(path, want); err != nil {
 			return fmt.Errorf("giving %s the rights %o: %w", path, want, err)
 		}
+	}
+	return nil
+}
+
+// The folder of a CX instance, below cx in the state folder. A process of
+// the instance is not root, and the state folder is closed to it. Its own
+// folder in there is given to it (package svc): the account of the process
+// owns it, and what root made in it is the account's too. The folder above
+// (cx) lets every account pass through, so the process comes to its folder
+// by the full path.
+const (
+	// cxFolderMode is the rights of a folder of an instance: the account of
+	// its process reads, writes and passes through it, and nobody else.
+	cxFolderMode fs.FileMode = 0o700
+	// cxFileMode is the rights of a file in it: the account reads and
+	// writes it.
+	cxFileMode fs.FileMode = 0o600
+)
+
+// GiveCXFolder gives the folder dir of a CX instance to the account with
+// the number uid, whose group is gid: the account the process of the
+// instance runs as. The folder is there, and a link in its place is
+// refused. It needs the rights of root.
+//
+// What root made in the folder is given too, before the folder is, when up
+// to now only root could reach the folder: it is new (the manager makes it
+// before a start, as root, and takes the one of the run before away), and
+// nothing in it can change while it is walked, for no other account has a
+// right in it. Once the folder is the account's, what is in it is not
+// walked again: a CX program can change it, and a link it left is its own.
+//
+// A folder of root becomes the account's with the rights 0700, and a file
+// with 0600, keeping the right to run when it had it. What belongs to
+// another account is left as it is, and so is a link: it is never followed.
+func GiveCXFolder(dir string, uid, gid int) error {
+	if err := requireAdmin(); err != nil {
+		return err
+	}
+	return giveCXFolder(dir, uid, gid, privateUID)
+}
+
+// giveCXFolder is GiveCXFolder for the account uid and the group gid, where
+// from is the account whose things are given: root, and the account of a
+// test that has no root.
+func giveCXFolder(dir string, uid, gid, from int) (err error) {
+	if uid <= 0 || gid <= 0 {
+		return fmt.Errorf("the folder of a CX instance is not given to the account with "+
+			"the ID %d and the group with the ID %d: a CX process is not root", uid, gid)
+	}
+	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|
+		syscall.O_DIRECTORY, 0)
+	if err != nil {
+		// macOS says of a link "not a folder" here, and not that it is a
+		// link: it is looked at, without being followed.
+		if info, lerr := os.Lstat(dir); lerr == nil && info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a link, and must be the folder itself: remove the "+
+				"link and start the instance again", dir)
+		}
+		return fmt.Errorf("opening the folder of the instance %s: %w", dir, err)
+	}
+	defer func() {
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+	}()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", dir, err)
+	}
+	owner, err := accountOf(info, dir, from, uid)
+	if err != nil {
+		return err
+	}
+	// What is below is given first, while the folder is the account's from
+	// alone and nothing in it can change (giveCXBelow).
+	if owner && closedToOthers(info, cxFolderMode) {
+		if err := giveCXTree(f, dir, uid, gid, from); err != nil {
+			return err
+		}
+	}
+	return giveCXItem(f, dir, uid, gid, cxFolderMode)
+}
+
+// accountOf says whether the folder info, read from an open descriptor, is
+// of the account from, whose things are given. A folder of the account the
+// folder is given to is as it should be. Any other account's is refused:
+// its files are not the instance's to get.
+func accountOf(info fs.FileInfo, dir string, from, to int) (bool, error) {
+	uid, ok := ownerNumber(info)
+	if !ok {
+		return false, fmt.Errorf("reading the owner of %s: it is not a file of this system", dir)
+	}
+	switch uid {
+	case from:
+		return true, nil
+	case to:
+		return false, nil
+	}
+	return false, fmt.Errorf("%s belongs to the account with the ID %d. The folder of a CX "+
+		"instance belongs to root, or to the account of the CX processes: remove it, or "+
+		"give it to root, and start the instance again", dir, uid)
+}
+
+// ownerNumber is the number of the account that info says owns the item.
+func ownerNumber(info fs.FileInfo) (int, bool) {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return int(st.Uid), true
+}
+
+// closedToOthers says whether info lets the account that owns it, and
+// nobody else, do anything: its rights are none but those of mode.
+func closedToOthers(info fs.FileInfo, mode fs.FileMode) bool {
+	return info.Mode().Perm()&^mode.Perm() == 0
+}
+
+// giveCXTree gives what the account from made below the open folder f to
+// the account uid, path being the name of f in what is said. Only a file
+// and a folder are opened, each by the folder it is in: a link is never
+// followed, and is left as it is. The error of one item does not keep the
+// others from being given; they are all returned (rule C4).
+func giveCXTree(f *os.File, path string, uid, gid, from int) error {
+	entries, err := f.ReadDir(-1)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", path, err)
+	}
+	var errs []error
+	for _, entry := range entries {
+		name := filepath.Join(path, entry.Name())
+		item, err := openBelow(f, name)
+		if errors.Is(err, syscall.ELOOP) {
+			continue // a link that appeared: it is left as it is
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		err = giveCXBelow(item, name, uid, gid, from)
+		if cerr := item.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// openBelow opens the item name that is in the open folder f.
+func openBelow(f *os.File, name string) (*os.File, error) {
+	fd, err := unix.Openat(int(f.Fd()), filepath.Base(name),
+		unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("opening %s: %w", name, err)
+	}
+	return os.NewFile(uintptr(fd), name), nil
+}
+
+// giveCXBelow gives the open item path, which is in a folder that only the
+// account from could change, to the account uid. What is not from's is
+// left as it is. A folder that lets another account in is left as it is,
+// with all that is in it: another account could have put it there.
+func giveCXBelow(item *os.File, path string, uid, gid, from int) error {
+	info, err := item.Stat()
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", path, err)
+	}
+	if number, _ := ownerNumber(info); number != from {
+		return nil
+	}
+	switch {
+	case info.IsDir():
+		if !closedToOthers(info, cxFolderMode) {
+			return nil
+		}
+		if err := giveCXTree(item, path, uid, gid, from); err != nil {
+			return err
+		}
+		return giveCXItem(item, path, uid, gid, cxFolderMode)
+	case info.Mode().IsRegular():
+		mode := cxFileMode
+		if info.Mode().Perm()&0o111 != 0 {
+			mode |= 0o100 // what could be run can be run still
+		}
+		return giveCXItem(item, path, uid, gid, mode)
+	}
+	return nil // a pipe, a device or a socket: not a thing of the instance
+}
+
+// giveCXItem makes the open item path the account's, with the rights mode.
+// The rights are set after the giving, so that nothing stays with the item
+// that only root should have, as the bits that make it run as root.
+func giveCXItem(item *os.File, path string, uid, gid int, mode fs.FileMode) error {
+	if err := item.Chown(uid, gid); err != nil {
+		return fmt.Errorf("giving %s to the account with the ID %d: %w", path, uid, err)
+	}
+	if err := item.Chmod(mode); err != nil {
+		return fmt.Errorf("giving %s the rights %o: %w", path, mode.Perm(), err)
 	}
 	return nil
 }

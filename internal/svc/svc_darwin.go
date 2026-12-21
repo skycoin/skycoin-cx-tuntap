@@ -104,8 +104,12 @@ func pathsFileName() string { return filepath.Join(pathsFolder, pathsFile) }
 
 // serviceOutput is where launchd keeps what the service prints.
 func serviceOutput() string {
-	return filepath.Join(state.DefaultDir(), "output.log")
+	return filepath.Join(serviceOutputFolder(), "output.log")
 }
+
+// serviceOutputFolder is the folder of what the service prints: the state
+// folder of the machine. A test points it at a folder of its own.
+var serviceOutputFolder = state.DefaultDir
 
 func requireAdmin() error {
 	if !admin() {
@@ -136,6 +140,10 @@ var (
 	addToPath       = addFolderToPath
 	removeFromPath  = removeFolderFromPath
 	removeTheDevice = device.Remove
+	// makeTheAccount makes the account the CX processes run as, and
+	// deleteTheAccount takes it away (cxaccount_darwin.go).
+	makeTheAccount   = func() error { _, err := ensureCXUser(); return err }
+	deleteTheAccount = deleteCXUser
 )
 
 func install(opts InstallOptions) (err error) {
@@ -183,6 +191,12 @@ func install(opts InstallOptions) (err error) {
 	// install makes known to pf, with its file: the rules come with the
 	// engine (package lock).
 	if err := installLock(); err != nil {
+		return err
+	}
+	// The account the CX processes run as is made now too. The service
+	// makes it when it is not there, but it is a thing of the machine, and
+	// the administrator is to learn now that it could not be made.
+	if err := makeTheAccount(); err != nil {
 		return err
 	}
 
@@ -581,6 +595,12 @@ func uninstall() (err error) {
 	if err := uninstallLock(); err != nil {
 		return fmt.Errorf("the service is gone, but the network lock could "+
 			"not be taken out of pf: %w", err)
+	}
+	// The account of the CX processes goes with the service. Its processes
+	// ended with it.
+	if err := deleteTheAccount(); err != nil {
+		return fmt.Errorf("the service is gone, but the account of the CX "+
+			"processes could not be taken away: %w", err)
 	}
 	// With the service gone the adapter is gone too: a utun ends with the
 	// process that opened it. removeTheDevice does nothing, and says so.

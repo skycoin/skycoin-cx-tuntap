@@ -19,9 +19,11 @@
 //     of the console that has every command, and says that the window
 //     does not run there yet;
 //   - copies wintun.dll and its licence next to them for Windows;
-//   - copies cx.exe and its licence next to them for a Windows target
-//     that CX is built for (playbook, M4), and the example programs of
-//     examples/cx into the folder cx/examples there.
+//   - copies the cx program and its licence next to them for a target
+//     that CX is built for (playbook, M4): cx.exe on Windows, and cx on
+//     macOS with the rights of a program; and the example programs of
+//     examples/cx into the folder that the .cx files come from there,
+//     cx/examples on Windows and cx-files/examples on macOS.
 //
 // "-resources" makes the resource files of tuntap (resources.go) and stops.
 // It downloads nothing.
@@ -31,6 +33,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -39,11 +42,11 @@ import (
 )
 
 // target is one operating system and architecture that we build for.
-// wintun is the folder of the Wintun DLL for it, and cx the folder of
-// the cx program. Each is empty when the target is not Windows; cx is
-// empty also for a Windows target that CX is not built for. window says
-// that the window runs there, and so that tuntap is a program of windows
-// without a console: only on 64-bit Windows.
+// wintun is the folder of the Wintun DLL for it: empty when the target
+// is not Windows. cx is the folder of the cx program: empty for a target
+// that CX is not built for. window says that the window runs there, and
+// so that tuntap is a program of windows without a console: only on
+// 64-bit Windows.
 type target struct {
 	osName string
 	arch   string
@@ -54,15 +57,15 @@ type target struct {
 
 // targets are the targets of the playbook: Windows first, then macOS
 // and Linux. "386" is what Go calls x86. Android is built another way.
-// CX publishes no cx.exe for windows/386.
+// CX publishes no cx for windows/386, and none for Linux.
 // The last field says where the window runs, and so where tuntap is a
 // program without a console.
 var targets = []target{
 	{"windows", "amd64", "amd64", "amd64", true},
 	{"windows", "arm64", "arm64", "arm64", true},
 	{"windows", "386", "x86", "", false},
-	{"darwin", "amd64", "", "", false},
-	{"darwin", "arm64", "", "", false},
+	{"darwin", "amd64", "", "amd64", false},
+	{"darwin", "arm64", "", "arm64", false},
 	{"linux", "amd64", "", "", false},
 	{"linux", "arm64", "", "", false},
 }
@@ -142,10 +145,12 @@ func run(args []string) error {
 		if err := copyWintun(root, entries, t.wintun, out); err != nil {
 			return err
 		}
-		if err := copyCX(root, entries, t.cx, out); err != nil {
+	}
+	if t.cx != "" {
+		if err := copyCX(root, entries, t.cx, t.osName, out); err != nil {
 			return err
 		}
-		if err := copyExamples(root, t.cx, out); err != nil {
+		if err := copyExamples(root, examplesOutFor(t.osName), out); err != nil {
 			return err
 		}
 	}
@@ -207,28 +212,41 @@ func copyWintun(root string, entries []manifestEntry, arch, out string) error {
 		return err
 	}
 	base := thirdPartyDir + "/wintun/" + wintunVersion + "/"
-	for _, f := range []copy{{base + arch + "/wintun.dll", "wintun.dll"},
-		{base + "LICENSE.txt", "LICENSE.txt"}} {
-		if err := copyManifestFile(root, out, f.from, f.name, entries); err != nil {
+	for _, f := range []copy{{base + arch + "/wintun.dll", "wintun.dll", 0o644},
+		{base + "LICENSE.txt", "LICENSE.txt", 0o644}} {
+		if err := copyManifestFile(root, out, f.from, f.name, f.mode, entries); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// copy is a file of third_party/ and the name it gets next to the
-// programs.
+// copy is a file of third_party/, the name it gets next to the programs,
+// and the rights it gets there.
 type copy struct {
 	from string // as in MANIFEST.txt
 	name string
+	mode fs.FileMode
+}
+
+// cxName is how the cx program is named on a system: cx.exe on Windows,
+// and cx elsewhere, its official name.
+func cxName(osName string) string {
+	if osName == "windows" {
+		return "cx.exe"
+	}
+	return "cx"
 }
 
 // copyCX puts the cx program for arch and its licence next to the
-// programs, as copyWintun does. A Windows target that CX is not built
-// for gets none: the CX manager says then that cx.exe is not there.
-func copyCX(root string, entries []manifestEntry, arch, out string) error {
+// programs, as copyWintun does. On macOS the program keeps the rights of
+// a program (0755), as the file in third_party/ has them. A target that
+// CX is not built for gets none: the CX manager says then that cx is not
+// there.
+func copyCX(root string, entries []manifestEntry, arch, osName, out string) error {
 	if arch == "" {
-		fmt.Println("cx.exe: CX is not built for this target, so the CX manager does not run on it")
+		fmt.Printf("%s: CX is not built for this target, so the CX manager does not run on it\n",
+			cxName(osName))
 		return nil
 	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
@@ -237,34 +255,48 @@ func copyCX(root string, entries []manifestEntry, arch, out string) error {
 	base := thirdPartyDir + "/cx/" + cxVersion + "/"
 	// The licence gets a name of its own: LICENSE.txt next to the
 	// programs is the one of Wintun.
-	for _, f := range []copy{{base + arch + "/cx.exe", "cx.exe"},
-		{base + "LICENSE.txt", "LICENSE-cx.txt"}} {
-		if err := copyManifestFile(root, out, f.from, f.name, entries); err != nil {
+	mode := fs.FileMode(0o644)
+	if osName != "windows" {
+		mode = 0o755
+	}
+	for _, f := range []copy{{base + arch + "/" + cxName(osName), cxName(osName), mode},
+		{base + "LICENSE.txt", "LICENSE-cx.txt", 0o644}} {
+		if err := copyManifestFile(root, out, f.from, f.name, f.mode, entries); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// examplesDir is the folder of the example programs of CX, which are
-// ours, and examplesOut where they go under the folder of the build: into
-// the folder that the .cx files of an instance come from (svc.CXFiles), so
-// that "tuntap cx run examples/hello.cx" finds one after the folder of the
-// build was copied to its place.
 const (
+	// examplesDir is the folder of the example programs of CX, which are
+	// ours.
 	examplesDir = "examples/cx"
-	examplesOut = "cx/examples"
+	// examplesWindows and examplesDarwin are where the examples go under
+	// the folder of the build: into the folder that the .cx files of an
+	// instance come from (svc.CXFiles). On Windows that is "cx", and on
+	// macOS "cx-files", where the program itself is named cx. So "tuntap
+	// cx run examples/hello.cx" finds one after the folder of the build
+	// was copied to its place.
+	examplesWindows = "cx/examples"
+	examplesDarwin  = "cx-files/examples"
 )
 
-// copyExamples puts the example programs of CX under the folder of the
-// build, for a target that has cx. Only the .cx files go, and what was
-// there from a build before goes first: an example that was taken out of
-// the repository does not stay in the folder.
-func copyExamples(root, arch, out string) error {
-	if arch == "" {
-		return nil
+// examplesOutFor is where the example programs go under the folder of the
+// build on a system.
+func examplesOutFor(osName string) string {
+	if osName == "windows" {
+		return examplesWindows
 	}
-	dst := filepath.Join(out, filepath.FromSlash(examplesOut))
+	return examplesDarwin
+}
+
+// copyExamples puts the example programs of CX under the folder of the
+// build, into where. Only the .cx files go, and what was there from a
+// build before goes first: an example that was taken out of the
+// repository does not stay in the folder.
+func copyExamples(root, where, out string) error {
+	dst := filepath.Join(out, filepath.FromSlash(where))
 	if err := os.RemoveAll(dst); err != nil {
 		return err
 	}
@@ -287,13 +319,14 @@ func copyExamples(root, arch, out string) error {
 			return err
 		}
 	}
-	fmt.Printf("%s: %d example programs of CX\n", examplesOut, len(names))
+	fmt.Printf("%s: %d example programs of CX\n", where, len(names))
 	return nil
 }
 
 // copyManifestFile copies the file rel of third_party/ into out under
-// the name, and checks the copy against its SHA-256 in MANIFEST.txt.
-func copyManifestFile(root, out, rel, name string, entries []manifestEntry) error {
+// the name, with the rights, and checks the copy against its SHA-256 in
+// MANIFEST.txt.
+func copyManifestFile(root, out, rel, name string, mode fs.FileMode, entries []manifestEntry) error {
 	var want string
 	for _, entry := range entries {
 		if entry.Path == rel {
@@ -310,7 +343,7 @@ func copyManifestFile(root, out, rel, name string, entries []manifestEntry) erro
 		return err
 	}
 	dst := filepath.Join(out, name)
-	if err := os.WriteFile(dst, data, 0o644); err != nil {
+	if err := os.WriteFile(dst, data, mode); err != nil {
 		return err
 	}
 	sum, err := sha256File(dst)

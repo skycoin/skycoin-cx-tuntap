@@ -31,7 +31,7 @@ func TestParseTarget(t *testing.T) {
 		},
 		{
 			args: []string{"-os", "darwin", "-arch", "arm64"},
-			want: target{"darwin", "arm64", "", "", false},
+			want: target{"darwin", "arm64", "", "arm64", false},
 		},
 		{
 			args:      []string{"-os", "windows", "-arch", "riscv64"},
@@ -104,8 +104,8 @@ func TestParseTargetNamesEveryTargetOnce(t *testing.T) {
 		if tg.osName != "windows" && tg.wintun != "" {
 			t.Errorf("the target %s/%s is not Windows but names the Wintun folder %q", tg.osName, tg.arch, tg.wintun)
 		}
-		if tg.osName != "windows" && tg.cx != "" {
-			t.Errorf("the target %s/%s is not Windows but names the CX folder %q", tg.osName, tg.arch, tg.cx)
+		if (tg.osName != "windows" && tg.osName != "darwin") && tg.cx != "" {
+			t.Errorf("the target %s/%s is neither Windows nor macOS but names the CX folder %q", tg.osName, tg.arch, tg.cx)
 		}
 		if tg.window != (tg.osName == "windows" && tg.arch != "386") {
 			t.Errorf("the target %s/%s has window = %v; the window runs on 64-bit Windows only",
@@ -114,8 +114,9 @@ func TestParseTargetNamesEveryTargetOnce(t *testing.T) {
 	}
 }
 
-// TestEveryCXFolderIsThere: a target that names a CX folder has its
-// cx.exe in third_party/, and the licence is there. The build copies
+// TestEveryCXFolderIsThere: a target that names a CX folder has its cx
+// program in third_party/, as the system names it, and the licence is
+// there. The build copies
 // what MANIFEST.txt lists, so this needs the real third_party/ and not
 // the one of makeRepo.
 func TestEveryCXFolderIsThere(t *testing.T) {
@@ -135,7 +136,7 @@ func TestEveryCXFolderIsThere(t *testing.T) {
 		if tg.cx == "" {
 			continue
 		}
-		rel := base + tg.cx + "/cx.exe"
+		rel := base + tg.cx + "/" + cxName(tg.osName)
 		if !listed(entries, rel) {
 			t.Errorf("the target %s/%s names the CX folder %q, and %s is not in MANIFEST.txt", tg.osName, tg.arch, tg.cx, rel)
 		}
@@ -182,14 +183,18 @@ func TestCopyWintun(t *testing.T) {
 	}
 }
 
-// TestCopyCX: cx.exe comes next to the programs with its licence, under
-// a name of its own since LICENSE.txt there is the one of Wintun. A
-// target that CX is not built for gets none, and that is no error.
+// TestCopyCX: the cx program comes next to the programs with its
+// licence, under a name of its own since LICENSE.txt there is the one of
+// Wintun. On Windows it is cx.exe; on macOS it is cx, with the rights of
+// a program. A target that CX is not built for gets none, and that is no
+// error.
 func TestCopyCX(t *testing.T) {
 	base := thirdPartyDir + "/cx/" + cxVersion
 	root := makeRepo(t, map[string]string{
 		base + "/amd64/cx.exe":  "the cx program",
 		base + "/arm64/cx.exe":  "the cx program for arm64",
+		base + "/amd64/cx":      "the cx program of macOS",
+		base + "/arm64/cx":      "the cx program of macOS for arm64",
 		base + "/LICENSE.txt":   "the CX licence",
 		base + "/LICENSE-2.txt": "not copied",
 	})
@@ -199,7 +204,7 @@ func TestCopyCX(t *testing.T) {
 	}
 	out := filepath.Join(root, "out", "windows_amd64")
 
-	if err := copyCX(root, entries, "amd64", out); err != nil {
+	if err := copyCX(root, entries, "amd64", "windows", out); err != nil {
 		t.Fatalf("copyCX: %v", err)
 	}
 	for name, want := range map[string]string{"cx.exe": "the cx program", "LICENSE-cx.txt": "the CX licence"} {
@@ -215,18 +220,37 @@ func TestCopyCX(t *testing.T) {
 		t.Errorf("the build put a file in %s that it was not asked for", out)
 	}
 
-	if err := copyCX(root, entries, "", filepath.Join(root, "out", "windows_386")); err != nil {
+	// macOS: the program has its official name, and the rights of a
+	// program, or the CX manager could not start it.
+	mac := filepath.Join(root, "out", "darwin_arm64")
+	if err := copyCX(root, entries, "arm64", "darwin", mac); err != nil {
+		t.Fatalf("copyCX for macOS: %v", err)
+	}
+	copied, err := os.Stat(filepath.Join(mac, "cx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(mac, "cx")); string(data) != "the cx program of macOS for arm64" {
+		t.Errorf("the copy of cx for macOS holds %q", data)
+	}
+	if copied.Mode().Perm()&0o111 != 0o111 {
+		t.Errorf("cx on macOS has the rights %v; want those of a program", copied.Mode())
+	}
+
+	if err := copyCX(root, entries, "", "windows", filepath.Join(root, "out", "windows_386")); err != nil {
 		t.Errorf("copyCX for a target without CX gave %v, want none", err)
 	}
-	// An architecture without a cx.exe in MANIFEST.txt is an error.
-	if err := copyCX(root, entries, "x86", out); err == nil || !strings.Contains(err.Error(), "is not in MANIFEST.txt") {
-		t.Errorf("copyCX for x86 gave %v, want an error that says that cx.exe is not in MANIFEST.txt", err)
+	// An architecture without a cx in MANIFEST.txt is an error.
+	if err := copyCX(root, entries, "x86", "windows", out); err == nil || !strings.Contains(err.Error(), "is not in MANIFEST.txt") {
+		t.Errorf("copyCX for x86 gave %v, want an error that says that cx is not in MANIFEST.txt", err)
 	}
 }
 
-// TestCopyExamples: the example programs of CX go into cx/examples under
-// the folder of the build, only the .cx files, and what a build before left
-// there goes. A target without cx gets none.
+// TestCopyExamples: the example programs of CX go, on Windows, into
+// cx/examples under the folder of the build, and on macOS into
+// cx-files/examples: the folder that the .cx files come from there. Only
+// the .cx files go, and what a build before left there goes. A target
+// without cx gets none.
 func TestCopyExamples(t *testing.T) {
 	root := makeRepo(t, map[string]string{thirdPartyDir + "/any.txt": "a file from others"})
 	for name, text := range map[string]string{"hello.cx": "package main", "notes.txt": "not a program"} {
@@ -238,8 +262,13 @@ func TestCopyExamples(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	for osName, where := range map[string]string{"windows": "cx/examples", "darwin": "cx-files/examples"} {
+		if got := examplesOutFor(osName); got != where {
+			t.Errorf("the examples go into %s on %s; want %s", got, osName, where)
+		}
+	}
 	out := filepath.Join(root, "out", "windows_amd64")
-	old := filepath.Join(out, filepath.FromSlash(examplesOut), "old.cx")
+	old := filepath.Join(out, filepath.FromSlash(examplesWindows), "old.cx")
 	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -247,10 +276,10 @@ func TestCopyExamples(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := copyExamples(root, "amd64", out); err != nil {
+	if err := copyExamples(root, examplesWindows, out); err != nil {
 		t.Fatalf("copyExamples: %v", err)
 	}
-	entries, err := os.ReadDir(filepath.Join(out, filepath.FromSlash(examplesOut)))
+	entries, err := os.ReadDir(filepath.Join(out, filepath.FromSlash(examplesWindows)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,26 +288,30 @@ func TestCopyExamples(t *testing.T) {
 		names = append(names, entry.Name())
 	}
 	if len(names) != 1 || names[0] != "hello.cx" {
-		t.Errorf("%s holds %q, want hello.cx only", examplesOut, names)
+		t.Errorf("%s holds %q, want hello.cx only", examplesWindows, names)
 	}
-	data, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(examplesOut), "hello.cx"))
+	data, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(examplesWindows), "hello.cx"))
 	if err != nil || string(data) != "package main" {
 		t.Errorf("the copy of hello.cx holds %q, %v", data, err)
 	}
+	// On macOS the same, in the other folder.
+	mac := filepath.Join(root, "out", "darwin_arm64")
+	if err := copyExamples(root, examplesDarwin, mac); err != nil {
+		t.Fatalf("copyExamples for macOS: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(mac, filepath.FromSlash(examplesDarwin), "hello.cx")); err != nil || string(data) != "package main" {
+		t.Errorf("on macOS the copy of hello.cx holds %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(mac, "cx")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("on macOS a folder named cx was made: the program has that name (%v)", err)
+	}
 
-	none := filepath.Join(root, "out", "windows_386")
-	if err := copyExamples(root, "", none); err != nil {
-		t.Errorf("copyExamples for a target without CX gave %v, want none", err)
-	}
-	if _, err := os.Stat(filepath.Join(none, "cx")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a target without CX got examples: %v", err)
-	}
 	// A repository without an example is an error: the folder of the
 	// build would say that there are examples, and have none.
 	if err := os.Remove(filepath.Join(root, filepath.FromSlash(examplesDir), "hello.cx")); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyExamples(root, "amd64", out); err == nil {
+	if err := copyExamples(root, examplesWindows, out); err == nil {
 		t.Error("copyExamples with no .cx file gave no error")
 	}
 }

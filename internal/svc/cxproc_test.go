@@ -581,7 +581,7 @@ func TestAProcessIsStartedAndItsEndIsSaidWithItsCode(t *testing.T) {
 		st.Exit.Signal != "" || st.Exit.Err != nil || st.Error != nil {
 		t.Errorf("the instance is %+v, want it exited with the code 0", st)
 	}
-	if st.EndedAt.Before(st.StartedAt) || st.Warning != "" {
+	if st.EndedAt.Before(st.StartedAt) || st.Warning != accountNote() {
 		t.Errorf("the instance is %+v", st)
 	}
 	// The process is gone, and what it printed is in its log, in order.

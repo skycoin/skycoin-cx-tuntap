@@ -1,0 +1,261 @@
+//go:build darwin
+
+package svc
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
+)
+
+// The account of the CX processes on macOS (S4-01). The service runs as
+// root, and no CX process does: each runs as an account of its own,
+// _tuntap-cx, which "tuntap install" makes, and the service makes when
+// it is not there. It is an account of a service, as Apple's own are: its
+// name begins with an underscore, it is hidden, it has no password (so
+// nobody can sign in with it), no shell, and no home.
+//
+// Every instance runs as that one account. Windows gives each instance a
+// token of its own, so that one CX program cannot reach the folder of
+// another; on macOS it can. That is a finding for the security review
+// (S7), and less than Windows gives.
+//
+// The number of the account is chosen when it is made: the highest below
+// cxUserTop that neither an account nor a group has. The accounts of
+// Apple are below too, and those of people begin at 501.
+
+const (
+	// cxUserName is the name of the account, and of its group.
+	cxUserName = "_tuntap-cx"
+	// cxUserReal is the name people read.
+	cxUserReal = "tuntap CX"
+	// cxUserTop is above the highest number the account may have. 500 is
+	// left free below the first account of a person.
+	cxUserTop = 499
+
+	// cxNoRootNote is what a process says of itself when the server that
+	// started it is not root (cxCredential).
+	cxNoRootNote = "the process runs as the account of the server, which is not " +
+		"root and cannot give it one of its own"
+)
+
+// cxUser is the account: its number and that of its group.
+type cxUser struct {
+	uid, gid uint32
+}
+
+// dsclTool is the command line of the directory service, by its full path.
+const dsclTool = "/usr/bin/dscl"
+
+// dscl runs dscl with args and returns what it printed. A test stands in
+// for it.
+var dscl = runDscl
+
+func runDscl(args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, dsclTool, args...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=C"}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("dscl %s: %w: %s",
+			strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
+}
+
+// noRecord says that the directory service has no such record.
+func noRecord(out string, err error) bool {
+	return err != nil && strings.Contains(out, "eDSRecordNotFound")
+}
+
+// findCXUser says which account the CX processes run as, and whether it
+// is there.
+func findCXUser() (cxUser, bool, error) {
+	out, err := dscl(".", "-read", "/Users/"+cxUserName, "UniqueID", "PrimaryGroupID")
+	if noRecord(out, err) {
+		return cxUser{}, false, nil
+	}
+	if err != nil {
+		return cxUser{}, false, err
+	}
+	return userOf(out), true, nil
+}
+
+// userOf reads what "dscl . -read /Users/<name> UniqueID PrimaryGroupID"
+// printed.
+func userOf(out string) cxUser {
+	var u cxUser
+	for line := range strings.Lines(out) {
+		key, value, ok := strings.Cut(line, ":")
+		switch ok {
+		case false:
+			continue
+		}
+		n, err := strconv.ParseUint(strings.TrimSpace(value), 10, 32)
+		if err != nil {
+			continue
+		}
+		switch strings.TrimSpace(key) {
+		case "UniqueID":
+			u.uid = uint32(n)
+		case "PrimaryGroupID":
+			u.gid = uint32(n)
+		}
+	}
+	return u
+}
+
+// ensureCXUser is the account of the CX processes, making it when it is
+// not there. It needs the rights of root.
+func ensureCXUser() (cxUser, error) {
+	user, there, err := findCXUser()
+	if err != nil || there {
+		return user, err
+	}
+	if err := makeCXUser(); err != nil {
+		return cxUser{}, err
+	}
+	user, there, err = findCXUser()
+	if err != nil {
+		return cxUser{}, err
+	}
+	if !there || user.uid == 0 {
+		return cxUser{}, fmt.Errorf("the account %s was made, and the directory service does not know it",
+			cxUserName)
+	}
+	return user, nil
+}
+
+// makeCXUser makes the account and its group. When the account cannot be
+// made whole, what was made of it goes again.
+func makeCXUser() (err error) {
+	number, err := freeCXNumber()
+	if err != nil {
+		return err
+	}
+	n := strconv.FormatUint(uint64(number), 10)
+	account := "/Users/" + cxUserName
+	group := "/Groups/" + cxUserName
+	for _, args := range [][]string{
+		{".", "-create", group, "PrimaryGroupID", n},
+		{".", "-create", group, "RealName", cxUserReal},
+		{".", "-create", account, "UniqueID", n},
+		{".", "-create", account, "PrimaryGroupID", n},
+		{".", "-create", account, "RealName", cxUserReal},
+		// No password: "*" is what an account has that nobody can sign
+		// in with, as the accounts of Apple's services do.
+		{".", "-create", account, "Password", "*"},
+		{".", "-create", account, "UserShell", "/usr/bin/false"},
+		{".", "-create", account, "NFSHomeDirectory", "/var/empty"},
+		{".", "-create", account, "IsHidden", "yes"},
+	} {
+		if _, err := dscl(args...); err != nil {
+			err = fmt.Errorf("making the account of the CX processes: %w", err)
+			return errors.Join(err, deleteCXUser())
+		}
+	}
+	return nil
+}
+
+// deleteCXUser takes the account and its group away. Ones that are not
+// there are no error.
+func deleteCXUser() error {
+	var errs []error
+	for _, record := range []string{"/Users/" + cxUserName, "/Groups/" + cxUserName} {
+		if out, err := dscl(".", "-delete", record); err != nil && !noRecord(out, err) {
+			errs = append(errs, fmt.Errorf("taking %s away: %w", record, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// freeCXNumber is the number the account gets: the highest below
+// cxUserTop that neither an account nor a group has.
+func freeCXNumber() (uint32, error) {
+	taken := map[uint32]bool{}
+	for _, list := range []struct{ path, by string }{
+		{"/Users", "UniqueID"}, {"/Groups", "PrimaryGroupID"},
+	} {
+		out, err := dscl(".", "-list", list.path, list.by)
+		if err != nil {
+			return 0, fmt.Errorf("reading the numbers of %s: %w", list.path, err)
+		}
+		numbersOf(out, taken)
+	}
+	return highestFree(taken, cxUserTop)
+}
+
+// numbersOf reads what "dscl . -list <path> <by>" printed: a name, and
+// its number, on every line.
+func numbersOf(out string, taken map[uint32]bool) {
+	for line := range strings.Lines(out) {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		if n, err := strconv.ParseUint(fields[len(fields)-1], 10, 32); err == nil {
+			taken[uint32(n)] = true
+		}
+	}
+}
+
+// highestFree is the highest number below top that taken has not.
+func highestFree(taken map[uint32]bool, top uint32) (uint32, error) {
+	for n := top - 1; n > 0; n-- {
+		if !taken[n] {
+			return n, nil
+		}
+	}
+	return 0, errors.New("no number is free for the account below " + strconv.FormatUint(uint64(top), 10))
+}
+
+// The account, found once by a process: the server asks the directory
+// service for it at the first CX process, and what went wrong is not
+// kept, so that a later process finds it when it is there.
+var (
+	cxUserOnce sync.Mutex
+	cxUserHave *cxUser
+)
+
+// cxCredential is what a CX process runs as: the credential of the
+// account of the CX processes. note says what is not as it should be.
+//
+// A server that is not root cannot change the account of a process: the
+// process runs as the server then, and the note says so. That is not the
+// service, which runs as root. A server that is root and cannot get the
+// account starts no process: none runs as root (S4-01).
+func cxCredential() (cred *syscall.Credential, note string, err error) {
+	if euid() != 0 {
+		return nil, cxNoRootNote, nil
+	}
+	cxUserOnce.Lock()
+	defer cxUserOnce.Unlock()
+	if cxUserHave == nil {
+		user, err := ensureCXUser()
+		if err != nil {
+			return nil, "", fmt.Errorf("the account of the CX processes is not there, and could not be made: %w", err)
+		}
+		cxUserHave = &user
+	}
+	// The groups of the process are the account's group alone: a process
+	// must not keep the groups of root.
+	return &syscall.Credential{Uid: cxUserHave.uid, Gid: cxUserHave.gid,
+		Groups: []uint32{cxUserHave.gid}}, "", nil
+}
+
+// euid is os.Geteuid. A test stands in for it.
+var euid = os.Geteuid
+
+// giveCXFolder gives the folder of an instance to the account of its
+// process. A test stands in for it.
+var giveCXFolder = state.GiveCXFolder

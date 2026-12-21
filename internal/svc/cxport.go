@@ -7,9 +7,9 @@ import (
 
 // Own-port verification for CX instances (M-Fixing, part 4, section 5.1).
 //
-// The platform files (cxport_windows.go, cxport_other.go) query the OS for
-// socket tables and job-object membership (rule C1). This file holds the
-// pure parsing and matching rules so they can be tested on every OS.
+// The platform files (cxport_windows.go, cxport_darwin.go) query the OS for
+// socket tables and the processes of an instance (rule C1). This file holds
+// the pure parsing and matching rules so they can be tested on every OS.
 
 // loopbackV4 is 127.0.0.1 in network byte order: the only address on which
 // a CX program's own listener or UDP socket is accepted. Wildcard listeners
@@ -17,15 +17,17 @@ import (
 // and the port is never exposed beyond the loopback.
 var loopbackV4 = [4]byte{127, 0, 0, 1}
 
-// Windows MIB_TCP_STATE values (tcpmib.h).
+// The states of a socket of TCP in a row, as Windows numbers them
+// (MIB_TCP_STATE, tcpmib.h). On macOS the states of the kernel are put in
+// these numbers (cxport_darwin.go).
 const (
-	mibTCPStateListen    uint32 = 2
-	mibTCPStateEstab     uint32 = 5
-	mibTCPStateFinWait1  uint32 = 6
-	mibTCPStateFinWait2  uint32 = 7
-	mibTCPStateCloseWait uint32 = 8
-	mibTCPStateClosing   uint32 = 9
-	mibTCPStateLastAck   uint32 = 10
+	tcpListen      uint32 = 2
+	tcpEstablished uint32 = 5
+	tcpFinWait1    uint32 = 6
+	tcpFinWait2    uint32 = 7
+	tcpCloseWait   uint32 = 8
+	tcpClosing     uint32 = 9
+	tcpLastAck     uint32 = 10
 )
 
 // Sizes of Windows MIB_TCPROW_OWNER_PID and MIB_UDPROW_OWNER_PID (in bytes).
@@ -110,7 +112,7 @@ func ownsLoopbackTCPListener(rows []tcpRow, port uint16, jobPIDs []uint32) bool 
 	}
 	matched := false
 	for _, r := range rows {
-		if r.state != mibTCPStateListen || r.localPort != port || r.localAddr != loopbackV4 {
+		if r.state != tcpListen || r.localPort != port || r.localAddr != loopbackV4 {
 			continue
 		}
 		if r.pid == 0 || !slices.Contains(jobPIDs, r.pid) {
@@ -150,8 +152,8 @@ func ownsLoopbackTCPPeer(rows []tcpRow, ownPort, clientPort uint16, jobPIDs []ui
 // (not LISTEN, SYN_SENT, CLOSED, TIME_WAIT or DELETE_TCB).
 func isConnectedTCPState(state uint32) bool {
 	switch state {
-	case mibTCPStateEstab, mibTCPStateFinWait1, mibTCPStateFinWait2,
-		mibTCPStateCloseWait, mibTCPStateClosing, mibTCPStateLastAck:
+	case tcpEstablished, tcpFinWait1, tcpFinWait2,
+		tcpCloseWait, tcpClosing, tcpLastAck:
 		return true
 	}
 	return false

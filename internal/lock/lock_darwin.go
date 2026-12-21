@@ -39,7 +39,9 @@ import (
 //     the program through lets every ping through. It names no program:
 //     another program of root passes the lock too. That is a finding
 //     for the security review (S7), and less than Windows gives, which
-//     names the program;
+//     names the program. A CX process is not let through: it runs under
+//     an account of its own (package svc), so what it sends goes by the
+//     routes, into the tunnel;
 //   - what a network needs to work: DHCP, and the neighbour discovery of
 //     IPv6.
 //
