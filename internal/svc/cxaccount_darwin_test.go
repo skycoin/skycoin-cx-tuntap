@@ -68,7 +68,16 @@ func (d *dsclFake) run(args ...string) (string, error) {
 		}
 		return "", nil
 	case "-delete":
+		// As dscl says it of a record that is not there (macOS 27.2,
+		// 21 December 2026): not eDSRecordNotFound, as "-read" says it.
+		if _, there := d.records[args[2]]; !there {
+			if _, there = d.numbers[args[2]]; !there {
+				return "<dscl_cmd> DS Error: -14009 (eDSUnknownNodeName)\ndelete: Invalid Path\n",
+					endedWith(185)
+			}
+		}
 		delete(d.records, args[2])
+		delete(d.numbers, args[2])
 		return "", nil
 	}
 	return "", errors.New("not asked for")
@@ -229,17 +238,53 @@ func TestWhatWasMadeOfTheAccountGoesWhenItCannotBeMade(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "making the account of the CX processes") {
 		t.Errorf("the error is %v, want one that says what could not be made", err)
 	}
-	// What was made goes again: both records are asked for.
-	for _, record := range []string{"/Users/" + cxUserName, "/Groups/" + cxUserName} {
-		if !slices.Contains(d.asked, ". -delete "+record) {
-			t.Errorf("not asked to take %s away; asked %q", record, d.asked)
+	// What was made goes again: the group. Of both it is asked first
+	// whether they are there, and what was not made is not asked to go.
+	for _, ask := range []string{
+		". -read /Users/" + cxUserName, ". -read /Groups/" + cxUserName,
+		". -delete /Groups/" + cxUserName,
+	} {
+		if !slices.Contains(d.asked, ask) {
+			t.Errorf("not asked %q; asked %q", ask, d.asked)
 		}
 	}
-	// Taking away what is not there is no error.
+	if slices.Contains(d.asked, ". -delete /Users/"+cxUserName) {
+		t.Errorf("asked to take away the account that was not made; asked %q", d.asked)
+	}
+	// Taking away what is not there is no error: dscl says "Invalid
+	// Path" of a delete, and it is not come to.
 	d = newDsclFake()
 	theDscl(t, d)
 	if err := deleteCXUser(); err != nil {
 		t.Errorf("taking away what is not there: %v", err)
+	}
+	for _, ask := range d.asked {
+		if strings.Contains(ask, "-delete") {
+			t.Errorf("asked %q of records that are not there", ask)
+		}
+	}
+	// What is there is taken away, and the error of a delete is said.
+	d = newDsclFake()
+	d.numbers["/Users/"+cxUserName] = "498"
+	theDscl(t, d)
+	if err := deleteCXUser(); err != nil {
+		t.Errorf("taking the account away: %v", err)
+	}
+	if !slices.Contains(d.asked, ". -delete /Users/"+cxUserName) {
+		t.Errorf("not asked to take the account away; asked %q", d.asked)
+	}
+	d = newDsclFake()
+	d.records["/Groups/"+cxUserName] = "PrimaryGroupID: 498\n"
+	theDscl(t, d)
+	oldRun := dscl
+	dscl = func(args ...string) (string, error) {
+		if len(args) > 1 && args[1] == "-delete" {
+			return "", errors.New("dscl did not take it away")
+		}
+		return oldRun(args...)
+	}
+	if err := deleteCXUser(); err == nil || !strings.Contains(err.Error(), "taking /Groups/"+cxUserName+" away") {
+		t.Errorf("the error is %v, want that taking the group away went wrong", err)
 	}
 }
 

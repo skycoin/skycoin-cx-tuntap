@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -36,7 +37,11 @@ import (
 func newRootEngine(t *testing.T, change func(*state.Config)) (e *Engine, logs *syncBuffer) {
 	t.Helper()
 	roottest.Asked(t)
-	store, err := state.Open(t.TempDir())
+	// A folder that is not there yet: state.Open makes it as install makes
+	// the state folder, with the rights 0711. (A folder of t.TempDir has
+	// 0755, and is refused: the first run of these tests, 21 December
+	// 2026, said that the state folder "lets other accounts in".)
+	store, err := state.Open(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
 		t.Fatal(err)
 	}

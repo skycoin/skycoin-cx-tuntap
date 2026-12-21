@@ -377,8 +377,9 @@ type job struct {
 	// runs is how many times launchd started the service since it was
 	// loaded.
 	runs int
-	// ended says whether the service ended since it was loaded, and how
-	// launchd says it ended.
+	// ended says whether the service is ended now: no process of it runs,
+	// and how launchd says the run before ended. A service that launchd
+	// started again is not ended, whatever it says of that run.
 	ended    bool
 	exitText string
 }
@@ -401,6 +402,9 @@ func askJob() (job, error) {
 // its own.
 func parseJob(out string) job {
 	j := job{loaded: true}
+	// How the run before ended, as launchd keeps it. It stays in what
+	// launchctl prints after it started the service again.
+	var exitCode, signal string
 	for line := range strings.Lines(out) {
 		line = strings.TrimSpace(line)
 		var value string
@@ -410,12 +414,22 @@ func parseJob(out string) job {
 		case taken(line, "runs = ", &value):
 			j.runs, _ = strconv.Atoi(value)
 		case taken(line, "last exit code = ", &value):
-			j.ended = value != "(never exited)"
-			j.exitText = "exit code " + value
+			exitCode = value
 		case taken(line, "last terminating signal = ", &value):
-			j.ended, j.exitText = true, "the signal "+value
+			signal = value
 		}
 	}
+	switch {
+	case signal != "":
+		j.exitText = "the signal " + signal
+	case exitCode != "" && exitCode != "(never exited)":
+		j.exitText = "exit code " + exitCode
+	}
+	// A service that runs is not ended, whatever launchd says of how the
+	// run before ended. Read as ended, a service that launchd started
+	// again after a crash was waited on for good (the root test of
+	// 21 December 2026).
+	j.ended = j.pid == 0 && j.exitText != ""
 	return j
 }
 

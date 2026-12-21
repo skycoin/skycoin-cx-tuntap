@@ -40,6 +40,10 @@ var socketPath = func() string { return state.DefaultDir() + "/" + socketFile }
 // writes it.
 const privateSocketMode fs.FileMode = 0o600
 
+// socketPathMax is how many bytes the path of a socket may have: 104 in
+// the system, without the byte that ends it.
+const socketPathMax = 104 - 1
+
 // root says whether this process is root. A test stands in for it, as no
 // test runs as root.
 var root = state.IsAdmin
@@ -69,6 +73,14 @@ func listen() (net.Listener, error) {
 			"server", ErrDenied)
 	}
 	path := socketPath()
+	// The system gives the path of a socket 104 bytes, the last of which
+	// ends it. Of a longer one it says only "invalid argument" (the root
+	// test of 21 December 2026, with a folder of the test).
+	if len(path) > socketPathMax {
+		return nil, fmt.Errorf("making the socket %s: its path is %d bytes, and macOS "+
+			"gives the path of a socket at most %d. The state folder is where it is; "+
+			"it has to be moved to a shorter path", path, len(path), socketPathMax)
+	}
 	for tries := 0; ; tries++ {
 		// A socket file that is there belongs to a server, or was left
 		// by one that died. Which it is, is asked of it.

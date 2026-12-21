@@ -126,6 +126,33 @@ func TestASocketThatAServerLeftBehindIsTakenAway(t *testing.T) {
 	}
 }
 
+// TestAPathTooLongSaysSo: macOS takes 104 bytes for the path of a socket,
+// and of a longer one the system says only "invalid argument" (the root
+// test of 21 December 2026). The error says how long the path is, and how
+// long it may be.
+func TestAPathTooLongSaysSo(t *testing.T) {
+	socketForTest(t)
+	long := "/tmp/" + strings.Repeat("l", socketPathMax+1-len("/tmp/"))
+	oldPath := socketPath
+	socketPath = func() string { return long }
+	t.Cleanup(func() { socketPath = oldPath })
+	if len(long) != socketPathMax+1 {
+		t.Fatalf("the path is %d bytes; the test wants one more than %d", len(long), socketPathMax)
+	}
+	asked := false
+	oldListen := listenUnix
+	listenUnix = func(string) (net.Listener, error) { asked = true; return nil, errors.New("asked") }
+	t.Cleanup(func() { listenUnix = oldListen })
+	_, err := Listen()
+	if err == nil || !strings.Contains(err.Error(), "is 104 bytes") ||
+		!strings.Contains(err.Error(), "at most 103") {
+		t.Errorf("the error is %v, want that it says how long the path is and how long it may be", err)
+	}
+	if asked {
+		t.Error("the system was asked for a socket with a path it cannot take")
+	}
+}
+
 func TestNoSocketSaysThatNoServerRuns(t *testing.T) {
 	socketForTest(t)
 	// A socket that was left behind says the same: nothing answers on it.

@@ -41,10 +41,14 @@ func TestTheLockGoesOnAndOffInPfAsRoot(t *testing.T) {
 		t.Fatal(before.Err)
 	}
 	wasOn := strings.Contains(pf("-s", "info").Out, "Status: Enabled")
-	// The file of the anchor is one of the test. The main ruleset is the
-	// real one, and goes back to what it was.
+	// The file of the anchor is one of the test, in one folder of the test.
+	// The main ruleset is the real one, and goes back to what it was.
+	// (With a new folder at every ask, the file that install wrote and
+	// the one the main ruleset named were two: pfctl found none. So it
+	// went on 21 December 2026.)
 	oldAt := anchorAt
-	anchorAt = func() string { return filepath.Join(t.TempDir(), "pf.conf") }
+	folder := t.TempDir()
+	anchorAt = func() string { return filepath.Join(folder, "pf.conf") }
 	t.Cleanup(func() {
 		anchorAt = oldAt
 		if err := (Locker{}).Uninstall(); err != nil {
@@ -80,8 +84,10 @@ func TestTheLockGoesOnAndOffInPfAsRoot(t *testing.T) {
 		t.Errorf("the state of the lock is %+v, %v; want on, as made, and not staying", what, err)
 	}
 	pf("-s", "info").Has(t, "pf", "Status: Enabled")
+	// pfctl prints the user of a rule by its number and not by its name:
+	// "user = 0" for root, with the state it keeps.
 	pf("-a", Anchor, "-sr").Has(t, "the rules of the lock",
-		"block drop out quick inet all", "block drop in quick inet all", "user root keep state")
+		"block drop out quick inet all", "block drop in quick inet all", "user = 0", "keep state")
 
 	// A connection of another account is refused at once: it does not
 	// wait for a time-out, as it would with no answer.

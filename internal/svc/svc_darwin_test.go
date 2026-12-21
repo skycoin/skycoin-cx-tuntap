@@ -341,6 +341,21 @@ func TestWhatLaunchctlSaysIsRead(t *testing.T) {
 	if !bySignal.ended || bySignal.exitText != "the signal Killed: 9" {
 		t.Errorf("a service that was killed is read as %+v; want ended with the signal Killed: 9", bySignal)
 	}
+	// Started again after it was killed: launchd still says how the run
+	// before ended, and the service runs. So it is not ended, and the
+	// waiting for the server to be ready comes to an end (the root test of
+	// 21 December 2026 found it waiting for good).
+	startedAgain := strings.Replace(runningJob(5432), "runs = 1", "runs = 2", 1)
+	startedAgain = strings.Replace(startedAgain, "last exit code = (never exited)",
+		"last exit code = (never exited)\n\tlast terminating signal = Killed: 9", 1)
+	again := parseJob(startedAgain)
+	if again.pid != 5432 || again.runs != 2 || again.ended {
+		t.Errorf("a service that runs again after it was killed is read as %+v; "+
+			"want pid 5432, runs 2, not ended", again)
+	}
+	if again.exitText != "the signal Killed: 9" {
+		t.Errorf("of how the run before ended launchd is read as %q; want the signal Killed: 9", again.exitText)
+	}
 	// A line that only begins like one that is read is not one.
 	other := parseJob("system/x = {\n\tspid = 7\n\tmy runs = 3\n\tpid = 9\n}")
 	if other.pid != 9 || other.runs != 0 {

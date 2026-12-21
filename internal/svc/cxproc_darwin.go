@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -40,6 +41,16 @@ func (CXProcesses) Start(run cxmgr.Run) (cxmgr.Tree, error) {
 		return nil, err
 	}
 	if cred != nil {
+		// The process comes to its own folder by its full path, and the
+		// manager made the folders for root alone: the folder of all the
+		// instances lets the account pass through it, and nothing more
+		// (S4-01). Without that, the first start of an instance after an
+		// install was refused with "permission denied" (the root test of
+		// 21 December 2026).
+		above := filepath.Dir(filepath.Clean(run.Dir))
+		if err := passCXFolder(above); err != nil {
+			return nil, fmt.Errorf("the folder of all the instances, %s: %w", above, err)
+		}
 		if err := giveCXFolder(run.Dir, int(cred.Uid), int(cred.Gid)); err != nil {
 			return nil, fmt.Errorf("giving the folder of the instance to its "+
 				"process: %w", err)

@@ -318,8 +318,8 @@ func secureItem(path string, info fs.FileInfo, uid int, rights rightsOf) error {
 // the instance is not root, and the state folder is closed to it. Its own
 // folder in there is given to it (package svc): the account of the process
 // owns it, and what root made in it is the account's too. The folder above
-// (cx) lets every account pass through, so the process comes to its folder
-// by the full path.
+// (cx) lets every account pass through (PassCXFolder), so the process comes
+// to its folder by the full path.
 const (
 	// cxFolderMode is the rights of a folder of an instance: the account of
 	// its process reads, writes and passes through it, and nobody else.
@@ -426,6 +426,62 @@ func ownerNumber(info fs.FileInfo) (int, bool) {
 // nobody else, do anything: its rights are none but those of mode.
 func closedToOthers(info fs.FileInfo, mode fs.FileMode) bool {
 	return info.Mode().Perm()&^mode.Perm() == 0
+}
+
+// PassCXFolder makes dir, the folder of all the instances, one that every
+// account may pass through and only root may read or write: the rights
+// 0711, as the state folder has. A process of an instance is not root, and
+// comes to its own folder in dir by its full path: macOS refuses it its own
+// folder when it may not pass through the one above. The manager makes the
+// folders closed, for root alone; so this is asked before every start of
+// an instance (package svc). On the first start of an instance after an
+// install it was refused with "permission denied" (the root test of
+// 21 December 2026).
+//
+// A folder of another account is refused, as GiveCXFolder refuses one, and
+// a link in its place too. It needs the rights of root.
+func PassCXFolder(dir string) error {
+	if err := requireAdmin(); err != nil {
+		return err
+	}
+	return passCXFolder(dir, privateUID)
+}
+
+// passCXFolder is PassCXFolder where from is the account whose folder dir
+// is to be: root, or the account of a test that has no root.
+func passCXFolder(dir string, from int) (err error) {
+	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|
+		syscall.O_DIRECTORY, 0)
+	if err != nil {
+		if info, lerr := os.Lstat(dir); lerr == nil && info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a link, and must be the folder itself: remove the "+
+				"link and start the instance again", dir)
+		}
+		return fmt.Errorf("opening the folder of the instances %s: %w", dir, err)
+	}
+	defer func() {
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+	}()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", dir, err)
+	}
+	uid, ok := ownerNumber(info)
+	if !ok {
+		return fmt.Errorf("reading the owner of %s: it is not a file of this system", dir)
+	}
+	if uid != from {
+		return fmt.Errorf("%s belongs to the account with the ID %d, and must be root's: "+
+			"remove it, and start the instance again", dir, uid)
+	}
+	if info.Mode().Perm() != privateDirMode.Perm() {
+		if err := f.Chmod(privateDirMode); err != nil {
+			return fmt.Errorf("giving %s the rights %o: %w", dir, privateDirMode.Perm(), err)
+		}
+	}
+	return nil
 }
 
 // giveCXTree gives what the account from made below the open folder f to

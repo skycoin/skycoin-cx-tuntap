@@ -4,6 +4,7 @@ package state
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -231,6 +232,64 @@ func TestAFolderOfAnotherAccountIsNotGivenToACXProcess(t *testing.T) {
 	}
 	if !closedToOthers(ofMode{0o600}, cxFolderMode) {
 		t.Error("a file with the rights 0600 is said to let others in")
+	}
+}
+
+// TestTheFolderOfAllTheInstancesLetsTheAccountPass: the folder that the
+// manager made for root alone gets the rights 0711, as the state folder:
+// every account may pass through it, and only its owner reads it. A folder
+// of another account, and a link, are refused; and it needs root.
+func TestTheFolderOfAllTheInstancesLetsTheAccountPass(t *testing.T) {
+	uid, gid := os.Getuid(), os.Getgid()
+	instances := filepath.Join(t.TempDir(), "cx")
+	if err := os.Mkdir(instances, 0o700); err != nil { // as the manager makes it
+		t.Fatal(err)
+	}
+	if err := passCXFolder(instances, uid); err != nil {
+		t.Fatalf("making the folder of all the instances one to pass through: %v", err)
+	}
+	isGiven(t, instances, privateDirMode, uid, gid)
+	// One that lets others read is closed to them again.
+	if err := os.Chmod(instances, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := passCXFolder(instances, uid); err != nil {
+		t.Fatalf("asking again: %v", err)
+	}
+	isGiven(t, instances, privateDirMode, uid, gid)
+	// What is in the folder is not touched.
+	file := filepath.Join(instances, "one.txt")
+	if err := os.WriteFile(file, []byte("of an instance"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := passCXFolder(instances, uid); err != nil {
+		t.Fatal(err)
+	}
+	if mode, _, _ := standingOf(t, file); mode.Perm() != 0o640 {
+		t.Errorf("the file in the folder has the rights %o; it was not to be changed", mode.Perm())
+	}
+	// Of another accounts it is refused, and said whose it is.
+	if err := passCXFolder(instances, uid+5); err == nil ||
+		!strings.Contains(err.Error(), "belongs to the account with the ID "+fmt.Sprint(uid)) {
+		t.Errorf("the folder of another account: %v, want that it is refused, and said whose it is", err)
+	}
+	// A link is refused, and what it points to is left as it is.
+	link := filepath.Join(t.TempDir(), "cx")
+	if err := os.Symlink(instances, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := passCXFolder(link, uid); err == nil || !strings.Contains(err.Error(), "is a link") {
+		t.Errorf("a link: %v, want that it is refused as a link", err)
+	}
+	isGiven(t, instances, privateDirMode, uid, gid)
+	// What is not there cannot be passed through.
+	if err := passCXFolder(filepath.Join(t.TempDir(), "none"), uid); err == nil ||
+		!strings.Contains(err.Error(), "opening the folder of the instances") {
+		t.Errorf("a folder that is not there: %v, want an error that says it could not be opened", err)
+	}
+	// Without root it is not done.
+	if err := PassCXFolder(instances); !errors.Is(err, ErrNotAdmin) {
+		t.Errorf("without root the error is %v; want %v", err, ErrNotAdmin)
 	}
 }
 

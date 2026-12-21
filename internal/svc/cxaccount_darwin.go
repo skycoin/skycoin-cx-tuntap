@@ -168,11 +168,20 @@ func makeCXUser() (err error) {
 }
 
 // deleteCXUser takes the account and its group away. Ones that are not
-// there are no error.
+// there are no error: that is asked of the directory service first. Of a
+// record that is not there "dscl -delete" does not say eDSRecordNotFound,
+// as "-read" does, but eDSUnknownNodeName and "Invalid Path" (macOS 27.2,
+// 21 December 2026): the error of a delete is not read as "not there".
 func deleteCXUser() error {
 	var errs []error
 	for _, record := range []string{"/Users/" + cxUserName, "/Groups/" + cxUserName} {
-		if out, err := dscl(".", "-delete", record); err != nil && !noRecord(out, err) {
+		if out, err := dscl(".", "-read", record); noRecord(out, err) {
+			continue
+		} else if err != nil {
+			errs = append(errs, fmt.Errorf("asking whether %s is there: %w", record, err))
+			continue
+		}
+		if _, err := dscl(".", "-delete", record); err != nil {
 			errs = append(errs, fmt.Errorf("taking %s away: %w", record, err))
 		}
 	}
@@ -259,3 +268,7 @@ var euid = os.Geteuid
 // giveCXFolder gives the folder of an instance to the account of its
 // process. A test stands in for it.
 var giveCXFolder = state.GiveCXFolder
+
+// passCXFolder makes the folder of all the instances one that the account
+// may pass through. A test stands in for it.
+var passCXFolder = state.PassCXFolder

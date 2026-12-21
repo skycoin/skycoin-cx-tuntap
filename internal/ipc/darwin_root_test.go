@@ -25,10 +25,18 @@ import (
 // come up, and what a server that died left is taken out of the way.
 func TestTheSocketIsForRootAloneAsRoot(t *testing.T) {
 	roottest.Asked(t)
-	dir := t.TempDir()
+	// The socket is in a folder that every account may pass through, as
+	// the state folder is, and with a short path: macOS takes 104 bytes
+	// for the path of a socket (socketPathMax), and a folder of the
+	// temporary folders of the system is longer. (The first run of this
+	// test, 21 December 2026, was refused with "invalid argument".)
+	dir := roottest.OpenToAll(t)
 	oldPath := socketPath
 	socketPath = func() string { return filepath.Join(dir, socketFile) }
 	t.Cleanup(func() { socketPath = oldPath })
+	if len(socketPath()) > socketPathMax {
+		t.Fatalf("the path of the socket %q is longer than %d bytes", socketPath(), socketPathMax)
+	}
 
 	ln, err := Listen()
 	if err != nil {

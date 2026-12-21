@@ -129,10 +129,13 @@ func TestTheAccountIsMadeAndTakenAwayAsRoot(t *testing.T) {
 			t.Errorf("the account has %q; want %q", strings.TrimSpace(out), read.want)
 		}
 	}
-	// Hidden, and nobody can sign in with it: it has no password.
+	// Hidden, and nobody can sign in with it: it has no password. Of
+	// IsHidden dscl says "yes" as it was given, and names the attribute as
+	// one native to the system: "dsAttrTypeNative:IsHidden: yes" (macOS
+	// 27.2, 21 December 2026).
 	out, err := runDscl(".", "-read", account, "IsHidden")
-	if err != nil || !strings.Contains(out, "Yes") {
-		t.Errorf("of whether the account is hidden the directory service says %q, %v; want Yes", out, err)
+	if hidden := strings.Contains(strings.ToLower(out), "ishidden: yes"); err != nil || !hidden {
+		t.Errorf("of whether the account is hidden the directory service says %q, %v; want yes", out, err)
 	}
 	out, err = runDscl(".", "-read", account, "Password")
 	if err != nil || !strings.Contains(out, "*") {

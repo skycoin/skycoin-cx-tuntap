@@ -24,9 +24,11 @@ import (
 
 // serviceScript is the stand-in for "tuntap service": it says that it
 // runs, under which account and with which name of a service, and stays
-// until launchd asks it to stop.
+// until launchd asks it to stop. It prints a line, as the service does:
+// what it prints goes to the file launchd keeps for it.
 const serviceScript = `#!/bin/sh
 echo "XPC_SERVICE_NAME=$XPC_SERVICE_NAME uid=$(id -u)" > __ALIVE__
+echo "the service runs as $(id -u)"
 trap 'exit 0' TERM
 while :; do sleep 1; done
 `
