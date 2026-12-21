@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,6 +67,10 @@ type adapter struct {
 	dead     chan struct{}
 	events   chan tun.Event
 	once     sync.Once
+	// ahead is the room before the packet that the adapter needs, and
+	// short says that Read or Write was asked with less than that.
+	ahead int
+	short atomic.Bool
 }
 
 func newAdapter() *adapter {
@@ -76,6 +81,10 @@ func newAdapter() *adapter {
 }
 
 func (a *adapter) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	if offset < a.ahead {
+		a.short.Store(true)
+		return 0, io.ErrShortBuffer // as utun answers
+	}
 	select {
 	case p := <-a.fromHost:
 		n := copy(bufs[0][offset:], p)
@@ -99,6 +108,12 @@ func (a *adapter) Name() (string, error)    { return "fake0", nil }
 func (a *adapter) Events() <-chan tun.Event { return a.events }
 func (a *adapter) BatchSize() int           { return 1 }
 
+// ahead is the room the adapter keeps before its packet, as a test says
+// (utun of macOS has 4). short says that Read or Write was asked with less.
+func (a *adapter) Ahead() int { return a.ahead }
+
+func (a *adapter) shortSaid() bool { return a.short.Load() }
+
 // lists is the adapter as its lists leave it, as a test makes them: they
 // let everything pass, and keep what was written to the adapter.
 type lists struct {
@@ -107,7 +122,17 @@ type lists struct {
 	written [][]byte
 }
 
+// Ahead is the room the adapter keeps before the packet, as the filter
+// says it (filter.Device.Ahead).
+func (l *lists) Ahead() int { return tun.Ahead(l.Device) }
+
 func (l *lists) Write(bufs [][]byte, offset int) (int, error) {
+	if offset < tun.Ahead(l.Device) {
+		if a, ok := l.Device.(*adapter); ok {
+			a.short.Store(true)
+		}
+		return 0, io.ErrShortBuffer // as utun answers
+	}
 	l.mu.Lock()
 	for _, buf := range bufs {
 		l.written = append(l.written, append([]byte(nil), buf[offset:]...))

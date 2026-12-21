@@ -185,6 +185,50 @@ func endedJob(how string) string {
 		"}\n"
 }
 
+// TestBootoutWaitsForLaunchdToLetTheServiceGo: launchctl returns at once,
+// and launchd forgets the service only when its process ended. bootout
+// asks until then (the root test of 21 December 2026), and says so when
+// launchd keeps it for longer than it may.
+func TestBootoutWaitsForLaunchdToLetTheServiceGo(t *testing.T) {
+	lc := &launchctlFake{}
+	lc.use(t)
+	asked, prints := false, 0
+	lc.answer = func(args []string) (string, error) {
+		switch args[0] {
+		case "print":
+			prints++
+			// The service ends a moment after launchd was asked to: it is
+			// asked twice more before launchd has forgotten it.
+			if asked && prints > 3 {
+				return notKnown()
+			}
+			return runningJob(4321), nil
+		case "bootout":
+			asked = true
+		}
+		return "", nil
+	}
+	if err := bootout(); err != nil {
+		t.Fatalf("bootout: %v", err)
+	}
+	if prints != 4 {
+		t.Errorf("launchd was asked %d times about the service; want 4: until it was forgotten", prints)
+	}
+	// Kept longer than launchd may keep it: said, and not waited for.
+	long := bootoutWait
+	bootoutWait = 20 * time.Millisecond
+	t.Cleanup(func() { bootoutWait = long })
+	lc.answer = func(args []string) (string, error) {
+		if args[0] == "print" {
+			return runningJob(4321), nil // never forgotten
+		}
+		return "", nil
+	}
+	if err := bootout(); err == nil || !strings.Contains(err.Error(), "still knows the service") {
+		t.Errorf("a service that launchd keeps: %v, want an error that says so", err)
+	}
+}
+
 // theServerAnswers makes serverAnswers say answers.
 func theServerAnswers(t *testing.T, answers func() bool) {
 	t.Helper()
@@ -416,9 +460,11 @@ func TestTheServiceIsAskedOfLaunchd(t *testing.T) {
 	if err := bootstrap(); err != nil {
 		t.Errorf("bootstrap: %v", err)
 	}
+	// After the bootout it is asked until launchd has forgotten the service.
 	want := []string{
 		"print system/" + Label,
 		"bootout system/" + Label,
+		"print system/" + Label,
 		"enable system/" + Label,
 		"bootstrap system " + plistFile(),
 	}
@@ -718,6 +764,7 @@ func TestInstallAndUninstallWithLaunchdStandingIn(t *testing.T) {
 	want = []string{
 		"print system/" + Label,
 		"bootout system/" + Label,
+		"print system/" + Label,
 		"enable system/" + Label,
 		"bootstrap system " + plistFile(),
 		"print system/" + Label,
@@ -734,7 +781,8 @@ func TestInstallAndUninstallWithLaunchdStandingIn(t *testing.T) {
 	if err := uninstall(); err != nil {
 		t.Fatalf("uninstall: %v", err)
 	}
-	if got := lc.asked(); !slices.Equal(got, []string{"print system/" + Label, "bootout system/" + Label}) {
+	if got := lc.asked(); !slices.Equal(got, []string{"print system/" + Label, "bootout system/" + Label,
+		"print system/" + Label}) {
 		t.Errorf("uninstall: launchctl was asked %v", got)
 	}
 	if _, err := os.Stat(filepath.Join(daemons, Label+".plist")); !errors.Is(err, fs.ErrNotExist) {

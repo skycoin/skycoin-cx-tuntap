@@ -3,6 +3,7 @@ package filter
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"sync/atomic"
@@ -183,10 +184,16 @@ func (d *Device) SetRules(rules Rules) error {
 	return nil
 }
 
+// Ahead is the room the adapter needs before each packet (tun.Ahead).
+func (d *Device) Ahead() int { return tun.Ahead(d.dev) }
+
 // Read is the read of the adapter, without the packets that the lists
 // drop (see tun.Device). What the adapter said, including its error, is
 // said here too: the packets it gave are those that passed.
 func (d *Device) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	if offset < d.Ahead() {
+		return 0, io.ErrShortBuffer // the adapter would look before the buffer
+	}
 	n, err := d.dev.Read(bufs, sizes, offset)
 	return d.passOut(bufs, sizes, offset, n), err
 }

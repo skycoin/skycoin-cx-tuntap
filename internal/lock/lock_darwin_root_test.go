@@ -89,15 +89,24 @@ func TestTheLockGoesOnAndOffInPfAsRoot(t *testing.T) {
 	pf("-a", Anchor, "-sr").Has(t, "the rules of the lock",
 		"block drop out quick inet all", "block drop in quick inet all", "user = 0", "keep state")
 
-	// A connection of another account is refused at once: it does not
-	// wait for a time-out, as it would with no answer.
+	// A connection of another account does not get through the lock. It is
+	// refused at once only when pf answers the blocked packet with a
+	// reset, and pf does that only for a packet whose checksum it could
+	// check (pf_test_rule in XNU): the machine leaves the checksum of
+	// what it sends to its network card, and so the connection waits for
+	// its time-out instead (macOS 27.2, 21 December 2026). Either way it
+	// does not get through; which one it was is said.
 	started := time.Now()
 	out, err := asNobody("/usr/bin/nc", "-zv", "-G", "5", "1.1.1.1", "80")
 	took := time.Since(started)
-	if err == nil || took > 4*time.Second {
-		t.Errorf("a program of nobody reached %s, or waited for it (%v, %q) in %v; want that "+
-			"the lock refuses the connection at once", internet, err, out, took.Round(time.Millisecond))
+	if err == nil {
+		t.Fatalf("a program of nobody reached %s through the lock (%q)", internet, out)
 	}
+	if !strings.Contains(out, "refused") && !strings.Contains(out, "timed out") {
+		t.Fatalf("a program of nobody could not try to reach %s: %v, %q", internet, err, out)
+	}
+	t.Logf("a connection of nobody: refused at once %v, after %v (%s)",
+		roottest.Refused(err), took.Round(time.Millisecond), strings.TrimSpace(out))
 	// One of root goes through the lock: the internet answers it, or does
 	// not answer in time; the lock does not refuse it.
 	conn, err := net.DialTimeout("tcp", internet, 3*time.Second)

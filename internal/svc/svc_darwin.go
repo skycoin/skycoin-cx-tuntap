@@ -440,9 +440,21 @@ func taken(line, prefix string, value *string) bool {
 	return ok
 }
 
+// bootoutWait is how long bootout waits for launchd to have forgotten the
+// service: the time launchd may take to end it (ExitTimeOut), and five
+// seconds more. A test makes it short.
+var bootoutWait = time.Duration(exitTimeOut()+5) * time.Second
+
 // bootout takes the service out of launchd, after ending it: launchd asks
 // it to stop and waits for it (ExitTimeOut). A service that launchd does
 // not know is no error.
+//
+// launchctl does not wait for what it asked: it returns at once, and
+// launchd forgets the service only when its process ended, which is when
+// the service has stopped, or when ExitTimeOut is over. Until then
+// "launchctl print" names the service, with its process (the root test of
+// 21 December 2026: taken out, it was still there with a pid). So it is
+// waited for, as long as launchd may take and a little more.
 func bootout() error {
 	j, err := askJob()
 	if err != nil {
@@ -455,7 +467,21 @@ func bootout() error {
 		exitCodeOf(err) != noService {
 		return err
 	}
-	return nil
+	deadline := time.Now().Add(bootoutWait)
+	for {
+		j, err := askJob()
+		if err != nil {
+			return err
+		}
+		if !j.loaded {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("after %v launchd still knows the service: %+v",
+				bootoutWait.Round(time.Second), j)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 // bootstrap hands the service to launchd, which starts it (RunAtLoad).

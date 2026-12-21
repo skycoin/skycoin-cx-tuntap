@@ -109,8 +109,14 @@ load anchor "` + Anchor + `" from "ANCHOR_FILE"
 var change sync.Mutex
 
 // enabled says whether this process enabled pf: it is the one to let it go
-// again (pfctl -X). pf that another program enabled is left to it.
-var enabled bool
+// again. pf that another program enabled is left to it. pfToken is what
+// pfctl gave when it did: pf counts who enabled it, and a reference is let
+// go by its token, "pfctl -X token" (tokenOf). It is empty when pfctl named
+// none: that reference cannot be let go, and the lock going off says so.
+var (
+	enabled bool
+	pfToken string
+)
 
 // made is the name of the adapter in the rules this process loaded last:
 // "" when they name none, and when this process loaded none. madeMu keeps
@@ -201,12 +207,8 @@ func (Locker) Disable() (on bool, err error) {
 	if err := writeAnchorFile(""); err != nil {
 		errs = append(errs, err)
 	}
-	if enabled {
-		if _, err := pfctl("-X"); err != nil {
-			errs = append(errs, fmt.Errorf("letting pf go: %w", err))
-		} else {
-			enabled = false
-		}
+	if err := letPFGo(); err != nil {
+		errs = append(errs, err)
 	}
 	what, err := Locker{}.State()
 	if err != nil {
@@ -347,11 +349,8 @@ func (Locker) Uninstall() error {
 	if err := os.Remove(anchorAt()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("taking %s away: %w", anchorAt(), err)
 	}
-	if enabled {
-		if _, err := pfctl("-X"); err != nil {
-			return fmt.Errorf("letting pf go: %w", err)
-		}
-		enabled = false
+	if err := letPFGo(); err != nil {
+		return err
 	}
 	madeMu.Lock()
 	made = ""
@@ -443,10 +442,56 @@ func enablePF() error {
 	if strings.Contains(info, "Status: Enabled") {
 		return nil // another program has it on; it is left to it
 	}
-	if _, err := pfctl("-E"); err != nil {
+	out, err := pfctl("-E")
+	if err != nil {
 		return fmt.Errorf("enabling pf: %w", err)
 	}
-	enabled = true
+	enabled, pfToken = true, tokenOf(out)
+	return nil
+}
+
+// tokenOf reads the token that "pfctl -E" printed, by which the reference
+// is let go again: a line "Token : <number>". It is "" when there is none.
+//
+// macOS prints:
+//
+//	pf enabled
+//	Token : 1809440486742197081
+//
+// "pfctl -X" with no token is refused ("option requires an argument"): so
+// the lock could not let pf go (the root test of 21 December 2026). The
+// number is taken as it is printed, and given back as it is: it is more
+// than 32 bits.
+func tokenOf(out string) string {
+	for line := range strings.Lines(out) {
+		_, rest, ok := strings.Cut(line, "Token")
+		if !ok {
+			continue
+		}
+		number := strings.TrimSpace(strings.TrimLeft(rest, " :\t"))
+		if number == "" || strings.IndexFunc(number, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
+			continue
+		}
+		return number
+	}
+	return ""
+}
+
+// letPFGo lets go of the reference by which this process enabled pf
+// (enablePF). It is nothing when another program enabled pf: that is left
+// to it. A reference without a token cannot be let go: that is an error.
+func letPFGo() error {
+	if !enabled {
+		return nil
+	}
+	if pfToken == "" {
+		return errors.New("letting pf go: pfctl gave no token when it enabled pf, so the " +
+			"reference of tuntap stays until the machine is started again")
+	}
+	if _, err := pfctl("-X", pfToken); err != nil {
+		return fmt.Errorf("letting pf go: %w", err)
+	}
+	enabled, pfToken = false, ""
 	return nil
 }
 

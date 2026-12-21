@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"slices"
@@ -47,6 +48,8 @@ type pipeDev struct {
 	again   []byte
 	drop    bool
 	shortBy int
+	// ahead is the room the adapter needs before its packet (Ahead).
+	ahead int
 
 	mu      sync.Mutex
 	out     [][]byte // what Write wrote, without the room in front
@@ -63,6 +66,7 @@ func newPipe(batch int, room int) *pipeDev {
 func (d *pipeDev) File() *os.File           { return nil }
 func (d *pipeDev) Events() <-chan tun.Event { return d.events }
 func (d *pipeDev) BatchSize() int           { return d.batch }
+func (d *pipeDev) Ahead() int               { return d.ahead }
 func (d *pipeDev) MTU() (int, error)        { return 1420, nil }
 func (d *pipeDev) Name() (string, error)    { return "pipe0", nil }
 
@@ -597,4 +601,37 @@ func BenchmarkWrite(b *testing.B) {
 func bigPacket(dst, src string) []byte {
 	payload := make([]byte, 1400-ipv4HeaderLen-tcpHeaderLen)
 	return ip4(src, dst, protoTCP, append(tcp(51000, 443), payload...))
+}
+
+func TestAheadIsTheAdapters(t *testing.T) {
+	inner := newPipe(1, 4)
+	inner.ahead = 4
+	d, err := New(inner, Rules{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Ahead(); got != 4 {
+		t.Errorf("the filter says %d bytes before the packet; want the 4 of the adapter", got)
+	}
+	// A read without the room of the adapter is refused here, before the
+	// adapter is asked: read without it, utun looks before the buffer and
+	// ends in a panic (the root test of 21 December 2026).
+	bufs, sizes := [][]byte{make([]byte, 64)}, []int{0}
+	inner.in <- []byte("a packet of the machine")
+	if n, err := d.Read(bufs, sizes, 0); n != 0 || !errors.Is(err, io.ErrShortBuffer) || inner.reads != 0 {
+		t.Errorf("Read with no room for the adapter gave %d, %v, and asked the adapter %d times; "+
+			"want 0, io.ErrShortBuffer, and the adapter not asked", n, err, inner.reads)
+	}
+	// With the room: the adapter is asked, and the packet is after it.
+	// (The lists say of these bytes that they are no packet, so none is
+	// passed on.)
+	if _, err := d.Read(bufs, sizes, 4); err != nil || inner.reads != 1 ||
+		string(bufs[0][4:4+sizes[0]]) != "a packet of the machine" {
+		t.Errorf("Read with the room of the adapter gave %v, asked the adapter %d times, and put %q "+
+			"after the room; want nil, once, \"a packet of the machine\"", err, inner.reads, bufs[0][4:4+sizes[0]])
+	}
+	inner.ahead = 0
+	if got := d.Ahead(); got != 0 {
+		t.Errorf("with an adapter that keeps nothing the filter says %d; want 0", got)
+	}
 }

@@ -56,7 +56,15 @@ type pf struct {
 	// refuse is what pfctl says when it reads a file of rules, as of one
 	// it does not take.
 	refuse string
+	// token is the reference "pfctl -E" gave, and noToken makes -E print
+	// none.
+	token   string
+	noToken bool
 }
+
+// pfTokenPrinted is the token of the fake: as long a number as macOS
+// prints, more than 32 bits.
+const pfTokenPrinted = "1809440486742197081"
 
 // use makes p what pfctl talks to for the test. mainText is the main
 // ruleset as the kernel has it.
@@ -65,8 +73,8 @@ func (p *pf) use(t *testing.T, mainText string) {
 	p.main = mainText
 	old := pfctl
 	pfctl = p.run
-	enabled, made = false, ""
-	t.Cleanup(func() { pfctl = old; enabled, made = false, "" })
+	enabled, made, pfToken = false, "", ""
+	t.Cleanup(func() { pfctl = old; enabled, made, pfToken = false, "", "" })
 }
 
 func (p *pf) run(args ...string) (string, error) {
@@ -95,9 +103,19 @@ func (p *pf) act(args []string) (string, error) {
 		return p.main, nil
 	case "-E":
 		p.enabled = true
-		return "pf enabled\n", nil
-	case "-X":
-		p.enabled = false
+		if p.noToken {
+			return "pf enabled\n", nil
+		}
+		p.token = pfTokenPrinted
+		// As macOS 27.2 prints it.
+		return "pf enabled\nToken : " + p.token + "\nNo ALTQ support in kernel\n" +
+			"ALTQ related functions disabled.\n", nil
+	case "-X", "-X " + pfTokenPrinted + "0":
+		// As pfctl answers a -X with no token, or with one it did not give.
+		return "pfctl: option requires an argument -- X\n" +
+			"usage: pfctl [-AdeglhmNnOqRrvz] [-a anchor]\n", errors.New("exit status 1")
+	case "-X " + pfTokenPrinted:
+		p.enabled, p.token = false, ""
 		return "", nil
 	case "-a " + Anchor + " -sr":
 		return p.anchor, nil
@@ -514,8 +532,10 @@ func TestTheLockGoesOnAndOff(t *testing.T) {
 	if data, _ := os.ReadFile(anchor); len(data) != 0 {
 		t.Errorf("after Disable the file of a boot holds %q; want nothing", data)
 	}
-	if !sawOnce(p.asked(), "-X") {
-		t.Errorf("pf was not let go after the rules were taken off: %v", p.asked())
+	// Let go by the token that -E gave: without it pfctl refuses -X (the
+	// root test of 21 December 2026).
+	if !sawOnce(p.asked(), "-E") || !sawOnce(p.asked(), "-X "+pfTokenPrinted) {
+		t.Errorf("pf was not enabled with a reference and let go by its token: %v", p.asked())
 	}
 
 	// pf that another program has on is left on.
@@ -613,6 +633,40 @@ func askedLike(got, want []string) bool {
 		}
 	}
 	return true
+}
+
+// TestTheReferenceOfPfIsReadAndGivenBack: the token that "pfctl -E"
+// prints is read from what else it prints, and given to -X as it was. When
+// it prints none, the lock comes on all the same, and going off says that
+// the reference stays.
+func TestTheReferenceOfPfIsReadAndGivenBack(t *testing.T) {
+	for out, want := range map[string]string{
+		"pf enabled\nToken : 1809440486742197081\nNo ALTQ support in kernel\n": "1809440486742197081",
+		"pf enabled\nToken: 42\n":            "42",
+		"pf enabled\n":                       "",
+		"pf enabled\nToken : not-a-number\n": "",
+		"pf enabled\nToken : 12 and more\n":  "",
+	} {
+		if got := tokenOf(out); got != want {
+			t.Errorf("tokenOf(%q) is %q; want %q", out, got, want)
+		}
+	}
+	main, _ := places(t)
+	p := &pf{}
+	p.use(t, rulesOfApple(t, main))
+	p.noToken = true
+	if on, err := (Locker{}).Enable(Options{}); err != nil || !on {
+		t.Fatalf("the lock is on: %v, %v; want on: pf was enabled, only its token is not known", on, err)
+	}
+	if on, err := (Locker{}).Disable(); err == nil || !strings.Contains(err.Error(), "no token") || on {
+		t.Errorf("Disable: on %v, %v; want off, and an error that says the reference stays", on, err)
+	}
+	if enabled != true || pfToken != "" {
+		t.Errorf("after Disable without a token: enabled %v, token %q; want still enabled, no token", enabled, pfToken)
+	}
+	if sawOnce(p.asked(), "-X "+pfTokenPrinted) {
+		t.Errorf("asked to let go a reference that was not had: %v", p.asked())
+	}
 }
 
 // sawOnce says whether calls has call.

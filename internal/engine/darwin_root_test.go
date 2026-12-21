@@ -111,10 +111,13 @@ func halfRoutes(t *testing.T, adapter string) int {
 // takes it away, and nothing of it stays in the system.
 func TestTheAdapterComesUpAndGoesDownAsRoot(t *testing.T) {
 	roottest.Asked(t)
-	// A DNS server of the adapter's network: reached by the routes of the
-	// adapter, as config.json asks.
+	// A DNS server outside the network of the adapter, as config.json
+	// insists: in the network of the adapter nothing answers it. (The
+	// first run named 10.10.0.3, which is in it, and the config was
+	// refused: 21 December 2026.)
+	const dns = "192.0.2.53"
 	e, _ := newRootEngine(t, func(cfg *state.Config) {
-		cfg.DNS = []netip.Addr{netip.MustParseAddr("10.10.0.3")}
+		cfg.DNS = []netip.Addr{netip.MustParseAddr(dns)}
 	})
 	ctx := context.Background()
 	if err := e.Up(ctx); err != nil {
@@ -149,7 +152,7 @@ func TestTheAdapterComesUpAndGoesDownAsRoot(t *testing.T) {
 	// The DNS servers are the first resolver of the machine while the
 	// adapter is up.
 	roottest.Tool("/usr/sbin/scutil", "--dns").Has(t, "the resolvers of the machine",
-		"nameserver[0] : 10.10.0.3")
+		"nameserver[0] : "+dns)
 
 	if err := e.Down(ctx); err != nil {
 		t.Fatalf("down: %v", err)
@@ -165,8 +168,7 @@ func TestTheAdapterComesUpAndGoesDownAsRoot(t *testing.T) {
 	if way := wayTo(t, "10.10.0.5"); way == name {
 		t.Error("what goes to the network of the adapter still comes out of it after down")
 	}
-	roottest.Tool("/usr/sbin/scutil", "--dns").HasNot(t, "the resolvers of the machine after down",
-		"10.10.0.3")
+	roottest.Tool("/usr/sbin/scutil", "--dns").HasNot(t, "the resolvers of the machine after down", dns)
 }
 
 // TestCaptureAndTheLockGoOnAndOffAsRoot: "capture on" puts the routes to

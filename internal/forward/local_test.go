@@ -619,3 +619,72 @@ func TestTheStackJoinsTheFragmentsOfADatagram(t *testing.T) {
 		}
 	}
 }
+
+// TestTheAdapterThatKeepsTheFamilyBeforeThePacket: utun of macOS has the
+// family of the packet in the four bytes before it, and asks that a read
+// and a write come with those as the offset. Read without them, the first
+// packet under capture ended the server with a panic, and written without
+// them nothing of the internet came back to the machine (the root test of
+// 21 December 2026). The adapter of the test keeps four bytes too, and
+// answers as utun does when it is asked with less.
+func TestTheAdapterThatKeepsTheFamilyBeforeThePacket(t *testing.T) {
+	heard := make(chan net.Conn, 1)
+	server, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	go func() {
+		if c, err := server.Accept(); err == nil {
+			heard <- c
+		}
+	}()
+	r := newRig(t)
+	r.adapt.ahead = 4
+	r.lists = &lists{Device: r.adapt}
+	r.startLocal(t, r.lists, func(netip.AddrPort) (net.Conn, error) {
+		return net.Dial("tcp", server.Addr().String())
+	}, []netip.Addr{machine}, adapterNet)
+	if r.l.ahead != 4 {
+		t.Fatalf("the stack keeps %d bytes before the packet; want the 4 of the adapter", r.l.ahead)
+	}
+	at := 0
+	next := func() packet {
+		at++
+		return parse(t, r.written(t, at)[at-1])
+	}
+
+	// A program of the machine makes a connection: the stack answers for
+	// the internet, and its answer comes to the adapter as the packet
+	// alone.
+	r.send(tcpSeg(machine, web, 40000, 80, seqOne, 0, syn, nil))
+	synAck := next()
+	if synAck.src != web || synAck.srcPort != 80 || synAck.dst != machine || synAck.dstPort != 40000 ||
+		synAck.flags&syn == 0 || synAck.flags&ack == 0 || synAck.ack != seqOne+1 {
+		t.Fatalf("the answer to the connection is %+v; want %s:80 to %s:40000, SYN and ACK for %d",
+			synAck, web, machine, seqOne+1)
+	}
+	start := seqOf(synAck)
+	r.send(tcpSeg(machine, web, 40000, 80, seqOne+1, start+1, ack, nil))
+	upstream := <-heard
+	r.send(tcpSeg(machine, web, 40000, 80, seqOne+1, start+1, psh|ack, []byte("ping\n")))
+	got := make([]byte, 5)
+	if _, err := io.ReadFull(upstream, got); err != nil || string(got) != "ping\n" {
+		t.Fatalf("the internet got %q, %v; want \"ping\\n\"", got, err)
+	}
+	if _, err := upstream.Write([]byte("pong\n")); err != nil {
+		t.Fatal(err)
+	}
+	var data packet
+	for range 10 {
+		if data = next(); len(data.payload) > 0 {
+			break
+		}
+	}
+	if string(data.payload) != "pong\n" || data.src != web || data.dst != machine {
+		t.Fatalf("the machine got %+v; want \"pong\\n\" from %s:80 to %s", data, web, machine)
+	}
+	if r.adapt.shortSaid() {
+		t.Error("the adapter was asked to read or to write with less room than it needs before the packet")
+	}
+}
