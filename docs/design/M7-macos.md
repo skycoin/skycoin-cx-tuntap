@@ -181,6 +181,23 @@ code, and in the commits:
   no route that loops a packet of the machine back to itself, and it comes
   out of the utun, where nothing had it. The filter writes it back into
   the adapter, as if it came from the wire, before the lists (4526287).
+- **Whose end a connection is was asked before the program accepted it.**
+  The runner of the CI on macOS found it on 21 December 2026, in the
+  second of two runs of the tests a minute apart. The table of sockets is
+  read from the descriptors of the processes, and the end of a program in
+  a connection that came to its listener is one of its descriptors only
+  once it accepted the connection. The stack asks whose end it is as soon
+  as its own dial is answered; on a machine with a load that is before
+  the accept, and the connection was refused. `OwnsTCPPeer` asks again
+  now, for a quarter of a second at most, reading only the sockets of the
+  tree (138eb21). A test has a helper that accepts late: on the old code
+  it fails as the runner did.
+
+The same run of the CI found two things in the files of the window that
+both systems share, and both are fixed (297cbd2): on windows/386 the
+title of the box was in a file that is not built there, and on the runner
+of Windows a test shared by both systems asked Wails, which a test has
+not. `tools/check` vets windows/386 from now on.
 
 ## 4. A finding for the owner
 
@@ -200,6 +217,12 @@ Ran:
   the tests of macOS, also with the tags `production,purego`; and on a
   macOS host the tests of the window with the tag `purego`.
 - The tests that need root: the seventh run, nine of nine.
+- The CI of the pull request, on runners of macOS, of Windows and of
+  Linux, after the three fixes: the tests of the window ran on Windows.
+- The proof of the offline build at the end of M7: darwin/arm64,
+  darwin/amd64 and windows/amd64, from a fresh clone, with the network
+  denied by the sandbox and an empty module cache and build cache
+  (`docs/BUILD.md`, "Proof of the offline build").
 - The window in a development build, as the user: the start recorded
   five times (the icon's place, the corner, the first frame); a click on
   the tray shows the flyout and hides it; without root the program says so
@@ -207,8 +230,10 @@ Ran:
 
 Not run, for sudo asks for a password: the window as root with the
 service, and the "done when" lists of M1 to M6 and M-Fixing by hand. Both
-are in `docs/steps.txt`, under M7, for the owner. Not run either: the
-Intel build, R7 and S7.
+are in `docs/steps.txt`, under M7, for the owner, with the tests that
+need root once more: the seven runs were on the code before the window,
+and the service package changed with it. Not run either: the Intel
+build, R7 and S7.
 
 ## 6. What is not made
 

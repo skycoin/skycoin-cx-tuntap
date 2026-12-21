@@ -2023,8 +2023,19 @@ macOS
            seven commits: b5af14a and 7e47436 (what the second and the
            third run as root found), 03cbb7c, 07310e6 and 4526287 (what
            the runs four to six found), b498b13 (what the service
-           package does for the window, where it runs as root) and
-           2afbf04 (the window: docs/design/M7-macos.md).
+           package does for the window, where it runs as root),
+           2afbf04 (the window: docs/design/M7-macos.md), f3e37c0 (the
+           note of M7 and the documents), and what the first run of the
+           CI with the window found: 297cbd2 (on windows/386 the title
+           of the box was in a file that is not built there, and a test
+           of both systems asked Wails; tools/check vets windows/386
+           now) and 138eb21 (whose end a connection is: the table has
+           the end of a program only once it accepted the connection,
+           and the stack asked before that on a machine with a load;
+           it asks again now, for a quarter of a second at most); and
+           0fa6ce8 (without the rights the window pointed at a log it
+           does not have). After them the CI of the pull request passed
+           on its three runners, and its seven builds.
            Ran, on a Mac with Apple Silicon (macOS 27.2, Go 1.27.5):
            tools/check (gofmt, vet and staticcheck for windows, darwin
            and linux, and every test of macOS: 19 packages, also with
@@ -2034,7 +2045,11 @@ macOS
            and darwin/amd64 from a fresh clone, with the network
            denied by the sandbox and an empty module cache (one file
            in it after each build, the version of the commit);
-           tuntap version and cx version of the arm64 build. With the
+           tuntap version and cx version of the arm64 build; at the end
+           of M7, with the window, again from a fresh clone of 0fa6ce8
+           for darwin/arm64, darwin/amd64 and windows/amd64, each with
+           one file in the module cache after it, the version of the
+           commit. With the
            tools of the system, without root: plutil reads the plist;
            launchctl says of a service it does not know; pfctl -n
            reads the rules of the lock and the main ruleset with the
@@ -2056,7 +2071,9 @@ macOS
            that was not the test: a utun has no ARP, and the kernel
            does not loop the packet back; 4526287. The seventh (on
            4526287): nine of nine, exit 0, 30 seconds. What the first
-           found was said by word, and is not written here.
+           found was said by word, and is not written here. None of
+           them ran on the code of the window: the service package
+           changed with it, so they are to run once more (below).
            Ran too, in a development build and as the user: the window
            opens under the icon of the tray (three recorded starts
            showed no frame of it in the corner of the screen), and

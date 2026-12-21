@@ -1705,6 +1705,17 @@ after each, the version of the commit. The program for the machine ran:
 `tuntap version` printed `tuntap 0.0.0`, and its `cx` printed `CX
 version 0.9.0-alpha2 darwin/arm64`. The Intel build was not run.
 
+2026-12-21, at the end of M7, with the window: `darwin/arm64`,
+`darwin/amd64` and `windows/amd64` were built in the same way, from a
+fresh clone of the code of `0fa6ce8`. Each built, and the module cache
+held one file after each, the version of the commit. `go version -m`
+says of the program of darwin/arm64 that it has `CGO_ENABLED=0` and the
+tags `production,purego`, and of the one of windows/amd64 that it has
+`CGO_ENABLED=0` and the tag `production`. Run as the user, without
+root, the window of darwin/arm64 says that it needs the rights and does
+not start, with the code 1. The other targets were built by the CI of
+the pull request.
+
 - The builds had the network denied by the sandbox of macOS, and a
   `PATH` with the folder of Go alone (`go` and `gofmt`): no Git and no
   other tool. Each of windows/amd64, windows/arm64, windows/386,

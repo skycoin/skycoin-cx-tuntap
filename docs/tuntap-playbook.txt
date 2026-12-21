@@ -1103,7 +1103,7 @@ wgengine/router/osrouter/router_darwin.go. Eddie
 src/Lib.Platform.MacOS/NetworkLockOsxPf.cs.
 
 State on 2026-12-21, at the end of M7 (the branch m7-macos, PR #10;
-its code is that of 2afbf04). docs/design/M7-macos.md says what was
+its code is that of 0fa6ce8). docs/design/M7-macos.md says what was
 decided for the window and what the runs found:
 
   Made, each in a commit of its own:
@@ -1152,9 +1152,11 @@ decided for the window and what the runs found:
   adapter, the routes, the lock, the state folder, the socket, the CX
   manager and the engine under the race detector; the proof of the
   offline build for darwin/arm64 and darwin/amd64, from a fresh clone
-  with the network denied and an empty module cache; the official cx
-  of darwin/arm64 on the machine; the window in a development build,
-  as the user.
+  with the network denied and an empty module cache, at the end of M7
+  again with the window; the official cx of darwin/arm64 on the machine;
+  the CI of the pull request on runners of macOS, of Windows and of
+  Linux; the window in a development build, as the user. What the CI
+  found with the window, and what is fixed, is in the note (section 3).
 
   Not run, for sudo asks for a password where this was coded: the
   "done when" lists of M1 to M6 and M-Fixing on a Mac with root, and
