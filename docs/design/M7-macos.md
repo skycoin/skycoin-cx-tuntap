@@ -217,9 +217,15 @@ The runs by hand on 22 December 2026 found three more:
   keeps the signature of a file that runs, and `cp` writes into that
   file. The manual takes the old files away first now.
 
-A restart with the capture and the kill switch on, on 23 December 2026,
-found one more:
+The restarts with the capture and the kill switch on, on 23 December 2026,
+found two more:
 
+- **The network card got no address for a minute or more.** The lock let
+  an answer of DHCP in only when it went to `255.255.255.255`. The server
+  of that network sends it to the address it is about to give: the answers
+  were seen on the card, 60 ms after each request, and macOS did not get
+  them. The answer is let in by its ports now, whatever address it goes
+  to, and the one of DHCPv6 from link-local to link-local (RFC 8415).
 - **On an open Wi-Fi the machine had no names.** macOS looks for a page to
   sign in at when it joins an open network that it has not checked lately,
   and the card may not be the first network until that ends (its rank is

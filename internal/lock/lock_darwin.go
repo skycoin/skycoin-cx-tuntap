@@ -396,11 +396,16 @@ func ruleset(name string, stay bool) string {
 	// What a network needs to work: DHCP, of IPv4 and of IPv6; the
 	// neighbour discovery of IPv6 (router solicitation and advertisement,
 	// neighbour solicitation and advertisement), and the reports of the
-	// multicast listeners.
+	// multicast listeners. A server of DHCP answers to the broadcast, or
+	// to the address it is about to give, which this machine does not have
+	// yet: so the answer is let in by its ports, whatever address it goes
+	// to. macOS sends the request past pf, so there is no state that would
+	// let the answer in. A server of DHCPv6 answers from its link-local
+	// address to the one of this machine (RFC 8415).
 	b.WriteString("pass out quick inet proto udp from any port 68 to any port 67 keep state" + tag + "\n")
-	b.WriteString("pass in quick inet proto udp from any port 67 to 255.255.255.255 port 68" + tag + "\n")
+	b.WriteString("pass in quick inet proto udp from any port 67 to any port 68" + tag + "\n")
 	b.WriteString("pass out quick inet6 proto udp from any port 546 to any port 547 keep state" + tag + "\n")
-	b.WriteString("pass in quick inet6 proto udp from any port 547 to ff02::1:2 port 546" + tag + "\n")
+	b.WriteString("pass in quick inet6 proto udp from fe80::/10 port 547 to fe80::/10 port 546" + tag + "\n")
 	b.WriteString("pass quick inet6 proto icmp6 from any to any icmp6-type { 130, 131, 132, 133, 134, 135, 136 }" + tag + "\n")
 	// Everything else. A connection of TCP is to be refused at once, and a
 	// datagram of UDP to be told there is no way: a program is not to wait.
