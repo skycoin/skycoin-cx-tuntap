@@ -39,7 +39,9 @@ func places(t *testing.T) (main, anchor string) {
 		apple = []byte("#\n# com.apple anchor point\n#\nanchor \"com.apple/*\"\n" +
 			"load anchor \"com.apple\" from \"/etc/pf.anchors/com.apple\"\n")
 	}
-	if err := os.WriteFile(main, apple, 0o644); err != nil {
+	// Without the lines of ours, which are in it when tuntap is installed.
+	without, _ := withoutAnchor(string(apple))
+	if err := os.WriteFile(main, []byte(without), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return main, anchor
@@ -599,7 +601,9 @@ func appleText(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(data)
+	// Without the lines of ours, which are in it when tuntap is installed.
+	without, _ := withoutAnchor(string(data))
+	return without
 }
 
 // standIn is an interface of this machine that is not the loopback, to

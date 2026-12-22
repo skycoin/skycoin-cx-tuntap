@@ -358,7 +358,8 @@ func TestThePlistIsWhatLaunchdReads(t *testing.T) {
 // which needs no rights: of a service it does not know it says so, and
 // ends with the code noService.
 func TestLaunchctlSaysWhenThereIsNoService(t *testing.T) {
-	out, err := runLaunchctl("print", "system/"+Label)
+	// Not the name of ours: tuntap may be installed on the machine.
+	out, err := runLaunchctl("print", "system/"+Label+".not-there")
 	if exitCodeOf(err) != noService || !strings.Contains(err.Error(), "Could not find service") {
 		t.Errorf("launchctl print of a service that is not there: %q, %v; want noService, and its words in the error",
 			out, err)
