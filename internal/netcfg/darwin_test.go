@@ -802,7 +802,7 @@ func TestTheDNSIsAskedForWithScutil(t *testing.T) {
 	}
 	t.Cleanup(func() { runToolScript = old })
 
-	a := &darwinAdapter{}
+	a := &darwinAdapter{name: "utun9", address4: netip.MustParseAddr("10.10.0.2")}
 	v4 := []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("8.8.8.8")}
 	v6 := []netip.Addr{netip.MustParseAddr("2606:4700:4700::1111")}
 	if err := a.SetDNS(true, v4); err != nil {
@@ -811,11 +811,20 @@ func TestTheDNSIsAskedForWithScutil(t *testing.T) {
 	if err := a.SetDNS(false, v6); err != nil {
 		t.Fatalf("SetDNS of IPv6: %v", err)
 	}
-	want := "d.init\n" +
+	service := "d.init\n" +
+		"d.add PrimaryRank Last\n" +
+		"set " + serviceKey + "\n" +
+		"d.init\n" +
+		"d.add Addresses * 10.10.0.2\n" +
+		"d.add InterfaceName utun9\n" +
+		"d.add Router 10.10.0.2\n" +
+		"set " + ipv4Key + "\n"
+	alone := "d.init\n" +
 		"d.add ServerAddresses * 1.1.1.1 8.8.8.8\n" +
 		"d.add SupplementalMatchDomains * \"\"\n" +
 		"d.add SearchOrder # 100000\n" +
 		"set " + dnsKey + "\nquit\n"
+	want := service + alone
 	if len(scripts) != 2 || scripts[0] != want {
 		t.Errorf("the first script is %q; want %q", scripts[0], want)
 	}
@@ -823,21 +832,28 @@ func TestTheDNSIsAskedForWithScutil(t *testing.T) {
 	if scripts[1] != wantBoth {
 		t.Errorf("the second script is %q; want %q: the servers of both families", scripts[1], wantBoth)
 	}
-	if err := setDNS(nil); err != nil {
+	// With no address of IPv4 the servers are set alone.
+	if err := setDNS("utun9", netip.Addr{}, v4); err != nil || scripts[2] != alone {
+		t.Errorf("with no address of IPv4 the script is %q, %v; want %q", scripts[2], err, alone)
+	}
+	// With no server everything of the adapter goes, the rank as the last.
+	if err := setDNS("", netip.Addr{}, nil); err != nil {
 		t.Errorf("setDNS with no server: %v", err)
 	}
-	if last := scripts[len(scripts)-1]; last != "remove "+dnsKey+"\nquit\n" {
-		t.Errorf("the script that takes the key away is %q", last)
+	gone := []string{"remove " + dnsKey + "\nquit\n", "remove " + ipv4Key + "\nquit\n",
+		"remove " + serviceKey + "\nquit\n"}
+	if !slices.Equal(scripts[3:], gone) {
+		t.Errorf("the scripts that take the keys away are %q; want %q", scripts[3:], gone)
 	}
 	if !strings.HasPrefix(dnsKey, "State:/Network/Service/") || !strings.HasSuffix(dnsKey, "/DNS") {
 		t.Errorf("the key of the DNS servers is %q", dnsKey)
 	}
 	// What scutil says is an error when it is not that the key is not there.
 	runToolScript = func(string, string) (string, error) { return "not permitted\n", nil }
-	if err := setDNS(nil); err == nil || !strings.Contains(err.Error(), "not permitted") {
+	if err := setDNS("", netip.Addr{}, nil); err == nil || !strings.Contains(err.Error(), "not permitted") {
 		t.Errorf("scutil says what went wrong: %v, want its words in the error", err)
 	}
-	if err := setDNS(v4); err == nil || !strings.Contains(err.Error(), "not permitted") {
+	if err := setDNS("utun9", a.address4, v4); err == nil || !strings.Contains(err.Error(), "not permitted") {
 		t.Errorf("scutil says what went wrong as it sets: %v, want its words in the error", err)
 	}
 }

@@ -217,6 +217,20 @@ The runs by hand on 22 December 2026 found three more:
   keeps the signature of a file that runs, and `cp` writes into that
   file. The manual takes the old files away first now.
 
+A restart with the capture and the kill switch on, on 23 December 2026,
+found one more:
+
+- **On an open Wi-Fi the machine had no names.** macOS looks for a page to
+  sign in at when it joins an open network that it has not checked lately,
+  and the card may not be the first network until that ends (its rank is
+  "Never"). The lock stops that look, so it never ended, and macOS looks no
+  name up while no network may be the first. The adapter is a service of
+  the network with an address of IPv4 now, at the rank "Last", for as long
+  as it has DNS servers: a card that may be the first stays before it, and
+  when none may, the names are looked up through the adapter. The rules of
+  the lock are as they were. A Wi-Fi that does want a sign-in needs the
+  capture and the kill switch off until that is done.
+
 The same run of the CI found two things in the files of the window that
 both systems share, and both are fixed (297cbd2): on windows/386 the
 title of the box was in a file that is not built there, and on the runner

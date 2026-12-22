@@ -55,8 +55,9 @@ import (
 // manager_darwin.go in Tailscale does the same): the key below holds
 // them, and resolver #1 of "scutil --dns" is made from it. They are
 // reached by the routes of the adapter. The key is taken away at Reset
-// and when the adapter has no servers: it is the one thing that outlives
-// the adapter.
+// and when the adapter has no servers. With them the adapter is a service
+// of the network with an address of IPv4 (setSystemDNS says why). These
+// keys are the one thing that outlives the adapter.
 
 const (
 	ifconfigTool = "/sbin/ifconfig"
@@ -125,7 +126,7 @@ func reset(dev tun.Device, _ Config) error {
 		}
 	}
 	forgetRoutes(dev)
-	if err := setDNS(nil); err != nil {
+	if err := setDNS("", netip.Addr{}, nil); err != nil {
 		errs = append(errs, fmt.Errorf("taking the DNS servers off: %w", err))
 	}
 	return errors.Join(errs...)
@@ -196,6 +197,8 @@ type darwinAdapter struct {
 	// dns holds the servers of each family as they were asked for: one
 	// key of the dynamic store holds them all.
 	dns [2][]netip.Addr
+	// address4 is the address of IPv4 the adapter was given, if any.
+	address4 netip.Addr
 }
 
 // SetInterface sets the MTU and brings the adapter up. preferred, which on
@@ -210,7 +213,7 @@ func (a darwinAdapter) SetInterface(ipv4 bool, mtu uint32, preferred bool) error
 
 // SetAddress gives the adapter its address, as on a point-to-point link
 // whose other end is itself.
-func (a darwinAdapter) SetAddress(ipv4 bool, address netip.Prefix) error {
+func (a *darwinAdapter) SetAddress(ipv4 bool, address netip.Prefix) error {
 	kind := "inet6"
 	if ipv4 {
 		kind = "inet"
@@ -218,6 +221,9 @@ func (a darwinAdapter) SetAddress(ipv4 bool, address netip.Prefix) error {
 	if _, err := runTool(ifconfigTool, a.name, kind, address.String(),
 		address.Addr().String()); err != nil {
 		return fmt.Errorf("setting the address %s: %w", address.Addr(), err)
+	}
+	if ipv4 {
+		a.address4 = address.Addr()
 	}
 	return nil
 }
@@ -258,7 +264,7 @@ func (a *darwinAdapter) SetDNS(ipv4 bool, servers []netip.Addr) error {
 		family = 0
 	}
 	a.dns[family] = servers
-	if err := setDNS(slices.Concat(a.dns[0], a.dns[1])); err != nil {
+	if err := setDNS(a.name, a.address4, slices.Concat(a.dns[0], a.dns[1])); err != nil {
 		return fmt.Errorf("setting the DNS servers of the adapter: %w", err)
 	}
 	return nil
@@ -410,26 +416,55 @@ func forgetRoutes(dev tun.Device) {
 // uuidgen.
 const dnsService = "B3F0F906-F74D-40F2-B4A0-58E48A17D229"
 
-// dnsKey is where the DNS servers of the adapter are in the dynamic store.
-var dnsKey = "State:/Network/Service/" + dnsService + "/DNS"
+// serviceKey is that service in the dynamic store. Under it are its DNS
+// servers (dnsKey) and its address of IPv4 (ipv4Key); the key itself says
+// its rank.
+const serviceKey = "State:/Network/Service/" + dnsService
 
-// setDNS makes servers the default resolver of the machine, or takes the
-// one of the adapter away with none.
+const (
+	dnsKey  = serviceKey + "/DNS"
+	ipv4Key = serviceKey + "/IPv4"
+)
+
+// setDNS makes servers the default resolver of the machine, by the adapter
+// name with address, or takes what is of the adapter away with none.
 var setDNS = setSystemDNS
 
 // setSystemDNS is setDNS, with scutil.
-func setSystemDNS(servers []netip.Addr) error {
+//
+// The servers alone are not enough. macOS looks a name up only when a
+// service with a way out may be the first of the machine (configd,
+// dns-configuration.c, add_dns_resolver_flags). On an open Wi-Fi it has not
+// seen lately it first looks for a page to sign in at, and until that ends
+// the card may not be the first: its rank is "Never". The network lock
+// stops that look, which is not of tuntap, so it never ends, and the
+// machine had no names (a restart with the kill switch on, 23 December
+// 2026). So the adapter is a service with a way out too:
+//
+//   - its router is its own address, with no mask: a default route on the
+//     interface itself. Without a router macOS does not count it;
+//   - its rank is "Last": a card that may be the first is before it, and
+//     nothing changes. When none may, the adapter is the first, and the
+//     default route of the card stays, for sockets bound to the card: by
+//     it tuntap sends on (bound_darwin.go).
+//
+// An adapter with no address of IPv4 has the servers alone.
+func setSystemDNS(name string, address netip.Addr, servers []netip.Addr) error {
 	if len(servers) == 0 {
-		out, err := runToolScript(scutilTool, "remove "+dnsKey+"\nquit\n")
-		if err != nil {
-			return err
-		}
-		if text := strings.TrimSpace(out); text != "" && text != "No such key" {
-			return fmt.Errorf("%s said: %s", scutilTool, text)
-		}
-		return nil
+		return removeKeys(dnsKey, ipv4Key, serviceKey)
 	}
 	var script strings.Builder
+	if address.Is4() {
+		// The rank comes first: the address is never there without it.
+		script.WriteString("d.init\n")
+		script.WriteString("d.add PrimaryRank Last\n")
+		script.WriteString("set " + serviceKey + "\n")
+		script.WriteString("d.init\n")
+		script.WriteString("d.add Addresses * " + address.String() + "\n")
+		script.WriteString("d.add InterfaceName " + name + "\n")
+		script.WriteString("d.add Router " + address.String() + "\n")
+		script.WriteString("set " + ipv4Key + "\n")
+	}
 	script.WriteString("d.init\n")
 	// The order says how soon the resolver is asked: the lowest is the
 	// first. An empty entry in the list of the domains makes it a
@@ -448,6 +483,21 @@ func setSystemDNS(servers []netip.Addr) error {
 		return fmt.Errorf("%s said: %s", scutilTool, text)
 	}
 	return nil
+}
+
+// removeKeys takes keys out of the dynamic store. One that is not there is
+// no error, and one that cannot be taken away does not keep the others.
+func removeKeys(keys ...string) error {
+	var errs []error
+	for _, key := range keys {
+		out, err := runToolScript(scutilTool, "remove "+key+"\nquit\n")
+		if err != nil {
+			errs = append(errs, err)
+		} else if text := strings.TrimSpace(out); text != "" && text != "No such key" {
+			errs = append(errs, fmt.Errorf("%s said: %s", scutilTool, text))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // runToolScript runs scutil in its interactive mode, with script as its
