@@ -265,8 +265,8 @@ Ran:
   eighth, on the code of the window: eight, and one stepped aside as
   meant. The ninth, on 23 December 2026: nine of nine.
 - The runs by hand as root, on 22 and 23 December 2026, on one Mac: the
-  "done when" lists of M1, M3, M4, M6 and M-Fixing; the window, by the
-  owner; a restart with the capture and the kill switch on; and
+  "done when" lists of M1, M3, M4, M6 and M-Fixing; a restart with the
+  capture and the kill switch on; and
   `tuntap uninstall`, after which nothing was left but the two folders it
   names.
 - The CI of the pull request, on runners of macOS, of Windows and of
@@ -281,7 +281,9 @@ Ran:
   and ends.
 
 Less than was asked: that nothing leaves around tuntap was looked at on
-the card of the Mac itself, and not from outside the machine. Not run: the
+the card of the Mac itself, and not from outside the machine. The owner
+used the window as root with the service and saw no fault, but which points
+of the list of M5 were gone through was not written down. Not run: the
 Intel build, R7 and S7.
 
 ## 6. What is not made
