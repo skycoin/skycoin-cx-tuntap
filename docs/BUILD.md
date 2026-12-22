@@ -1639,7 +1639,7 @@ the run: it is root's, empty, and does no harm.
   and a program of the machine connects to that address; the DNS servers
   the machine is to ask (`scutil --dns`) are what they were. After
   "down" the utun and its routes are gone.
-  Under capture, both halves of everything are on the adapter, the lock
+  Under capture, the routes to everything are on the adapter, the lock
   is on, and the DNS servers of the adapter are the first resolvers of
   the machine: a connection of root comes to tuntap and is refused while
   the lists name it not, and goes on when they allow it; "conns" shows

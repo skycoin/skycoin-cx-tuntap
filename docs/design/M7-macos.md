@@ -149,12 +149,13 @@ compiler takes the way out.
 
 ## 3. What the runs as root found
 
-The tests that need root ran seven times on a Mac with Apple Silicon
+The tests that need root ran nine times on a Mac with Apple Silicon
 (macOS 27.2.1), by the owner, for sudo asks for a password where this was
 coded. The seventh passed nine of nine. The eighth ran on the code of
 the window: eight passed, and one stepped aside, for the account
 `_tuntap-cx` was on the machine and the test takes no account away that
-is there. What the others found is in the
+is there. The ninth, on 23 December 2026, on the code with every fix below
+and after `tuntap uninstall`, passed nine of nine. What the others found is in the
 code, and in the commits:
 
 - **The adapter keeps the family of the packet before it.** The stack
@@ -262,7 +263,12 @@ Ran:
   macOS host the tests of the window with the tag `purego`.
 - The tests that need root: the seventh run, nine of nine, and the
   eighth, on the code of the window: eight, and one stepped aside as
-  meant.
+  meant. The ninth, on 23 December 2026: nine of nine.
+- The runs by hand as root, on 22 and 23 December 2026, on one Mac: the
+  "done when" lists of M1, M3, M4, M6 and M-Fixing; the window, by the
+  owner; a restart with the capture and the kill switch on; and
+  `tuntap uninstall`, after which nothing was left but the two folders it
+  names.
 - The CI of the pull request, on runners of macOS, of Windows and of
   Linux, after the three fixes: the tests of the window ran on Windows.
 - The proof of the offline build at the end of M7: darwin/arm64,
@@ -274,9 +280,8 @@ Ran:
   the tray shows the flyout and hides it; without root the program says so
   and ends.
 
-Not run, for sudo asks for a password: the window as root with the
-service, and the "done when" lists of M1 to M6 and M-Fixing by hand. Both
-are in `docs/steps.txt`, under M7, for the owner. Not run either: the
+Less than was asked: that nothing leaves around tuntap was looked at on
+the card of the Mac itself, and not from outside the machine. Not run: the
 Intel build, R7 and S7.
 
 ## 6. What is not made
