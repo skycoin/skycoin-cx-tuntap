@@ -219,8 +219,13 @@ func install(stdout, stderr io.Writer) int {
 }
 
 // failed prints err and returns the exit code of an error. It says what to
-// do for the errors that every administrator meets once.
+// do for the errors that every administrator meets once. With no error it
+// says nothing and returns 0: a server that was asked to stop ended well,
+// and launchd starts one that ended with another code again.
 func failed(stderr io.Writer, err error) int {
+	if err == nil {
+		return 0
+	}
 	fmt.Fprintf(stderr, "%s: %v\n", name, err)
 	// For an error of the rights the error says what to do; the others
 	// that every administrator meets once are said by the system
