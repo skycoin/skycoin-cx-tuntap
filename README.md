@@ -238,8 +238,12 @@ the example programs.
 can change, and `install` wants them in one place:
 
     sudo mkdir -p /Library/PrivilegedHelperTools/tuntap
+    sudo rm -f /Library/PrivilegedHelperTools/tuntap/tuntap /Library/PrivilegedHelperTools/tuntap/cx
     sudo cp -R out/darwin_arm64/. /Library/PrivilegedHelperTools/tuntap/
     sudo /Library/PrivilegedHelperTools/tuntap/tuntap install
+
+The second line is for an update: macOS kills a program whose file was
+written over while it ran, so the old files go first.
 
 This makes the service `com.skycoin.tuntap` in launchd, and starts it:
 it runs as root, at every boot. It makes the account `_tuntap-cx` that

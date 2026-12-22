@@ -1334,8 +1334,11 @@ What differs from Windows:
 - **The address, the routes, the MTU and the DNS servers are set with
   the tools of the system:** `ifconfig`, `route` and `scutil`, as
   Tailscale does it. A route that has a bit to add is made as its two
-  halves, one bit more: a route to everything is `0.0.0.0/1` and
-  `128.0.0.0/1`, and it is so in the table of routes. The table of
+  halves, one bit more. A route to everything is made as `1.0.0.0/8`,
+  `2.0.0.0/7`, `4.0.0.0/6` and so on to `128.0.0.0/1`, and it is so in
+  the table of routes: macOS takes a route that begins at `0.0.0.0` for
+  the default route, and tuntap's own sockets then have no way out by
+  the card. For IPv6 it is `1::/16` to `8000::/1`. The table of
   macOS has room for one route to a network, and a socket that names no
   interface goes by the route of the primary interface unless a longer
   one is there: the halves win by their length.
@@ -1376,8 +1379,17 @@ build").
 3. In a terminal:
 
        sudo mkdir -p /Library/PrivilegedHelperTools/tuntap
+       sudo rm -f /Library/PrivilegedHelperTools/tuntap/tuntap /Library/PrivilegedHelperTools/tuntap/cx
        sudo cp -R out/darwin_arm64/. /Library/PrivilegedHelperTools/tuntap/
        sudo /Library/PrivilegedHelperTools/tuntap/tuntap install
+
+   The second line is for an update, and does no harm the first time.
+   `cp` writes into the file that is there, and macOS remembers the
+   signature of a program that runs: written over, every start of it is
+   killed ("Killed: 9", and `OS_REASON_CODESIGNING` in `launchctl
+   print`), although `codesign -v` finds nothing wrong with the file.
+   A new file in its place is not. When it happened, the same four lines
+   put it right.
 
    `install` does these things, in this order:
 

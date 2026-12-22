@@ -196,6 +196,27 @@ code, and in the commits:
   tree (138eb21). A test has a helper that accepts late: on the old code
   it fails as the runner did.
 
+The runs by hand on 22 December 2026 found three more:
+
+- **Under capture nothing reached the internet.** The route to everything
+  was made as `0.0.0.0/1` and `128.0.0.0/1`. macOS takes a route that
+  begins at `0.0.0.0` for the default route (it got the flag `g` in
+  `netstat -rn`), so the adapter became the primary interface, and the
+  sockets of tuntap that are bound to the card got "network is
+  unreachable". It is made as `1.0.0.0/8`, `2.0.0.0/7` and so on to
+  `128.0.0.0/1` now. The test that needs root had only logged that the
+  internet did not answer; it asks for the way out of tuntap's own
+  sockets now.
+
+- **A stop that was asked for ended with the code 1.** `failed` of the
+  server gave 1 for no error too, so launchd took each stop for a crash
+  and started the service again: `launchctl stop` did not stop it. No
+  error is the code 0 now, and a test holds it.
+- **A program that is written over while it runs is killed at its next
+  start.** The manual said to copy a new build over the old one. macOS
+  keeps the signature of a file that runs, and `cp` writes into that
+  file. The manual takes the old files away first now.
+
 The same run of the CI found two things in the files of the window that
 both systems share, and both are fixed (297cbd2): on windows/386 the
 title of the box was in a file that is not built there, and on the runner
