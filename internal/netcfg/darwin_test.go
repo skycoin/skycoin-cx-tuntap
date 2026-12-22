@@ -90,7 +90,8 @@ func adapterForTest(t *testing.T) *darwinAdapter {
 
 // TestTheAdapterIsAskedForInTheOrderTheSystemTakesIt: the address, then
 // the routes (a route is made through an address), then the MTU, and the
-// DNS servers at the end. A route to everything is made as its two halves.
+// DNS servers at the end. A route to everything is made without one that
+// begins at 0.0.0.0, which macOS takes for the default route.
 func TestTheAdapterIsAskedForInTheOrderTheSystemTakesIt(t *testing.T) {
 	tools := &fakeTools{}
 	tools.use(t)
@@ -108,7 +109,13 @@ func TestTheAdapterIsAskedForInTheOrderTheSystemTakesIt(t *testing.T) {
 		"/sbin/ifconfig utun9 inet 10.10.0.2/32 10.10.0.2",
 		"/sbin/route -q -n add -inet 10.10.0.0/25 -iface utun9",
 		"/sbin/route -q -n add -inet 10.10.0.128/25 -iface utun9",
-		"/sbin/route -q -n add -inet 0.0.0.0/1 -iface utun9",
+		"/sbin/route -q -n add -inet 1.0.0.0/8 -iface utun9",
+		"/sbin/route -q -n add -inet 2.0.0.0/7 -iface utun9",
+		"/sbin/route -q -n add -inet 4.0.0.0/6 -iface utun9",
+		"/sbin/route -q -n add -inet 8.0.0.0/5 -iface utun9",
+		"/sbin/route -q -n add -inet 16.0.0.0/4 -iface utun9",
+		"/sbin/route -q -n add -inet 32.0.0.0/3 -iface utun9",
+		"/sbin/route -q -n add -inet 64.0.0.0/2 -iface utun9",
 		"/sbin/route -q -n add -inet 128.0.0.0/1 -iface utun9",
 		"/sbin/ifconfig utun9 mtu 1420 up",
 		"/usr/sbin/scutil (a script)",
@@ -126,7 +133,13 @@ func TestTheAdapterIsAskedForInTheOrderTheSystemTakesIt(t *testing.T) {
 	want = []string{
 		"/sbin/route -q -n delete -inet 10.10.0.0/25 -iface utun9",
 		"/sbin/route -q -n delete -inet 10.10.0.128/25 -iface utun9",
-		"/sbin/route -q -n delete -inet 0.0.0.0/1 -iface utun9",
+		"/sbin/route -q -n delete -inet 1.0.0.0/8 -iface utun9",
+		"/sbin/route -q -n delete -inet 2.0.0.0/7 -iface utun9",
+		"/sbin/route -q -n delete -inet 4.0.0.0/6 -iface utun9",
+		"/sbin/route -q -n delete -inet 8.0.0.0/5 -iface utun9",
+		"/sbin/route -q -n delete -inet 16.0.0.0/4 -iface utun9",
+		"/sbin/route -q -n delete -inet 32.0.0.0/3 -iface utun9",
+		"/sbin/route -q -n delete -inet 64.0.0.0/2 -iface utun9",
 		"/sbin/route -q -n delete -inet 128.0.0.0/1 -iface utun9",
 		"/sbin/route -q -n add -inet 10.10.0.0/25 -iface utun9",
 		"/sbin/route -q -n add -inet 10.10.0.128/25 -iface utun9",
@@ -162,12 +175,32 @@ func TestTheAdapterIsAskedForInTheOrderTheSystemTakesIt(t *testing.T) {
 		"/sbin/route -q -n delete -inet 10.10.0.128/25 -iface utun9",
 		"/sbin/route -q -n add -inet 10.10.0.0/25 -iface utun9",
 		"/sbin/route -q -n add -inet 10.10.0.128/25 -iface utun9",
-		"/sbin/route -q -n add -inet 0.0.0.0/1 -iface utun9",
+		"/sbin/route -q -n add -inet 1.0.0.0/8 -iface utun9",
+		"/sbin/route -q -n add -inet 2.0.0.0/7 -iface utun9",
+		"/sbin/route -q -n add -inet 4.0.0.0/6 -iface utun9",
+		"/sbin/route -q -n add -inet 8.0.0.0/5 -iface utun9",
+		"/sbin/route -q -n add -inet 16.0.0.0/4 -iface utun9",
+		"/sbin/route -q -n add -inet 32.0.0.0/3 -iface utun9",
+		"/sbin/route -q -n add -inet 64.0.0.0/2 -iface utun9",
 		"/sbin/route -q -n add -inet 128.0.0.0/1 -iface utun9",
 		"/sbin/ifconfig utun9 mtu 1420 up",
 		"/usr/sbin/scutil (a script)",
 		"/sbin/ifconfig utun9 inet6 fd00::2/128 fd00::2",
-		"/sbin/route -q -n add -inet6 ::/1 -iface utun9",
+		"/sbin/route -q -n add -inet6 1::/16 -iface utun9",
+		"/sbin/route -q -n add -inet6 2::/15 -iface utun9",
+		"/sbin/route -q -n add -inet6 4::/14 -iface utun9",
+		"/sbin/route -q -n add -inet6 8::/13 -iface utun9",
+		"/sbin/route -q -n add -inet6 10::/12 -iface utun9",
+		"/sbin/route -q -n add -inet6 20::/11 -iface utun9",
+		"/sbin/route -q -n add -inet6 40::/10 -iface utun9",
+		"/sbin/route -q -n add -inet6 80::/9 -iface utun9",
+		"/sbin/route -q -n add -inet6 100::/8 -iface utun9",
+		"/sbin/route -q -n add -inet6 200::/7 -iface utun9",
+		"/sbin/route -q -n add -inet6 400::/6 -iface utun9",
+		"/sbin/route -q -n add -inet6 800::/5 -iface utun9",
+		"/sbin/route -q -n add -inet6 1000::/4 -iface utun9",
+		"/sbin/route -q -n add -inet6 2000::/3 -iface utun9",
+		"/sbin/route -q -n add -inet6 4000::/2 -iface utun9",
 		"/sbin/route -q -n add -inet6 8000::/1 -iface utun9",
 		"/sbin/ifconfig utun9 mtu 1420 up",
 		"/usr/sbin/scutil (a script)",
@@ -181,8 +214,8 @@ func TestTheAdapterIsAskedForInTheOrderTheSystemTakesIt(t *testing.T) {
 	if err := a.SetRoutes(true, []netip.Prefix{netip.MustParsePrefix("10.9.9.9/32")}); err != nil {
 		t.Fatalf("SetRoutes of one address: %v", err)
 	}
-	if got := tools.asked(); len(got) != 5 || got[4] != "/sbin/route -q -n add -inet 10.9.9.9/32 -iface utun9" {
-		t.Errorf("a route to one address is asked for as: %v; want the four of IPv4 taken off, and it added as it is", got)
+	if got := tools.asked(); len(got) != 11 || got[10] != "/sbin/route -q -n add -inet 10.9.9.9/32 -iface utun9" {
+		t.Errorf("a route to one address is asked for as: %v; want the ten of IPv4 taken off, and it added as it is", got)
 	}
 }
 
@@ -631,15 +664,15 @@ func maskKernel(bits int, v4 bool, full bool) []byte {
 
 // TestARouteIsMadeAsItsHalves: a route that has a bit to add is made as
 // two halves, one bit more, so that it wins by its length from what the
-// card has: from the default route for 0.0.0.0/0, and from the network
-// the card is in. A route to one address has no bit to add.
+// card has: from the network the card is in. A route to everything is
+// made of the networks that leave out the one at 0.0.0.0 (or at ::). A route to one address has no bit to add.
 func TestARouteIsMadeAsItsHalves(t *testing.T) {
 	for _, c := range []struct {
 		route string
 		want  []string
 	}{
-		{"0.0.0.0/0", []string{"0.0.0.0/1", "128.0.0.0/1"}},
-		{"::/0", []string{"::/1", "8000::/1"}},
+		{"0.0.0.0/0", []string{"1.0.0.0/8", "2.0.0.0/7", "4.0.0.0/6", "8.0.0.0/5", "16.0.0.0/4", "32.0.0.0/3", "64.0.0.0/2", "128.0.0.0/1"}},
+		{"::/0", []string{"1::/16", "2::/15", "4::/14", "8::/13", "10::/12", "20::/11", "40::/10", "80::/9", "100::/8", "200::/7", "400::/6", "800::/5", "1000::/4", "2000::/3", "4000::/2", "8000::/1"}},
 		{"192.168.1.0/24", []string{"192.168.1.0/25", "192.168.1.128/25"}},
 		{"2001:db8:abcd:1234::/64", []string{"2001:db8:abcd:1234::/65", "2001:db8:abcd:1234:8000::/65"}},
 		{"0.0.0.0/8", []string{"0.0.0.0/9", "0.128.0.0/9"}},

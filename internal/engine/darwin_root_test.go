@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/device"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/lock"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/netcfg"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/roottest"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
@@ -87,18 +89,20 @@ func wayTo(t *testing.T, address string) string {
 	return ""
 }
 
-// halfRoutes says how many routes to a half of everything (a network of
-// one bit) the table has that name the adapter. They are what capture
-// puts on: 0.0.0.0/1 and 128.0.0.0/1, as netstat writes them, "0/1" and
-// "128.0/1".
-func halfRoutes(t *testing.T, adapter string) int {
+// everything4 is what capture puts on the adapter for IPv4, as netstat
+// writes it: 1.0.0.0/8, 2.0.0.0/7 and so on to 128.0.0.0/1.
+var everything4 = []string{"1", "2/7", "4/6", "8/5", "16/4", "32/3", "64/2", "128.0/1"}
+
+// routesToEverything says how many of everything4 the table has that
+// name the adapter.
+func routesToEverything(t *testing.T, adapter string) int {
 	t.Helper()
 	table := roottest.Tool("/usr/sbin/netstat", "-rn", "-f", "inet")
 	table.Ran(t, "the table of the routes")
 	n := 0
 	for line := range strings.Lines(table.Out) {
 		fields := strings.Fields(line)
-		if len(fields) < 4 || fields[0] == "default" || !strings.HasSuffix(fields[0], "/1") {
+		if len(fields) < 4 || !slices.Contains(everything4, fields[0]) {
 			continue
 		}
 		if slices.Contains(fields[1:], adapter) {
@@ -186,10 +190,10 @@ func TestTheAdapterComesUpAndGoesDownAsRoot(t *testing.T) {
 			t.Errorf("the way to %s is %q; want %s, the adapter", address, way, name)
 		}
 	}
-	// And nothing else does: no route to a half of everything is on the
+	// And nothing else does: no route to everything is on the
 	// adapter, as capture is off.
-	if n := halfRoutes(t, name); n != 0 {
-		t.Errorf("%d routes to a half of everything are on the adapter, and capture is off", n)
+	if n := routesToEverything(t, name); n != 0 {
+		t.Errorf("%d routes to everything are on the adapter, and capture is off", n)
 	}
 	// The address of the machine on the adapter answers, as on Windows,
 	// where the kernel loops a packet to it back. On macOS the packet comes
@@ -310,6 +314,19 @@ func TestCaptureAndTheLockGoOnAndOffAsRoot(t *testing.T) {
 	if err != nil || !strings.HasPrefix(name, "utun") {
 		t.Fatalf("the adapter is named %q, %v; want a utun", name, err)
 	}
+	// The way out of tuntap's own sockets, which are bound to the card: a
+	// socket of UDP is connected, and nothing is sent.
+	bound := netcfg.NewBound(netcfg.TunnelID(e.device()))
+	defer bound.Close()
+	wayOut := func() (string, error) {
+		conn, err := bound.Dial(ctx, "udp4", netip.MustParseAddrPort("1.1.1.1:53"))
+		if err != nil {
+			return "", err
+		}
+		defer conn.Close()
+		return conn.LocalAddr().(*net.UDPAddr).IP.String(), nil
+	}
+	card, cardErr := wayOut()
 	if err := e.Capture(ctx, true); err != nil {
 		t.Fatalf("capture on: %v", err)
 	}
@@ -317,15 +334,20 @@ func TestCaptureAndTheLockGoOnAndOffAsRoot(t *testing.T) {
 	if !st.Capture || len(st.Routes) < 2 {
 		t.Errorf("after capture on the status is %+v; want capture, with the routes to everything", st)
 	}
-	// Both halves of everything: what goes to an address of either comes
-	// out of the adapter now.
-	if n := halfRoutes(t, name); n != 2 {
-		t.Errorf("%d routes to a half of everything are on the adapter; want two, 0/1 and 128.0/1", n)
+	// What goes to an address of the internet comes out of the adapter now.
+	if n := routesToEverything(t, name); n != len(everything4) {
+		t.Errorf("%d of the routes to everything are on the adapter; want %v", n, everything4)
 	}
 	for _, address := range []string{"1.1.1.1", "193.0.0.1"} {
 		if way := wayTo(t, address); way != name {
 			t.Errorf("under capture the way to %s is %q; want %s, the adapter", address, way, name)
 		}
+	}
+	// tuntap itself still has its way out by the card, as before.
+	if cardErr != nil {
+		t.Logf("the machine has no way to the internet (%v): that tuntap keeps it is not tested", cardErr)
+	} else if now, err := wayOut(); err != nil || now != card {
+		t.Errorf("under capture a socket of tuntap goes out from %q, %v; want %s, the card", now, err, card)
 	}
 	what, err := (lock.Locker{}).State()
 	if err != nil || !what.On || !what.AsMade {
@@ -395,8 +417,8 @@ func TestCaptureAndTheLockGoOnAndOffAsRoot(t *testing.T) {
 	if st := e.Status(); st.Capture {
 		t.Errorf("after capture off the status is %+v; want no capture", st)
 	}
-	if n := halfRoutes(t, name); n != 0 {
-		t.Errorf("%d routes to a half of everything are still on the adapter after capture off", n)
+	if n := routesToEverything(t, name); n != 0 {
+		t.Errorf("%d routes to everything are still on the adapter after capture off", n)
 	}
 	if what, err := (lock.Locker{}).State(); err != nil || what.On {
 		t.Errorf("the lock is %+v, %v; want off", what, err)

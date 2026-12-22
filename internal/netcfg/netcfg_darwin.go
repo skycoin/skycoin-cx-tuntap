@@ -34,8 +34,8 @@ import (
 //	route -q -n add -inet 10.10.0.0/24 -iface utunN
 //
 // Every route that has a bit to add is made as its two halves, one bit
-// more: 0.0.0.0/1 and 128.0.0.0/1 for a route to everything, ::/1 and
-// 8000::/1 for the one of IPv6. The table of macOS has room for one route
+// more, and a route to everything as the networks that make it up without
+// one that begins at 0.0.0.0 or at :: (halves says why). The table of macOS has room for one route
 // to a network, and the card has the default route and the network it is
 // in. And a socket that names no interface goes by the route of the
 // machine's primary interface, unless a longer route is there (bsd/net/
@@ -305,12 +305,39 @@ func familyFlag(addr netip.Addr) string {
 // route to one address. They win by their length from what the card has
 // (see the top of this file). The local networks use them too
 // (localnets_darwin.go).
+//
+// A route to everything is made as 1.0.0.0/8, 2.0.0.0/7, 4.0.0.0/6 and so
+// on to 128.0.0.0/1, and not as 0.0.0.0/1 and 128.0.0.0/1. macOS takes a
+// route whose network begins at 0.0.0.0 for the default route, whatever
+// its length is: the adapter became the primary interface of the machine,
+// and a socket of tuntap that is bound to the card found no route any more
+// ("network is unreachable", seen on 22 December 2026). What is left out,
+// 0.0.0.0/8 and ::/16, has no address of the internet in it.
 func halves(route netip.Prefix) []netip.Prefix {
+	if last := firstNetwork(route.Addr()); route.Addr().IsUnspecified() && route.Bits() < last {
+		var out []netip.Prefix
+		for rest := route; rest.Bits() < last; {
+			first, second, _ := split(rest)
+			out = append(out, second)
+			rest = first
+		}
+		slices.Reverse(out) // the lowest address first
+		return out
+	}
 	first, second, ok := split(route)
 	if !ok {
 		return []netip.Prefix{route}
 	}
 	return []netip.Prefix{first, second}
+}
+
+// firstNetwork is the length of the network at the address of all zeroes
+// that a route to everything leaves out (halves).
+func firstNetwork(addr netip.Addr) int {
+	if addr.Is4() {
+		return 8
+	}
+	return 16
 }
 
 // split divides prefix into its two halves of one bit more. ok is false
