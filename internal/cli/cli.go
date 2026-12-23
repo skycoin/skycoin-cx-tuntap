@@ -52,6 +52,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -417,6 +418,18 @@ const (
 	captureLeaves = "What the lists let through leaves by the network card."
 )
 
+// routedDNS are the DNS servers that have a route of one address, as
+// "capture off" makes it (state.Config.RoutedDNS).
+func routedDNS(st api.Status) []string {
+	var servers []string
+	for _, server := range st.DNS {
+		if slices.Contains(st.Routes, server+"/32") || slices.Contains(st.Routes, server+"/128") {
+			servers = append(servers, server)
+		}
+	}
+	return servers
+}
+
 // captureCommand is the command "capture", with the words after it.
 // Without them it says whether the traffic of the machine is captured;
 // "on" and "off" turn that. It returns what the command asks of the
@@ -456,6 +469,12 @@ func captureCommand(rest []string, stderr io.Writer) func(*api.Client, context.C
 				}
 			} else {
 				said = captureIsOff
+				if servers := routedDNS(st); len(servers) > 0 {
+					said += " The DNS servers of config.json (" + strings.Join(servers, ", ") +
+						") are still asked through the adapter, and the lists say whether they " +
+						"are reached: each has a route of its own now. \"tuntap capture on\" takes " +
+						"those routes out again."
+				}
 				if st.Lock {
 					said += " The network lock is still on: \"tuntap capture off\" " +
 						"says what went wrong with taking it off."
@@ -909,7 +928,7 @@ func Usage(w io.Writer) {
   version               print the version
   service start         start the service, when it does not run
   sign-in [on|off]      say whether tuntap opens at sign-in, or turn that
-                        on or off
+                        on or off. On macOS it never does
   kill-switch [on|off]  say whether the kill switch is on, or turn it on
                         or off. On, nothing leaves this machine when the
                         capture ends by itself, until it is on again
@@ -922,7 +941,9 @@ func Usage(w io.Writer) {
                         from outside while it is on, so a session from
                         another machine ends there. With the default
                         "deny", no rule and no instance that decides,
-                        nothing leaves
+                        nothing leaves. Off, a DNS server of config.json
+                        that no other route reaches gets a route of its
+                        own, until the capture is on again
 
 The deny list is asked first, and then the allow list. A connection that
 neither names is for the CX program that decides, when one runs (cx add

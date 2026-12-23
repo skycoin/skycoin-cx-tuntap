@@ -53,7 +53,7 @@ func TestOpenFolderAsksOpenForTheFolderAndSaysWhenItCannot(t *testing.T) {
 func TestConfigJSONIsNotOpenedFromTheWindowOnMac(t *testing.T) {
 	err := openConfig()
 	file := ConfigFile()
-	if err == nil || !strings.Contains(err.Error(), file) || !strings.Contains(err.Error(), "sudo nano "+file) {
+	if err == nil || !strings.Contains(err.Error(), file) || !strings.Contains(err.Error(), "sudo nano '"+file+"'") {
 		t.Errorf("openConfig gave %v, want that it says the window cannot open %s, and how to edit it",
 			err, file)
 	}

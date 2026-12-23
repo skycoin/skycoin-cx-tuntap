@@ -64,7 +64,7 @@ func openFolder(folder string) error {
 func openConfig() error {
 	file := ConfigFile()
 	return fmt.Errorf("%s cannot be opened from the window on macOS. The file is root's, and only root can "+
-		"save it: edit it in a terminal with the rights of an administrator, as \"sudo nano %s\"", file, file)
+		"save it: edit it in a terminal with the rights of an administrator, as \"sudo nano '%s'\"", file, file)
 }
 
 // signInInstalled is SignInInstalled on macOS (ErrNoSignIn).

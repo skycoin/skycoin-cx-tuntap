@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -144,6 +143,9 @@ var (
 	// deleteTheAccount takes it away (cxaccount_darwin.go).
 	makeTheAccount   = func() error { _, err := ensureCXUser(); return err }
 	deleteTheAccount = deleteCXUser
+	// makeTheGroup and deleteTheGroup do so with the group of the service.
+	makeTheGroup   = func() error { _, err := ensureOwnGroup(); return err }
+	deleteTheGroup = deleteOwnGroup
 )
 
 func install(opts InstallOptions) (err error) {
@@ -197,6 +199,9 @@ func install(opts InstallOptions) (err error) {
 	// makes it when it is not there, but it is a thing of the machine, and
 	// the administrator is to learn now that it could not be made.
 	if err := makeTheAccount(); err != nil {
+		return err
+	}
+	if err := makeTheGroup(); err != nil {
 		return err
 	}
 
@@ -619,39 +624,45 @@ func uninstall() (err error) {
 	if err := bootout(); err != nil {
 		return fmt.Errorf("the service did not stop: %w", err)
 	}
+	// The service does not run any more. From here on each step is made
+	// although another failed: what can go goes, and what stays is said.
+	var errs []error
+	step := func(what string, err error) {
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", what, err))
+		}
+	}
 	if err := os.Remove(plistFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("removing %s: %w", plistFile(), err)
+		step("removing "+plistFile(), err)
 	}
+	done, err := waitForGuard()
+	step("the guard", err)
 
-	// The rules go with the service, and first of what is left. The ones
-	// of the network lock that stay (the kill switch on) (M6): no rule of
-	// ours is left in the system. There is no rule of a firewall on macOS,
-	// and no event log.
-	if _, err := disableLock(); err != nil {
-		return fmt.Errorf("the service is gone, but the rules of the network "+
-			"lock could not all be taken off: %w", err)
-	}
+	// The rules go first of what is left, also those of the network lock
+	// that stay (the kill switch on) (M6). There is no rule of a firewall
+	// on macOS, and no event log.
+	_, err = disableLock()
+	step("the rules of the network lock could not all be taken off", err)
 	// And the anchor of the lock goes out of pf with them (package lock).
-	if err := uninstallLock(); err != nil {
-		return fmt.Errorf("the service is gone, but the network lock could "+
-			"not be taken out of pf: %w", err)
-	}
-	// The account of the CX processes goes with the service. Its processes
-	// ended with it.
-	if err := deleteTheAccount(); err != nil {
-		return fmt.Errorf("the service is gone, but the account of the CX "+
-			"processes could not be taken away: %w", err)
-	}
+	step("the network lock could not be taken out of pf", uninstallLock())
+	step("the DNS servers of the adapter could not be taken off", takeDNSAway())
+	// The account of the CX processes goes, after its processes, and the
+	// group of the service.
+	step("the CX processes that a service before left could not be ended", endCXLeft())
+	step("the account of the CX processes could not be taken away", deleteTheAccount())
+	step("the group of the service could not be taken away", deleteTheGroup())
 	// With the service gone the adapter is gone too: a utun ends with the
 	// process that opened it. removeTheDevice does nothing, and says so.
-	if err := removeTheDevice(device.Name); err != nil {
-		return err
-	}
+	step("the adapter", removeTheDevice(device.Name))
 	// And the folder of the programs goes out of the PATH of the machine
 	// (M6). It stays in when the service was not installed from it.
-	if err := removeFromPath(programFolder); err != nil {
-		return fmt.Errorf("the service is gone, but the folder %s could not "+
-			"be taken out of the PATH of the machine: %w", programFolder, err)
+	step(fmt.Sprintf("the folder %s could not be taken out of the PATH of the machine", programFolder),
+		removeFromPath(programFolder))
+	step("the files that a process which was killed left", cleanFiles())
+	step("the file of the guard", done())
+	if len(errs) > 0 {
+		return fmt.Errorf("the service is gone, but not all of it. \"tuntap uninstall\" may be "+
+			"asked again: %w", errors.Join(errs...))
 	}
 	return nil
 }
@@ -704,7 +715,7 @@ func runService(run RunFunc) error {
 		case <-done:
 		}
 	}()
-	code := serviceLoop(run, stop, launchd{}, stopGrace, serviceLog)
+	code := serviceLoop(guarded(run), stop, launchd{}, stopGrace, serviceLog)
 	if code != 0 {
 		return fmt.Errorf("the service ended with exit code %d; the logs in "+
 			"%s say why", code, state.DefaultDir())
@@ -721,11 +732,16 @@ func (launchd) starting(time.Duration) {}
 func (launchd) running()               {}
 func (launchd) stopping(time.Duration) {}
 
-// serviceLog gets the messages that go to the event log on Windows. They
-// go to the standard logger, which the server sends to its log file, and
-// which writes to the standard error, where launchd keeps it in
-// output.log, until then.
-func serviceLog(_ uint16, _ uint32, msg string) { log.Print(msg) }
+// serviceLog gets the messages that go to the event log on Windows: why the
+// service ended. They go to the standard error, which launchd keeps in
+// output.log: the server closed its log file when it ended, and what the
+// standard logger writes after that is lost.
+func serviceLog(_ uint16, _ uint32, msg string) {
+	fmt.Fprintf(serviceErrors, "%s tuntap: %s\n", time.Now().UTC().Format("2006/01/02 15:04:05"), msg)
+}
+
+// serviceErrors is where serviceLog writes. A test stands in for it.
+var serviceErrors io.Writer = os.Stderr
 
 func runConsole(to io.Writer, run RunFunc) error {
 	if to == nil {
@@ -736,7 +752,7 @@ func runConsole(to io.Writer, run RunFunc) error {
 	defer stop()
 	fmt.Fprintln(to,
 		"the service of tuntap runs in this console until Ctrl+C is pressed.")
-	return run(ctx, func() {
+	return guarded(run)(ctx, func() {
 		fmt.Fprintln(to,
 			"the service of tuntap is ready: commands can connect now.")
 	})

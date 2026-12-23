@@ -55,10 +55,13 @@ type StateStore interface {
 }
 
 // NetworkConfigurer sets the address and the routes of the adapter.
-// Apply ends at once when its context ends.
+// Apply ends at once when its context ends. Gone takes away what does not go
+// with an adapter that is closed without Reset; dev is nil for the adapter
+// of a server before this one.
 type NetworkConfigurer interface {
 	Apply(ctx context.Context, dev tun.Device, cfg netcfg.Config) error
 	Reset(dev tun.Device, cfg netcfg.Config) error
+	Gone(dev tun.Device) error
 }
 
 // Firewall keeps the rules of tuntap right in the firewall of the machine.
@@ -393,6 +396,8 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 	// one that is made with the name (S4-12).
 	e.firewallRule(loadErr != nil || !loaded.Up)
 
+	e.takeLeftAway(loaded, loadErr)
+
 	started := make(chan struct{})
 	if loadErr == nil && loaded.Up {
 		startCtx, stop := e.beginUp(ctx)
@@ -403,14 +408,6 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 			e.start(startCtx, loaded)
 		}()
 	} else {
-		// The adapter stays down, as config.json says. Then the lock is
-		// off, whatever the kill switch says: it keeps the lock only while
-		// the adapter should be up. A server that died in a change may
-		// have left rules on, and this server knows nothing of them: they
-		// go now (R6-R01).
-		if loadErr == nil && loaded.FullTunnel() && e.device() == nil {
-			e.lockOff()
-		}
 		e.opMu.Unlock()
 		close(started)
 		if loadErr != nil {
@@ -437,6 +434,38 @@ func (e *Engine) Run(ctx context.Context, ln net.Listener) error {
 	// The watchers end once the adapter is gone.
 	e.watchers.Wait()
 	return err
+}
+
+// takeLeftAway takes away what a server that died left in the system, before
+// the adapter is made: the DNS servers of its adapter, and the rules of the
+// lock when this server does not put them on itself.
+//
+// That is so when the adapter stays down, as config.json says. Then the lock
+// is off, whatever the kill switch says: it keeps the lock only while the
+// adapter should be up (R6-R01). And it is so when there is no route to
+// everything: a server that died in "capture off" left the rules on. With a
+// config.json that cannot be read the rules stay.
+//
+// The caller has opMu.
+func (e *Engine) takeLeftAway(cfg state.Config, loadErr error) {
+	if e.device() != nil {
+		return // an "up" that came before the start of the server
+	}
+	if err := e.opts.Network.Gone(nil); err != nil {
+		e.log.Printf("what the adapter of a server before this one left: %v", err)
+	}
+	switch {
+	case loadErr != nil, cfg.Up && cfg.FullTunnel():
+	case cfg.FullTunnel():
+		e.lockOff()
+	default:
+		what, err := inTime(e.opts.Lock.State, answeringWithin)
+		if err != nil {
+			e.log.Printf("whether a server before this one left the network lock on is not known: %v", err)
+		} else if what.On {
+			e.lockOff()
+		}
+	}
 }
 
 // sayLeftOut says in the log what a file of an older version said of the
@@ -993,7 +1022,7 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 		clearFilter()
 		err = fmt.Errorf("setting the address, the routes and the DNS "+
 			"servers: %w", err)
-		return nil, nil, nil, errors.Join(err, dev.Close(),
+		return nil, nil, nil, errors.Join(err, dev.Close(), e.opts.Network.Gone(dev),
 			e.releaseUnlessStaying(cfg))
 	}
 	// The stack is what stands behind the adapter. The sockets of the
@@ -1003,7 +1032,7 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 	if err != nil {
 		clearFilter()
 		err = fmt.Errorf("making the stack behind the adapter: %w", err)
-		return nil, nil, nil, errors.Join(err, dev.Close(),
+		return nil, nil, nil, errors.Join(err, dev.Close(), e.opts.Network.Gone(dev),
 			e.releaseUnlessStaying(cfg))
 	}
 	if err := behind.Start(flt); err != nil {
@@ -1015,7 +1044,8 @@ func (e *Engine) makeAdapter(ctx context.Context, cfg state.Config) (
 				fmt.Errorf("closing it after that: %w", cerr))
 		}
 		clearFilter()
-		return nil, nil, nil, errors.Join(err, e.releaseUnlessStaying(cfg))
+		return nil, nil, nil, errors.Join(err, e.opts.Network.Gone(dev),
+			e.releaseUnlessStaying(cfg))
 	}
 	return dev, flt, behind, nil
 }
@@ -1061,7 +1091,7 @@ func (e *Engine) releaseUnlessStaying(cfg state.Config) error {
 //
 // reset says whether the address and the routes are taken off first. They
 // are not when the adapter is gone already: the stack stopped by itself,
-// and closed it.
+// and closed it. What does not go with the adapter is taken away then.
 func takeAway(dev tun.Device, cfg state.Config, stack Stack,
 	network NetworkConfigurer, reset bool) error {
 	var errs []error
@@ -1070,6 +1100,8 @@ func takeAway(dev tun.Device, cfg state.Config, stack Stack,
 			errs = append(errs,
 				fmt.Errorf("taking the address and the routes off: %w", err))
 		}
+	} else if err := network.Gone(dev); err != nil {
+		errs = append(errs, err)
 	}
 	if err := stack.Close(); err != nil {
 		err = fmt.Errorf("stopping what stands behind the adapter: %w", err)

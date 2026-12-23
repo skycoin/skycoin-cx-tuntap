@@ -292,6 +292,18 @@ func TestCaptureOnAndOff(t *testing.T) {
 		t.Errorf("capture off says %q; want it to say %q", out, captureIsOff)
 	}
 
+	if strings.Contains(out, "a route of its own") {
+		t.Errorf("capture off without a DNS server speaks of the route of one: %q", out)
+	}
+
+	// The DNS servers of config.json that "off" gave a route are named.
+	server.status.DNS = []string{"9.9.9.9", "10.20.0.53", "2620:fe::fe"}
+	server.status.Routes = []string{"9.9.9.9/32", "10.10.0.0/24", "10.20.0.0/16", "2620:fe::fe/128"}
+	out, _, _ = runCLI(t, "capture", "off")
+	if !strings.Contains(out, "(9.9.9.9, 2620:fe::fe)") || !strings.Contains(out, "a route of its own") {
+		t.Errorf("capture off says %q; want the DNS servers that have a route of their own", out)
+	}
+
 	// What the words after it do not work with.
 	_, _, code = runCLI(t, "capture", "maybe")
 	if code != 2 {

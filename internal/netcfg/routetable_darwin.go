@@ -5,6 +5,7 @@ package netcfg
 import (
 	"encoding/binary"
 	"fmt"
+	"net"
 	"net/netip"
 	"syscall"
 	"unsafe"
@@ -70,17 +71,28 @@ func dumpKernelRoutes() ([]byte, error) {
 	if errno != 0 {
 		return nil, fmt.Errorf("asking for the table of routes: %w", errno)
 	}
-	buf := make([]byte, size)
-	_, _, errno = unix.Syscall6(unix.SYS___SYSCTL,
-		uintptr(unsafe.Pointer(&mib[0])), uintptr(len(mib)),
-		uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, 0)
-	if errno != 0 {
-		return nil, fmt.Errorf("reading the table of routes: %w", errno)
+	// The table can grow in between the two calls. The kernel answers ENOMEM
+	// then: there is some room more than it asked for, and it is asked again
+	// with twice the room, a few times.
+	room := size + size/8 + 4096
+	for try := 1; ; try++ {
+		buf := make([]byte, room)
+		size = room
+		_, _, errno = unix.Syscall6(unix.SYS___SYSCTL,
+			uintptr(unsafe.Pointer(&mib[0])), uintptr(len(mib)),
+			uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, 0)
+		if errno == 0 {
+			return buf[:size], nil
+		}
+		if errno != unix.ENOMEM || try == dumpTries {
+			return nil, fmt.Errorf("reading the table of routes: %w", errno)
+		}
+		room *= 2
 	}
-	// The table can grow in between the two calls: then the answer is cut,
-	// and parseRoutes says so, as a message that ends too soon.
-	return buf[:size], nil
 }
+
+// dumpTries is how often the table is asked for while it grows.
+const dumpTries = 5
 
 // routeEntry is one route of the table, as the kernel has it.
 type routeEntry struct {
@@ -240,9 +252,19 @@ func maskBits(sa []byte, dst netip.Addr) int {
 // A route for sockets bound to one interface alone loses to a route for
 // every socket of the same length: that is the one a socket goes by
 // unless it is bound.
-func forwards(table []routeEntry) []forward {
+//
+// tunnels are the interfaces that are a point-to-point link, as a utun is.
+// macOS keeps a route to everything of IPv6 on each utun of its own, for
+// sockets bound to it alone. Those are no way to the internet, and they are
+// left out: on a network without IPv6 they are the only ones there are, and
+// tuntap took one of them for the way. The same of a card stays: it is the
+// way while macOS has not made the card the first of the machine yet.
+func forwards(table []routeEntry, tunnels map[uint32]bool) []forward {
 	out := make([]forward, 0, len(table))
 	for _, r := range table {
+		if r.scoped && r.to.Bits() == 0 && tunnels[r.iface] {
+			continue
+		}
 		f := forward{to: r.to, iface: uint64(r.iface), index: r.iface}
 		if r.scoped {
 			f.metric = 1
@@ -250,4 +272,20 @@ func forwards(table []routeEntry) []forward {
 		out = append(out, f)
 	}
 	return out
+}
+
+// pointToPoint are the interfaces of the machine that are a point-to-point
+// link (forwards).
+func pointToPoint() (map[uint32]bool, error) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, fmt.Errorf("reading the interfaces of the machine: %w", err)
+	}
+	out := map[uint32]bool{}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagPointToPoint != 0 {
+			out[uint32(iface.Index)] = true
+		}
+	}
+	return out, nil
 }

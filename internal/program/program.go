@@ -15,6 +15,8 @@
 //	tuntap uninstall          stop and remove the service
 //	tuntap <command>          a command of the terminal (package cli)
 //
+// "tuntap guard" is there too, for the service alone (svc.RunGuard).
+//
 // On Windows tuntap is a program without a console, so that a double-click
 // opens no black window. A command then writes to what it was given at the
 // start when that works, and else to the screen of the console that the
@@ -28,6 +30,7 @@ import (
 	"github.com/skycoin/skycoin-cx-tuntap/internal/cli"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/desktop"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/server"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/svc"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/version"
 )
 
@@ -93,7 +96,7 @@ func Run(opts Options) int {
 		return service(args, out.Out, out.Err)
 	}
 	switch args[0] {
-	case "run", "install", "uninstall":
+	case "run", "install", "uninstall", svc.GuardCommand:
 		return service(args, out.Out, out.Err)
 	}
 	return command(args, out.Out, out.Err)

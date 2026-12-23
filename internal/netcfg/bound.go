@@ -46,7 +46,7 @@ func (b *Bound) Interface(dst netip.Addr) (uint32, error) {
 	ipv4 := dst.Unmap().Is4()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.stale.Swap(false) {
+	if b.stale.Swap(false) || b.unwatched() {
 		b.table4, b.table6 = nil, nil
 	}
 	table := &b.table6

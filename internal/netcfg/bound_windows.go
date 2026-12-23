@@ -157,3 +157,7 @@ func boundTo(network string, index uint32) func(syscall.RawConn) error {
 		return errors.Join(err, serr)
 	}
 }
+
+// unwatched is never so on Windows: the callbacks are registered, or watch
+// fails.
+func (b *Bound) unwatched() bool { return false }

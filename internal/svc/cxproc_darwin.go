@@ -27,14 +27,15 @@ import (
 // The process is in a process group of its own, with everything it
 // starts. macOS has no job object: what the process started is ended
 // with it, by a signal to the group (cxTree), when the manager ends it.
-// A server that dies leaves what it started running, until the next one
-// finds the instance and starts it anew (cxmgr): a finding for the
-// security review (S7).
+// What a server that dies leaves running is ended by its guard, or by the
+// next server before it starts an instance (guard_darwin.go).
 //
 // The memory of the process is not limited by the system: macOS enforces
 // no limit on what a process may allocate (neither the limit of its data
 // nor that of its address space stops a program). So the tree watches
-// the process, and ends it when it uses more than it may (limit).
+// its processes, and ends them when they use more than they may together
+// (limit). A process that leaves the group is not counted: a finding for the
+// security review (S7).
 func (CXProcesses) Start(run cxmgr.Run) (cxmgr.Tree, error) {
 	cred, note, err := cxCredential()
 	if err != nil {
@@ -80,7 +81,7 @@ func (CXProcesses) Start(run cxmgr.Run) (cxmgr.Tree, error) {
 		!errors.Is(err, syscall.ESRCH) {
 		t.note("the process runs at normal priority (%v)", err)
 	}
-	go t.limit()
+	go t.limit(memoryEvery)
 	go t.wait()
 	return t, nil
 }
@@ -109,20 +110,20 @@ type cxProcess struct {
 // can use more than it may for that long. A test makes it short.
 var memoryEvery = time.Second
 
-// limit watches the memory of the process, and ends the tree when it uses
-// more than it may. It ends when the process ended (rule C3).
-func (t *cxProcess) limit() {
+// limit watches the memory of the tree, and ends it when it uses more than
+// it may, looking at it once in every. It ends when the process ended (rule C3).
+func (t *cxProcess) limit(every time.Duration) {
 	if t.memory == 0 {
 		return // no limit is asked
 	}
-	ticker := time.NewTicker(memoryEvery)
+	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-t.waited:
 			return
 		case <-ticker.C:
-			used, err := residentOf(t.PID())
+			used, err := residentOfGroup(t.PID())
 			if errors.Is(err, syscall.ESRCH) {
 				return
 			}
@@ -177,6 +178,32 @@ func (t *cxProcess) Wait() cxmgr.Exit {
 		exit.Err = errors.Join(exit.Err, t.over)
 	}
 	return exit
+}
+
+// residentOfGroup is the memory of all processes of the group pgid. ESRCH
+// says that there is none any more.
+func residentOfGroup(pgid int) (uint64, error) {
+	pids, err := groupPIDs(pgid)
+	if err != nil {
+		return 0, err
+	}
+	var sum uint64
+	found := false
+	for _, pid := range pids {
+		used, err := residentOf(int(pid))
+		if errors.Is(err, syscall.ESRCH) {
+			continue // it ended meanwhile
+		}
+		if err != nil {
+			return 0, err
+		}
+		found = true
+		sum += used
+	}
+	if !found {
+		return 0, syscall.ESRCH
+	}
+	return sum, nil
 }
 
 // residentOf is the memory the process pid has in the machine, in bytes.

@@ -56,6 +56,9 @@ type Device struct {
 	// them. They are kept where the kernel does not loop back itself
 	// (loop.go).
 	own []netip.Addr
+	// saidLost is when the log said last that a packet to one of them was
+	// lost (loop.go), in nanoseconds; 0 for never.
+	saidLost atomic.Int64
 }
 
 // Key is a connection as who decides names it: its protocol, and its two

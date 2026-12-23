@@ -55,7 +55,7 @@ func afterInstall(w io.Writer) {
 func afterUninstall(w io.Writer) {
 	fmt.Fprintf(w, "The program files stay in %s, and so does the state "+
 		"folder %s (config.json and the log, and the folders of the CX "+
-		"instances). The account of the CX processes, the lines of pf and "+
-		"the file of the PATH are taken away. To remove everything, delete "+
+		"instances). The account of the CX processes, the group of the "+
+		"service, the lines of pf and the file of the PATH are taken away. To remove everything, delete "+
 		"the two folders.\n", svc.ProgramFolder, state.DefaultDir())
 }

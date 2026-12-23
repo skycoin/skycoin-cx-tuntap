@@ -240,11 +240,14 @@ func TestAFolderOfAnotherAccountIsNotGivenToACXProcess(t *testing.T) {
 // every account may pass through it, and only its owner reads it. A folder
 // of another account, and a link, are refused; and it needs root.
 func TestTheFolderOfAllTheInstancesLetsTheAccountPass(t *testing.T) {
-	uid, gid := os.Getuid(), os.Getgid()
+	uid := os.Getuid()
 	instances := filepath.Join(t.TempDir(), "cx")
 	if err := os.Mkdir(instances, 0o700); err != nil { // as the manager makes it
 		t.Fatal(err)
 	}
+	// On macOS a new folder gets the group of the folder it is in, which is
+	// not always one of the user. The group stays as it is.
+	_, _, gid := standingOf(t, instances)
 	if err := passCXFolder(instances, uid); err != nil {
 		t.Fatalf("making the folder of all the instances one to pass through: %v", err)
 	}

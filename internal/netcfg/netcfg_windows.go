@@ -260,3 +260,7 @@ func routes6() ([]route6, error) {
 	}
 	return routes, nil
 }
+
+// gone has nothing to do: on Windows the DNS servers are of the adapter, and
+// go with it.
+func gone(tun.Device) error { return nil }

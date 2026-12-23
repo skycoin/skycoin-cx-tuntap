@@ -3,8 +3,10 @@
 package netcfg
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 	"sync"
@@ -45,6 +47,9 @@ type Bound struct {
 	// passed over. 0 when there is none.
 	tunnel uint64
 	stale  atomic.Bool
+	// blind says that the routing socket cannot be read any more: then no
+	// copy of the table is kept, and every socket reads it anew.
+	blind atomic.Bool
 
 	watchOnce sync.Once
 	watchErr  error
@@ -54,6 +59,8 @@ type Bound struct {
 	// when its goroutine ended.
 	socket *os.File
 	done   chan struct{}
+	// closed says that Close was asked: no socket is opened after it.
+	closed bool
 
 	mu     sync.Mutex
 	table4 []forward
@@ -89,6 +96,12 @@ var openRouteSocket = func() (*os.File, error) {
 // an interface changes, and the goroutine only says that the copy of the
 // table is old. The next socket reads the table again.
 func (b *Bound) watch() error {
+	b.startMu.Lock()
+	closed := b.closed
+	b.startMu.Unlock()
+	if closed {
+		return errClosed
+	}
 	b.watchOnce.Do(func() {
 		socket, err := openRouteSocket()
 		if err != nil {
@@ -97,24 +110,68 @@ func (b *Bound) watch() error {
 		}
 		done := make(chan struct{})
 		b.startMu.Lock()
+		defer b.startMu.Unlock()
+		if b.closed { // Close came while the socket was opened
+			b.watchErr = errors.Join(errClosed, socket.Close())
+			return
+		}
 		b.socket, b.done = socket, done
-		b.startMu.Unlock()
 		go b.read(socket, done)
 	})
 	return b.watchErr
 }
 
+// errClosed is what a Bound gives for a socket after its Close.
+var errClosed = fmt.Errorf("the way out by the network card is closed: %w", net.ErrClosed)
+
 // read is the goroutine of the routing socket. It ends when the socket is
-// closed, which only Close does.
+// closed, which only Close does, or when the socket cannot be read any
+// more: then the table is read for every socket (blind), so that a change
+// of the network is still followed.
 func (b *Bound) read(socket *os.File, done chan struct{}) {
 	defer close(done)
+	if err := readChanges(socket, func() { b.stale.Store(true) }); err != nil {
+		b.blind.Store(true)
+	}
+}
+
+// readChanges reads the routing socket, and calls changed when a message
+// says that the table changed, or that messages were lost. It returns nil
+// when the socket was closed, and else why it cannot be read any more.
+func readChanges(socket *os.File, changed func()) error {
 	buf := make([]byte, 2048)
 	for {
-		if _, err := socket.Read(buf); err != nil {
-			return
+		n, err := socket.Read(buf)
+		switch {
+		case err == nil:
+			if !refused(buf[:n]) {
+				changed()
+			}
+		case errors.Is(err, os.ErrClosed):
+			return nil
+		case errors.Is(err, unix.ENOBUFS):
+			changed() // the kernel had no room for messages: some are lost
+		case errors.Is(err, unix.EINTR), errors.Is(err, unix.EAGAIN):
+		default:
+			return err
 		}
-		b.stale.Store(true)
 	}
+}
+
+// refused says whether a message of the routing socket is of a change that
+// the kernel refused: every listener hears of it, and the table is as it
+// was. Were it taken for a change, a route that cannot be made would be
+// tried again and again by its own refusal (localnets.go).
+func refused(msg []byte) bool {
+	const at = 24 // rtm_errno in struct rt_msghdr
+	if len(msg) < at+4 {
+		return false
+	}
+	switch msg[3] {
+	case unix.RTM_ADD, unix.RTM_DELETE, unix.RTM_CHANGE:
+		return binary.NativeEndian.Uint32(msg[at:]) != 0
+	}
+	return false
 }
 
 // Close ends the reading of the routing socket, and waits until it ended.
@@ -122,6 +179,7 @@ func (b *Bound) Close() error {
 	b.startMu.Lock()
 	socket, done := b.socket, b.done
 	b.socket, b.done = nil, nil
+	b.closed = true
 	b.startMu.Unlock()
 	if socket == nil {
 		return nil
@@ -138,7 +196,11 @@ func routesOf(ipv4 bool) ([]forward, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading the routes of the machine: %w", err)
 	}
-	all := forwards(table)
+	tunnels, err := pointToPoint()
+	if err != nil {
+		return nil, err
+	}
+	all := forwards(table, tunnels)
 	out := make([]forward, 0, len(all))
 	for _, f := range all {
 		if f.to.Addr().Is4() == ipv4 {
@@ -171,3 +233,7 @@ func boundTo(network string, index uint32) func(syscall.RawConn) error {
 		return errors.Join(err, serr)
 	}
 }
+
+// unwatched says that nobody hears of a change of the table any more, so
+// that it is read for every socket (bound.go).
+func (b *Bound) unwatched() bool { return b.blind.Load() }

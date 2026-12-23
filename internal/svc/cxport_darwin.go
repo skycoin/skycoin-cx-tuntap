@@ -258,17 +258,22 @@ func listPIDs(call, arg uintptr) ([]uint32, error) {
 		// The list ends with a zero, which is no process. A buffer too
 		// small gives back more than its size: what is needed.
 		if int(n) < len(buf) {
-			var pids []uint32
-			for off := 0; off+4 <= int(n); off += 4 {
-				if pid := binary.NativeEndian.Uint32(buf[off:]); pid != 0 {
-					pids = append(pids, pid)
-				}
-			}
-			return pids, nil
+			return pidsIn(buf[:n]), nil
 		}
 		buf = make([]byte, max(2*len(buf), int(n)+1))
 	}
 	return nil, errors.New("the list of the processes of the system kept growing")
+}
+
+// pidsIn reads a list of processes as the kernel writes it.
+func pidsIn(list []byte) []uint32 {
+	var pids []uint32
+	for ; len(list) >= 4; list = list[4:] {
+		if pid := binary.NativeEndian.Uint32(list); pid != 0 {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
 }
 
 // socketsOf is every socket of IPv4 of the process pid, of TCP and of UDP.
@@ -289,32 +294,43 @@ func socketsOf(pid uint32) ([]tcpRow, []udpRow) {
 		if errno != 0 || n < uintptr(len(info)) {
 			continue // a descriptor that went, or is no socket now
 		}
-		if info[iniVflag] != 1 || int32(binary.NativeEndian.Uint32(info[soiFamily:])) != syscall.AF_INET {
-			continue // only sockets of IPv4 are in the tables
+		tcpRow, udpRow := socketIn(&info, pid)
+		if tcpRow != nil {
+			tcp = append(tcp, *tcpRow)
 		}
-		row := tcpRow{
-			localAddr:  [4]byte(info[iniLaddr4 : iniLaddr4+4]),
-			remoteAddr: [4]byte(info[iniFaddr4 : iniFaddr4+4]),
-			// The kernel has a port in the order of the network, as a
-			// number, in its low part; a row has it as Windows gives it.
-			localPort:  binary.BigEndian.Uint16(info[iniLport:]),
-			remotePort: binary.BigEndian.Uint16(info[iniFport:]),
-			pid:        pid,
-		}
-		switch int32(binary.NativeEndian.Uint32(info[soiProtocol:])) {
-		case syscall.IPPROTO_TCP:
-			state := binary.NativeEndian.Uint32(info[tcpState:])
-			if int(state) < len(stateOfRow) {
-				row.state = stateOfRow[state]
-				if row.state != 0 {
-					tcp = append(tcp, row)
-				}
-			}
-		case syscall.IPPROTO_UDP:
-			udp = append(udp, udpRow{localAddr: row.localAddr, localPort: row.localPort, pid: pid})
+		if udpRow != nil {
+			udp = append(udp, *udpRow)
 		}
 	}
 	return tcp, udp
+}
+
+// socketIn reads one socket of the process pid as the kernel writes it: a
+// row of TCP, or one of UDP, or none for a socket that is in no table.
+func socketIn(info *[socketInfoSize]byte, pid uint32) (*tcpRow, *udpRow) {
+	if info[iniVflag] != 1 || int32(binary.NativeEndian.Uint32(info[soiFamily:])) != syscall.AF_INET {
+		return nil, nil // only sockets of IPv4 are in the tables
+	}
+	row := tcpRow{
+		localAddr:  [4]byte(info[iniLaddr4 : iniLaddr4+4]),
+		remoteAddr: [4]byte(info[iniFaddr4 : iniFaddr4+4]),
+		// The kernel has a port in the order of the network, as a
+		// number, in its low part; a row has it as Windows gives it.
+		localPort:  binary.BigEndian.Uint16(info[iniLport:]),
+		remotePort: binary.BigEndian.Uint16(info[iniFport:]),
+		pid:        pid,
+	}
+	switch int32(binary.NativeEndian.Uint32(info[soiProtocol:])) {
+	case syscall.IPPROTO_TCP:
+		state := binary.NativeEndian.Uint32(info[tcpState:])
+		if state < uint32(len(stateOfRow)) && stateOfRow[state] != 0 {
+			row.state = stateOfRow[state]
+			return &row, nil
+		}
+	case syscall.IPPROTO_UDP:
+		return nil, &udpRow{localAddr: row.localAddr, localPort: row.localPort, pid: pid}
+	}
+	return nil, nil
 }
 
 // descriptorsOf is every descriptor of the process pid that is a socket.
@@ -331,16 +347,22 @@ func descriptorsOf(pid uint32) ([]uintptr, bool) {
 		}
 		// The kernel gives the size it needs when the buffer is small.
 		if int(n) < len(buf) || len(buf) > 1<<20 {
-			var fds []uintptr
-			for off := 0; off+8 <= int(n); off += 8 {
-				// struct proc_fdinfo: the descriptor, and its kind.
-				if binary.NativeEndian.Uint32(buf[off+4:]) == procFDTypeSocket {
-					fds = append(fds, uintptr(binary.NativeEndian.Uint32(buf[off:])))
-				}
-			}
-			return fds, true
+			return socketsIn(buf[:min(int(n), len(buf))]), true
 		}
 		buf = make([]byte, max(2*len(buf), int(n)+1))
 	}
 	return nil, false
+}
+
+// socketsIn reads the descriptors of a process as the kernel writes them
+// (struct proc_fdinfo: the descriptor, and its kind), and gives those that
+// are sockets.
+func socketsIn(list []byte) []uintptr {
+	var fds []uintptr
+	for ; len(list) >= 8; list = list[8:] {
+		if binary.NativeEndian.Uint32(list[4:]) == procFDTypeSocket {
+			fds = append(fds, uintptr(binary.NativeEndian.Uint32(list)))
+		}
+	}
+	return fds
 }

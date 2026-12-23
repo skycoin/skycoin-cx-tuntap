@@ -55,7 +55,8 @@ import (
 // manager_darwin.go in Tailscale does the same): the key below holds
 // them, and resolver #1 of "scutil --dns" is made from it. They are
 // reached by the routes of the adapter. The key is taken away at Reset
-// and when the adapter has no servers. With them the adapter is a service
+// and when the adapter has no servers; the service takes away what a
+// server that died left, and so does "tuntap uninstall" (gone). With them the adapter is a service
 // of the network with an address of IPv4 (setSystemDNS says why). These
 // keys are the one thing that outlives the adapter.
 
@@ -115,21 +116,33 @@ func apply(ctx context.Context, dev tun.Device, cfg Config) error {
 // and the MTU go with it right after. What matters is that nothing is
 // left, and not that every single entry answered when it was taken off.
 func reset(dev tun.Device, _ Config) error {
-	adapter, err := adapterOf(dev)
-	if err != nil {
-		return err
-	}
 	var errs []error
-	for _, route := range routesMadeOn(dev) {
-		if err := deleteRoute(adapter.name, route); err != nil {
-			errs = append(errs, err)
+	if adapter, err := adapterOf(dev); err != nil {
+		errs = append(errs, err)
+	} else {
+		for _, route := range routesMadeOn(dev) {
+			if err := deleteRoute(adapter.name, route); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
-	forgetRoutes(dev)
-	if err := setDNS("", netip.Addr{}, nil); err != nil {
-		errs = append(errs, fmt.Errorf("taking the DNS servers off: %w", err))
+	// Whether the adapter was found or not: the DNS servers do not go with
+	// it.
+	return errors.Join(append(errs, gone(dev))...)
+}
+
+// gone takes away what does not go with the adapter dev: the keys of its
+// DNS servers in the dynamic store. Left there, macOS would go on asking
+// those servers for every name until a restart. dev may be nil: then they
+// are of an adapter of a server before this one.
+func gone(dev tun.Device) error {
+	if dev != nil {
+		forgetRoutes(dev)
 	}
-	return errors.Join(errs...)
+	if err := setDNS("", netip.Addr{}, nil); err != nil {
+		return fmt.Errorf("taking the DNS servers off: %w", err)
+	}
+	return nil
 }
 
 // TunnelID is the interface index of the adapter of dev: what macOS names
@@ -230,7 +243,7 @@ func (a *darwinAdapter) SetAddress(ipv4 bool, address netip.Prefix) error {
 
 // SetRoutes makes routes the routes of the family on the adapter: what
 // was made of the family goes first, then the new ones are made and
-// remembered. A route to everything is made as its two halves.
+// remembered. Every route is made as its halves (pieces).
 func (a darwinAdapter) SetRoutes(ipv4 bool, routes []netip.Prefix) error {
 	for _, made := range routesMadeOn(a.dev) {
 		if made.Addr().Is4() != ipv4 {
@@ -241,18 +254,37 @@ func (a darwinAdapter) SetRoutes(ipv4 bool, routes []netip.Prefix) error {
 		}
 		forgetRoute(a.dev, made)
 	}
-	for _, route := range routes {
-		for _, half := range halves(route) {
-			if err := a.ready(); err != nil {
-				return err
-			}
-			if err := addRoute(a.name, half); err != nil {
-				return fmt.Errorf("setting the route %s: %w", route, err)
-			}
-			rememberRoute(a.dev, half)
+	for _, piece := range pieces(routes) {
+		if err := a.ready(); err != nil {
+			return err
 		}
+		if err := addRoute(a.name, piece.made); err != nil {
+			return fmt.Errorf("setting the route %s: %w", piece.of, err)
+		}
+		rememberRoute(a.dev, piece.made)
 	}
 	return nil
+}
+
+// piece is one route as it is made on the adapter, and the route of the
+// file that it is a part of.
+type piece struct{ made, of netip.Prefix }
+
+// pieces are the routes that are made on the adapter for routes, each once.
+// Two routes can have a part in common: 0.0.0.0/0 and 0.0.0.0/1 both have
+// 64.0.0.0/2 (halves), and macOS refuses a route that is there.
+func pieces(routes []netip.Prefix) []piece {
+	var out []piece
+	seen := map[netip.Prefix]bool{}
+	for _, route := range routes {
+		for _, half := range halves(route) {
+			if !seen[half] {
+				seen[half] = true
+				out = append(out, piece{made: half, of: route})
+			}
+		}
+	}
+	return out
 }
 
 // SetDNS gives the adapter its DNS servers of the family: with none, the
@@ -278,24 +310,73 @@ func (a darwinAdapter) ready() error {
 
 // addRoute makes the interface route to prefix on the interface name.
 // The local networks use it too (localnets_darwin.go).
+//
+// The exit code of route does not say whether the kernel took the route:
+// route prints what the kernel said ("File exists") and ends with 0. With
+// -q it prints nothing when all went well. So anything it says is looked
+// at: the table of the kernel has the last word, and a route that is on the
+// interface is made, whoever made it.
 func addRoute(name string, prefix netip.Prefix) error {
-	_, err := runTool(routeTool, "-q", "-n", "add", familyFlag(prefix.Addr()),
-		prefix.String(), "-iface", name)
-	if err != nil {
-		return fmt.Errorf("the route %s on %s: %w", prefix, name, err)
+	err := askRoute("add", name, prefix)
+	if err == nil {
+		return nil
 	}
-	return nil
+	if there, terr := routeIsOn(name, prefix); terr == nil && there {
+		return nil
+	}
+	return fmt.Errorf("the route %s on %s: %w", prefix, name, err)
 }
 
 // deleteRoute takes the interface route to prefix off the interface name.
 // One that is gone already is no error: nothing is left then.
 func deleteRoute(name string, prefix netip.Prefix) error {
-	out, err := runTool(routeTool, "-q", "-n", "delete", familyFlag(prefix.Addr()),
+	err := askRoute("delete", name, prefix)
+	if err == nil || strings.Contains(err.Error(), "not in table") {
+		return nil
+	}
+	if there, terr := routeIsOn(name, prefix); terr == nil && !there {
+		return nil
+	}
+	return fmt.Errorf("taking the route %s off %s: %w", prefix, name, err)
+}
+
+// askRoute runs route with verb ("add" or "delete"). What it prints is an
+// error, whatever its exit code is (addRoute).
+func askRoute(verb, name string, prefix netip.Prefix) error {
+	out, err := runTool(routeTool, "-q", "-n", verb, familyFlag(prefix.Addr()),
 		prefix.String(), "-iface", name)
-	if err != nil && !strings.Contains(out, "not in table") {
-		return fmt.Errorf("taking the route %s off %s: %w", prefix, name, err)
+	said := strings.TrimSpace(out)
+	switch {
+	case err != nil && !strings.Contains(err.Error(), said):
+		return fmt.Errorf("%w: %s", err, said)
+	case err != nil:
+		return err
+	case said != "":
+		return fmt.Errorf("%s said: %s", routeTool, said)
 	}
 	return nil
+}
+
+// routeIsOn says whether the kernel has the route to prefix on the
+// interface name.
+func routeIsOn(name string, prefix netip.Prefix) (bool, error) {
+	iface, err := net.InterfaceByName(name)
+	if err != nil {
+		return false, err
+	}
+	table, err := readRoutes()
+	if err != nil {
+		return false, err
+	}
+	return hasRoute(table, uint32(iface.Index), prefix), nil
+}
+
+// hasRoute says whether table has the route to prefix by the interface
+// index.
+func hasRoute(table []routeEntry, index uint32, prefix netip.Prefix) bool {
+	return slices.ContainsFunc(table, func(r routeEntry) bool {
+		return r.to == prefix && r.iface == index
+	})
 }
 
 // familyFlag is how the route tool names the family of addr.
@@ -448,7 +529,9 @@ var setDNS = setSystemDNS
 //     default route of the card stays, for sockets bound to the card: by
 //     it tuntap sends on (bound_darwin.go).
 //
-// An adapter with no address of IPv4 has the servers alone.
+// An adapter with no address of IPv4 has the servers alone. On an open
+// Wi-Fi that macOS has not checked lately, a machine whose adapter has IPv6
+// alone still has no names under the lock until the check ends.
 func setSystemDNS(name string, address netip.Addr, servers []netip.Addr) error {
 	if len(servers) == 0 {
 		return removeKeys(dnsKey, ipv4Key, serviceKey)

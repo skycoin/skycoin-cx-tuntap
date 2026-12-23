@@ -21,6 +21,9 @@ func apply(context.Context, tun.Device, Config) error {
 
 func reset(tun.Device, Config) error { return ErrUnsupported }
 
+// gone has nothing to take away while Linux sets nothing (M9).
+func gone(tun.Device) error { return nil }
+
 // TunnelID is the ID of the adapter of dev as the network lock knows it.
 // There is none on this system yet.
 func TunnelID(tun.Device) uint64 { return 0 }

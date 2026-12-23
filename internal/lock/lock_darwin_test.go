@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -58,15 +60,21 @@ type pf struct {
 	// refuse is what pfctl says when it reads a file of rules, as of one
 	// it does not take.
 	refuse string
-	// token is the reference "pfctl -E" gave, and noToken makes -E print
-	// none.
-	token   string
+	// tokens are the references that pf counts: "pfctl -E" gives one, and
+	// pf goes off with the last. noToken makes -E print none. stuck makes
+	// -X fail.
+	tokens  []string
+	given   int
 	noToken bool
+	stuck   bool
 }
 
-// pfTokenPrinted is the token of the fake: as long a number as macOS
+// pfToken is the token number n of the fake: as long a number as macOS
 // prints, more than 32 bits.
-const pfTokenPrinted = "1809440486742197081"
+func pfToken(n int) string { return strconv.Itoa(1809440486742197080 + n) }
+
+// another makes another program have pf on, with a reference of its own.
+func (p *pf) another() { p.enabled, p.tokens = true, append(p.tokens, "7") }
 
 // use makes p what pfctl talks to for the test. mainText is the main
 // ruleset as the kernel has it.
@@ -75,9 +83,12 @@ func (p *pf) use(t *testing.T, mainText string) {
 	p.main = mainText
 	old := pfctl
 	pfctl = p.run
-	enabled, made, pfToken = false, "", ""
-	t.Cleanup(func() { pfctl = old; enabled, made, pfToken = false, "", "" })
+	newProcess()
+	t.Cleanup(func() { pfctl = old; newProcess() })
 }
+
+// newProcess forgets what this process knows of pf, as a new server does.
+func newProcess() { enabled, noToken, made = false, false, "" }
 
 func (p *pf) run(args ...string) (string, error) {
 	p.mu.Lock()
@@ -108,21 +119,27 @@ func (p *pf) act(args []string) (string, error) {
 		if p.noToken {
 			return "pf enabled\n", nil
 		}
-		p.token = pfTokenPrinted
+		p.given++
+		p.tokens = append(p.tokens, pfToken(p.given))
 		// As macOS 27.2 prints it.
-		return "pf enabled\nToken : " + p.token + "\nNo ALTQ support in kernel\n" +
+		return "pf enabled\nToken : " + pfToken(p.given) + "\nNo ALTQ support in kernel\n" +
 			"ALTQ related functions disabled.\n", nil
-	case "-X", "-X " + pfTokenPrinted + "0":
-		// As pfctl answers a -X with no token, or with one it did not give.
-		return "pfctl: option requires an argument -- X\n" +
-			"usage: pfctl [-AdeglhmNnOqRrvz] [-a anchor]\n", errors.New("exit status 1")
-	case "-X " + pfTokenPrinted:
-		p.enabled, p.token = false, ""
-		return "", nil
 	case "-a " + Anchor + " -sr":
 		return p.anchor, nil
 	case "-a " + Anchor + " -F all":
 		p.anchor = ""
+		return "", nil
+	}
+	if len(args) == 2 && args[0] == "-X" {
+		at := slices.Index(p.tokens, args[1])
+		if p.stuck {
+			return "pfctl: DIOCSTOPREF: Resource busy\n", errors.New("exit status 1")
+		}
+		if at < 0 {
+			return "pfctl: pf: token invalid\n", errors.New("exit status 1")
+		}
+		p.tokens = slices.Delete(p.tokens, at, at+1)
+		p.enabled = len(p.tokens) > 0
 		return "", nil
 	}
 	if len(args) == 4 && args[0] == "-a" && args[1] == Anchor && args[2] == "-f" {
@@ -278,9 +295,10 @@ func TestWhatTheRulesOfTheLockSay(t *testing.T) {
 				t.Errorf("the rules have no %q (stay %v)", want, stay)
 			}
 		}
-		// The user is asked of TCP and UDP alone, of what goes out.
-		if len(users) != 4 {
-			t.Errorf("%d rules name a user; want four, of TCP and UDP: %v", len(users), users)
+		// The user is asked of TCP and UDP alone, of what goes out: what
+		// the program sends on, and the requests of DHCP to one server.
+		if len(users) != 6 {
+			t.Errorf("%d rules name a user; want four of TCP and UDP, and two of DHCP: %v", len(users), users)
 		}
 		for _, rule := range users {
 			if !strings.HasPrefix(rule, "pass out quick inet") ||
@@ -477,10 +495,10 @@ func TestTheLockGoesOnAndOff(t *testing.T) {
 	}
 	want := []string{
 		"-sr",
+		"-n -f", // the new main ruleset, in a file of a moment
 		"-f " + main,
-		"-n -a " + Anchor + " -f", // then the file of a moment
+		"-n -a " + Anchor + " -f",
 		"-a " + Anchor + " -f",
-		"-s info",
 		"-E",
 		"-s info", "-sr", "-a " + Anchor + " -sr",
 	}
@@ -536,21 +554,24 @@ func TestTheLockGoesOnAndOff(t *testing.T) {
 	}
 	// Let go by the token that -E gave: without it pfctl refuses -X (the
 	// root test of 21 December 2026).
-	if !sawOnce(p.asked(), "-E") || !sawOnce(p.asked(), "-X "+pfTokenPrinted) {
+	if !sawOnce(p.asked(), "-E") || !sawOnce(p.asked(), "-X "+pfToken(1)) || p.given != 1 {
 		t.Errorf("pf was not enabled with a reference and let go by its token: %v", p.asked())
 	}
 
-	// pf that another program has on is left on.
-	p.enabled = true
+	// pf that another program has on is left on, and the lock has a
+	// reference of its own: it stays on when the other lets pf go.
+	p.another()
 	if on, err := (Locker{}).Enable(Options{}); err != nil || !on {
 		t.Fatalf("Enable with pf on already: on %v, %v", on, err)
 	}
-	if _, err := (Locker{}).Disable(); err != nil || !p.enabled {
+	if len(p.tokens) != 2 {
+		t.Errorf("the references of pf are %v; want the one of the other program and one of the lock", p.tokens)
+	}
+	if _, err := (Locker{}).Disable(); err != nil || !p.enabled || !slices.Equal(p.tokens, []string{"7"}) {
 		t.Errorf("Disable with pf of another program: %v, enabled %v; want no error, and pf on", err, p.enabled)
 	}
 
 	// What pf refuses changes nothing: the rules that were on still are.
-	p.enabled = true
 	if on, err := (Locker{}).Enable(Options{}); err != nil || !on {
 		t.Fatalf("Enable: on %v, %v", on, err)
 	}
@@ -665,11 +686,209 @@ func TestTheReferenceOfPfIsReadAndGivenBack(t *testing.T) {
 	if on, err := (Locker{}).Disable(); err == nil || !strings.Contains(err.Error(), "no token") || on {
 		t.Errorf("Disable: on %v, %v; want off, and an error that says the reference stays", on, err)
 	}
-	if enabled != true || pfToken != "" {
-		t.Errorf("after Disable without a token: enabled %v, token %q; want still enabled, no token", enabled, pfToken)
+	if !enabled || !noToken {
+		t.Errorf("after Disable without a token: enabled %v, no token %v; want both", enabled, noToken)
 	}
-	if sawOnce(p.asked(), "-X "+pfTokenPrinted) {
-		t.Errorf("asked to let go a reference that was not had: %v", p.asked())
+	for _, call := range p.asked() {
+		if strings.HasPrefix(call, "-X") {
+			t.Errorf("asked to let go a reference that was not had: %v", p.asked())
+		}
+	}
+}
+
+// TestTheReferenceOfAServerThatWasKilledIsLetGo: its token is in a file.
+// The next server takes one of its own and lets that one go; and when no
+// server comes, the lock that is taken off does it.
+func TestTheReferenceOfAServerThatWasKilledIsLetGo(t *testing.T) {
+	main, _ := places(t)
+	p := &pf{}
+	p.use(t, rulesOfApple(t, main))
+	enable := func() {
+		t.Helper()
+		if on, err := (Locker{}).Enable(Options{}); err != nil || !on {
+			t.Fatalf("Enable: on %v, %v", on, err)
+		}
+	}
+	enable()
+	enable()
+	if !slices.Equal(p.tokens, []string{pfToken(1)}) {
+		t.Errorf("after two changes the references are %v; want one", p.tokens)
+	}
+	newProcess()
+	enable()
+	if !slices.Equal(p.tokens, []string{pfToken(2)}) {
+		t.Errorf("after the next server the references are %v; want its own alone", p.tokens)
+	}
+	if info, err := os.Stat(tokensAt()); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the file of the tokens: %v, %v; want the rights 0600", info, err)
+	}
+	// Somebody turned pf off, and every reference with it: the next change
+	// turns it on again.
+	p.enabled, p.tokens = false, nil
+	enable()
+	if !p.enabled || !slices.Equal(p.tokens, []string{pfToken(3)}) {
+		t.Errorf("after pf was turned off: on %v, %v; want on, with one reference", p.enabled, p.tokens)
+	}
+	// One that pf does not let go is kept for the next time, and said.
+	newProcess()
+	p.stuck = true
+	if _, err := (Locker{}).Disable(); err == nil || !strings.Contains(err.Error(), "letting pf go") {
+		t.Errorf("Disable with a pf that does not let go: %v; want it said", err)
+	}
+	p.stuck = false
+	if _, err := (Locker{}).Disable(); err != nil || p.enabled || len(p.tokens) != 0 {
+		t.Errorf("Disable by another process: %v, on %v, references %v; want pf off", err, p.enabled, p.tokens)
+	}
+	if _, err := os.Stat(tokensAt()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the file of the tokens is still there: %v", err)
+	}
+}
+
+// TestTheMainRulesetIsReadAgainOnlyWhenItMust: that takes away what other
+// programs put into it. And a file that pf does not take is not written.
+func TestTheMainRulesetIsReadAgainOnlyWhenItMust(t *testing.T) {
+	main, _ := places(t)
+	p := &pf{}
+	p.use(t, rulesOfApple(t, main))
+	before, _ := os.ReadFile(main)
+	p.refuse = "pf.conf:3: syntax error"
+	if err := (Locker{}).Install(); err == nil || !strings.Contains(err.Error(), "left as it was") {
+		t.Errorf("Install with a file pf does not take: %v; want it said", err)
+	}
+	if after, _ := os.ReadFile(main); string(after) != string(before) {
+		t.Errorf("the main ruleset was changed although pf does not take it:\n%s", after)
+	}
+	p.refuse = ""
+	loads := func() (n int) {
+		for _, call := range p.asked() {
+			if call == "-f "+main {
+				n++
+			}
+		}
+		return n
+	}
+	if loads() != 0 {
+		t.Error("a main ruleset that pf does not take was loaded")
+	}
+	for range 2 {
+		if err := (Locker{}).Install(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := loads(); n != 1 {
+		t.Errorf("two installs loaded the main ruleset %d times; want once", n)
+	}
+	for range 2 {
+		if err := (Locker{}).Uninstall(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := loads(); n != 2 {
+		t.Errorf("two uninstalls loaded the main ruleset %d times; want once", n-1)
+	}
+}
+
+// TestLinesOfTheAnchorThatWereChangedByHandAreKnown: a comment behind one,
+// other blanks, and one of the two lines alone.
+func TestLinesOfTheAnchorThatWereChangedByHandAreKnown(t *testing.T) {
+	_, anchor := places(t)
+	apple := "nat-anchor \"com.apple/*\"\nanchor \"com.apple/*\"\n"
+	name := `anchor "` + Anchor + `"`
+	load := "load " + name + ` from "` + anchor + `"`
+	both := "nat-anchor \"com.apple/*\"\n" + name + " # ours\n" + load + "\nanchor \"com.apple/*\"\n"
+	if with, changed := withAnchor(both); changed || with != both {
+		t.Errorf("lines with a comment behind them are not known:\n%s", with)
+	}
+	for _, left := range []string{both, load + "\n" + apple, apple + "  " + name + "\t# x\n"} {
+		without, changed := withoutAnchor(left)
+		if !changed || without != apple {
+			t.Errorf("without the anchor\n%s\nis\n%s\nwant the rules of Apple alone", left, without)
+		}
+	}
+	// One line alone: both come, once.
+	for _, left := range []string{load + "\n" + apple, name + "\n" + apple} {
+		with, changed := withAnchor(left)
+		if named, loaded := anchorLines(with); !changed || !named || !loaded || strings.Count(with, load) != 1 {
+			t.Errorf("with the anchor\n%s\nis\n%s\nwant both lines, once", left, with)
+		}
+	}
+	// A comment of Apple's that ends as ours does stays.
+	apples := "# apple\n#\n" + name + "\n" + load + "\n"
+	if without, _ := withoutAnchor(apples); without != "# apple\n#\n" {
+		t.Errorf("a comment that is not ours went: %q", without)
+	}
+}
+
+// TestUninstallGoesOnAfterAnError: what can go goes, and what could not is
+// said. The file of the anchor stays while the main ruleset names it.
+func TestUninstallGoesOnAfterAnError(t *testing.T) {
+	main, anchor := places(t)
+	p := &pf{}
+	p.use(t, rulesOfApple(t, main))
+	if on, err := (Locker{}).Enable(Options{Stay: true}); err != nil || !on {
+		t.Fatal(on, err)
+	}
+	left := filepath.Join(filepath.Dir(anchor), ".pf-123.conf")
+	if err := os.WriteFile(left, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mainRules = filepath.Join(filepath.Dir(main), "gone", "pf.conf")
+	if err := (Locker{}).Uninstall(); err == nil || !strings.Contains(err.Error(), "reading "+mainRules) {
+		t.Errorf("Uninstall with a main ruleset that cannot be read: %v; want it said", err)
+	}
+	if data, err := os.ReadFile(anchor); err != nil || len(data) != 0 {
+		t.Errorf("the file of the anchor holds %q, %v; want it there, and empty", data, err)
+	}
+	if p.anchor != "" || len(p.tokens) != 0 {
+		t.Errorf("the rules %q and the references %v stay; want them gone all the same", p.anchor, p.tokens)
+	}
+	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a file that a kill left is still there: %v", err)
+	}
+	mainRules = main
+	if err := (Locker{}).Uninstall(); err != nil {
+		t.Errorf("Uninstall again: %v", err)
+	}
+	if _, err := os.Stat(anchor); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the file of the anchor is still there: %v", err)
+	}
+}
+
+// TestTheRulesNameTheGroupOfTheService: with one, a program of root that is
+// not in it is stopped. pf takes the rules.
+func TestTheRulesNameTheGroupOfTheService(t *testing.T) {
+	OnlyGroup(498)
+	t.Cleanup(func() { OnlyGroup(0) })
+	rules := ruleset("utun3", true)
+	if n := strings.Count(rules, " user root group 498 "); n != 4 {
+		t.Errorf("%d rules name the group; want four, of TCP and UDP:\n%s", n, rules)
+	}
+	for line := range strings.Lines(rules) {
+		if strings.Contains(line, "user root") && !strings.Contains(line, "group 498") &&
+			!strings.Contains(line, "port 67 ") && !strings.Contains(line, "port 547 ") {
+			t.Errorf("a rule lets every program of root out, and is not of DHCP: %s", line)
+		}
+	}
+	file := filepath.Join(t.TempDir(), "rules.conf")
+	if err := os.WriteFile(file, []byte(rules), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !readPfctl(t, "-a", Anchor, "-f", file) {
+		t.Error("pf does not take the rules with the group")
+	}
+}
+
+// TestNoProgramGetsAroundTheLockByThePortsOfDHCP: any program may take the
+// port of a client. To a server by its address goes root alone.
+func TestNoProgramGetsAroundTheLockByThePortsOfDHCP(t *testing.T) {
+	for line := range strings.Lines(ruleset("utun3", false)) {
+		if !strings.HasPrefix(line, "pass out") || !(strings.Contains(line, "port 67") || strings.Contains(line, "port 547")) {
+			continue
+		}
+		if !strings.Contains(line, "user root") && !strings.Contains(line, "to 255.255.255.255 ") &&
+			!strings.Contains(line, "to ff02::1:2 ") {
+			t.Errorf("any program reaches any address by: %s", line)
+		}
 	}
 }
 

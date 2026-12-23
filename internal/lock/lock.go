@@ -5,15 +5,16 @@ import "errors"
 // Options is what the lock needs to know.
 type Options struct {
 	// Tunnel is the interface of the tunnel: its LUID on Windows, and its
-	// index on macOS. What
-	// goes out there is the tunnel itself, and is not stopped. 0 when
+	// index on macOS. What goes out there is the tunnel itself, and is not stopped. 0 when
 	// there is no tunnel: then nothing goes through, as the lock is on
 	// because it should be (the kill switch) while the tunnel is not up.
 	Tunnel uint64
 	// Stay is the kill switch on (M6): the rules stay in the system when
 	// the server that made them dies, until they are taken off by name,
 	// at "down", at "kill-switch off" and at uninstall. Off, they go
-	// when the server that made them ends.
+	// when the server that made them ends: on Windows by themselves, and on
+	// macOS a second process of the service takes them off (package svc,
+	// guard).
 	Stay bool
 	// With no tunnel between machines (M-Fixing: the adapter ends in the
 	// program, and nothing goes to another machine) the program itself
@@ -75,7 +76,9 @@ var ErrUnsupported = errors.New("the network lock is not supported on this syste
 //
 // With the kill switch on, the rules that need no tunnel are also there
 // at the start of Windows, in force from the first packet until the
-// filtering engine has started (S6-14).
+// filtering engine has started (S6-14). On macOS they are in force only
+// once the service has started: the system loads them at a boot, and does
+// not turn its firewall on.
 //
 // State reads what the firewall has. It is what "status" says of the
 // lock, and the server asks it from time to time while the tunnel is up,
@@ -86,8 +89,9 @@ var ErrUnsupported = errors.New("the network lock is not supported on this syste
 // died left when the kill switch was on. It is asked for at "down", at
 // "kill-switch off" and at uninstall. With the kill switch off it is not
 // asked for when the tunnel goes down by itself or the server ends: the
-// rules of a server that ended go by themselves. It says whether a whole
-// lock is still on, read from the firewall when something went wrong.
+// rules of a server that ended go by themselves on Windows, and on macOS
+// the guard of the service asks for Disable then (package svc). It says
+// whether a whole lock is still on, read from the firewall when something went wrong.
 type Locker struct{}
 
 // Behind is the error of Enable when the rules asked for are on, and a

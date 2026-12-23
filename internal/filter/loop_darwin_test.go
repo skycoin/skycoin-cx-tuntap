@@ -5,7 +5,9 @@ package filter
 import (
 	"bytes"
 	"errors"
+	"log"
 	"net/netip"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -130,22 +132,25 @@ func TestAReadOfOwnPacketsAloneWaitsForTheNext(t *testing.T) {
 	}
 }
 
-// TestWhenItCannotGoBackTheReadSaysSo: the error of the adapter is not
-// dropped.
-func TestWhenItCannotGoBackTheReadSaysSo(t *testing.T) {
+// TestWhenItCannotGoBackThePacketAloneIsLost: the packets after it pass,
+// the read says no error, for an error of it ends the adapter; and the log
+// says it, once.
+func TestWhenItCannotGoBackThePacketAloneIsLost(t *testing.T) {
+	var said strings.Builder
+	log.SetOutput(&said)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	d, inner := newFilter(t, 1, Rules{Default: Allow})
 	d.LoopBack([]netip.Addr{addr(here)})
 	inner.mu.Lock()
-	inner.writeErr = errors.New("the adapter is gone")
+	inner.writeErr = errors.New("no buffer space available")
 	inner.mu.Unlock()
-	inner.give(toOwn[0])
-	bufs, sizes := make([][]byte, 1), make([]int, 1)
-	bufs[0] = make([]byte, bufferSize)
-	n, err := d.Read(bufs, sizes, readOffset)
-	if n != 0 || err == nil || !strings.Contains(err.Error(), "writing back into the adapter") ||
-		!strings.Contains(err.Error(), "the adapter is gone") {
-		t.Errorf("the read gave %d, %v; want nothing, and that it could not be written back, with the "+
-			"error of the adapter", n, err)
+	onward := tcp4()
+	inner.give(toOwn[0], toOwn[1], onward)
+	if got := readOnce(t, d, 1); !samePackets(got, [][]byte{onward}) {
+		t.Errorf("after two packets that could not go back the read gave %d packets; want the one after them", len(got))
+	}
+	if n := strings.Count(said.String(), "no buffer space available"); n != 1 {
+		t.Errorf("the log says it %d times; want once:\n%s", n, said.String())
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"syscall"
 
 	"golang.org/x/sys/unix"
 
@@ -52,20 +51,12 @@ func open(name string, mtu int) (tun.Device, error) {
 // nothing is done.
 func remove(string) error { return nil }
 
-// again are the errors that say the system has no room, or is busy, for
-// the moment. Trying again can change them.
-var again = []syscall.Errno{unix.EAGAIN, unix.EBUSY, unix.EINTR, unix.ENFILE,
-	unix.ENOBUFS, unix.ENOMEM, unix.ETIMEDOUT}
-
-// permanent reports whether trying Open again cannot change err. On macOS
-// every error is permanent but those that say the system has no room or
-// is busy for the moment: that the process is not root (EPERM), or that
-// utun refuses the MTU (EINVAL), does not change by trying again.
+// permanent reports whether trying Open again cannot change err: this
+// process is not root (EPERM), or utun refuses the MTU (EINVAL). Everything
+// else is tried again, as on Windows: err is also what went wrong with the
+// address, the routes and the DNS servers of the adapter, and a tool of the
+// system that failed or took too long in the first moments of a boot can
+// work a second later.
 func permanent(err error) bool {
-	for _, errno := range again {
-		if errors.Is(err, errno) {
-			return false
-		}
-	}
-	return err != nil
+	return errors.Is(err, unix.EPERM) || errors.Is(err, unix.EINVAL)
 }

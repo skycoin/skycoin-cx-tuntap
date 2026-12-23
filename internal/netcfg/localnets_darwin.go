@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"net/netip"
+	"time"
 )
 
 // The routes of the local networks under capture on macOS (M-Fixing, part
@@ -30,6 +31,10 @@ type darwinRoutes struct{ tunnel uint32 }
 // Rows reads the addresses of the machine, as LocalNetRow has them: the
 // network of each address, the interface that holds it, whether that
 // interface is up, and whether it is the loopback.
+//
+// A network of one address, or of two, is left out: it has no halves, so
+// the only route to it is the one the card (or another VPN) has, and no
+// second one can be made.
 func (d darwinRoutes) Rows() ([]LocalNetRow, error) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
@@ -57,8 +62,12 @@ func (d darwinRoutes) Rows() ([]LocalNetRow, error) {
 				continue
 			}
 			bits, _ := ipnet.Mask.Size()
+			network := netip.PrefixFrom(prefix.Unmap(), bits).Masked()
+			if _, _, ok := split(network); !ok {
+				continue
+			}
 			rows = append(rows, LocalNetRow{
-				Network:  netip.PrefixFrom(prefix.Unmap(), bits).Masked(),
+				Network:  network,
 				Addr:     prefix.Unmap(),
 				Iface:    uint64(iface.Index),
 				Up:       iface.Flags&net.FlagUp != 0,
@@ -78,14 +87,7 @@ func (d darwinRoutes) Has(n netip.Prefix) (bool, error) {
 		return false, fmt.Errorf("reading the routes of the machine: %w", err)
 	}
 	for _, half := range halves(n) {
-		found := false
-		for _, r := range table {
-			if r.to == half && r.iface == d.tunnel {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !hasRoute(table, d.tunnel, half) {
 			return false, nil
 		}
 	}
@@ -133,27 +135,37 @@ func (d darwinRoutes) adapterName() (string, error) {
 	return iface.Name, nil
 }
 
+// lookEvery is how often the local networks are looked at when the kernel
+// cannot say that they changed. A test makes it short.
+var lookEvery = 10 * time.Second
+
 // Watch asks the kernel to say, on its routing socket, when a route, an
 // address or an interface changed: changed is called for each message,
 // and never waits. stop closes the socket and waits until the reading
-// ended (rule C3).
+// ended (rule C3). When the socket cannot be read any more, changed is
+// called every lookEvery instead, so that the network is still followed.
 func (d darwinRoutes) Watch(changed func()) (func() error, error) {
 	socket, err := openRouteSocket()
 	if err != nil {
 		return nil, fmt.Errorf("opening the routing socket of the kernel: %w", err)
 	}
-	done := make(chan struct{})
+	done, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
-		buf := make([]byte, 2048)
+		if readChanges(socket, changed) == nil {
+			return // closed
+		}
 		for {
-			if _, err := socket.Read(buf); err != nil {
+			select {
+			case <-stopped:
 				return
+			case <-time.After(lookEvery):
+				changed()
 			}
-			changed()
 		}
 	}()
 	return func() error {
+		close(stopped)
 		err := socket.Close()
 		<-done
 		return err

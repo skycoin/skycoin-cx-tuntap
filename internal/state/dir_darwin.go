@@ -20,7 +20,7 @@ import (
 //
 // The protection, as macOS keeps it:
 //
-//	owner root, group wheel   only root may change the protection
+//	owner root, group admin   only root may change the protection
 //	a folder      0711         only root reads and writes it. Another
 //	                            account can do nothing in it but pass
 //	                            through: a CX process comes by this path to
@@ -146,7 +146,7 @@ func checkPrivate(info fs.FileInfo, dir string, uid int, mode fs.FileMode) error
 	if extra := info.Mode().Perm() &^ mode.Perm(); extra != 0 {
 		return fmt.Errorf("%s lets other accounts in (it has the rights %v): only "+
 			"root may read it, and other accounts may do nothing in it but pass "+
-			"through. As root, run \"chmod %o %s\" and run install again",
+			"through. As root, run \"chmod %o '%s'\" and run install again",
 			dir, info.Mode().Perm(), mode.Perm(), dir)
 	}
 	return nil

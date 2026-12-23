@@ -11,11 +11,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/tempfile"
 )
 
 // The network lock on macOS: rules in the packet filter of the system, pf
@@ -25,7 +28,9 @@ import (
 // file of ours at every boot. Nothing of Apple's rules is changed but the
 // lines that name the anchor, which install puts there and uninstall
 // takes away. pf is enabled and disabled by its reference count
-// (pfctl -E and -X), so that it stays on for whoever else uses it.
+// (pfctl -E and -X), so that it stays on for whoever else uses it. The lock
+// has a reference of its own also when pf is on already: when the other
+// program lets pf go, pf stays on for the lock.
 //
 // Every rule of the anchor is quick, so that it is decided there and not
 // by what comes after it in the rules of Apple. What goes through:
@@ -35,11 +40,14 @@ import (
 //   - what the program itself sends on by the network card, from sockets
 //     bound to it (M-Fixing): TCP and UDP of root, and the pings. pf
 //     finds the socket of a connection of TCP or UDP, and with it its
-//     user; it finds none for ICMP, so the rule that lets the pings of
-//     the program through lets every ping through. It names no program:
-//     another program of root passes the lock too. That is a finding
-//     for the security review (S7), and less than Windows gives, which
-//     names the program. A CX process is not let through: it runs under
+//     user and its group; it finds none for ICMP, so the rule that lets
+//     the pings of the program through lets every ping through. A rule
+//     cannot name a program, so it names a group that the service alone
+//     is in (OnlyGroup): another program of root is stopped, unless it
+//     takes that group itself, which only root can. With no such group
+//     ("tuntap run" where nothing is installed) every program of root
+//     passes. Windows names the program: that this is less is said for the
+//     security review (S7). A CX process is not let through: it runs under
 //     an account of its own (package svc), so what it sends goes by the
 //     routes, into the tunnel;
 //   - what a network needs to work: DHCP, and the neighbour discovery of
@@ -117,15 +125,29 @@ load anchor "` + Anchor + `" from "ANCHOR_FILE"
 // them in turn, but "kill-switch off" is asked without the server.
 var change sync.Mutex
 
-// enabled says whether this process enabled pf: it is the one to let it go
-// again. pf that another program enabled is left to it. pfToken is what
-// pfctl gave when it did: pf counts who enabled it, and a reference is let
-// go by its token, "pfctl -X token" (tokenOf). It is empty when pfctl named
-// none: that reference cannot be let go, and the lock going off says so.
+// enabled says whether this process took a reference of pf. pf counts who
+// enabled it, and a reference is let go by the token that pfctl gave for
+// it, "pfctl -X token" (tokenOf). The token is in a file (tokensAt), so
+// that a server that was killed leaves it to the next one, or to "tuntap
+// uninstall". noToken says that pfctl named none: that reference cannot be
+// let go, and the lock going off says so.
 var (
 	enabled bool
-	pfToken string
+	noToken bool
 )
+
+// tokensAt is the file of the tokens, one to a line, next to the file of
+// the anchor. More than one is there only when a change was cut short.
+func tokensAt() string { return filepath.Join(filepath.Dir(anchorAt()), "pf.token") }
+
+// ownGroup is the group that the rules ask of what the program sends, as
+// OnlyGroup set it; 0 when they ask for root alone.
+var ownGroup atomic.Int64
+
+// OnlyGroup makes the rules let through what the group with the number gid
+// sends as root, and not every program of root. The service is in a group
+// of its own (package svc), and says it here before the lock goes on.
+func OnlyGroup(gid int) { ownGroup.Store(int64(gid)) }
 
 // made is the name of the adapter in the rules this process loaded last:
 // "" when they name none, and when this process loaded none. madeMu keeps
@@ -237,12 +259,8 @@ func (Locker) State() (State, error) {
 	}
 	// The anchor must be named by the main ruleset: flushed, it is asked
 	// of no packet, whatever its rules say.
-	main, err := pfctl("-sr")
-	if err != nil {
-		return State{}, fmt.Errorf("reading the rules of pf: %w", err)
-	}
-	if !strings.Contains(main, `anchor "`+Anchor+`"`) {
-		return State{}, nil
+	if known, err := anchorKnown(); err != nil || !known {
+		return State{}, err
 	}
 	rules, err := pfctl("-a", Anchor, "-sr")
 	if err != nil {
@@ -293,23 +311,38 @@ func readRules(rules string) State {
 //
 // The caller has change.
 func ensureAnchor() error {
-	main, err := pfctl("-sr")
-	if err == nil && strings.Contains(main, `anchor "`+Anchor+`"`) {
+	if known, err := anchorKnown(); err == nil && known {
 		return nil
 	}
-	return install()
+	return install(false)
+}
+
+// anchorKnown says whether the main ruleset that the kernel has names the
+// anchor.
+func anchorKnown() (bool, error) {
+	main, err := pfctl("-sr")
+	if err != nil {
+		return false, fmt.Errorf("reading the rules of pf: %w", err)
+	}
+	return strings.Contains(main, `anchor "`+Anchor+`"`), nil
 }
 
 // Install makes the anchor known to pf (Locker): its file is made, empty,
-// the main ruleset names it, and the kernel reads the main ruleset again.
-// "tuntap install" asks for it.
+// and the main ruleset names it. "tuntap install" asks for it.
 func (Locker) Install() error {
 	change.Lock()
 	defer change.Unlock()
-	return install()
+	known, err := anchorKnown()
+	if err != nil {
+		return err
+	}
+	return install(known)
 }
 
-func install() error {
+// install is Install. known says that the kernel has the anchor. Then it
+// does not read the main ruleset again: that takes away what other programs
+// and macOS itself put into it while the machine runs.
+func install(known bool) error {
 	if err := writeAnchorFileIfNone(); err != nil {
 		return err
 	}
@@ -317,54 +350,119 @@ func install() error {
 	if err != nil {
 		return fmt.Errorf("reading %s: %w", mainRules, err)
 	}
-	with, changed := withAnchor(string(text))
-	if changed {
+	if with, changed := withAnchor(string(text)); changed {
+		// pf reads it before it is put in place: with a file that pf does
+		// not take, no rule at all would be loaded at the next boot.
+		if err := checkRules(with, "-f"); err != nil {
+			return fmt.Errorf("pf does not take %s with the lines of the anchor in it, "+
+				"and it is left as it was: %w", mainRules, err)
+		}
 		if err := writeFile(mainRules, []byte(with), 0o644); err != nil {
 			return fmt.Errorf("naming the anchor in %s: %w", mainRules, err)
 		}
 	}
+	if known {
+		return nil
+	}
 	// The kernel reads the main ruleset, as com.apple.pfctl makes it at a
-	// boot. It is read again even when the file is as it was: the anchor
-	// may have been flushed from pf.
+	// boot.
 	if _, err := pfctl("-f", mainRules); err != nil {
 		return fmt.Errorf("making pf read %s: %w", mainRules, err)
 	}
 	return nil
 }
 
+// checkRules makes pfctl read rules, and load nothing. before are its
+// arguments, up to the name of the file.
+func checkRules(rules string, before ...string) error {
+	return withFile(rules, func(name string) error {
+		_, err := pfctl(append(append([]string{"-n"}, before...), name)...)
+		return err
+	})
+}
+
+// withFile calls use with a file of a moment that holds rules.
+func withFile(rules string, use func(name string) error) (err error) {
+	file, err := os.CreateTemp(filepath.Dir(anchorAt()), ".pf-*.conf")
+	if err != nil {
+		return fmt.Errorf("writing the rules for pfctl: %w", err)
+	}
+	defer func() { err = errors.Join(err, os.Remove(file.Name())) }()
+	if _, err := file.WriteString(rules); err != nil {
+		return errors.Join(fmt.Errorf("writing the rules for pfctl: %w", err), file.Close())
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return use(file.Name())
+}
+
 // Uninstall takes the anchor out of pf (Locker): the rules off, the lines
 // of the main ruleset away, and the file of the anchor gone. "tuntap
-// uninstall" asks for it.
+// uninstall" asks for it. Each goes although another cannot.
 func (Locker) Uninstall() error {
 	change.Lock()
 	defer change.Unlock()
+	madeMu.Lock()
+	made = ""
+	madeMu.Unlock()
+	var errs []error
 	if _, err := pfctl("-a", Anchor, "-F", "all"); err != nil {
-		return fmt.Errorf("taking the rules of the anchor off: %w", err)
+		errs = append(errs, fmt.Errorf("taking the rules of the anchor off: %w", err))
 	}
+	if err := unname(); err != nil {
+		errs = append(errs, err)
+		// The main ruleset may name the file still, and does not load
+		// without it. So the file stays, and holds nothing.
+		if err := writeAnchorFile(""); err != nil {
+			errs = append(errs, err)
+		}
+	} else if err := os.Remove(anchorAt()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, fmt.Errorf("taking %s away: %w", anchorAt(), err))
+	}
+	// After the main ruleset is read again: pf goes off with the last
+	// reference.
+	if known, err := anchorKnown(); err != nil {
+		errs = append(errs, err)
+	} else if known {
+		if _, err := pfctl("-f", mainRules); err != nil {
+			errs = append(errs, fmt.Errorf("making pf read %s: %w", mainRules, err))
+		}
+	}
+	if err := letPFGo(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := (Locker{}).Clean(); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// unname takes the lines of the anchor out of the main ruleset.
+func unname() error {
 	text, err := os.ReadFile(mainRules)
 	if err != nil {
 		return fmt.Errorf("reading %s: %w", mainRules, err)
 	}
 	without, changed := withoutAnchor(string(text))
-	if changed {
-		if err := writeFile(mainRules, []byte(without), 0o644); err != nil {
-			return fmt.Errorf("taking the lines of the anchor out of %s: %w",
-				mainRules, err)
-		}
-		if _, err := pfctl("-f", mainRules); err != nil {
-			return fmt.Errorf("making pf read %s: %w", mainRules, err)
-		}
+	if !changed {
+		return nil
 	}
-	if err := os.Remove(anchorAt()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("taking %s away: %w", anchorAt(), err)
+	if err := writeFile(mainRules, []byte(without), 0o644); err != nil {
+		return fmt.Errorf("taking the lines of the anchor out of %s: %w", mainRules, err)
 	}
-	if err := letPFGo(); err != nil {
-		return err
-	}
-	madeMu.Lock()
-	made = ""
-	madeMu.Unlock()
 	return nil
+}
+
+// Clean takes away the files of a moment that a process which was killed
+// left: the start of the service and "tuntap uninstall" ask for it.
+func (Locker) Clean() error {
+	state := filepath.Dir(anchorAt())
+	return errors.Join(
+		tempfile.Clean(filepath.Dir(mainRules), "."+filepath.Base(mainRules)+"-", ""),
+		tempfile.Clean(state, ".pf-", ".conf"),
+		tempfile.Clean(state, "."+filepath.Base(anchorAt())+"-", ""),
+		tempfile.Clean(state, "."+filepath.Base(tokensAt())+"-", ""))
 }
 
 // ruleset is every rule of the lock: with the adapter name when there is
@@ -383,12 +481,16 @@ func ruleset(name string, stay bool) string {
 		b.WriteString("pass quick on " + name + " all" + tag + "\n")
 	}
 	// What the program itself sends on by the network card, from sockets
-	// bound to it (M-Fixing): root makes them. What comes back finds the
-	// state they keep.
-	b.WriteString("pass out quick inet proto tcp from any to any user root flags S/SA keep state" + tag + "\n")
-	b.WriteString("pass out quick inet proto udp from any to any user root keep state" + tag + "\n")
-	b.WriteString("pass out quick inet6 proto tcp from any to any user root flags S/SA keep state" + tag + "\n")
-	b.WriteString("pass out quick inet6 proto udp from any to any user root keep state" + tag + "\n")
+	// bound to it (M-Fixing): root makes them, in the group of the service
+	// (OnlyGroup). What comes back finds the state they keep.
+	own := "user root"
+	if gid := ownGroup.Load(); gid != 0 {
+		own += fmt.Sprintf(" group %d", gid)
+	}
+	b.WriteString("pass out quick inet proto tcp from any to any " + own + " flags S/SA keep state" + tag + "\n")
+	b.WriteString("pass out quick inet proto udp from any to any " + own + " keep state" + tag + "\n")
+	b.WriteString("pass out quick inet6 proto tcp from any to any " + own + " flags S/SA keep state" + tag + "\n")
+	b.WriteString("pass out quick inet6 proto udp from any to any " + own + " keep state" + tag + "\n")
 	// The pings of the program. pf finds no socket for ICMP, so no user:
 	// every ping goes through (see the top of this file).
 	b.WriteString("pass out quick inet proto icmp from any to any icmp-type echoreq keep state" + tag + "\n")
@@ -402,11 +504,19 @@ func ruleset(name string, stay bool) string {
 	// to. macOS sends the request past pf, so there is no state that would
 	// let the answer in. A server of DHCPv6 answers from its link-local
 	// address to the one of this machine (RFC 8415).
-	b.WriteString("pass out quick inet proto udp from any port 68 to any port 67 keep state" + tag + "\n")
+	//
+	// A request goes to the broadcast, or to the servers of DHCPv6. Only
+	// root, which macOS asks with, may ask a server by its address, as it
+	// does for more time: any program may take the port, and could reach
+	// every machine that listens on the port of a server (S6-03).
+	b.WriteString("pass out quick inet proto udp from any port 68 to 255.255.255.255 port 67 keep state" + tag + "\n")
+	b.WriteString("pass out quick inet proto udp from any port 68 to any port 67 user root keep state" + tag + "\n")
 	b.WriteString("pass in quick inet proto udp from any port 67 to any port 68" + tag + "\n")
-	b.WriteString("pass out quick inet6 proto udp from any port 546 to any port 547 keep state" + tag + "\n")
+	b.WriteString("pass out quick inet6 proto udp from any port 546 to ff02::1:2 port 547 keep state" + tag + "\n")
+	b.WriteString("pass out quick inet6 proto udp from any port 546 to any port 547 user root keep state" + tag + "\n")
 	b.WriteString("pass in quick inet6 proto udp from fe80::/10 port 547 to fe80::/10 port 546" + tag + "\n")
-	b.WriteString("pass quick inet6 proto icmp6 from any to any icmp6-type { 130, 131, 132, 133, 134, 135, 136 }" + tag + "\n")
+	// 143 is the newer report of the listeners (RFC 3810).
+	b.WriteString("pass quick inet6 proto icmp6 from any to any icmp6-type { 130, 131, 132, 133, 134, 135, 136, 143 }" + tag + "\n")
 	// Everything else. A connection of TCP is to be refused at once, and a
 	// datagram of UDP to be told there is no way: a program is not to wait.
 	// macOS does not always answer (see the top of this file). What comes
@@ -425,44 +535,100 @@ func ruleset(name string, stay bool) string {
 // loadRules makes the rules of the anchor: pfctl reads them first, without
 // loading them, and then loads them whole, taking what was there off with
 // it.
-func loadRules(rules string) (err error) {
-	file, err := os.CreateTemp(filepath.Dir(anchorAt()), ".pf-*.conf")
-	if err != nil {
-		return fmt.Errorf("writing the rules for pfctl: %w", err)
-	}
-	from := file.Name()
-	defer func() { err = errors.Join(err, os.Remove(from)) }()
-	if _, err := file.WriteString(rules); err != nil {
-		return errors.Join(err, file.Close(), fmt.Errorf("writing the rules for pfctl: %w", err))
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	// The rules are only read: what pfctl refuses changes nothing.
-	if out, err := pfctl("-n", "-a", Anchor, "-f", from); err != nil {
-		return fmt.Errorf("pf does not take the rules of the lock: %w: %s", err, out)
-	}
-	if _, err := pfctl("-a", Anchor, "-f", from); err != nil {
-		return fmt.Errorf("loading the rules of the lock: %w", err)
-	}
-	return nil
+func loadRules(rules string) error {
+	return withFile(rules, func(name string) error {
+		// The rules are only read: what pfctl refuses changes nothing.
+		if _, err := pfctl("-n", "-a", Anchor, "-f", name); err != nil {
+			return fmt.Errorf("pf does not take the rules of the lock: %w", err)
+		}
+		if _, err := pfctl("-a", Anchor, "-f", name); err != nil {
+			return fmt.Errorf("loading the rules of the lock: %w", err)
+		}
+		return nil
+	})
 }
 
-// enablePF enables pf when it is off, and keeps that this process did.
+// enablePF takes a reference of pf, once in this process, and again when
+// somebody turned pf off (pfctl -d) all the same. What a server before this
+// one had is let go after that, so that pf is never off in between.
 func enablePF() error {
-	info, err := pfctl("-s", "info")
-	if err != nil {
-		return fmt.Errorf("asking pf whether it is on: %w", err)
+	if enabled {
+		info, err := pfctl("-s", "info")
+		if err != nil {
+			return fmt.Errorf("asking pf whether it is on: %w", err)
+		}
+		if strings.Contains(info, "Status: Enabled") {
+			return nil
+		}
 	}
-	if strings.Contains(info, "Status: Enabled") {
-		return nil // another program has it on; it is left to it
+	before, err := readTokens()
+	if err != nil {
+		return err
 	}
 	out, err := pfctl("-E")
 	if err != nil {
 		return fmt.Errorf("enabling pf: %w", err)
 	}
-	enabled, pfToken = true, tokenOf(out)
-	return nil
+	token := tokenOf(out)
+	enabled, noToken = true, token == ""
+	if token != "" {
+		if err := writeTokens(append([]string{token}, before...)); err != nil {
+			return err
+		}
+	}
+	// One that cannot be let go now stays in the file, for the next time:
+	// the lock is on, which is what was asked.
+	keep, _ := dropTokens(before)
+	if token != "" {
+		keep = append([]string{token}, keep...)
+	}
+	return writeTokens(keep)
+}
+
+// readTokens reads the tokens of the references that tuntap has.
+func readTokens() ([]string, error) {
+	data, err := os.ReadFile(tokensAt())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("reading the references of pf: %w", err)
+	}
+	var tokens []string
+	for _, line := range strings.Fields(string(data)) {
+		if isToken(line) {
+			tokens = append(tokens, line)
+		}
+	}
+	return tokens, nil
+}
+
+// writeTokens keeps tokens for the next process; with none the file goes.
+func writeTokens(tokens []string) error {
+	if len(tokens) == 0 {
+		if err := os.Remove(tokensAt()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	return writeFile(tokensAt(), []byte(strings.Join(tokens, "\n")+"\n"), 0o600)
+}
+
+// dropTokens lets go of the references, and returns those that pf did not
+// let go. One that pf does not know is gone: the machine was started again
+// since, or somebody turned pf off.
+func dropTokens(tokens []string) (keep []string, err error) {
+	var errs []error
+	for _, token := range tokens {
+		out, err := pfctl("-X", token)
+		if err != nil && !strings.Contains(out, "token invalid") && !strings.Contains(out, "pf not enabled") {
+			keep = append(keep, token)
+			errs = append(errs, fmt.Errorf("letting pf go: %w", err))
+		}
+	}
+	return keep, errors.Join(errs...)
+}
+
+// isToken says whether s is a token as pfctl prints it: a number.
+func isToken(s string) bool {
+	return s != "" && strings.IndexFunc(s, func(r rune) bool { return r < '0' || r > '9' }) < 0
 }
 
 // tokenOf reads the token that "pfctl -E" printed, by which the reference
@@ -484,30 +650,31 @@ func tokenOf(out string) string {
 			continue
 		}
 		number := strings.TrimSpace(strings.TrimLeft(rest, " :\t"))
-		if number == "" || strings.IndexFunc(number, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
-			continue
+		if isToken(number) {
+			return number
 		}
-		return number
 	}
 	return ""
 }
 
-// letPFGo lets go of the reference by which this process enabled pf
-// (enablePF). It is nothing when another program enabled pf: that is left
-// to it. A reference without a token cannot be let go: that is an error.
+// letPFGo lets go of every reference that tuntap has, also of one that a
+// server that was killed left. pf stays on when another program has one. A
+// reference without a token cannot be let go: that is an error.
 func letPFGo() error {
-	if !enabled {
-		return nil
+	tokens, err := readTokens()
+	if err != nil {
+		return err
 	}
-	if pfToken == "" {
-		return errors.New("letting pf go: pfctl gave no token when it enabled pf, so the " +
-			"reference of tuntap stays until the machine is started again")
+	keep, err := dropTokens(tokens)
+	err = errors.Join(err, writeTokens(keep))
+	if noToken {
+		return errors.Join(err, errors.New("letting pf go: pfctl gave no token when it enabled pf, "+
+			"so the reference of tuntap stays until the machine is started again"))
 	}
-	if _, err := pfctl("-X", pfToken); err != nil {
-		return fmt.Errorf("letting pf go: %w", err)
+	if err == nil {
+		enabled = false
 	}
-	enabled, pfToken = false, ""
-	return nil
+	return err
 }
 
 // writeAnchorFileIfNone makes the file of the anchor, empty, when there is
@@ -570,12 +737,15 @@ func writeFile(name string, data []byte, rights fs.FileMode) (err error) {
 // before its first filtering rule, and whether it was changed. pf takes
 // its rules in order (options, normalization, translation, filtering): the
 // anchor is a filtering rule, and it comes before those of Apple's, so
-// that ours are asked first. A ruleset that names the anchor already is
-// given back as it is.
+// that ours are asked first. A ruleset that names the anchor already, and
+// loads it, is given back as it is; one that has only one of the two lines
+// gets both anew.
 func withAnchor(text string) (string, bool) {
-	if hasAnchorLine(text) {
+	named, loaded := anchorLines(text)
+	if named && loaded {
 		return text, false
 	}
+	text, _ = withoutAnchor(text)
 	lines := strings.SplitAfter(text, "\n")
 	at := len(lines)
 	if lines[len(lines)-1] == "" {
@@ -612,7 +782,7 @@ func filtering(line string) bool {
 // withoutAnchor is the main ruleset without the lines of the anchor and
 // the comment above them, and whether it was changed.
 func withoutAnchor(text string) (string, bool) {
-	if !hasAnchorLine(text) {
+	if named, loaded := anchorLines(text); !named && !loaded {
 		return text, false
 	}
 	lines := strings.SplitAfter(text, "\n")
@@ -622,36 +792,45 @@ func withoutAnchor(text string) (string, bool) {
 	var keep []string
 	afterOurs := false
 	for i, line := range lines {
-		switch trimmed := strings.TrimSpace(line); {
-		case trimmed == `anchor "`+Anchor+`"`:
-			// The comment above, when it is ours.
-			n := 0
-			for n < len(ours) && len(keep) > n && keep[len(keep)-1-n] == ours[len(ours)-1-n] {
-				n++
+		if namesAnchor(line) || loadsAnchor(line) {
+			// The comment above, when it is ours, whole.
+			if n := len(keep) - len(ours); n >= 0 && slices.Equal(keep[n:], ours) {
+				keep = keep[:n]
 			}
-			keep = keep[:len(keep)-n]
 			afterOurs = true
-		case strings.HasPrefix(trimmed, `load anchor "`+Anchor+`" from `):
-			afterOurs = true
-		default:
-			// The blank line that came after our lines goes with them.
-			if afterOurs && trimmed == "" && i < len(lines)-1 {
-				afterOurs = false
-				continue
-			}
-			afterOurs = false
+			continue
+		}
+		// The blank line that came after our lines goes with them.
+		blank := afterOurs && strings.TrimSpace(line) == "" && i < len(lines)-1
+		afterOurs = false
+		if !blank {
 			keep = append(keep, line)
 		}
 	}
 	return strings.Join(keep, ""), true
 }
 
-// hasAnchorLine says whether the main ruleset names the anchor.
-func hasAnchorLine(text string) bool {
+// anchorLines says whether the main ruleset names the anchor, and whether
+// it loads it from its file.
+func anchorLines(text string) (named, loaded bool) {
 	for line := range strings.Lines(text) {
-		if strings.TrimSpace(line) == `anchor "`+Anchor+`"` {
-			return true
-		}
+		named = named || namesAnchor(line)
+		loaded = loaded || loadsAnchor(line)
 	}
-	return false
+	return named, loaded
+}
+
+// namesAnchor says whether a line of a ruleset is the one that names the
+// anchor. A comment may stand behind it.
+func namesAnchor(line string) bool {
+	line, _, _ = strings.Cut(line, "#")
+	words := strings.Fields(line)
+	return len(words) == 2 && words[0] == "anchor" && strings.Trim(words[1], `"`) == Anchor
+}
+
+// loadsAnchor says whether a line of a ruleset loads the anchor.
+func loadsAnchor(line string) bool {
+	words := strings.Fields(line)
+	return len(words) > 3 && words[0] == "load" && words[1] == "anchor" &&
+		strings.Trim(words[2], `"`) == Anchor && words[3] == "from"
 }

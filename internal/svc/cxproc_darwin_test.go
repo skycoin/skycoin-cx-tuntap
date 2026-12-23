@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -109,6 +110,46 @@ func TestTheMemoryOfAProcessIsRead(t *testing.T) {
 	// gives: pids are below 100000.
 	if _, err := residentOf(2000000000); !errors.Is(err, syscall.ESRCH) {
 		t.Errorf("the memory of a process that is not there: %v; want ESRCH", err)
+	}
+}
+
+// TestTheMemoryOfAGroupIsAddedUp: what a process starts counts too.
+func TestTheMemoryOfAGroupIsAddedUp(t *testing.T) {
+	child := exec.Command("/bin/sh", "-c", "/bin/sleep 60 & wait")
+	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pgid := child.Process.Pid
+	t.Cleanup(func() { _ = syscall.Kill(-pgid, syscall.SIGKILL); _ = child.Wait() })
+	var pids []uint32
+	for deadline := time.Now().Add(10 * time.Second); len(pids) < 2; time.Sleep(10 * time.Millisecond) {
+		var err error
+		if pids, err = groupPIDs(pgid); err != nil || time.Now().After(deadline) {
+			t.Fatalf("the group has the processes %v, %v; want two", pids, err)
+		}
+	}
+	alone, err := residentOf(pgid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if both, err := residentOfGroup(pgid); err != nil || both <= alone {
+		t.Errorf("the group uses %d bytes, %v, and its first process %d; want more", both, err, alone)
+	}
+	if _, err := residentOfGroup(2000000000); !errors.Is(err, syscall.ESRCH) {
+		t.Errorf("the memory of a group that is not there: %v; want ESRCH", err)
+	}
+}
+
+// TestTheProcessesOfAnAccountAreFound: this process is one of its account,
+// and no process of root is.
+func TestTheProcessesOfAnAccountAreFound(t *testing.T) {
+	pids, err := processesOf(uint32(os.Geteuid()))
+	if err != nil || !slices.Contains(pids, os.Getpid()) || slices.Contains(pids, 1) {
+		t.Errorf("the processes of this account: %d of them, %v; want this one in it, and not launchd", len(pids), err)
+	}
+	if pids, err := processesOf(3999999999); err != nil || len(pids) != 0 {
+		t.Errorf("the processes of an account that is not there: %v, %v; want none", pids, err)
 	}
 }
 

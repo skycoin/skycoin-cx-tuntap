@@ -14,6 +14,9 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
+	"github.com/skycoin/skycoin-cx-tuntap/internal/lock"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
@@ -173,8 +176,12 @@ func makeCXUser() (err error) {
 // as "-read" does, but eDSUnknownNodeName and "Invalid Path" (macOS 27.2,
 // 21 December 2026): the error of a delete is not read as "not there".
 func deleteCXUser() error {
+	return deleteRecords("/Users/"+cxUserName, "/Groups/"+cxUserName)
+}
+
+func deleteRecords(records ...string) error {
 	var errs []error
-	for _, record := range []string{"/Users/" + cxUserName, "/Groups/" + cxUserName} {
+	for _, record := range records {
 		if out, err := dscl(".", "-read", record); noRecord(out, err) {
 			continue
 		} else if err != nil {
@@ -272,3 +279,102 @@ var giveCXFolder = state.GiveCXFolder
 // passCXFolder makes the folder of all the instances one that the account
 // may pass through. A test stands in for it.
 var passCXFolder = state.PassCXFolder
+
+// ownGroupName is the group of the service. Nobody is a member of it: the
+// service puts itself in it, which only root can. The network lock lets
+// through what a process of root in this group sends, and so not every
+// program of root (package lock).
+const ownGroupName = "_tuntap"
+
+// ensureOwnGroup is the number of the group of the service, making it when
+// it is not there.
+func ensureOwnGroup() (uint32, error) {
+	record := "/Groups/" + ownGroupName
+	find := func() (uint32, error) {
+		out, err := dscl(".", "-read", record, "PrimaryGroupID")
+		if noRecord(out, err) {
+			return 0, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+		if gid := userOf(out).gid; gid != 0 {
+			return gid, nil
+		}
+		return 0, fmt.Errorf("the group %s has no number", ownGroupName)
+	}
+	if gid, err := find(); err != nil || gid != 0 {
+		return gid, err
+	}
+	number, err := freeCXNumber()
+	if err != nil {
+		return 0, err
+	}
+	for _, args := range [][]string{
+		{".", "-create", record, "PrimaryGroupID", strconv.FormatUint(uint64(number), 10)},
+		{".", "-create", record, "RealName", "tuntap service"},
+	} {
+		if _, err := dscl(args...); err != nil {
+			return 0, errors.Join(fmt.Errorf("making the group of the service: %w", err), deleteOwnGroup())
+		}
+	}
+	gid, err := find()
+	if err == nil && gid == 0 {
+		err = fmt.Errorf("the group %s was made, and the directory service does not know it", ownGroupName)
+	}
+	return gid, err
+}
+
+// deleteOwnGroup takes the group of the service away.
+func deleteOwnGroup() error { return deleteRecords("/Groups/" + ownGroupName) }
+
+// joinOwnGroup puts this process in the group of the service, and tells the
+// network lock. It is asked before the first socket is made: a socket keeps
+// the group of the moment it was made in.
+func joinOwnGroup() error {
+	gid, err := ensureOwnGroup()
+	if err != nil {
+		return err
+	}
+	if err := syscall.Setgid(int(gid)); err != nil {
+		return fmt.Errorf("taking the group %s: %w", ownGroupName, err)
+	}
+	lock.OnlyGroup(int(gid))
+	return nil
+}
+
+// endLeftCX ends the processes of the CX account. It is asked when no
+// server runs: then they are what a server that was killed left, and one of
+// them may hold the port of the instance that is started next.
+func endLeftCX() error {
+	user, there, err := findCXUser()
+	if err != nil || !there || user.uid == 0 {
+		return err
+	}
+	pids, err := processesOf(user.uid)
+	if err != nil {
+		return fmt.Errorf("reading the processes of %s: %w", cxUserName, err)
+	}
+	var errs []error
+	for _, pid := range pids {
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			errs = append(errs, fmt.Errorf("ending the process %d of %s: %w", pid, cxUserName, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// processesOf are the processes that run as the account uid.
+func processesOf(uid uint32) ([]int, error) {
+	table, err := unix.SysctlKinfoProcSlice("kern.proc.uid", int(uid))
+	if err != nil {
+		return nil, err
+	}
+	var pids []int
+	for i := range table {
+		if table[i].Eproc.Ucred.Uid == uid && table[i].Proc.P_pid > 1 {
+			pids = append(pids, int(table[i].Proc.P_pid))
+		}
+	}
+	return pids, nil
+}

@@ -116,7 +116,11 @@ func (e *Engine) Capture(ctx context.Context, on bool) error {
 	// off. The watcher of the local networks ends first: it makes no
 	// route anew while the routes of the adapter are changed under it.
 	e.localsStop()
-	if err := e.opts.Network.Apply(ctx, dev, networkOf(applied)); err != nil {
+	// The DNS servers of the file stay on the adapter, as an "up" with this
+	// file puts them there. The defaults go: they are of the capture.
+	network := networkOf(applied)
+	network.DNS = applied.Servers()
+	if err := e.opts.Network.Apply(ctx, dev, network); err != nil {
 		// The capture stays as it was, and the lock with it: the routes of
 		// the adapter are put back to what they were (in case Apply changed
 		// a part of them), the file says them again, and the routes of the
@@ -152,6 +156,10 @@ func (e *Engine) Capture(ctx context.Context, on bool) error {
 	e.mu.Unlock()
 	e.log.Printf("capture off: the routes to everything are off the adapter, and the " +
 		"network lock is off")
+	if servers := applied.RoutedDNS(); len(servers) > 0 {
+		e.log.Printf("capture off: the DNS servers %v of config.json have a route of their "+
+			"own on the adapter", servers)
+	}
 	return nil
 }
 
@@ -245,6 +253,10 @@ func onOrOff(on bool) string {
 // adapter, and whatever an administrator wrote. ::/0 comes only when the
 // adapter has an address of that family, as a route of a family needs an
 // address of it.
+//
+// A DNS server of the file has to be reached through the adapter. One that
+// only the route to everything reaches gets a route of its own when that
+// goes, of one address; when the capture comes back, it goes again.
 func withCapture(routes []netip.Prefix, on bool, cfg state.Config) []netip.Prefix {
 	has4 := cfg.HasFamily(netip.IPv4Unspecified())
 	has6 := cfg.HasFamily(netip.IPv6Unspecified())
@@ -254,6 +266,9 @@ func withCapture(routes []netip.Prefix, on bool, cfg state.Config) []netip.Prefi
 			continue
 		}
 		r = r.Masked()
+		if on && cfg.RouteOfDNS(r) {
+			continue
+		}
 		if r.Bits() == 0 {
 			// A route to everything: kept only for capture on, and only
 			// of a family the adapter has an address of.
@@ -278,6 +293,13 @@ func withCapture(routes []netip.Prefix, on bool, cfg state.Config) []netip.Prefi
 			if !slices.Contains(out, r) {
 				out = append(out, r)
 			}
+		}
+	}
+	for _, server := range cfg.DNS {
+		if !on && server.IsValid() && !slices.ContainsFunc(out, func(r netip.Prefix) bool {
+			return r.Contains(server)
+		}) {
+			out = append(out, netip.PrefixFrom(server, server.BitLen()))
 		}
 	}
 	return withAdapterNetworks(out, cfg)

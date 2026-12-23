@@ -39,7 +39,7 @@ import (
 // name is how the program names itself in what it says.
 const name = "tuntap"
 
-// Run runs the command in args, which are service, run, install or
+// Run runs the command in args, which are service, run, guard, install or
 // uninstall. It returns the exit code: 0 when all went well, 1 for an error,
 // 2 for a command that does not work.
 func Run(args []string, stdout, stderr io.Writer) int {
@@ -66,6 +66,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			ready func()) error {
 			return serve(ctx, nil, ready)
 		}))
+	case svc.GuardCommand:
+		// Not in the usage: the service starts it (svc.RunGuard).
+		return failed(stderr, svc.RunGuard(os.Stdin, stdout))
 	case "install":
 		return install(stdout, stderr)
 	case "uninstall":

@@ -42,3 +42,6 @@ func routesOf(bool) ([]forward, error) { return nil, ErrUnsupported }
 func boundTo(string, uint32) func(syscall.RawConn) error {
 	return func(syscall.RawConn) error { return ErrUnsupported }
 }
+
+// unwatched is never so on Linux yet (M9).
+func (b *Bound) unwatched() bool { return false }

@@ -241,6 +241,24 @@ func TestWhatTheToolsRefuseIsSaid(t *testing.T) {
 		t.Errorf("the error of route: %v, want the route of the file and the error of the tool", err)
 	}
 
+	// route ends with 0 also when the kernel refused, and says it only in
+	// what it prints. A route that is not in the table then is not made.
+	theTableIs(t)
+	for _, said := range []string{"File exists", "Network is unreachable", "route: something new"} {
+		tools.answer = func(string, []string) (string, error) {
+			return "add net 10.10.0.0: gateway utun9: " + said + "\n", nil
+		}
+		a := adapterForTest(t)
+		err = a.SetRoutes(true, []netip.Prefix{netip.MustParsePrefix("10.10.0.0/24")})
+		if err == nil || !strings.Contains(err.Error(), "setting the route 10.10.0.0/24") ||
+			!strings.Contains(err.Error(), said) {
+			t.Errorf("route ended with 0 and said %q: %v; want the route and what route said", said, err)
+		}
+		if made := routesMadeOn(a.dev); len(made) != 0 {
+			t.Errorf("route said %q, and the routes %v are taken for made; want none", said, made)
+		}
+	}
+
 	// The tools of the system themselves, as they fail for an account that
 	// is not root: the error says the tool, what it was asked, what it
 	// said, and why.
@@ -251,6 +269,95 @@ func TestWhatTheToolsRefuseIsSaid(t *testing.T) {
 	}
 	if out, err := runSystemTool("/usr/bin/true"); err != nil || out != "" {
 		t.Errorf("a tool that goes well: %q, %v; want nothing, and no error", out, err)
+	}
+}
+
+// theTableIs makes the table of the kernel be of these messages alone.
+func theTableIs(t *testing.T, routes ...[]byte) {
+	t.Helper()
+	old := dumpRoutes
+	dumpRoutes = func() ([]byte, error) { return slices.Concat(routes...), nil }
+	t.Cleanup(func() { dumpRoutes = old })
+}
+
+// TestWhatRouteSaysIsHeldAgainstTheTable: a route that is on the interface
+// is made, and one that is not there is gone, whatever route printed.
+func TestWhatRouteSaysIsHeldAgainstTheTable(t *testing.T) {
+	lo, err := net.InterfaceByName("lo0")
+	if err != nil {
+		t.Skip("this machine has no lo0")
+	}
+	tools := &fakeTools{}
+	tools.use(t)
+	theTableIs(t, kernelRoute(uint16(lo.Index), unix.RTF_UP, "10.1.0.0", "25"),
+		kernelRoute(uint16(lo.Index)+1, unix.RTF_UP, "10.2.0.0", "25"))
+	here, elsewhere := netip.MustParsePrefix("10.1.0.0/25"), netip.MustParsePrefix("10.2.0.0/25")
+	says := func(what string) {
+		tools.answer = func(string, []string) (string, error) { return what + "\n", nil }
+	}
+	says("add net 10.1.0.0: gateway lo0: File exists")
+	if err := addRoute("lo0", here); err != nil {
+		t.Errorf("adding a route that is on the interface: %v; want no error", err)
+	}
+	if err := addRoute("lo0", elsewhere); err == nil {
+		t.Error("adding a route that another interface has gave no error")
+	}
+	says("delete net 10.1.0.0: gateway lo0: not in table")
+	if err := deleteRoute("lo0", here); err != nil {
+		t.Errorf("taking off a route that route says is gone: %v; want no error", err)
+	}
+	says("must be root to alter routing table")
+	if err := deleteRoute("lo0", here); err == nil || !strings.Contains(err.Error(), "must be root") {
+		t.Errorf("taking off a route that stayed: %v; want what route said", err)
+	}
+	if err := deleteRoute("lo0", elsewhere); err != nil {
+		t.Errorf("taking off a route that is not on the interface: %v; want no error", err)
+	}
+}
+
+// TestARouteIsAskedForOnce: two routes of the file can have a part in
+// common, and macOS refuses a route that is there.
+func TestARouteIsAskedForOnce(t *testing.T) {
+	tools := &fakeTools{}
+	tools.use(t)
+	a := adapterForTest(t)
+	if err := a.SetRoutes(true, []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"),
+		netip.MustParsePrefix("128.0.0.0/1"), netip.MustParsePrefix("0.0.0.0/1"),
+		netip.MustParsePrefix("0.0.0.0/0")}); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, call := range tools.asked() {
+		if seen[call] {
+			t.Errorf("asked twice: %s", call)
+		}
+		seen[call] = true
+	}
+	// The eight of the route to everything, and the two halves of
+	// 128.0.0.0/1. What 0.0.0.0/1 is made of is there already.
+	if len(seen) != 10 || len(routesMadeOn(a.dev)) != 10 {
+		t.Errorf("%d routes were asked for and %d are remembered; want 10", len(seen), len(routesMadeOn(a.dev)))
+	}
+}
+
+// TestTheDNSServersGoWithoutTheAdapter: they are of the machine, so they
+// are taken away also when the adapter is not found, and with none at all.
+func TestTheDNSServersGoWithoutTheAdapter(t *testing.T) {
+	tools := &fakeTools{}
+	tools.use(t)
+	script := "/usr/sbin/scutil (a script)"
+	if err := (Configurer{}).Reset(&notAUtun{}, Config{}); err == nil {
+		t.Error("Reset of a device that is no utun gave no error")
+	}
+	if got := tools.asked(); !slices.Equal(got, []string{script, script, script}) {
+		t.Errorf("Reset with no adapter asked %v; want the three keys taken away", got)
+	}
+	tools.calls = nil
+	if err := (Configurer{}).Gone(nil); err != nil {
+		t.Error(err)
+	}
+	if got := tools.asked(); !slices.Equal(got, []string{script, script, script}) {
+		t.Errorf("Gone asked %v; want the three keys taken away", got)
 	}
 }
 
@@ -283,6 +390,9 @@ func TestASocketIsBoundToTheInterfaceItIsGiven(t *testing.T) {
 		t.Skipf("this machine has no lo0: %v", err)
 	}
 	local, err := boundSocket(uint32(lo.Index), "127.0.0.1:9")
+	if errors.Is(err, syscall.EPERM) {
+		t.Skipf("the system does not permit a connection here, as a sandbox without the network does: %v", err)
+	}
 	if err != nil {
 		t.Fatalf("a socket bound to lo0 connects to the loopback: %v", err)
 	}
@@ -459,6 +569,10 @@ func TestTheKernelWritesRoutesAsTheyAreRead(t *testing.T) {
 		kernelRoute(11, unix.RTF_GATEWAY, "10.8.0.0", "24"),
 		// One for sockets bound to the interface alone.
 		kernelRoute(11, unix.RTF_UP|unix.RTF_IFSCOPE, "10.7.0.0", "24"),
+		// The route to everything that macOS keeps on a utun of its own (12),
+		// and the one of a card (11), for sockets bound to it alone.
+		kernelRoute(12, unix.RTF_UP|unix.RTF_GATEWAY|unix.RTF_IFSCOPE, "::", "", "fe80::"),
+		kernelRoute(11, unix.RTF_UP|unix.RTF_GATEWAY|unix.RTF_IFSCOPE, "::", "", "fe80::1"),
 		// A mask of one byte, and one with a byte that is not all ones.
 		kernelRoute(11, unix.RTF_UP, "10.6.0.0", "8"),
 		kernelRoute(11, unix.RTF_UP, "10.5.0.0", "21"),
@@ -483,6 +597,8 @@ func TestTheKernelWritesRoutesAsTheyAreRead(t *testing.T) {
 		{to: one("fe80::/64"), iface: 11},
 		{to: one("2001:db8:abcd::/48"), iface: 11},
 		{to: one("10.7.0.0/24"), iface: 11, scoped: true},
+		{to: one("::/0"), iface: 12, scoped: true},
+		{to: one("::/0"), iface: 11, scoped: true},
 		{to: one("10.0.0.0/8"), iface: 11},
 		{to: one("10.5.0.0/21"), iface: 11},
 	}
@@ -490,18 +606,19 @@ func TestTheKernelWritesRoutesAsTheyAreRead(t *testing.T) {
 		t.Errorf("the routes are:\n%v\nwant:\n%v", table, want)
 	}
 	// As the sockets read it: the index is the interface, and a route for
-	// sockets bound to one interface alone loses by its metric.
-	forwardsOf := forwards(table)
-	if len(forwardsOf) != len(want) {
-		t.Fatalf("forwards has %d routes; want %d", len(forwardsOf), len(want))
+	// sockets bound to one interface alone loses by its metric. The one to
+	// everything of a tunnel (12) is no way to the internet: left out.
+	forwardsOf := forwards(table, map[uint32]bool{12: true})
+	if len(forwardsOf) != len(want)-1 {
+		t.Fatalf("forwards has %d routes; want %d", len(forwardsOf), len(want)-1)
 	}
 	for _, f := range forwardsOf {
 		if f.index != 11 || f.iface != 11 {
 			t.Errorf("a route is by the interface %d with the index %d; want 11 and 11", f.iface, f.index)
 		}
 		var wantMetric uint32
-		if f.to == one("10.7.0.0/24") {
-			wantMetric = 1 // the scoped route
+		if f.to == one("10.7.0.0/24") || f.to == one("::/0") {
+			wantMetric = 1 // the scoped routes
 		}
 		if f.metric != wantMetric {
 			t.Errorf("the route %s has the metric %d; want %d", f.to, f.metric, wantMetric)
@@ -961,6 +1078,127 @@ func TestTheBoundReadsTheRoutingSocketAndEndsAtClose(t *testing.T) {
 	}
 }
 
+// TestABoundWhoseSocketEndedReadsTheTableEachTime: when the routing socket
+// cannot be read any more, nobody says that the network changed: the table
+// is read for every socket.
+func TestABoundWhoseSocketEndedReadsTheTableEachTime(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldOpen, oldDump := openRouteSocket, dumpRoutes
+	reads := 0
+	openRouteSocket = func() (*os.File, error) { return r, nil }
+	dumpRoutes = func() ([]byte, error) { reads++; return oldDump() }
+	t.Cleanup(func() { openRouteSocket, dumpRoutes = oldOpen, oldDump })
+	b := NewBound(0)
+	defer b.Close()
+	loopback := netip.MustParseAddr("127.0.0.1")
+	if _, err := b.Interface(loopback); err != nil {
+		t.Fatal(err)
+	}
+	b.startMu.Lock()
+	done := b.done
+	b.startMu.Unlock()
+	_ = w.Close() // the reading ends with an error
+	<-done
+	before := reads
+	for range 3 {
+		if _, err := b.Interface(loopback); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reads != before+3 {
+		t.Errorf("three sockets read the table %d times; want each", reads-before)
+	}
+}
+
+// TestABoundThatIsClosedOpensNothing: a socket that is asked for after
+// Close is refused, and the routing socket is not opened for it.
+func TestABoundThatIsClosedOpensNothing(t *testing.T) {
+	opened := 0
+	old := openRouteSocket
+	openRouteSocket = func() (*os.File, error) { opened++; return old() }
+	t.Cleanup(func() { openRouteSocket = old })
+	b := NewBound(0)
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Interface(netip.MustParseAddr("127.0.0.1")); !errors.Is(err, net.ErrClosed) || opened != 0 {
+		t.Errorf("a socket after Close: %v, and the routing socket was opened %d times; want net.ErrClosed, and none",
+			err, opened)
+	}
+}
+
+// TestAChangeThatTheKernelRefusedIsNoChange: every listener hears of it,
+// and the table is as it was.
+func TestAChangeThatTheKernelRefusedIsNoChange(t *testing.T) {
+	msg := kernelMessage(unix.RTM_ADD)
+	if refused(msg) {
+		t.Error("a route that was made is taken for one that was refused")
+	}
+	binary.NativeEndian.PutUint32(msg[24:28], uint32(syscall.EEXIST))
+	if !refused(msg) {
+		t.Error("a route that the kernel refused is taken for a change")
+	}
+	if refused(msg[:20]) || refused(nil) {
+		t.Error("a message that is cut is taken for one that was refused")
+	}
+}
+
+// TestTheLocalNetworksAreFollowedWithoutTheSocket: when the socket cannot
+// be read any more, they are looked at again and again, until stop.
+func TestTheLocalNetworksAreFollowedWithoutTheSocket(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldOpen, oldEvery := openRouteSocket, lookEvery
+	openRouteSocket = func() (*os.File, error) { return r, nil }
+	lookEvery = 5 * time.Millisecond
+	t.Cleanup(func() { openRouteSocket, lookEvery = oldOpen, oldEvery })
+	changed := make(chan struct{})
+	stop, err := (darwinRoutes{}).Watch(func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	for range 2 {
+		select {
+		case <-changed:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the networks are not looked at any more")
+		}
+	}
+	if err := stop(); err != nil {
+		t.Errorf("stop: %v", err)
+	}
+}
+
+// FuzzTheTableOfRoutes: whatever the bytes are, they are read or refused,
+// and what is read is a route.
+func FuzzTheTableOfRoutes(f *testing.F) {
+	f.Add(kernelRoute(11, unix.RTF_UP|unix.RTF_GATEWAY, "0.0.0.0", ""))
+	f.Add(slices.Concat(kernelRoute(11, unix.RTF_UP, "10.3.0.0", "24full"),
+		kernelRoute(11, unix.RTF_UP, "2001:db8:abcd::", "48"), kernelMessage(unix.RTM_IFINFO)))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		table, err := parseRoutes(data)
+		if err != nil {
+			return
+		}
+		for _, r := range table {
+			if !r.to.IsValid() || r.to != r.to.Masked() {
+				t.Errorf("%v is read as a route", r)
+			}
+		}
+	})
+}
+
 // TestABoundThatMadeNoSocketOpenedNothing: the socket is opened at the
 // first socket, and a Bound that makes none opens nothing.
 func TestABoundThatMadeNoSocketOpenedNothing(t *testing.T) {
@@ -978,6 +1216,7 @@ func TestABoundThatMadeNoSocketOpenedNothing(t *testing.T) {
 	if opened != 0 {
 		t.Errorf("the socket was opened %d times before any socket; want none", opened)
 	}
+	b = NewBound(0)
 	if _, err := b.Interface(netip.MustParseAddr("127.0.0.1")); err == nil ||
 		!strings.Contains(err.Error(), "opening the routing socket") {
 		t.Errorf("Interface with a socket that cannot be opened: %v, want the error that says so", err)

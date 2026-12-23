@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -118,6 +119,30 @@ func TestTheLockGoesOnAndOffInPfAsRoot(t *testing.T) {
 			"did not", internet)
 	}
 
+	// With a group of the service, a program of root goes through in that
+	// group alone. The number is one that no group of the machine has to have:
+	// pf compares numbers.
+	const group = 499
+	OnlyGroup(group)
+	t.Cleanup(func() { OnlyGroup(0) })
+	if on, err := l.Enable(Options{}); err != nil || !on {
+		t.Fatalf("the lock with the group is on: %v, %v; want on, nil", on, err)
+	}
+	if what, err := l.State(); err != nil || !what.On || !what.AsMade {
+		t.Errorf("the state of the lock with the group is %+v, %v; want on, as made", what, err)
+	}
+	outside, outsideErr := asRootOf(0, "/usr/bin/nc", "-zv", "-G", "5", "1.1.1.1", "80")
+	if outsideErr == nil {
+		t.Errorf("a program of root outside the group reached %s through the lock (%q)", internet, outside)
+	}
+	// Whether the internet is there was seen above, by the connection of root.
+	inside, insideErr := asRootOf(group, "/usr/bin/nc", "-zv", "-G", "5", "1.1.1.1", "80")
+	if conn != nil && insideErr != nil {
+		t.Errorf("a program of root in the group did not reach %s: %v, %q", internet, insideErr, inside)
+	}
+	t.Logf("root outside the group: %v; in it: %v (the internet was there: %v)", outsideErr, insideErr, conn != nil)
+	OnlyGroup(0)
+
 	// With the kill switch on, the rules stay, and a boot loads those
 	// that need no adapter.
 	if on, err := l.Enable(Options{Stay: true}); err != nil || !on {
@@ -156,6 +181,18 @@ func asNobody(name string, arg ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, arg...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
 	roottest.AsNobody(cmd)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// asRootOf runs the tool name as root with the group gid, and gives what it
+// printed.
+func asRootOf(gid uint32, name string, arg ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, arg...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 0, Gid: gid}}
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }

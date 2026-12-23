@@ -1,10 +1,11 @@
 package filter
 
 import (
-	"fmt"
 	"io"
+	"log"
 	"net/netip"
 	"slices"
+	"time"
 )
 
 // What the machine sends to its own address on the adapter, where the
@@ -68,8 +69,10 @@ func (d *Device) read(bufs [][]byte, sizes []int, offset int) (int, error) {
 			werr = io.ErrShortWrite
 		}
 		if werr != nil {
-			return 0, fmt.Errorf("writing back into the adapter what the machine sent to its "+
-				"own address on it: %w", werr)
+			// The packets are lost, as packets on a network are, and who sent
+			// them sends them again. The adapter goes on: when it is gone, its
+			// next read says so.
+			d.sayLost(werr)
 		}
 		// Those that stay move up into the places of those that went back,
 		// by their bytes: every buffer stays where the caller put it.
@@ -105,4 +108,19 @@ func destination(packet []byte) netip.Addr {
 		return netip.AddrFrom16([16]byte(packet[24:40]))
 	}
 	return netip.Addr{}
+}
+
+// lostEvery is how often sayLost says something at most.
+const lostEvery = time.Minute
+
+// sayLost says in the log that what the machine sent to its own address on
+// the adapter could not be written back, and is lost.
+func (d *Device) sayLost(err error) {
+	now := time.Now().UnixNano()
+	last := d.saidLost.Load()
+	if last != 0 && now-last < int64(lostEvery) || !d.saidLost.CompareAndSwap(last, now) {
+		return
+	}
+	log.Printf("a packet that the machine sent to its own address on the adapter is lost: "+
+		"writing it back into the adapter: %v", err)
 }

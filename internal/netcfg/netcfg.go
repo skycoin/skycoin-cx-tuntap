@@ -170,3 +170,9 @@ func bootRetry(ctx context.Context, tries int, wait time.Duration,
 func (Configurer) Reset(dev tun.Device, cfg Config) error {
 	return reset(dev, cfg)
 }
+
+// Gone takes away what an adapter leaves in the system when it goes, or
+// went, without Reset: on macOS the DNS servers, which are of the machine
+// and not of the adapter. dev is the adapter that is gone, or nil for one
+// of a server before this one. On Windows everything goes with the adapter.
+func (Configurer) Gone(dev tun.Device) error { return gone(dev) }
