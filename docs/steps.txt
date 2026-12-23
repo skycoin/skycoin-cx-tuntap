@@ -1991,7 +1991,7 @@ The adapter ends in a program, and CX decides
 
 macOS
 
-  [ ] M7   utun adapter, launchd service, Unix socket, routes and
+  [x] M7   utun adapter, launchd service, Unix socket, routes and
            DNS, pf lock, CX under a low-privilege user, builds for
            Intel and Apple Silicon.
            2026-12-21: coded, on the branch m7-macos, in seven

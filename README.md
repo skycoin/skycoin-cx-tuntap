@@ -430,15 +430,13 @@ This is work that is planned, most of it for the release (M10).
 ## Roadmap
 
 Work goes in milestones, and each has a "done when" list in the
-playbook. M0 to M6 and M-Fixing are closed: the repository and its
+playbook. M0 to M7 and M-Fixing are closed: the repository and its
 offline build, Windows with the adapter and the service, the lists, the
-CX manager, the window, the one program and all traffic, and the adapter
-that ends in the program, with a CX program that decides. M7, macOS, is
-coded, ran as root on a Mac, and has passed both its reviews.
+CX manager, the window, the one program and all traffic, the adapter
+that ends in the program, with a CX program that decides, and macOS.
 
 | Milestone | What comes with it |
 |-----------|--------------------|
-| M7, macOS | Everything of Windows on a Mac: the `utun` adapter, a launchd service, routes and DNS, a network lock with pf, CX under an account of low rights. Intel and Apple Silicon. |
 | M8, Android | An app that captures the traffic of the machine: the VPN service of Android, screens for the state, the lists and the connections, all traffic with "Always-on VPN". CX is not part of it. |
 | M9, Linux | Everything of Windows on Linux: `/dev/net/tun`, a systemd service, netlink, a network lock with nftables, CX under an account of low rights. |
 | M10, hardening and release | What is still open from the milestones before, installers for every system, signing, the upgrade test, the guides, and the first tagged release. |
