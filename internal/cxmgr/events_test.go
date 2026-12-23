@@ -2,6 +2,7 @@ package cxmgr
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -99,7 +101,18 @@ type procTree struct {
 func (t *procTree) PID() int        { return t.cmd.Process.Pid }
 func (t *procTree) Problem() string { return "" }
 func (t *procTree) Ask() error      { return nil } // the end of its input says it
-func (t *procTree) Kill() error     { return t.cmd.Process.Kill() }
+
+// Kill ends the process. For one that has ended there is nothing to do,
+// and that is no error, as in the service (cxTree of internal/svc). Wait
+// may still be writing the last output of such a process to a slow disk.
+// Go says of it os.ErrProcessDone, and on Windows syscall.EINVAL.
+func (t *procTree) Kill() error {
+	err := t.cmd.Process.Kill()
+	if errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.EINVAL) {
+		return nil
+	}
+	return err
+}
 
 func (t *procTree) Wait() Exit {
 	if err := t.cmd.Wait(); err != nil {
@@ -140,6 +153,21 @@ func newProcManagerWith(t testing.TB, system procSystem, control func(Command) s
 	}
 	tm.m = m
 	return tm
+}
+
+// TestAProcessOfATestThatEndedIsKilledWithoutAnError: the kill of a
+// process that has ended is no error, as it is none in the service.
+func TestAProcessOfATestThatEndedIsKilledWithoutAnError(t *testing.T) {
+	tree, err := procSystem{how: "echo"}.Start(Run{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exit := tree.Wait(); exit != (Exit{}) {
+		t.Fatalf("the process ended with %+v; want the code 0", exit)
+	}
+	if err := tree.Kill(); err != nil {
+		t.Errorf("the kill of a process that has ended: %v", err)
+	}
 }
 
 // toldOf names the events of an instance.
