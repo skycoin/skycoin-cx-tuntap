@@ -253,9 +253,10 @@ Manual: [The capture, and the kill switch](BUILD.md#the-capture-and-the-kill-swi
 
 ## 6. The window
 
-Type `tuntap` without a word, or double-click `tuntap.exe`. Windows
-asks once for the rights of an administrator, and the sign of the
-adapter is in the tray.
+Type `tuntap` without a word, or double-click `tuntap.exe`. On macOS,
+type `sudo tuntap` in a terminal. Windows asks once for the rights of
+an administrator, and the sign of the adapter is in the tray (in the
+bar of the menu on macOS).
 
 - A click on the sign opens the window: the state of the adapter with
   the button for what is to do ("Bring up", "Take down"), and the tabs

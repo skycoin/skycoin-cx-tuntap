@@ -71,6 +71,24 @@ func (c Config) Servers() []netip.Addr {
 	return servers
 }
 
+// RouteOfDNS says whether route is the route of a DNS server of the file
+// alone, of its one address. "capture off" makes such a route for a server
+// that only the route to everything reached.
+func (c Config) RouteOfDNS(route netip.Prefix) bool {
+	return route.IsValid() && route.IsSingleIP() && slices.Contains(c.DNS, route.Addr())
+}
+
+// RoutedDNS are the DNS servers of the file that have a route of their own.
+func (c Config) RoutedDNS() []netip.Addr {
+	var servers []netip.Addr
+	for _, route := range c.Routes {
+		if c.RouteOfDNS(route) {
+			servers = append(servers, route.Addr())
+		}
+	}
+	return servers
+}
+
 // TuntapAddresses are the addresses of tuntap itself in the network(s) of
 // the adapter, where open ports of CX programs answer (M-Fixing, part 4,
 // section 5.3). In each family that the adapter has, it is the first host

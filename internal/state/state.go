@@ -30,14 +30,12 @@ const (
 	CXLogSuffix = ".log"
 )
 
-// ErrUnsupported says that this system has no state folder yet: it comes
-// with M7 for macOS and M9 for Linux.
+// ErrUnsupported says that this system has no state folder yet: it
+// comes with M9 for Linux. macOS has it (dir_darwin.go).
 var ErrUnsupported = errors.New("not supported on this system yet")
 
-// ErrNotAdmin says that this process does not have administrator rights.
-var ErrNotAdmin = errors.New(
-	`this needs administrator rights: start the program from a command ` +
-		`prompt that was started with "Run as administrator"`)
+// ErrNotAdmin says that this process does not have administrator rights,
+// and what to do on this system (dir_*.go).
 
 // fileMaker makes a new file that only administrators or root can read and
 // write. The file must not exist yet. The platform says how (dir_*.go).

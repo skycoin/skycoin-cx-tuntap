@@ -366,11 +366,13 @@ func (f *fakeFirewall) removed() int {
 // fakeNet is the network configuration of the test. It records what it
 // was asked.
 type fakeNet struct {
-	mu       sync.Mutex
-	applied  []netcfg.Config
-	resets   []netcfg.Config
-	applyErr error
-	resetErr error
+	mu      sync.Mutex
+	applied []netcfg.Config
+	resets  []netcfg.Config
+	// goneBefore and gone count what Gone was asked.
+	goneBefore, gone int
+	applyErr         error
+	resetErr         error
 	// waits makes Apply end only when its context ends, as the network
 	// configuration of Windows does after a boot. started is closed when
 	// Apply was called; applyCtx is then what Apply saw of its context.
@@ -411,6 +413,26 @@ func (n *fakeNet) Reset(_ tun.Device, cfg netcfg.Config) error {
 	defer n.mu.Unlock()
 	n.resets = append(n.resets, cfg)
 	return n.resetErr
+}
+
+// Gone is asked with nil at the start, and with the adapter when it went
+// without a Reset.
+func (n *fakeNet) Gone(dev tun.Device) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if dev == nil {
+		n.goneBefore++
+	} else {
+		n.gone++
+	}
+	return nil
+}
+
+// left says how often Gone was asked at a start, and of an adapter.
+func (n *fakeNet) left() (before, gone int) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.goneBefore, n.gone
 }
 
 func (n *fakeNet) calls() (applied, resets int) {

@@ -3,6 +3,7 @@ package program
 import (
 	"bytes"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -106,28 +107,28 @@ func TestTheOtherWordsGoToTheCommands(t *testing.T) {
 	}
 }
 
-func TestHelpSaysTheWindowTheServiceAndEveryCommand(t *testing.T) {
+// TestHelpSaysTheServiceAndEveryCommand: the usage says the service and
+// every command, and what is of the system alone (usageSays). Each
+// paragraph is said once: the part of the program does not repeat what the
+// usage of the commands ends with.
+func TestHelpSaysTheServiceAndEveryCommand(t *testing.T) {
+	// On Windows a command finds the console by itself: here it is to
+	// write to what the test gives it.
 	asGivenToTheProgram(t)
-	ran := standInForTheParts(t)
 	var out, errOut bytes.Buffer
 	if code := Run(Options{Args: []string{"help"}, Stdout: &out, Stderr: &errOut}); code != 0 {
 		t.Fatalf("the exit code is %d; want 0", code)
-	}
-	if len(*ran) != 0 {
-		t.Errorf("something ran for help: %v", *ran)
 	}
 	if errOut.Len() != 0 {
 		t.Errorf("help said on stderr:\n%s", errOut.String())
 	}
 	said := out.String()
-	for _, want := range []string{
-		"Usage: tuntap", "tuntap hidden", "the window of tuntap, in the tray",
-		"service", "run", "install", "uninstall",
+	for _, want := range slices.Concat([]string{
+		"Usage: tuntap", "service", "run", "install", "uninstall",
 		"status [-json]", "up", "allow add", "deny add", "conns",
 		"cx start", "cx run", "service start", "sign-in [on|off]",
 		"kill-switch [on|off]", "version",
-		"administrator rights", "start /wait tuntap",
-	} {
+	}, usageSays) {
 		if !strings.Contains(said, want) {
 			t.Errorf("help does not say %q:\n%s", want, said)
 		}
@@ -137,12 +138,10 @@ func TestHelpSaysTheWindowTheServiceAndEveryCommand(t *testing.T) {
 			t.Errorf("help names the old program %q", old)
 		}
 	}
-	// Each paragraph is said once: the part of the program does not
-	// repeat what the usage of the commands ends with.
-	for _, once := range []string{
-		"Every command needs administrator rights", "In cmd, a program without a console",
+	for _, once := range slices.Concat([]string{
+		"Every command needs administrator rights",
 		"The deny list is asked first, and then the allow list.", "Usage: tuntap",
-	} {
+	}, usageOnce) {
 		if n := strings.Count(said, once); n != 1 {
 			t.Errorf("help says %q %d times, want once:\n%s", once, n, said)
 		}

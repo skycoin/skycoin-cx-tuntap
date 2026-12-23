@@ -13,6 +13,10 @@ Everything needs the rights of an administrator. Nothing in the window
 is done in another way than by a command: every form shows the command
 that it runs, so the window also teaches the commands.
 
+On macOS the window is there too, started from a terminal as
+`sudo tuntap`; every command is typed with `sudo`
+([On macOS](#on-macos), below).
+
 The pictures were taken on 2026-12-16 on Windows 10. The adapter is up,
 and the traffic of the machine is not captured: the connections in the
 pictures are those of the network of the adapter (`10.10.0.0/24`).
@@ -23,9 +27,10 @@ pictures are those of the network of the adapter (`10.10.0.0/24`).
 
 ## 1. The window
 
-**Open it.** Double-click `tuntap.exe`, or type `tuntap` without a word.
-Windows asks once for the rights of an administrator, and the sign of
-the adapter is in the tray. A click on the sign opens the window. It
+**Open it.** Double-click `tuntap.exe`, or type `tuntap` without a word
+(`sudo tuntap` on macOS, in a terminal). Windows asks once for the
+rights of an administrator, and the sign of the adapter is in the tray
+(in the bar of the menu on macOS). A click on the sign opens the window. It
 closes with Esc, with a second click on the sign, or when you click
 into another program. The service and the adapter go on.
 
@@ -240,3 +245,30 @@ black window. For the terminal this means:
 Every command with all its options, and what each message means, is in
 the manual: [The commands](BUILD.md#the-commands) and
 [When something fails](BUILD.md#when-something-fails).
+
+### On macOS
+
+The commands are the same. What is different:
+
+- **The window is started from a terminal,** as `sudo tuntap`: it needs
+  the rights of root, and macOS asks for them nowhere but in `sudo`.
+  The sign of the tunnel is in the bar of the menu, at the right. There
+  is no "Start at sign-in", and "Open config.json" says how to edit the
+  file with `sudo nano` instead of opening it.
+
+- **Every command is typed with `sudo`**, as `sudo tuntap status`: the
+  rights of an administrator are those of root on macOS, and a command
+  without them says what to do.
+- **The program is a console program** on macOS: the answer is on the
+  screen, and the prompt comes back when it is done.
+- **Install is four lines** (see [Install on
+  macOS](BUILD.md#install-on-macos) in the manual): the program files
+  go in `/Library/PrivilegedHelperTools/tuntap`, and from a new
+  terminal `tuntap` is found from any folder.
+- **`tuntap sign-in` does nothing there:** the window does not start at
+  sign-in on macOS.
+- **The adapter is named `tuntap` in "status"**, and macOS calls it
+  `utun` with a number, which the log says.
+- **To stop and start the service by hand:**
+  `sudo launchctl stop com.skycoin.tuntap` and
+  `sudo tuntap service start`.

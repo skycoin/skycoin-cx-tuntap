@@ -1,45 +1,47 @@
-//go:build !windows
+//go:build !windows && !darwin
 
 package netcfg
 
 import (
-	"context"
-	"net"
-	"net/netip"
+	"sync"
+	"sync/atomic"
+	"syscall"
 )
 
-// On this system no socket is bound yet: it comes with M7 for macOS and
-// M9 for Linux (IP_BOUND_IF, and SO_BINDTODEVICE or a mark). A Bound here
-// answers every socket that there is no support, so that a machine with
-// no transport cannot come up half way.
+// On Linux no socket is bound yet: it comes with M9 (SO_BINDTODEVICE or a
+// mark). The ways of the stack are those of every system (bound.go), and
+// each of them begins with Interface, which asks watch first: that says
+// here at once that there is no support, so that a machine with no
+// transport cannot come up half way.
 
-// Bound makes the sockets of the stack leave by the network card while
-// the adapter has the route to everything (bound_windows.go).
-type Bound struct{}
+// Bound keeps the copy of the table of routes as it does on every system
+// (bound.go). On Linux nothing is read into it.
+type Bound struct {
+	tunnel uint64
+	stale  atomic.Bool
+
+	mu     sync.Mutex
+	table4 []forward
+	table6 []forward
+}
 
 // NewBound makes a Bound that passes the routes of the adapter over.
 func NewBound(uint64) *Bound { return &Bound{} }
 
+// watch says that no socket is bound on Linux yet (M9).
+func (b *Bound) watch() error { return ErrUnsupported }
+
 // Close ends the asking of the system.
 func (b *Bound) Close() error { return nil }
 
-// Dial is Bound.Dial (bound_windows.go).
-func (b *Bound) Dial(context.Context, string, netip.AddrPort) (net.Conn, error) {
-	return nil, ErrUnsupported
+// routesOf is not asked on Linux, as watch ends Interface before the
+// table: it comes with M9.
+func routesOf(bool) ([]forward, error) { return nil, ErrUnsupported }
+
+// boundTo binds no socket on Linux (M9): it is not asked either.
+func boundTo(string, uint32) func(syscall.RawConn) error {
+	return func(syscall.RawConn) error { return ErrUnsupported }
 }
 
-// ListenPacket is Bound.ListenPacket (bound_windows.go).
-func (b *Bound) ListenPacket(string, *net.UDPAddr, netip.Addr) (net.PacketConn, error) {
-	return nil, ErrUnsupported
-}
-
-// ListenEcho is Bound.ListenEcho (bound_windows.go).
-func (b *Bound) ListenEcho(string, string) (net.PacketConn, error) {
-	return nil, ErrUnsupported
-}
-
-// Interface is Bound.Interface (bound_windows.go).
-func (b *Bound) Interface(netip.Addr) (uint32, error) { return 0, ErrUnsupported }
-
-// Way6 is Bound.Way6 (bound_windows.go).
-func (b *Bound) Way6() error { return ErrUnsupported }
+// unwatched is never so on Linux yet (M9).
+func (b *Bound) unwatched() bool { return false }

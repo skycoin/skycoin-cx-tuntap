@@ -772,6 +772,56 @@ func TestTheServerTakesOffWhatWasLeftWhenTheAdapterStaysDown(t *testing.T) {
 	}
 }
 
+// TestTheServerTakesOffWhatADeadOneLeft: the DNS servers go at every start.
+// The rules of the lock go too when the file has no route to everything, as
+// after a death in "capture off"; with the lock off it is not asked off.
+func TestTheServerTakesOffWhatADeadOneLeft(t *testing.T) {
+	for _, up := range []bool{false, true} {
+		for _, left := range []bool{false, true} {
+			cfg := downConfig()
+			cfg.Up = up
+			te := newTestEngine(t, cfg)
+			l := &fakeLock{rulesOn: left}
+			if left {
+				l.enabled = []lock.Options{{}} // what the one before asked
+			}
+			wire(te, l)
+			runEngine(t, te)
+			waitFor(t, "the start", func() bool { return !up || te.e.Status().State == api.StateUp })
+			waitFor(t, "the DNS servers gone", func() bool { before, _ := te.net.left(); return before == 1 })
+			waitFor(t, "the lock as it should be", func() bool { return !l.isOn() })
+			if n := l.off(); (n == 1) != left {
+				t.Errorf("up %v, rules left %v: the lock was asked off %d times", up, left, n)
+			}
+		}
+	}
+}
+
+// TestWhatDoesNotGoWithTheAdapterIsTakenAway: when an "up" fails after the
+// adapter got its DNS servers, and when the stack stopped by itself.
+func TestWhatDoesNotGoWithTheAdapterIsTakenAway(t *testing.T) {
+	for _, fail := range []func(*testEngine){
+		func(te *testEngine) { te.net.applyErr = errors.New("no route") },
+		func(te *testEngine) { te.startErr = errors.New("no stack") },
+	} {
+		te := newTestEngine(t, downConfig())
+		fail(te)
+		if err := te.e.Up(context.Background()); err == nil {
+			t.Fatal("up worked")
+		}
+		tries, _ := te.net.calls()
+		if _, gone := te.net.left(); gone != tries || tries == 0 {
+			t.Errorf("an up failed after %d tries, and what the adapter left was taken away %d times; want after each", tries, gone)
+		}
+	}
+	te := newTestEngine(t, downConfig())
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	te.lastStack().stopByItself(errors.New("the adapter is gone"))
+	waitFor(t, "what the adapter left taken away", func() bool { _, gone := te.net.left(); return gone == 1 })
+}
+
 // TestUpStartsWhatStandsBehindTheAdapterWithTheFilter: it gets the filter
 // around the adapter, and never the adapter itself: no packet from the
 // adapter to the stack skips the lists (playbook, section 5.1).

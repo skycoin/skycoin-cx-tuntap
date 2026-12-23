@@ -11,11 +11,18 @@ import (
 // Addresses, routes and DNS of Linux come with M9. Until then Apply and
 // Reset fail with ErrUnsupported.
 
+// routesFirst (netcfg.go) is of no account while Linux sets nothing; M9
+// says which order it is.
+const routesFirst = true
+
 func apply(context.Context, tun.Device, Config) error {
 	return ErrUnsupported
 }
 
 func reset(tun.Device, Config) error { return ErrUnsupported }
+
+// gone has nothing to take away while Linux sets nothing (M9).
+func gone(tun.Device) error { return nil }
 
 // TunnelID is the ID of the adapter of dev as the network lock knows it.
 // There is none on this system yet.

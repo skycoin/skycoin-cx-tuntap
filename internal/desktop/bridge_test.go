@@ -215,6 +215,7 @@ type fakeHooks struct {
 	hides     int
 	minimizes int
 	quits     int
+	drawn     int
 	tray      []sign.State
 	pushes    []world
 	logs      []string
@@ -317,6 +318,11 @@ func (h *fakeHooks) hooks() Hooks {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			h.quits++
+		},
+		Drawn: func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			h.drawn++
 		},
 		Tray: func(state sign.State) {
 			h.mu.Lock()
@@ -1025,14 +1031,26 @@ func TestTheWindowAsksTheProgram(t *testing.T) {
 		t.Errorf("a copy that failed gave %q; the log says %q", got, hooks.logs)
 	}
 
-	for _, name := range []string{"hide", "minimize", "quit"} {
+	for _, name := range []string{"hide", "minimize", "quit", "drawn"} {
 		if answer := call(t, b, name, "{}"); answer != "{}" {
 			t.Errorf("%s answered %q, want an empty answer", name, answer)
 		}
 	}
-	if hooks.hides != 1 || hooks.minimizes != 1 || hooks.quits != 1 {
-		t.Errorf("the window was hidden %d times, minimized %d times and the program ended %d times",
-			hooks.hides, hooks.minimizes, hooks.quits)
+	if hooks.hides != 1 || hooks.minimizes != 1 || hooks.quits != 1 || hooks.drawn != 1 {
+		t.Errorf("the window was hidden %d times, minimized %d times, the program ended %d times and the "+
+			"page said %d times that it is drawn; want once each", hooks.hides, hooks.minimizes, hooks.quits,
+			hooks.drawn)
+	}
+	// The world says the system, for the page has words and keys of its own
+	// for each; and it says it also when the service cannot be reached.
+	if w := ask(t, b, "snapshot", "{}"); w.Platform != pagePlatform {
+		t.Errorf("the world says the page is on %q, want %q", w.Platform, pagePlatform)
+	}
+	unreachable, _ := unreachable(t, errors.New("the service is not there"))
+	w := ask(t, unreachable, "snapshot", "{}")
+	if w.Platform != pagePlatform || w.Fail == nil {
+		t.Errorf("without the service the world says %q of the system and %+v of the failure; want %q, and the "+
+			"failure", w.Platform, w.Fail, pagePlatform)
 	}
 }
 

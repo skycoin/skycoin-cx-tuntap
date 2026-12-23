@@ -6,5 +6,6 @@
 // The code is different on each operating system and is only in files
 // named *_windows.go, *_darwin.go, *_linux.go and *_android.go (rule C1),
 // and in *_other.go for the part that every system but Windows has alike.
-// In M1 only Windows has an implementation of the service.
+// Windows has an implementation of the service since M1 and macOS since
+// M7 (launchd); Linux comes with M9.
 package svc

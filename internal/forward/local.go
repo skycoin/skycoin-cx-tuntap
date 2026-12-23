@@ -101,7 +101,8 @@ func (l *Local) write() {
 		case <-l.lost:
 			return
 		case packet := <-l.back:
-			if _, err := l.lists.Write([][]byte{packet}, 0); err != nil &&
+			// The packet has the room of the adapter before it (give).
+			if _, err := l.lists.Write([][]byte{packet}, l.ahead); err != nil &&
 				!errors.Is(err, os.ErrClosed) && !l.isClosed() {
 				l.opts.Logf("forward: writing to the adapter what the internet answered: %v", err)
 			}

@@ -297,9 +297,9 @@ func TestWhatTheCLISaysWhenItCannotReachTheServer(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"not running", ipc.ErrNotRunning, `tuntap: The tuntap service is not running. Start it with "net start tuntap".` + "\n"},
-		{"no right", fmt.Errorf("%w: %w", ipc.ErrDenied, errors.New("Access is denied")), "tuntap: Access is denied. Only an administrator can control tuntap: start the command prompt with \"Run as administrator\".\n"},
-		{"not this system", ipc.ErrUnsupported, "tuntap: tuntap does not run on this system yet: macOS comes with M7 and Linux with M9.\n"},
+		{"not running", ipc.ErrNotRunning, "tuntap: The tuntap service is not running. " + startHint + "\n"},
+		{"no right", fmt.Errorf("%w: %w", ipc.ErrDenied, errors.New("Access is denied")), "tuntap: Access is denied. " + rightsHint + "\n"},
+		{"not this system", ipc.ErrUnsupported, "tuntap: " + unsupportedHint + "\n"},
 		{"too long", context.DeadlineExceeded, "tuntap: The server did not answer in 1m0s.\n"},
 		{"other", errors.New("open: the pipe is broken"), ""},
 	}

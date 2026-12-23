@@ -16,56 +16,6 @@ import (
 	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 )
 
-func runPortHelper() int {
-	tcpLn, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	defer tcpLn.Close()
-	wildLn, err := net.Listen("tcp4", "0.0.0.0:0")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	defer wildLn.Close()
-	udpConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	defer udpConn.Close()
-
-	go func() {
-		for {
-			c, err := tcpLn.Accept()
-			if err != nil {
-				return
-			}
-			go func(c net.Conn) {
-				defer c.Close()
-				_, _ = io.Copy(io.Discard, c)
-			}(c)
-		}
-	}()
-
-	fmt.Printf("PORTS %d %d %d\n",
-		tcpLn.Addr().(*net.TCPAddr).Port,
-		udpConn.LocalAddr().(*net.UDPAddr).Port,
-		wildLn.Addr().(*net.TCPAddr).Port)
-	_, _ = io.ReadAll(os.Stdin)
-	return 0
-}
-
-// TestWindowsPortHelperChild is invoked as a child process by
-// TestWindowsOwnPortVerification; it does nothing when run normally.
-func TestWindowsPortHelperChild(t *testing.T) {
-	if len(os.Args) != 2 || os.Args[1] != "-test.run=^TestWindowsPortHelperChild$" {
-		return
-	}
-	os.Exit(runPortHelper())
-}
-
 // portChild is a process of a CX instance that has a port of TCP and one of
 // UDP on the loopback, and a port of TCP on every address.
 type portChild struct {
@@ -95,7 +45,7 @@ func startPortChild(t testing.TB) *portChild {
 	tree, err := (CXProcesses{}).Start(cxmgr.Run{
 		Name:    "portcheck-test",
 		Program: exe,
-		Args:    []string{"-test.run=^TestWindowsPortHelperChild$"},
+		Args:    []string{"-test.run=^TestPortHelperChild$"},
 		Dir:     t.TempDir(),
 		Stdin:   inR,
 		Stdout:  outW,

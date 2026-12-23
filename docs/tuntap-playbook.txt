@@ -580,6 +580,8 @@ Work:
   - 64-bit Windows only in M5. Wails v3 does not run on 32-bit
     Windows, and on macOS and Linux it needs cgo, which B3 forbids.
     There the program says that it does not run yet.
+    M7: the window runs on macOS since 2026-12-21, with the backend of
+    Wails that needs no cgo (docs/design/M7-macos.md).
   - "Start at sign-in" is a task of the Task Scheduler, made only
     from the folder of the programs. It is a setting of the machine:
     the owner's go-ahead is needed before it is made on a machine.
@@ -1011,6 +1013,11 @@ packets outside it):
     (2026-12-15, the owner: accepted is a reset of TCP without data,
     which Windows may send for a connection of the dead program after
     the server is killed.)
+    (2026-12-23, the owner, for macOS: accepted is a capture on the
+    network card of the machine itself in the place of one outside it;
+    and that with tuntap killed programs of root could still send, as
+    airportd did. The rules ask for a group of tuntap's own since:
+    docs/design/M7-macos.md, 4.3 and 4.5.)
   - A config.json of version 9 is read: what it says of the tunnel
     is left out, and its lists and its CX instances are kept.
   - No package of the WireGuard project and none of SSH is in the
@@ -1099,6 +1106,73 @@ Gates: R7, then S7 (light).
 Read first: Tailscale cmd/tailscaled/install_darwin.go and
 wgengine/router/osrouter/router_darwin.go. Eddie
 src/Lib.Platform.MacOS/NetworkLockOsxPf.cs.
+
+State on 2026-12-21, at the end of M7 (the branch m7-macos, PR #10;
+its code is that of 0fa6ce8). docs/design/M7-macos.md says what was
+decided for the window and what the runs found:
+
+  Made, each in a commit of its own:
+    - device: the utun, with internal/tun and no cgo. macOS names it
+      itself (utun3, ...); "status" says "tuntap", and the log says
+      the name macOS gave. It ends with the process that opened it.
+    - netcfg: the address, the routes, the MTU and the DNS servers
+      with ifconfig, route and scutil, as Tailscale does it. Every
+      route that has a bit to add is made as its two halves, one bit
+      more, for the table of macOS has room for one route to a network
+      (bsd/net/route.c, rt_lookup). The sockets of the stack are bound
+      to the network card with IP_BOUND_IF and IPV6_BOUND_IF, and the
+      table of routes is read with sysctl.
+    - svc: a daemon of launchd (com.skycoin.tuntap) that runs as root,
+      from /Library/PrivilegedHelperTools/tuntap. install and
+      uninstall, as on Windows, with a file in /etc/paths.d for the
+      PATH.
+    - ipc: a Unix socket in the state folder, 0600.
+    - lock: the rules in an anchor of pf, com.skycoin.tuntap, that
+      /etc/pf.conf names; pf is enabled by its reference count.
+    - cxmgr: CX runs as _tuntap-cx, a hidden service account that
+      install makes; the folder of the instance is the account's. The
+      memory limit is kept by a watch (proc_info), for macOS keeps
+      none; "process" and "port open" work, by the sockets of the
+      processes (proc_info) read as the tables of Windows.
+    - cx of the release for darwin/amd64 and darwin/arm64 in
+      third_party, and tools/build copies it.
+    - The tests that need root, behind TUNTAP_SERVICE_TEST=1
+      (internal/roottest), for the engine, the lock, the socket and
+      the service. The owner ran them eight times; the seventh passed
+      nine of nine, and the eighth, on the code of the window, eight with
+      one that stepped aside, for the service was installed. What the
+      others found is in the commits and in the
+      note (section 3): among it that the machine's own address on the
+      adapter was not answered, for a utun has no ARP, and the filter
+      writes the packet back now.
+    - The window, with the backend of Wails that needs no cgo (the tag
+      purego; the owner's decision of 2026-12-21, section 10). It runs
+      as root, started as "sudo tuntap", and it does not start at
+      sign-in. The page says the words of a Mac.
+
+  Void: the hub with forwarding and NAT. M-Fixing took the tunnel
+  between machines out, and there is no hub (part 1).
+
+  Ran, on a Mac with Apple Silicon (macOS 27.2, Go 1.27.5): tools/check
+  (gofmt, vet and staticcheck for the three systems, every test of
+  macOS, also with the tags production,purego); the packages of the
+  adapter, the routes, the lock, the state folder, the socket, the CX
+  manager and the engine under the race detector; the proof of the
+  offline build for darwin/arm64 and darwin/amd64, from a fresh clone
+  with the network denied and an empty module cache, at the end of M7
+  again with the window; the official cx of darwin/arm64 on the machine;
+  the CI of the pull request on runners of macOS, of Windows and of
+  Linux; the window in a development build, as the user. What the CI
+  found with the window, and what is fixed, is in the note (section 3).
+
+  Run by the owner as root, on 22 and 23 December 2026: the "done when"
+  lists of M1, M3, M4, M6 and M-Fixing, a boot with the capture and the
+  kill switch on, and "tuntap uninstall". Then, on 23 December, what was
+  changed after those runs (docs/design/M7-macos.md, section 4), and the
+  list of M5 for the window, point by point.
+
+  Not run: a restart of the Mac with those changes, "capture off" by hand
+  on Windows, and the Intel build. R7 and S7 are closed.
 
 ----------------------------------------------------------------------
 M8. Android
@@ -1548,6 +1622,10 @@ Open with the boss (proposal, section 14):
     cgo for its window there, and B3 forbids it; its backend without
     cgo is called experimental by Wails itself. Needed before M7 and
     M9 bring the GUI.
+    2026-12-21, the owner: no cgo anywhere. The window of M7 is made
+    with the backend of Wails v3.1.0 that needs none (the tag purego);
+    the program is built with CGO_ENABLED=0 as before. Closed for
+    macOS. For Linux the same backend is there, and is for M9.
   - The dependency on Wails v3 (added with M5): MIT, cgo-free for
     Windows, and it brought the size of vendor/ from 12 MB to 23 MB.
   - "Start at sign-in" (added with M5) is a setting of the machine,
@@ -1577,6 +1655,11 @@ Risks:
     through the bridge, and a production build has no developer tools.
     A new version of Wails is to be read for what it changes there.
     S5-07 is the open question of the engine's own files.
+    On macOS (M7) the window runs as root, and the processes of WebKit
+    that show the page run as root too. The page is ours and loads
+    nothing else, and every change waits for a yes. What
+    a program with the right of Accessibility can do there is accepted
+    (docs/design/M7-macos.md, 2.1 and 4.5).
 
 
 ======================================================================

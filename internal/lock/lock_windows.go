@@ -742,9 +742,9 @@ func stateOf(s reader) (State, error) {
 	// can be there for a moment with it, while they are changed.
 	switch {
 	case covers(stays):
-		return State{On: true, Stays: true}, nil
+		return State{On: true, Stays: true, AsMade: true}, nil
 	case covers(goes):
-		return State{On: true}, nil
+		return State{On: true, AsMade: true}, nil
 	}
 	return State{}, nil
 }

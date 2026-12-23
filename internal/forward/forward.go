@@ -238,6 +238,14 @@ type Local struct {
 	// filter around the adapter.
 	lists tun.Device
 	opts  Options
+	// ahead is the room the adapter needs before each packet
+	// (tun.Ahead): utun of macOS has 4, for the family of the packet, and
+	// the others none. The read and the write of the adapter
+	// are asked with it as the offset. Read with none, the first packet
+	// under capture ended the server with a panic, and written with none,
+	// nothing of the internet came back to the machine (the root test of
+	// 21 December 2026).
+	ahead int
 	// started says whether Start was asked.
 	started atomic.Bool
 	ctx     context.Context
@@ -352,7 +360,7 @@ func New(dev tun.Device, o Options) (*Local, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &Local{
-		lists: dev, opts: o, ctx: ctx, cancel: cancel,
+		lists: dev, ahead: tun.Ahead(dev), opts: o, ctx: ctx, cancel: cancel,
 		back: make(chan []byte, queueSize), lost: make(chan struct{}),
 		upstreams: map[io.Closer]struct{}{},
 		shaken:    make(chan struct{}, 1),
@@ -480,18 +488,19 @@ func (l *Local) pump() {
 	defer l.workers.Done()
 	batch := max(l.lists.BatchSize(), 1)
 	bufs, sizes := make([][]byte, batch), make([]int, batch)
+	// Each buffer has the room the adapter needs before the packet.
 	for i := range bufs {
-		bufs[i] = make([]byte, int(l.mtu())+128)
+		bufs[i] = make([]byte, l.ahead+int(l.mtu())+128)
 	}
 	for {
-		n, err := l.lists.Read(bufs, sizes, 0)
+		n, err := l.lists.Read(bufs, sizes, l.ahead)
 		for i := 0; i < n && i < len(bufs); i++ {
-			if sizes[i] <= 0 || sizes[i] > len(bufs[i]) {
+			if sizes[i] <= 0 || sizes[i] > len(bufs[i])-l.ahead {
 				continue
 			}
 			// The lists said what they say of it in the read, and counted
 			// it: they are not asked again (toInternet).
-			l.toInternet(bufs[i][:sizes[i]])
+			l.toInternet(bufs[i][l.ahead : l.ahead+sizes[i]])
 		}
 		if errors.Is(err, io.ErrShortBuffer) && l.ctx.Err() == nil {
 			continue // a packet larger than the buffer: passed over
@@ -675,7 +684,11 @@ func (l *Local) toInternet(packet []byte) {
 // room, and the sender of the stack waits with it: the stack is held back
 // by what the adapter takes, as a driver is.
 func (l *Local) give(packet []byte) {
-	packet = slices.Clone(packet) // the stack lets go of it when this returns
+	// The stack lets go of the packet when this returns: the bytes are its
+	// own, with the room the adapter needs before the packet.
+	own := make([]byte, l.ahead+len(packet))
+	copy(own[l.ahead:], packet)
+	packet = own
 	select {
 	case l.back <- packet:
 	case <-l.ctx.Done():

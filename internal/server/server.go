@@ -1,14 +1,17 @@
 // Package server is the service of tuntap: the commands of tuntap that run,
 // install and take away the service (playbook, M1 and M6).
 //
-//	tuntap service         run as the Windows service (Windows starts it so)
+//	tuntap service         run as the service of the system (it starts it so)
 //	tuntap run             run in this console, for debugging
 //	tuntap install         install the service and start it
 //	tuntap uninstall       stop and remove the service
 //
 // The other commands of tuntap talk to the service over the local API
-// (playbook, section 5.4). On Windows the program files must be in the
-// folder "tuntap" in Program Files; docs/BUILD.md says how to install.
+// (playbook, section 5.4). The program files must be in the folder of the
+// programs, which only an administrator can change: "tuntap" in Program
+// Files on Windows, and /Library/PrivilegedHelperTools/tuntap on macOS.
+// docs/BUILD.md says how to install. What the program says that is of one
+// system alone is in words_*.go.
 //
 // The first word of the command line decides which of these runs
 // (internal/program): this package sees the word only.
@@ -36,7 +39,7 @@ import (
 // name is how the program names itself in what it says.
 const name = "tuntap"
 
-// Run runs the command in args, which are service, run, install or
+// Run runs the command in args, which are service, run, guard, install or
 // uninstall. It returns the exit code: 0 when all went well, 1 for an error,
 // 2 for a command that does not work.
 func Run(args []string, stdout, stderr io.Writer) int {
@@ -63,6 +66,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			ready func()) error {
 			return serve(ctx, nil, ready)
 		}))
+	case svc.GuardCommand:
+		// Not in the usage: the service starts it (svc.RunGuard).
+		return failed(stderr, svc.RunGuard(os.Stdin, stdout))
 	case "install":
 		return install(stdout, stderr)
 	case "uninstall":
@@ -110,7 +116,8 @@ func serve(ctx context.Context, console io.Writer, ready func()) (err error) {
 	if console != nil {
 		output = io.MultiWriter(console, logFile)
 	}
-	// The messages of the Wintun driver go to the standard logger too.
+	// What the driver of the adapter says goes to the standard logger
+	// too (the Wintun driver on Windows).
 	log.SetFlags(log.Ldate | log.Ltime | log.LUTC | log.Lmsgprefix)
 	log.SetPrefix(name + ": ")
 	log.SetOutput(output)
@@ -156,17 +163,18 @@ func uninstall(stdout, stderr io.Writer) int {
 }
 
 // uninstallWith is uninstall, with the work of removing given. So a test
-// stands in for the service control manager.
+// stands in for the service control manager, and for launchd.
 //
-// The Wintun driver says what it does to the standard logger. When all
-// goes well that is chatter, like "Failed to find matching adapter name"
-// for an adapter that is not there, which is the normal case after a
-// clean stop. It is said only when something went wrong.
+// On Windows the Wintun driver says what it does to the standard logger.
+// When all goes well that is chatter, like "Failed to find matching
+// adapter name" for an adapter that is not there, which is the normal
+// case after a clean stop. It is said only when something went wrong.
 //
 // The driver says some of it after its work is over: "Removed orphaned
 // adapter" came after Uninstall returned (seen on a runner of GitHub).
-// So when all went well, the standard logger keeps writing to the
-// buffer until the program ends, which is right after this.
+// So when all went well, the standard logger keeps writing to the buffer
+// until the program ends, which is right after this. On macOS nothing of
+// a driver speaks, and what the program itself logs is treated the same.
 func uninstallWith(stdout, stderr io.Writer, remove func() error) int {
 	var said bytes.Buffer
 	log.SetOutput(&said)
@@ -174,26 +182,14 @@ func uninstallWith(stdout, stderr io.Writer, remove func() error) int {
 	if err != nil {
 		log.SetOutput(os.Stderr)
 		if text := strings.TrimSpace(said.String()); text != "" {
-			fmt.Fprintf(stderr, "%s: the Wintun driver said:\n%s\n", name,
-				text)
+			fmt.Fprintf(stderr, "%s: %s\n%s\n", name, driverHeader, text)
 		}
 		return failed(stderr, err)
 	}
 	fmt.Fprintf(stdout, "%s\n",
 		`The service "tuntap" is removed. The adapter is gone with it.`)
-	// The driver of Wintun stays: another program on the machine may use
-	// it, as one did on a machine of R2 (R2-04). So it is named here, and
-	// not taken away.
-	fmt.Fprintf(stdout, "The program files stay, and so does the state "+
-		"folder %s (config.json and the log, and a private.key where a "+
-		"program of before left one), and the "+
-		"driver of Wintun stays in the driver store of Windows, since "+
-		"another program may use it.\n", state.DefaultDir())
-	fmt.Fprintf(stdout, "To remove everything, delete the two folders. "+
-		"Take the driver away only when no other program uses Wintun: "+
-		"\"pnputil /enum-drivers\" lists it, with wintun.inf as its "+
-		"original name, and \"pnputil /delete-driver oem<N>.inf\" takes it "+
-		"away.\n")
+	// What stays is said by the system (words_*.go).
+	afterUninstall(stdout)
 	return 0
 }
 
@@ -220,44 +216,43 @@ func install(stdout, stderr io.Writer) int {
 		filepath.Join(state.DefaultDir(), state.ConfigFile))
 	fmt.Fprintf(stdout, "  Log:      %s\n",
 		filepath.Join(state.DefaultDir(), state.LogFile))
-	fmt.Fprintf(stdout, "%s\n",
-		`Type "tuntap" in a new terminal to open the window, and "tuntap `+
-			`help" for every command. Stop the service with "net stop tuntap".`)
+	// How to go on is said by the system (words_*.go).
+	afterInstall(stdout)
 	return 0
 }
 
 // failed prints err and returns the exit code of an error. It says what to
-// do for the errors that every administrator meets once.
+// do for the errors that every administrator meets once. With no error it
+// says nothing and returns 0: a server that was asked to stop ended well,
+// and launchd starts one that ended with another code again.
 func failed(stderr io.Writer, err error) int {
+	if err == nil {
+		return 0
+	}
 	fmt.Fprintf(stderr, "%s: %v\n", name, err)
-	switch {
-	case errors.Is(err, state.ErrNotAdmin):
-		// The error says what to do.
-	case errors.Is(err, state.ErrUnsupported),
-		errors.Is(err, ipc.ErrUnsupported),
-		errors.Is(err, svc.ErrUnsupported):
-		fmt.Fprintln(stderr,
-			"tuntap runs as a service on Windows only until macOS (M7) "+
-				"and Linux (M9).")
-	case errors.Is(err, ipc.ErrRunning):
-		fmt.Fprintln(stderr,
-			"Only one tuntap service can run. Stop it first, or remove the "+
-				"pipe of a program that ended wrongly.")
+	// For an error of the rights the error says what to do; the others
+	// that every administrator meets once are said by the system
+	// (words_*.go).
+	if errors.Is(err, state.ErrNotAdmin) {
+		return 1
+	}
+	if text := saidWith(err); text != "" {
+		fmt.Fprintln(stderr, text)
 	}
 	return 1
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, `Usage: tuntap service
+	fmt.Fprintf(w, `Usage: tuntap service
        tuntap run
        tuntap install
        tuntap uninstall
 
-  service     run as the Windows service; Windows starts the program with it
+  service     %s
   run         run the server in this console, for debugging (Ctrl+C stops it)
   install     install the service and start it
   uninstall   stop the service and remove it
 
 The server needs administrator rights. "tuntap help" says what else the
-program does.`)
+program does.`, serviceLine)
 }

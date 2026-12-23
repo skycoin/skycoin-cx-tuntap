@@ -15,8 +15,15 @@
 // otherwise, and most of the code for a system is in such files (rule
 // C1). vet also runs with the tag "production" on the package of the
 // GUI, as tools/build builds it for Windows: the file that says what a
-// production build is has that tag, and nothing else compiles it. The
-// tests run only on this system.
+// production build is has that tag, and nothing else compiles it. For
+// macOS the GUI is built with the tags "production,purego" (Wails makes
+// its window there without cgo through purego), so vet and staticcheck
+// run with those too. On windows/386 the program has no window, and so
+// other files of the package are compiled: vet runs there too. The tests
+// run only on this system, once without a
+// tag and once with the tags tools/build gives: on macOS the tests of
+// the GUI run under "purego" besides, which is the build a developer
+// makes by hand.
 //
 // Some code was taken over from others and is kept as it was written; the
 // complaints of vet and staticcheck about it are known by the line, and
@@ -84,10 +91,11 @@ func run() error {
 	others := otherSystems(runtime.GOOS, runtime.GOARCH)
 	named := strings.Join(others, ", ")
 
-	steps := []struct {
+	type step struct {
 		name string
 		run  func() error
-	}{
+	}
+	steps := []step{
 		{"gofmt -l", func() error { return gofmt(goBin, root) }},
 		{"go list -deps ./cmd/tuntap for every target: nothing of WireGuard, nothing of SSH",
 			func() error { return dependencies(goBin, root) }},
@@ -100,12 +108,41 @@ func run() error {
 					[]string{"-tags", "production", "./internal/desktop/", "./cmd/tuntap/"},
 					"GOOS=windows", "GOARCH=amd64")
 			}},
+		{"go vet with the tags production,purego for darwin/amd64, as tools/build builds tuntap",
+			func() error {
+				return vet(goBin, root,
+					[]string{"-tags", "production,purego", "./internal/desktop/", "./cmd/tuntap/"},
+					"GOOS=darwin", "GOARCH=amd64")
+			}},
+		{"go vet for windows/386, where tuntap is built without the window",
+			func() error {
+				return vet(goBin, root, []string{"./internal/desktop/", "./cmd/tuntap/"},
+					"GOOS=windows", "GOARCH=386")
+			}},
 		{"go tool staticcheck ./...", func() error {
 			return runStaticcheck(exec.Command(goBin, "tool", "staticcheck", "./..."), root)
 		}},
 		{"staticcheck with GOOS set for " + named,
 			func() error { return staticcheckFor(goBin, root, others) }},
+		{"staticcheck with GOOS set for darwin and the tags production,purego",
+			func() error {
+				return staticcheckTagged(goBin, root, "production,purego")
+			}},
 		{"go test ./...", func() error { return gobuild.Run(goBin, root, []string{"test", "./..."}) }},
+	}
+	if runtime.GOOS == "darwin" {
+		// The tests of the window's code as tools/build ships it, and as a
+		// developer builds it by hand (without "production": the way a
+		// developer sees the window without sudo is compiled then alone).
+		steps = append(steps,
+			step{"go test ./... with the tags production,purego, as tools/build builds tuntap",
+				func() error {
+					return gobuild.Run(goBin, root, []string{"test", "-tags", "production,purego", "./..."})
+				}},
+			step{"go test ./internal/desktop/ with the tag purego, as a developer builds it by hand",
+				func() error {
+					return gobuild.Run(goBin, root, []string{"test", "-tags", "purego", "./internal/desktop/"})
+				}})
 	}
 	for _, step := range steps {
 		fmt.Println("tuntap check:", step.name)
@@ -165,6 +202,23 @@ func staticcheckFor(goBin, root string, systems []string) error {
 			"GOOS="+system, "GOARCH="+gobuild.CrossArch); err != nil {
 			return fmt.Errorf("with GOOS=%s: %w", system, err)
 		}
+	}
+	return nil
+}
+
+// staticcheckTagged runs staticcheck with GOOS set for macOS and with the
+// tags tools/build gives tuntap there: the code of the window that is
+// compiled only with them is looked at too.
+func staticcheckTagged(goBin, root, tags string) error {
+	bin, cleanup, err := buildStaticcheck(goBin, root)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	fmt.Println("tuntap check: staticcheck -tags " + tags + " ./... with GOOS=darwin")
+	if err := runStaticcheck(exec.Command(bin, "-tags", tags, "./..."), root,
+		"GOOS=darwin", "GOARCH="+gobuild.CrossArch); err != nil {
+		return fmt.Errorf("with GOOS=darwin and the tags %s: %w", tags, err)
 	}
 	return nil
 }

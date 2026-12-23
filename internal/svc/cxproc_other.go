@@ -12,40 +12,18 @@ import (
 	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 )
 
-// cxProgram is the cx program in the folder of the programs.
+// What a process of an instance is on macOS and on Linux: a process
+// group, and how it is ended. How it is started is of each system
+// (cxproc_darwin.go, cxproc_linux.go).
+
+// cxProgram is the cx program in the folder of the programs: the name it
+// has in the release of the CX project.
 const cxProgram = "cx"
 
-// cxNice is the nice value given to the process group of a CX instance on
-// macOS and Linux, so CX CPU load yields to the tunnel while still using
-// idle processors.
-const cxNice = 10
-
-// Start is cxmgr.System.Start on macOS and on Linux.
-func (CXProcesses) Start(run cxmgr.Run) (cxmgr.Tree, error) {
-	output, err := newCXOutput(run)
-	if err != nil {
-		return nil, err
-	}
-	cmd := exec.Command(run.Program, run.Args...)
-	cmd.Dir, cmd.Env = run.Dir, cxEnvironment(run.Dir)
-	stdout, stderr := output.files()
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = run.Stdin, stdout, stderr
-	// A process group of its own, with the process as its leader: a
-	// signal reaches the process and all it started, and nothing else.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
-		return nil, errors.Join(err, output.abandon())
-	}
-	output.given()
-	t := &cxTree{cmd: cmd, output: output, done: make(chan cxmgr.Exit, 1),
-		waited: make(chan struct{})}
-	if err := syscall.Setpriority(syscall.PRIO_PGRP, cmd.Process.Pid, cxNice); err != nil &&
-		!errors.Is(err, syscall.ESRCH) {
-		t.problem = fmt.Sprintf("the process runs at normal priority (%v)", err)
-	}
-	go t.wait()
-	return t, nil
-}
+// cxPrograms is the folder that the .cx files come from, next to the
+// program (cxproc.go). It is not "cx", as on Windows: the program has that
+// name here, and a file and a folder cannot have one name in one folder.
+const cxPrograms = "cx-files"
 
 // cxTree is a process of an instance on macOS and Linux, with the process
 // group that holds it and all it started.

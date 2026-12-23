@@ -1,5 +1,5 @@
 TUNTAP: STEPS
-Version 6, 2026-12-09
+Version 7, 2026-12-21
 All milestones and review gates from tuntap-playbook.txt, in order.
 
 
@@ -1991,11 +1991,163 @@ The adapter ends in a program, and CX decides
 
 macOS
 
-  [ ] M7   utun adapter, launchd service, Unix socket, routes and
+  [x] M7   utun adapter, launchd service, Unix socket, routes and
            DNS, pf lock, CX under a low-privilege user, builds for
            Intel and Apple Silicon.
-  [ ] R7   Tech and code review of M7.
-  [ ] S7   Security review of M7 (light).
+           2026-12-21: coded, on the branch m7-macos, in seven
+           commits: f3a26fb (the state folder, root's, 0711, and the
+           socket, 0600; the utun with internal/tun), 21ee68a (the
+           address, the routes in halves, the DNS servers with
+           scutil, the sockets bound to the card), 1a8ab1f (the
+           daemon of launchd, install and uninstall; what the program
+           says, in files of each system), 0cd6bcc (the rules of the
+           lock in the anchor com.skycoin.tuntap of pf), bbf5436 (CX
+           under _tuntap-cx, its folder, the limit of the memory kept
+           by proc_info, whose port it is by proc_info, and cx of the
+           release for darwin in third_party), 3b7251a (the tests
+           that need root, internal/roottest), 7705122 (what the
+           program says of the window on macOS, and what a second read
+           of the diff found).
+           The CI of the pull request (#10) was the first to run the
+           check on a runner of macOS: it passed. On its runner of
+           Windows two tests failed, which only Windows can fail: the
+           test of the usage had lost the line that makes a command
+           write to what the test gives it (on Windows it finds the
+           console by itself), and the test of the build read rights of
+           a program from a file, which has none there. Both are fixed.
+           Void: the hub with forwarding and NAT, for M-Fixing took
+           the tunnel between machines out.
+           The window: the owner decided on 2026-12-21 that there is no
+           cgo anywhere, and that the window is part of M7. Wails v3.1.0
+           has a backend for macOS that needs none (the tag purego). In
+           seven commits: b5af14a and 7e47436 (what the second and the
+           third run as root found), 03cbb7c, 07310e6 and 4526287 (what
+           the runs four to six found), b498b13 (what the service
+           package does for the window, where it runs as root),
+           2afbf04 (the window: docs/design/M7-macos.md), f3e37c0 (the
+           note of M7 and the documents), and what the first run of the
+           CI with the window found: 297cbd2 (on windows/386 the title
+           of the box was in a file that is not built there, and a test
+           of both systems asked Wails; tools/check vets windows/386
+           now) and 138eb21 (whose end a connection is: the table has
+           the end of a program only once it accepted the connection,
+           and the stack asked before that on a machine with a load;
+           it asks again now, for a quarter of a second at most); and
+           0fa6ce8 (without the rights the window pointed at a log it
+           does not have). After them the CI of the pull request passed
+           on its three runners, and its seven builds.
+           Ran, on a Mac with Apple Silicon (macOS 27.2, Go 1.27.5):
+           tools/check (gofmt, vet and staticcheck for windows, darwin
+           and linux, and every test of macOS: 19 packages, also with
+           the tags production,purego); svc,
+           state, netcfg, lock, ipc and engine under the race
+           detector; the proof of the offline build for darwin/arm64
+           and darwin/amd64 from a fresh clone, with the network
+           denied by the sandbox and an empty module cache (one file
+           in it after each build, the version of the commit);
+           tuntap version and cx version of the arm64 build; at the end
+           of M7, with the window, again from a fresh clone of 0fa6ce8
+           for darwin/arm64, darwin/amd64 and windows/amd64, each with
+           one file in the module cache after it, the version of the
+           commit. With the
+           tools of the system, without root: plutil reads the plist;
+           launchctl says of a service it does not know; pfctl -n
+           reads the rules of the lock and the main ruleset with the
+           anchor; dscl lists the accounts; a read of the table of
+           routes with sysctl and a socket of the routes.
+           The tests that need root, run by the owner on the same Mac
+           (sudo asks for a password where this was coded), seven
+           times. The second (12:34): five of nine, and the first CX
+           process as its own account on a Mac; what it found is in
+           b5af14a. The third (12:48): six, and for the
+           first time the capture and the lock went on and off with a
+           real utun, and launchd started, killed, started and took
+           out the service; 7e47436. The fourth: each test waited
+           five minutes for a lock it held itself, for the lock is per
+           open file and the engine asks twice; 03cbb7c. The fifth
+           (13:12): the first test of the engine got a file that
+           captures; 07310e6. The sixth (13:20): a ping of the
+           machine's own address on the adapter was not answered, and
+           that was not the test: a utun has no ARP, and the kernel
+           does not loop the packet back; 4526287. The seventh (on
+           4526287): nine of nine, exit 0, 30 seconds. What the first
+           found was said by word, and is not written here. The eighth
+           (on f6dce62, the code of the window, at 19:40): eight passed
+           and one was skipped, and every package is ok. The one skipped
+           is the account: _tuntap-cx is on the machine, for the service
+           is installed or its account stayed, and the test does not
+           take away an account that is there.
+           Ran too, in a development build and as the user: the window
+           opens under the icon of the tray (three recorded starts
+           showed no frame of it in the corner of the screen), and
+           without root it says so and ends. One frame of it was white
+           at the start, until 2026-12-23 (docs/design/M7-macos.md, 2.6).
+           The command of the tests that need root is:
+             TUNTAP_SERVICE_TEST=1 sudo -E env PATH="$PATH" \
+                 go test -p 1 -run AsRoot -v ./internal/engine/ ./internal/lock/ \
+                 ./internal/ipc/ ./internal/svc/
+           Run by the owner as root on 2026-12-22 and 23, on the Mac with
+           Apple Silicon: the lists below but for the points of the
+           window, a boot with the capture and the kill switch on, sudo
+           tuntap uninstall, and the tests that need root a ninth time
+           (nine of nine). What they found is in the commits and in
+           docs/design/M7-macos.md, section 3.
+           2026-12-23, after them (docs/design/M7-macos.md, section 4):
+           the guard of the service, the group _tuntap in the rules of
+           the lock, DHCP narrowed, the DNS servers taken off at every
+           end, routes read back from the kernel, "capture off" with a
+           route for each DNS server of the file (on Windows too), and
+           the window without its white frame. The owner accepted in
+           writing that the leak test was looked at on the card of the
+           Mac itself, and that programs of root could send with tuntap
+           killed. Run as root later that day, and passed: the lock with
+           the group, a kill of the service with the kill switch off and
+           on, a new address of DHCP, "capture off" and on, uninstall,
+           and the tests that need root a tenth time (nine of nine),
+           the guard with a CX process that was left, and the list of
+           the window, point by point. One fault of the window: Esc and
+           Cmd+K did nothing while nothing in the page had the focus.
+           Fixed, and tried again by hand as root: they work.
+           Not run: a restart with this build, and "capture off"
+           by hand on Windows.
+           What the lists were, with the build of the machine
+           copied to /Library/PrivilegedHelperTools/tuntap: sudo tuntap
+           install; sudo tuntap, the window, with the list of M5 by hand (the
+           lists, a CX program added, started, stopped and taken away,
+           run once, the tunnel up and down, the command line, Esc,
+           "Keep open as a window", the box that asks for a yes, the
+           menu of the tray); the list of M-Fixing by hand (the
+           adapter, a page under capture, a rule with a port, a CX
+           program that decides, forward, process, an open port,
+           "conns", the leak test with the kill switch, a boot); sudo
+           tuntap uninstall, and nothing of it left. The Intel build
+           was not run.
+           Findings written in the code, for S7: on macOS the
+           processes of WebKit that show the page run as root
+           (docs/design/M7-macos.md, 2.1); every CX instance
+           runs as the one account, where Windows gives each a token
+           of its own; macOS has no job object, so what a CX process
+           started outlives a server that dies, until the guard or the
+           next server ends it; the limit of the memory is kept a second
+           late; pf lets through what root sends in the group _tuntap,
+           which a program of root can take on purpose, and every ping,
+           for it names no program; the lock goes on when the service
+           starts, not at a boot, also with the kill switch on.
+           2026-12-23, after that: no ping passes the lock without an
+           adapter, so none with tuntap dead and the kill switch on;
+           DHCP passes from root alone; pf forgets what it let through
+           when the lock goes on and when the service died; a rule
+           before the lock that lets traffic through is seen; the
+           socket is never open to others; an account or a group of our
+           names that is not as we make it is refused. Run as root the
+           same day, and passed, with the packets counted on the card
+           (the moment of the socket has a test without root only; the
+           tests that need root were not run again). The owner accepted in writing: pings of every program
+           while tuntap runs with the adapter up; one account for every
+           CX instance; that a program with the right of Accessibility
+           can say yes in the window.
+  [x] R7   Tech and code review of M7.
+  [x] S7   Security review of M7 (light).
            Areas: service and files, local API, network lock, CX
            manager, build and supply chain, logs, all on macOS.
 

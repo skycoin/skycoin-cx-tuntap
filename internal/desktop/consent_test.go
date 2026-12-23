@@ -85,7 +85,7 @@ var theChanges = []struct {
 	{"cli", argvOf("deny", "add", "0.0.0.0/0", "tcp", "80"), "tuntap deny add 0.0.0.0/0 tcp 80"},
 	{"cli", `{"line":"deny add 0.0.0.0/0 tcp 80"}`, "tuntap deny add 0.0.0.0/0 tcp 80"},
 	{"startService", `{}`, "start the service of tuntap"},
-	{"openConfig", `{}`, "open config.json in Notepad, with the rights of an administrator"},
+	{"openConfig", `{}`, openConfigChange},
 	{"setSignIn", `{"on":true}`, "open tuntap at sign-in, with the rights of an administrator"},
 	{"setSignIn", `{"on":false}`, "do not open tuntap at sign-in any more"},
 }
@@ -97,6 +97,9 @@ var theChanges = []struct {
 // after a no it reaches neither the service nor the machine.
 func TestAChangeFromThePageWaitsForTheAdministrator(t *testing.T) {
 	for _, c := range theChanges {
+		if c.shown == "" {
+			continue // nothing is asked for it on this system (openConfigChange)
+		}
 		service := newService()
 		b, hooks := startBridge(t, service)
 		hooks.answers = []bool{false}
@@ -124,20 +127,28 @@ func TestAChangeFromThePageWaitsForTheAdministrator(t *testing.T) {
 
 // TestAfterAYesTheChangeIsMade: the same calls, with a yes.
 func TestAfterAYesTheChangeIsMade(t *testing.T) {
+	// Opening config.json is asked for where an editor starts with the
+	// rights of this program; where none does, nothing is asked and the
+	// answer says how the file is edited (openConfigChange).
+	openConfigBoxes := 1
+	if openConfigChange == "" {
+		openConfigBoxes = 0
+	}
 	for _, c := range []struct {
 		name, args, does string
+		boxes            int
 	}{
-		{"cli", argvOf("up"), "POST /v1/up"},
-		{"cli", argvOf("deny", "add", "10.10.0.9"), `POST /v1/deny {"rule":"10.10.0.9"}`},
-		{"startService", `{}`, "the service was started"},
-		{"openConfig", `{}`, "opened config"},
-		{"setSignIn", `{"on":true}`, "the sign-in task was set to on"},
+		{"cli", argvOf("up"), "POST /v1/up", 1},
+		{"cli", argvOf("deny", "add", "10.10.0.9"), `POST /v1/deny {"rule":"10.10.0.9"}`, 1},
+		{"startService", `{}`, "the service was started", 1},
+		{"openConfig", `{}`, "opened config", openConfigBoxes},
+		{"setSignIn", `{"on":true}`, "the sign-in task was set to on", 1},
 	} {
 		service := newService()
 		b, hooks := startBridge(t, service)
 		call(t, b, c.name, c.args)
-		if boxes := hooks.asked(); len(boxes) != 1 {
-			t.Fatalf("%s %s showed %d boxes; want one", c.name, c.args, len(boxes))
+		if boxes := hooks.asked(); len(boxes) != c.boxes {
+			t.Fatalf("%s %s showed %d boxes; want %d", c.name, c.args, len(boxes), c.boxes)
 		}
 		what := changed(service, hooks)
 		found := false

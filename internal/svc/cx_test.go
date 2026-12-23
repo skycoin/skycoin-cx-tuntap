@@ -47,9 +47,9 @@ func realCX(t testing.TB) string {
 		}
 		return cx
 	}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		cx := filepath.Join("..", "..", "third_party", "cx", cxVersionOfRepo,
-			runtime.GOARCH, "cx.exe")
+			runtime.GOARCH, cxProgram)
 		if info, err := os.Stat(cx); err == nil && !info.IsDir() {
 			// From where it is: a process works in the folder of its
 			// instance, so the path must not be one from the folder of
@@ -79,7 +79,8 @@ func newRealCX(t testing.TB, times ...time.Duration) *cxTest {
 }
 
 // TestTheCXOfTheRepositoryIsTheVersionTheTestsName: third_party/cx has
-// one version, and it is the one that newRealCX takes on Windows.
+// one version, and it is the one that newRealCX takes on Windows and on
+// macOS.
 func TestTheCXOfTheRepositoryIsTheVersionTheTestsName(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Join("..", "..", "third_party", "cx"))
 	if err != nil {
@@ -115,8 +116,8 @@ func TestCXPrintsToTheLogOfTheInstanceAndItsEndIsSaidWithItsCode(t *testing.T) {
 			t.Errorf("%s: the process ended %s, want with the code %d", tt.name,
 				st.Exit, tt.code)
 		}
-		if st.Warning != "" {
-			t.Errorf("%s: the process says %q", tt.name, st.Warning)
+		if st.Warning != accountNote() {
+			t.Errorf("%s: the process says %q, want %q", tt.name, st.Warning, accountNote())
 		}
 		if log := ct.logs(tt.name); !slices.Equal(log, tt.log) {
 			t.Errorf("%s: the log is %q, want %q", tt.name, log, tt.log)

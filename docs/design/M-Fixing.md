@@ -2034,6 +2034,10 @@ needed settled:
   adapter are those of the file, and under capture, with none there, the
   defaults (`Config.Servers`); they go on the adapter when the routes
   are applied, and go off with capture off, as `setDNS` has it.
+  (Changed on 2026-12-23: the defaults go, and the servers of the file
+  stay. One that only the route to everything reached gets a route of its
+  own at `capture off`, and loses it at `capture on`:
+  `docs/design/M7-macos.md`, 4.1.)
 - 2.4, the routes of the local networks. They are made for capture,
   while the adapter is up: one for each network that the machine is in
   by a card that is up, read from the addresses of the machine of that

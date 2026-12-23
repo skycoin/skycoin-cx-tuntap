@@ -15,8 +15,8 @@ var (
 	ErrDenied = errors.New("access to the tuntap service is denied")
 	// ErrRunning: a server already listens on the socket.
 	ErrRunning = errors.New("another tuntap server is already running")
-	// ErrUnsupported: this system has no local socket yet (M7 for macOS,
-	// M9 for Linux).
+	// ErrUnsupported: this system has no local socket yet (M9 for
+	// Linux).
 	ErrUnsupported = errors.New(
 		"the local socket is not supported on this system yet")
 )

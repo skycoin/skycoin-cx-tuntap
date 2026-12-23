@@ -21,7 +21,7 @@ playbook.
 | M4 | CX manager | closed (on Windows a CX process has an account of low rights since 2026-12-12) |
 | M5 | The program of the tray (a desktop program; it was a web GUI first) | closed (it ran on the two Windows machines; the reading of the Wails packages that ship is for M10) |
 | M6 | Windows: one program (`tuntap`), and all system traffic | closed (it ran on the two Windows machines; WSL, Docker and virtual machines on a client are not supported yet, which the owner accepted in writing) |
-| M7 | macOS | open |
+| M7 | macOS | closed (coded on 2026-12-21, with the window and without cgo (the tests pass on a Mac and the build is proven without the network); the "done when" lists were run by hand as root on 2026-12-22 and 23. The Intel build was not run) |
 | M8 | Android | open |
 | M9 | Linux | open |
 | M10 | Hardening and release | open |
@@ -73,8 +73,9 @@ The short list of all steps is in [`docs/steps.txt`](steps.txt).
   `cx remove`, `cx start`, `cx stop`, `cx restart`, `cx run` and `cx
   logs`. M4 was closed on 2026-12-08. Since 2026-12-12 a CX process on
   Windows no longer runs under the service account (`SYSTEM`): it is
-  `LOCAL SERVICE` with a restricted token of low integrity. macOS and
-  Linux get the account with their service (M7, M9).
+  `LOCAL SERVICE` with a restricted token of low integrity. Since
+  2026-12-21 macOS has an account for them too, `_tuntap-cx`, made by
+  `tuntap install` (M7); Linux gets it with M9.
 - **CX and the tunnel (2026-12-12):** the uses of CX that the proposal
   names, one by one (`docs/design/CX-and-the-tunnel.md`). No packet
   goes through a CX program in any of them.
@@ -172,5 +173,11 @@ The short list of all steps is in [`docs/steps.txt`](steps.txt).
   machines on a client are not supported yet**: the owner accepted that
   in writing. See `docs/design/M6-one-program.md` and
   `docs/design/M6-all-traffic.md`.
-- On macOS and Linux `tuntap` has every command and says that the window
-  does not run there yet (M7 and M9).
+- On macOS `tuntap` runs since M7 (2026-12-21): a utun for the adapter,
+  a daemon of launchd for the service, the routes and the DNS with the
+  tools of the system, the network lock in an anchor of pf, and CX
+  under an account of low rights. The window is there too, started with
+  `sudo tuntap`, and needs no cgo. The tests pass on a Mac with Apple
+  Silicon, and the "done when" lists were run by hand as root there on
+  2026-12-22 and 23. On Linux `tuntap` has every command and says that
+  the window does not run there yet (M9).

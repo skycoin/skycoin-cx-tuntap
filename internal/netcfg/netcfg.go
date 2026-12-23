@@ -60,8 +60,9 @@ type onAdapter interface {
 }
 
 // setFamilies sets the routes, the address, the MTU and the DNS servers of
-// each family that cfg has an address or a route of. The routes come first,
-// as WireGuard for Windows does it.
+// each family that cfg has an address or a route of. On Windows the routes
+// come first, as WireGuard for Windows does it (routesFirst); on macOS the
+// address comes first, for a route is made through an address.
 //
 // The family of each address is set: a machine with two addresses, one of
 // IPv4 and one of IPv6, gets both (R6-02). A family with an address and no
@@ -85,13 +86,22 @@ func setFamilies(on onAdapter, cfg Config) error {
 		if !family.address.IsValid() && len(routes) == 0 {
 			continue
 		}
-		if err := on.SetRoutes(family.ipv4, routes); err != nil {
-			return err
-		}
-		if family.address.IsValid() {
-			if err := on.SetAddress(family.ipv4, family.address); err != nil {
-				return err
+		var err error
+		if routesFirst {
+			err = on.SetRoutes(family.ipv4, routes)
+			if err == nil && family.address.IsValid() {
+				err = on.SetAddress(family.ipv4, family.address)
 			}
+		} else {
+			if family.address.IsValid() {
+				err = on.SetAddress(family.ipv4, family.address)
+			}
+			if err == nil {
+				err = on.SetRoutes(family.ipv4, routes)
+			}
+		}
+		if err != nil {
+			return err
 		}
 		if err := on.SetInterface(family.ipv4, cfg.MTU, family.all); err != nil {
 			return err
@@ -103,8 +113,13 @@ func setFamilies(on onAdapter, cfg Config) error {
 	return nil
 }
 
+// routesFirst (netcfg_*.go) says whether the routes are set before the
+// address of their family, or after it: before, on Windows, as WireGuard
+// for Windows does it; after, on macOS, where a route is made through an
+// address of the interface.
+
 // ErrUnsupported says that this system sets no addresses and routes yet:
-// it comes with M7 for macOS and M9 for Linux.
+// they come with M9 for Linux. macOS has them (netcfg_darwin.go).
 var ErrUnsupported = errors.New(
 	"addresses and routes are not supported on this system yet")
 
@@ -155,3 +170,9 @@ func bootRetry(ctx context.Context, tries int, wait time.Duration,
 func (Configurer) Reset(dev tun.Device, cfg Config) error {
 	return reset(dev, cfg)
 }
+
+// Gone takes away what an adapter leaves in the system when it goes, or
+// went, without Reset: on macOS the DNS servers, which are of the machine
+// and not of the adapter. dev is the adapter that is gone, or nil for one
+// of a server before this one. On Windows everything goes with the adapter.
+func (Configurer) Gone(dev tun.Device) error { return gone(dev) }

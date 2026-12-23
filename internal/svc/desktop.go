@@ -19,8 +19,9 @@ import (
 // says whether it starts at sign-in, and has a folder of its own.
 //
 // On Windows the code is in desktop_windows.go, signin_windows.go and
-// shelltoken_windows.go. On macOS and on Linux every part fails with
-// ErrUnsupported until the GUI comes there (M7 and M9).
+// shelltoken_windows.go. On macOS it is in desktop_darwin.go: the window
+// runs there as root, started with sudo (internal/desktop, app_darwin.go),
+// and it does not start at sign-in. On Linux there is no window yet.
 
 // ErrNotInstalled says that the service is not installed on this machine.
 var ErrNotInstalled = errors.New("the tuntap service is not installed")

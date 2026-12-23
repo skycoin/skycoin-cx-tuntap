@@ -109,7 +109,8 @@ if (first && !first.error) {
     live,
     world: first,
     theme: dark(scheme),
-    platform: 'win',
+    // The program says which system this is: the window has words and keys of its own for each.
+    platform: first.platform || 'win',
     onRender: (mounted) => {
       app = mounted; // the window is drawn once before mount returns
       watchNow();
@@ -124,3 +125,14 @@ if (first && !first.error) {
   document.getElementById('window').textContent = 'tuntap cannot open its window: the program did not answer.';
 }
 window.tuntapApp = app; // for a test that drives the page
+// The window is drawn, and the program lets it be seen now, and not before:
+// until the page is painted the web view is blank, and white (seen on macOS,
+// 21 December 2026). On macOS the window is shown already, and invisible: a
+// page is painted there only while its window is shown, and it is painted
+// when the second frame begins. On Windows the window is shown after this,
+// and a hidden one has no frames to wait for. A page that does not come this
+// far is not waited for.
+if (first && first.platform === 'mac') {
+  await new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted)));
+}
+call('drawn', {});

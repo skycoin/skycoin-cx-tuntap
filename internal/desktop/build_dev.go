@@ -1,4 +1,4 @@
-//go:build windows && (amd64 || arm64) && !production
+//go:build ((windows && (amd64 || arm64)) || (darwin && purego)) && !production
 
 package desktop
 

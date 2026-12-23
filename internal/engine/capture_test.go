@@ -662,6 +662,8 @@ func (a *adapterOfTest) Reset(tun.Device, netcfg.Config) error {
 	return nil
 }
 
+func (a *adapterOfTest) Gone(tun.Device) error { return nil }
+
 // failing makes the next changes give errs.
 func (a *adapterOfTest) failing(errs ...error) {
 	a.mu.Lock()
@@ -959,4 +961,63 @@ func TestCaptureOffWithTheLockStuckSaysSo(t *testing.T) {
 	// it on again while it believes it should be on (watchLock), and
 	// "tuntap kill-switch off" or the next successful capture change
 	// takes it off for good.
+}
+
+// TestADNSServerOfTheFileKeepsItsWay: a DNS server that only the route to
+// everything reached gets a route of its own at "capture off", for else the
+// file would be refused and the capture could not go off. "capture on" takes
+// it out again. The adapter keeps the servers of the file.
+func TestADNSServerOfTheFileKeepsItsWay(t *testing.T) {
+	prefixes := func(all ...string) (out []netip.Prefix) {
+		for _, p := range all {
+			out = append(out, netip.MustParsePrefix(p))
+		}
+		return out
+	}
+	captured := prefixes("0.0.0.0/0", "10.10.0.0/24", "10.20.0.0/16", "::/0", "fd00::/64")
+	alone := prefixes("9.9.9.9/32", "10.10.0.0/24", "10.20.0.0/16", "2620:fe::fe/128", "fd00::/64")
+	for _, up := range []bool{false, true} {
+		cfg := captureConfig(true)
+		cfg.Routes = captured
+		cfg.DNS = []netip.Addr{netip.MustParseAddr("9.9.9.9"), netip.MustParseAddr("2620:fe::fe")}
+		te := newTestEngine(t, cfg)
+		wire(te, &fakeLock{})
+		if up {
+			if err := te.e.Up(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 2 {
+			for _, on := range []bool{false, true} {
+				if err := te.e.Capture(context.Background(), on); err != nil {
+					t.Fatalf("up %v: capture %v: %v", up, on, err)
+				}
+				saved, err := te.store.Load()
+				if err != nil {
+					t.Fatalf("up %v: the file after capture %v: %v", up, on, err)
+				}
+				want := alone
+				if on {
+					want = captured
+				}
+				if !slices.Equal(saved.Routes, want) {
+					t.Errorf("up %v: after capture %v the routes are %v; want %v", up, on, saved.Routes, want)
+				}
+				if !on && len(saved.RoutedDNS()) != 2 {
+					t.Errorf("up %v: the servers with a route of their own are %v; want both", up, saved.RoutedDNS())
+				}
+				// What goes to a DNS server is sent on by the stack.
+				if nets := saved.AdapterNetworks(); slices.ContainsFunc(nets, netip.Prefix.IsSingleIP) {
+					t.Errorf("up %v: the route of a DNS server is taken for a network of the adapter: %v", up, nets)
+				}
+				if up {
+					last := te.net.applied[len(te.net.applied)-1]
+					if !slices.Equal(last.Routes, want) || !slices.Equal(last.DNS, cfg.DNS) {
+						t.Errorf("after capture %v the adapter has the routes %v and the DNS servers %v; want %v and %v",
+							on, last.Routes, last.DNS, want, cfg.DNS)
+					}
+				}
+			}
+		}
+	}
 }

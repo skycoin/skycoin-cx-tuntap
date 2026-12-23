@@ -10,7 +10,10 @@ import (
 // The box in which the administrator says yes to a change that the page
 // asks for (consent.go).
 
-// confirmCaption is the title of the box.
+// confirmCaption is the title of the box that asks for a yes. It is
+// defined here, for every Windows, and in app_darwin.go for macOS: the
+// two files are never built together. In app.go it was lost on
+// windows/386, which has no window (the CI, 21 December 2026).
 const confirmCaption = "tuntap asks before a change"
 
 // What the box of Windows answers for its two buttons.

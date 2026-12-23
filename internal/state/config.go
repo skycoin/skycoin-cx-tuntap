@@ -222,14 +222,16 @@ func DefaultConfig() Config {
 
 // AdapterNetworks are the networks that are not sent on to: the network
 // of the adapter, as the routes of the file have it next to the route to
-// everything (M-Fixing, section 2.2; package forward, Options.Adapter).
+// everything (M-Fixing, section 2.2; package forward, Options.Adapter). The
+// route of a DNS server alone is none of them (RouteOfDNS): what goes to the
+// server is sent on.
 //
 // They are asked of Validate: under capture, one has the address of the
 // machine, and one its second address.
 func (c Config) AdapterNetworks() []netip.Prefix {
 	var nets []netip.Prefix
 	for _, route := range c.Routes {
-		if route.IsValid() && route.Bits() != 0 {
+		if route.IsValid() && route.Bits() != 0 && !c.RouteOfDNS(route) {
 			nets = append(nets, route.Masked())
 		}
 	}
