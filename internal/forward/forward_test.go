@@ -71,6 +71,8 @@ type adapter struct {
 	// short says that Read or Write was asked with less than that.
 	ahead int
 	short atomic.Bool
+	// closing is called first when the adapter is closed, if it is set.
+	closing func()
 }
 
 func newAdapter() *adapter {
@@ -99,7 +101,12 @@ func (a *adapter) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 
 func (a *adapter) Write(bufs [][]byte, offset int) (int, error) { return len(bufs), nil }
 func (a *adapter) Close() error {
-	a.once.Do(func() { close(a.dead) })
+	a.once.Do(func() {
+		if a.closing != nil {
+			a.closing()
+		}
+		close(a.dead)
+	})
 	return nil
 }
 func (a *adapter) File() *os.File           { return nil }

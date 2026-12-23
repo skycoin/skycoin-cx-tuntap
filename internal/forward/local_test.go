@@ -330,6 +330,35 @@ func TestTheLimitsForAllStay(t *testing.T) {
 	}
 }
 
+// TestTheOwnerIsToldOfALostAdapterAfterItIsClosed: Done says nothing while
+// the adapter is still being closed. Told before, the owner found it open.
+func TestTheOwnerIsToldOfALostAdapterAfterItIsClosed(t *testing.T) {
+	r := makeLocalRig(t, nil)
+	told := make(chan bool, 1)
+	r.adapt.closing = func() {
+		select {
+		case <-r.l.Done():
+			told <- true
+		default:
+			told <- false
+		}
+	}
+	r.adapt.err <- errors.New("the adapter is gone")
+	select {
+	case early := <-told:
+		if early {
+			t.Error("Done is closed before the adapter is; want it after")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the adapter is not closed after it could be read no more")
+	}
+	select {
+	case <-r.l.Done():
+	case <-time.After(5 * time.Second):
+		t.Error("Done is not closed after the adapter is")
+	}
+}
+
 // TestTheAdapterThatCanBeReadNoMoreIsKnownToTheOwner: the owner learns
 // that the adapter is gone (Done), and why (Err).
 func TestTheAdapterThatCanBeReadNoMoreIsKnownToTheOwner(t *testing.T) {
