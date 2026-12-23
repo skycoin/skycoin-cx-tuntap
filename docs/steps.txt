@@ -2108,8 +2108,6 @@ macOS
            the window, point by point. One fault of the window: Esc and
            Cmd+K did nothing while nothing in the page had the focus.
            Fixed, and tried again by hand as root: they work.
-           Not run: a restart with this build, and "capture off"
-           by hand on Windows.
            What the lists were, with the build of the machine
            copied to /Library/PrivilegedHelperTools/tuntap: sudo tuntap
            install; sudo tuntap, the window, with the list of M5 by hand (the
@@ -2120,8 +2118,7 @@ macOS
            adapter, a page under capture, a rule with a port, a CX
            program that decides, forward, process, an open port,
            "conns", the leak test with the kill switch, a boot); sudo
-           tuntap uninstall, and nothing of it left. The Intel build
-           was not run.
+           tuntap uninstall, and nothing of it left.
            Findings written in the code, for S7: on macOS the
            processes of WebKit that show the page run as root
            (docs/design/M7-macos.md, 2.1); every CX instance
@@ -2141,11 +2138,21 @@ macOS
            socket is never open to others; an account or a group of our
            names that is not as we make it is refused. Run as root the
            same day, and passed, with the packets counted on the card
-           (the moment of the socket has a test without root only; the
-           tests that need root were not run again). The owner accepted in writing: pings of every program
+           (the moment of the socket has a test without root only).
+           The owner accepted in writing: pings of every program
            while tuntap runs with the adapter up; one account for every
            CX instance; that a program with the right of Accessibility
            can say yes in the window.
+           2026-12-23, last, on the finished code, and passed: the
+           tests that need root, nine of nine, for Apple Silicon and
+           again for Intel under Rosetta; a restart of the Mac with the
+           capture and the kill switch on; "capture off" by hand on
+           Windows 10, with and without DNS servers in the file. Every
+           other test of the Intel build passed under Rosetta too, but
+           one, which failed now and then on both processors: tuntap
+           said that a lost adapter is gone an instant before it was
+           closed. Fixed, with a test (5d98df1).
+           Not run: the program on a Mac with an Intel processor.
   [x] R7   Tech and code review of M7.
   [x] S7   Security review of M7 (light).
            Areas: service and files, local API, network lock, CX

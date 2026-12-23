@@ -1171,8 +1171,13 @@ decided for the window and what the runs found:
   changed after those runs (docs/design/M7-macos.md, section 4), and the
   list of M5 for the window, point by point.
 
-  Not run: a restart of the Mac with those changes, "capture off" by hand
-  on Windows, and the Intel build. R7 and S7 are closed.
+  Last, on 23 December, on the finished code: a restart of the Mac with
+  the capture and the kill switch on, "capture off" by hand on Windows,
+  and every test of the Intel build under Rosetta, with those that need
+  root.
+
+  Not run: the program on a Mac with an Intel processor. R7 and S7 are
+  closed.
 
 ----------------------------------------------------------------------
 M8. Android

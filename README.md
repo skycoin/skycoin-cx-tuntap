@@ -21,10 +21,11 @@ in the tray. It is written in Go without cgo. To build it you download
 the repository as a ZIP file and install Go 1.27.5. Nothing else is
 needed, and from then on no internet connection.
 
-> **State: before the first release (version 0.0.0).** Windows works
-> today. macOS has the program since M7: the adapter, the service, every
-> command and the window. Android and Linux come next, in this order. There is no installer and no signed download yet: you
-> build the program and install it with one command.
+> **State: before the first release (version 0.0.0).** Windows 10 and
+> macOS on Apple Silicon work today: the adapter, the service, every
+> command and the window. Android and Linux come next, in this order.
+> There is no installer and no signed download yet: you build the
+> program and install it with one command.
 
 - [What it does](#what-it-does)
 - [Three ways to use it](#three-ways-to-use-it)
@@ -134,7 +135,7 @@ commands of the terminal are described, with what to do in each, in
 | Windows 10, 64-bit | Works. Everything in this file was run there. |
 | Windows 11, 64-bit | Not run with the program as it is now, and no run was made with Memory Integrity on. |
 | Windows on ARM64, and 32-bit Windows | The program is built for them and was not run. The 32-bit build has the commands only: no window and no CX. |
-| macOS on Intel and on Apple Silicon | The program is there since M7: the `utun` adapter, a service of launchd, routes and DNS, a network lock with pf, and CX under an account of low rights. Its tests pass on a Mac, and the build without the network is proven for both processors. The tests that need root pass there, and the "done when" lists were run by hand as root on a Mac with Apple Silicon on 22 and 23 December 2026: see [`docs/steps.txt`](docs/steps.txt), M7. The Intel build was not run. |
+| macOS on Apple Silicon and on Intel | Works on Apple Silicon since M7: the `utun` adapter, a service of launchd, routes and DNS, a network lock with pf, and CX under an account of low rights. Its tests pass on a Mac, and the build without the network is proven for both processors. The tests that need root pass there, and the "done when" lists were run by hand as root on a Mac with Apple Silicon on 22 and 23 December 2026: see [`docs/steps.txt`](docs/steps.txt), M7. The tests of the Intel build pass there under Rosetta; it was not tried on a Mac with an Intel processor. |
 | Android | Planned (M8). |
 | Linux | Planned (M9). The program is built there today, and nothing runs. |
 
@@ -405,8 +406,9 @@ for a decision; none is on the list of work below.
   boot, also with the kill switch on: macOS loads the rules at a boot
   and does not turn pf on. What leaves the machine before the service
   has started is not stopped.
-- **The Intel build was not run.** It is built and proven without the
-  network, on a Mac with Apple Silicon.
+- **The Intel build was not tried on a Mac with an Intel processor.**
+  Its tests pass on a Mac with Apple Silicon, under Rosetta, those that
+  need root too.
 
 ## Still to come on Windows
 
