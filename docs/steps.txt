@@ -2152,7 +2152,8 @@ macOS
            one, which failed now and then on both processors: tuntap
            said that a lost adapter is gone an instant before it was
            closed. Fixed, with a test (5d98df1).
-           Not run: the program on a Mac with an Intel processor.
+           Not run: the program on a Mac with an Intel processor. The
+           owner, the same day: that run is not needed.
   [x] R7   Tech and code review of M7.
   [x] S7   Security review of M7 (light).
            Areas: service and files, local API, network lock, CX
@@ -2184,6 +2185,8 @@ Hardening and release
   [ ] M10  Fix the findings still open from R0 to R9 and S0 to S9,
            stronger key storage, installers, signing, upgrade test,
            documents, release tag.
+           Before the release: the program on Windows 11, also with
+           Memory Integrity on (the owner, 2026-12-23).
            2026-12-12, ahead of M10 and at the owner's request: the
            README.md is the front page of the project now (what it
            does, where it runs, a quick start, what does not work on

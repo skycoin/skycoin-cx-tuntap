@@ -431,9 +431,9 @@ Last, on the finished code, on 23 December 2026 too:
 Less than was asked: that nothing leaves around tuntap was looked at on
 the card of the Mac itself, and not from outside the machine (4.5).
 
-Not run: the program on a Mac with an Intel processor. The Intel build was
-not installed as a service with `tuntap install` either, and its window was
-not opened.
+Not run: the program on a Mac with an Intel processor, and the owner decided
+that this is not needed. The Intel build was not installed as a service with
+`tuntap install` either, and its window was not opened.
 
 ## 6. What is not made
 

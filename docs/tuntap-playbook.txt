@@ -1176,8 +1176,8 @@ decided for the window and what the runs found:
   and every test of the Intel build under Rosetta, with those that need
   root.
 
-  Not run: the program on a Mac with an Intel processor. R7 and S7 are
-  closed.
+  Not run: the program on a Mac with an Intel processor, and the owner
+  decided that this is not needed. R7 and S7 are closed.
 
 ----------------------------------------------------------------------
 M8. Android
@@ -1277,6 +1277,8 @@ Work:
     Android APK.
   - Signing: Windows code signing, Apple signing and notarization,
     Android app signing. Keys stay outside the repo.
+  - Windows 11: run the program there before the release, also with
+    Memory Integrity on (the owner, 2026-12-23).
   - Upgrade test: install the previous build, upgrade, and the state
     is kept.
   - Documents: user guide, admin guide, SECURITY.md, and one file
