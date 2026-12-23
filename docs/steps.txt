@@ -2133,7 +2133,7 @@ macOS
            which a program of root can take on purpose, and every ping,
            for it names no program; the lock goes on when the service
            starts, not at a boot, also with the kill switch on.
-  [ ] R7   Tech and code review of M7.
+  [x] R7   Tech and code review of M7.
   [ ] S7   Security review of M7 (light).
            Areas: service and files, local API, network lock, CX
            manager, build and supply chain, logs, all on macOS.

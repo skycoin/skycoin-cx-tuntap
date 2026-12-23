@@ -1167,13 +1167,12 @@ decided for the window and what the runs found:
 
   Run by the owner as root, on 22 and 23 December 2026: the "done when"
   lists of M1, M3, M4, M6 and M-Fixing, a boot with the capture and the
-  kill switch on, and "tuntap uninstall". The window was used as root
-  with the service, but which points of the list of M5 were gone
-  through was not written down.
+  kill switch on, and "tuntap uninstall". Then, on 23 December, what was
+  changed after those runs (docs/design/M7-macos.md, section 4), and the
+  list of M5 for the window, point by point.
 
-  Not run: what was changed on 23 December 2026 after those runs, as root
-  (docs/design/M7-macos.md, section 4), and the Intel build. R7 and S7
-  are open.
+  Not run: a restart of the Mac with those changes, "capture off" by hand
+  on Windows, and the Intel build. R7 is closed, and S7 is open.
 
 ----------------------------------------------------------------------
 M8. Android
