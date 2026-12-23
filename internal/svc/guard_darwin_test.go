@@ -190,6 +190,9 @@ func TestWhatTheGuardTakesAway(t *testing.T) {
 		if err := cleanAfterServer(); err != nil {
 			t.Errorf("%s: %v", c.name, err)
 		}
+		if has("rules rest") != c.stays {
+			t.Errorf("%s: it did %v; want the rules left as they are to be without a server: %v", c.name, *did, c.stays)
+		}
 		if has("lock") == c.stays || !has("DNS gone") || !has("CX ended") {
 			t.Errorf("%s: it took away %v; want the rules to stay: %v, and the rest gone", c.name, *did, c.stays)
 		}
@@ -210,6 +213,29 @@ type killSwitchStore struct {
 
 func (s *killSwitchStore) Load() (state.Config, error) {
 	return state.Config{KillSwitch: s.on}, s.err
+}
+
+// TestAGroupWithMembersIsNotTaken: what they send as root would pass the
+// lock (S7-12).
+func TestAGroupWithMembersIsNotTaken(t *testing.T) {
+	for _, record := range []string{
+		"PrimaryGroupID: 497\nGroupMembership: somebody\n",
+		"PrimaryGroupID: 497\nNestedGroups:\n ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000046\n",
+		"PrimaryGroupID: 501\n",
+	} {
+		d := newDsclFake()
+		d.records["/Groups/"+ownGroupName] = record
+		theDscl(t, d)
+		if gid, err := ensureOwnGroup(); err == nil {
+			t.Errorf("the group %q is taken, as %d", record, gid)
+		}
+	}
+	d := newDsclFake()
+	d.records["/Groups/"+ownGroupName] = "No such key: GroupMembership\nNo such key: NestedGroups\nPrimaryGroupID: 497\n"
+	theDscl(t, d)
+	if gid, err := ensureOwnGroup(); err != nil || gid != 497 {
+		t.Errorf("the group as install makes it: %d, %v; want 497", gid, err)
+	}
 }
 
 // TestWhyTheServiceEndedIsWritten where it is kept, with its time.

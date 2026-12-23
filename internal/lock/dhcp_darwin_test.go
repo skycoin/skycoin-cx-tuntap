@@ -14,8 +14,8 @@ func TestTheAnswerOfDHCPComesInWhateverAddressItGoesTo(t *testing.T) {
 			rules := ruleset(name, stay)
 			block := strings.Index(rules, "block ")
 			for _, want := range []string{
-				"pass in quick inet proto udp from any port 67 to any port 68 ",
-				"pass in quick inet6 proto udp from fe80::/10 port 547 to fe80::/10 port 546 ",
+				"pass in quick inet proto udp from any port 67 to any port 68 user root no state ",
+				"pass in quick inet6 proto udp from fe80::/10 port 547 to fe80::/10 port 546 user root no state ",
 			} {
 				at := strings.Index(rules, want)
 				if at < 0 || at > block {

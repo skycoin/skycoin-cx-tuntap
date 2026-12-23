@@ -380,16 +380,16 @@ for a decision; none is on the list of work below.
   has no prompt for the rights in the middle of a start, and nothing
   may give the program root at a sign-in without a password: there is
   no "Start at sign-in". The window runs as root, and so do the
-  processes of WebKit that show its page; that is said for the security
-  review S7 ([`docs/design/M7-macos.md`](docs/design/M7-macos.md)).
+  processes of WebKit that show its page
+  ([`docs/design/M7-macos.md`](docs/design/M7-macos.md)). A program that
+  has the right of Accessibility can click in it.
 - **Everything needs `sudo`.** The command line opens a socket that
   only root can open.
 - **No signed programs, and no notarized ones.** macOS says so the
   first time each runs; see [`docs/BUILD.md`](docs/BUILD.md#install-on-macos).
 - **All CX programs run under the one account, `_tuntap-cx`.** On
   Windows each instance has a token of its own, so that one program
-  cannot reach the folder of another; on macOS it can. That is said
-  for the security review S7.
+  cannot reach the folder of another; on macOS it can.
 - **A CX process that the server started is not ended when the server
   dies.** macOS has no job object, as Windows has: what a CX program
   started runs on for a moment, until the guard of the service or the
@@ -397,20 +397,16 @@ for a decision; none is on the list of work below.
 - **The limit of the memory of a CX process is kept by tuntap,** which
   reads the memory of the process and of what it started every second
   and ends them over the limit. macOS keeps no limit of its own.
-- **The network lock lets every ping through,** and what a program of
-  root sends that puts itself in the group of tuntap: pf names no
-  program. It is said for the security review S7.
+- **While tuntap runs, the network lock lets every ping through,** and
+  what a program of root sends that puts itself in the group of tuntap:
+  pf names no program. With tuntap dead and the kill switch on, no ping
+  leaves.
 - **The network lock goes on when the service starts,** and not at a
   boot, also with the kill switch on: macOS loads the rules at a boot
   and does not turn pf on. What leaves the machine before the service
   has started is not stopped.
 - **The Intel build was not run.** It is built and proven without the
   network, on a Mac with Apple Silicon.
-- **What changed after the runs as root of 23 December 2026 was not run
-  as root when this was written:** the group of the service in the rules
-  of the lock, the guard of the service, and the routes of the DNS
-  servers after `capture off`. See [`docs/steps.txt`](docs/steps.txt),
-  under M7.
 
 ## Still to come on Windows
 

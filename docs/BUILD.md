@@ -1480,8 +1480,14 @@ What is not as on Windows:
   being given. `tuntap sign-in on` says so.
 - **The window runs as root, and so do the processes of WebKit that
   show its page.** On Windows WebView2 stays below the administrator.
-  What keeps it small is said for the security review S7, in
-  `docs/design/M7-macos.md`, section 2.1.
+  What keeps it small is in `docs/design/M7-macos.md`, section 2.1.
+- **The right of Accessibility guards the box that asks for a yes.** On
+  Windows a program below the administrator cannot send a click to the
+  window of the administrator. On macOS a program can when it has the right
+  of Accessibility (System Settings, Privacy & Security), and what such a
+  program starts has it too. So it can say yes to a change in the window of
+  root. Give that right only to a program you trust with this. The owner
+  accepted it on 2026-12-23.
 - **"Open config.json" does not open it.** No editor is started from a
   program that runs as root: the window says how to edit the file, with
   `sudo nano`, and asks for no yes.
@@ -1579,20 +1585,33 @@ was killed can give it back. What goes through:
   IPv4. pf names no program, but it knows the account and the group that
   made a socket. The service puts itself in that group, which `install`
   makes and nobody is a member of. So another program of root is stopped,
-  unless it takes the group on purpose; and every ping passes, for pf
-  knows no owner of one;
-- what a network needs to work: DHCP, and the neighbour discovery and the
-  reports of groups of IPv6. A request of DHCP passes from every program
-  only to the broadcast (`ff02::1:2` for IPv6), and to a server by its
-  address only from root.
+  unless it takes the group on purpose. pf knows no owner of a ping, so
+  **while tuntap runs with the adapter up, a ping of every program passes
+  that goes to the card and not into the adapter**: the owner accepted that
+  on 2026-12-23. Without the adapter no ping passes;
+- what a network needs to work: DHCP, of root alone, as macOS asks with;
+  and the neighbour discovery and the reports of groups of IPv6. When
+  another program holds the port of DHCP too, macOS may not get an answer
+  and the card gets no address, until that program ends.
 
 Everything else is stopped: a connection of TCP is to be refused at once,
 a datagram of UDP gets no way, and the rest is dropped. Nothing comes in
 from outside. A CX process is not let through: it runs under an account
 of its own, so what it sends goes by the routes, into the adapter.
 
-One thing is less than that, and said for the security review S7. The
-rules ask pf to answer a blocked connection of TCP with a reset, and pf
+pf remembers what it let through, and does not ask the rules again for what
+belongs to it. So tuntap makes it forget (`pfctl -F states`) when the lock
+goes on, when the adapter is another one or gone, and when the service
+died. That is for the whole machine: what other programs had in pf goes
+too, and under the lock it is to be stopped as well.
+
+The lock is asked before every other rule. When a rule that lets traffic
+through, or an anchor of another program, comes before it, the lock counts
+as off: the service loads `/etc/pf.conf` again, and when the rule is in that
+file, `tuntap status` says that the lock is not on and the log names the
+rule. An anchor of Apple's is not counted.
+
+One thing is less than was meant. The rules ask pf to answer a blocked connection of TCP with a reset, and pf
 does so only for a packet whose checksum it could check. A machine that
 leaves the checksum of what it sends to its network card (shown by
 `ifconfig en0` as `PARTIAL_CSUM`) does not pass that: there the
@@ -1606,8 +1625,10 @@ made them is gone, and so do the DNS servers in the settings of the
 network. So the service has a second process, `tuntap guard`, that waits
 for the end of the first. When the server is gone, in whatever way, the
 guard takes off the DNS servers, ends the CX processes that are left, and
-takes the rules of the lock off when the kill switch is off. Then it
-ends. A new server waits for the guard of the one before.
+takes the rules of the lock off when the kill switch is off. With the kill
+switch on it leaves the rules that a boot loads, which name no adapter and
+let no ping out, and makes pf forget the rest. Then it ends. When the guard
+is killed with the service, the pings pass until the service starts again. A new server waits for the guard of the one before.
 
 **What goes to the router itself is not decided by the lists.** macOS
 keeps a route of its own to the one address of the router, on the card,
@@ -1620,7 +1641,8 @@ killed and the kill switch on, `airportd`, a program of root, still sent:
 the rules let every program of root through then. The owner accepted that,
 and the group in the rules is there since to narrow it. With the group, on
 2026-12-23, nothing of TCP or UDP left in 15 seconds but one request of
-DHCP; pings, ARP and the neighbours of IPv6 did. That nothing goes around
+DHCP; pings, ARP and the neighbours of IPv6 did. The pings are stopped
+since. That nothing goes around
 tuntap was looked at with `tcpdump` on the network card of the Mac itself,
 and not from another machine: the owner accepted that as enough. It does
 not show what other interfaces send, nor what the chip of the Wi-Fi sends
@@ -1659,11 +1681,18 @@ with the tries `file` and `osproc` (see "CX programs") it has as that
 account. There is no server that is not root on macOS: the state
 folder and the utun are root's, so `tuntap run` needs `sudo` too.
 
-Less than Windows gives, and said for the security review S7:
+An account or a group of these names that is there already is used only
+when it is as tuntap makes it: with no shell, no password, a number below
+499, and in no other group; and the group `_tuntap` with no member. Else
+`install` says what is not right, and stops.
+
+Less than Windows gives:
 
 - Every instance runs as the one account. On Windows each has a token
   of its own, so that one CX program cannot reach the folder of another;
-  on macOS it can.
+  on macOS it can read and change its files, and end it. The owner accepted
+  that for M7 on 2026-12-23; an account for each instance would close it.
+  CX programs that must not see each other belong on Windows until then.
 - macOS has no job object. A stop ends a process with all it started,
   by a signal to its process group. What a server that died left running
   is ended by the guard of the service, or by the next server before it

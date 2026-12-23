@@ -33,6 +33,7 @@ type dsclFake struct {
 	records       map[string]string
 	numbers       map[string]string // what "-create ... UniqueID" and "PrimaryGroupID" gave
 	asked         []string
+	member        string // what "-search" prints
 	failAt        string // a record whose making fails
 	fails         int
 }
@@ -58,6 +59,8 @@ func (d *dsclFake) run(args ...string) (string, error) {
 		}
 		return "<dscl_cmd> DS Error: -14136 (eDSRecordNotFound)  DS Error: -14136 (eDSRecordNotFound)\n",
 			endedWith(56)
+	case "-search":
+		return d.member, nil
 	case "-create":
 		if d.failAt != "" && strings.Contains(args[2], d.failAt) {
 			d.fails++
@@ -188,7 +191,7 @@ func TestTheAccountIsMadeWhenItIsNotThere(t *testing.T) {
 		out, err := d.run(args...)
 		asked = append(asked, strings.Join(args, " "))
 		if args[1] == "-create" && args[2] == "/Users/"+cxUserName && args[3] == "IsHidden" {
-			d.records["/Users/"+cxUserName] = "PrimaryGroupID: 497\nUniqueID: 497\n"
+			d.records["/Users/"+cxUserName] = "PrimaryGroupID: 497\nUniqueID: 497\nPassword: *\nUserShell: /usr/bin/false\n"
 		}
 		return out, err
 	}
@@ -224,8 +227,41 @@ func TestTheAccountIsMadeWhenItIsNotThere(t *testing.T) {
 
 	// Found now: nothing more is made.
 	asked = nil
-	if user, err := ensureCXUser(); err != nil || user.uid != 497 || len(asked) != 1 {
-		t.Errorf("the account is (%+v, %v), and %d calls were made; want one", user, err, len(asked))
+	if user, err := ensureCXUser(); err != nil || user.uid != 497 ||
+		slices.ContainsFunc(asked, func(ask string) bool { return strings.Contains(ask, "-create") }) {
+		t.Errorf("the account is (%+v, %v), and asked was %q; want nothing made", user, err, asked)
+	}
+}
+
+// TestAnAccountThatIsNotAsMadeIsNotTaken: it would give a CX process more
+// than it is to have (S7-12).
+func TestAnAccountThatIsNotAsMadeIsNotTaken(t *testing.T) {
+	const good = "Password: *\nPrimaryGroupID: 498\nUniqueID: 498\nUserShell: /usr/bin/false\n"
+	for _, c := range []struct {
+		name, account, group, member, says string
+	}{
+		{name: "as made", account: good},
+		{name: "a shell", account: strings.Replace(good, "/usr/bin/false", "/bin/zsh", 1), says: "/bin/zsh"},
+		{name: "a password", account: strings.Replace(good, "*", "********", 1), says: "password"},
+		{name: "root", account: strings.Replace(good, "UniqueID: 498", "UniqueID: 0", 1), says: "number is 0"},
+		{name: "a person", account: strings.Replace(good, "UniqueID: 498", "UniqueID: 501", 1), says: "501"},
+		{name: "another group", account: strings.Replace(good, "GroupID: 498", "GroupID: 80", 1), says: "number 80"},
+		{name: "an administrator", account: good,
+			member: "admin\t\tGroupMembership = (\n    \"" + cxUserName + "\"\n)\n", says: "group admin"},
+	} {
+		d := newDsclFake()
+		d.records["/Users/"+cxUserName] = c.account
+		d.records["/Groups/"+cxUserName] = "PrimaryGroupID: 498\n"
+		d.member = c.member
+		theDscl(t, d)
+		_, err := ensureCXUser()
+		if c.says == "" && err != nil || c.says != "" && (err == nil || !strings.Contains(err.Error(), c.says)) {
+			t.Errorf("%s: %v; want an error that says %q", c.name, err, c.says)
+		}
+	}
+	// A value with a blank is on the line after its key.
+	if got := valueOf("RealName:\n tuntap CX\nUserShell: /bin/sh\n", "RealName"); got != "tuntap CX" {
+		t.Errorf("read %q; want the value of the line after", got)
 	}
 }
 

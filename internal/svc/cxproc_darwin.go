@@ -34,8 +34,7 @@ import (
 // no limit on what a process may allocate (neither the limit of its data
 // nor that of its address space stops a program). So the tree watches
 // its processes, and ends them when they use more than they may together
-// (limit). A process that leaves the group is not counted: a finding for the
-// security review (S7).
+// (limit). A process that leaves the group is not counted (S7-14).
 func (CXProcesses) Start(run cxmgr.Run) (cxmgr.Tree, error) {
 	cred, note, err := cxCredential()
 	if err != nil {

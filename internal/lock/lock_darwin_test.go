@@ -67,6 +67,10 @@ type pf struct {
 	given   int
 	noToken bool
 	stuck   bool
+	// cleared is how often what pf let through was forgotten; keeps makes
+	// that fail.
+	cleared int
+	keeps   bool
 }
 
 // pfToken is the token number n of the fake: as long a number as macOS
@@ -124,6 +128,12 @@ func (p *pf) act(args []string) (string, error) {
 		// As macOS 27.2 prints it.
 		return "pf enabled\nToken : " + pfToken(p.given) + "\nNo ALTQ support in kernel\n" +
 			"ALTQ related functions disabled.\n", nil
+	case "-F states":
+		if p.keeps {
+			return "", errors.New("exit status 1")
+		}
+		p.cleared++
+		return "", nil
 	case "-a " + Anchor + " -sr":
 		return p.anchor, nil
 	case "-a " + Anchor + " -F all":
@@ -295,12 +305,15 @@ func TestWhatTheRulesOfTheLockSay(t *testing.T) {
 				t.Errorf("the rules have no %q (stay %v)", want, stay)
 			}
 		}
-		// The user is asked of TCP and UDP alone, of what goes out: what
-		// the program sends on, and the requests of DHCP to one server.
-		if len(users) != 6 {
-			t.Errorf("%d rules name a user; want four of TCP and UDP, and two of DHCP: %v", len(users), users)
+		// The user is asked of TCP and UDP alone: of what the program
+		// sends on, and of DHCP, out and in.
+		if len(users) != 8 {
+			t.Errorf("%d rules name a user; want four of TCP and UDP, and four of DHCP: %v", len(users), users)
 		}
 		for _, rule := range users {
+			if strings.Contains(rule, " port ") {
+				continue // DHCP: TestNoProgramGetsAroundTheLockByThePortsOfDHCP
+			}
 			if !strings.HasPrefix(rule, "pass out quick inet") ||
 				!(strings.Contains(rule, " proto tcp ") || strings.Contains(rule, " proto udp ")) ||
 				!strings.Contains(rule, "user root") || !strings.Contains(rule, "keep state") {
@@ -320,6 +333,9 @@ func TestWhatTheRulesOfTheLockSay(t *testing.T) {
 		for _, rule := range strings.Split(ruleset("", stay), "\n") {
 			if strings.HasPrefix(rule, "pass quick on utun") {
 				t.Errorf("the rules without an adapter pass on one: %s", rule)
+			}
+			if strings.Contains(rule, "echoreq") {
+				t.Errorf("the rules without an adapter let every ping out (S7-01): %s", rule)
 			}
 		}
 	}
@@ -879,16 +895,153 @@ func TestTheRulesNameTheGroupOfTheService(t *testing.T) {
 }
 
 // TestNoProgramGetsAroundTheLockByThePortsOfDHCP: any program may take the
-// port of a client. To a server by its address goes root alone.
+// port of a client, so every rule asks for root, and keeps no state that
+// another program with the same port would go by (S7-02).
 func TestNoProgramGetsAroundTheLockByThePortsOfDHCP(t *testing.T) {
+	seen := 0
 	for line := range strings.Lines(ruleset("utun3", false)) {
-		if !strings.HasPrefix(line, "pass out") || !(strings.Contains(line, "port 67") || strings.Contains(line, "port 547")) {
+		if !strings.Contains(line, " port ") {
 			continue
 		}
-		if !strings.Contains(line, "user root") && !strings.Contains(line, "to 255.255.255.255 ") &&
-			!strings.Contains(line, "to ff02::1:2 ") {
-			t.Errorf("any program reaches any address by: %s", line)
+		seen++
+		if !strings.HasPrefix(line, "pass ") || !strings.Contains(line, " user root no state ") {
+			t.Errorf("a program that is not root gets by: %s", line)
 		}
+	}
+	if seen != 4 {
+		t.Errorf("%d rules name a port; want four, out and in for IPv4 and IPv6", seen)
+	}
+}
+
+// TestPfForgetsWhatItLetThrough when the lock goes on, by a new server and
+// with another adapter; and not while the server only changes its rules,
+// which would cut what it sends on.
+func TestPfForgetsWhatItLetThrough(t *testing.T) {
+	main, _ := places(t)
+	p := &pf{}
+	p.use(t, rulesOfApple(t, main))
+	adapter := standIn(t)
+	for i, c := range []struct {
+		name   string
+		before func()
+		opts   Options
+		clears bool
+	}{
+		{"the lock goes on", nil, Options{Tunnel: adapter}, true},
+		{"the kill switch goes on", nil, Options{Tunnel: adapter, Stay: true}, false},
+		{"the adapter is gone", nil, Options{Stay: true}, true},
+		{"nothing changes", nil, Options{Stay: true}, false},
+		{"another server", newProcess, Options{Stay: true}, true},
+		{"off, and on again", func() { _, _ = Locker{}.Disable() }, Options{Stay: true}, true},
+	} {
+		if c.before != nil {
+			c.before()
+		}
+		was := p.cleared
+		if on, err := (Locker{}).Enable(c.opts); err != nil || !on {
+			t.Fatalf("%d, %s: on %v, %v", i, c.name, on, err)
+		}
+		if got := p.cleared > was; got != c.clears {
+			t.Errorf("%s: pf forgot: %v; want %v", c.name, got, c.clears)
+		}
+	}
+	// The rules are on although pf does not forget, and it is said.
+	newProcess()
+	p.keeps = true
+	var behind *Behind
+	if on, err := (Locker{}).Enable(Options{}); !on || !errors.As(err, &behind) {
+		t.Errorf("with a pf that does not forget: on %v, %v; want on, and Behind", on, err)
+	}
+}
+
+// TestTheLockRestsWithoutAServer: the guard leaves the rules that a boot
+// loads, with no adapter, no ping, and nothing remembered.
+func TestTheLockRestsWithoutAServer(t *testing.T) {
+	main, anchor := places(t)
+	p := &pf{}
+	p.use(t, rulesOfApple(t, main))
+	OnlyGroup(498)
+	t.Cleanup(func() { OnlyGroup(0) })
+	if on, err := (Locker{}).Enable(Options{Tunnel: standIn(t), Stay: true}); err != nil || !on {
+		t.Fatal(on, err)
+	}
+	want, tokens := ruleset("", true), slices.Clone(p.tokens)
+	if !strings.Contains(p.anchor, "echoreq") {
+		t.Error("with an adapter the pings of the program do not go through")
+	}
+	// The guard is another process, and was told no group.
+	newProcess()
+	OnlyGroup(0)
+	was := p.cleared
+	if err := (Locker{}).Rest(); err != nil {
+		t.Fatal(err)
+	}
+	if p.anchor != want || p.cleared != was+1 || !p.enabled || !slices.Equal(p.tokens, tokens) {
+		t.Errorf("pf forgot %d times, on %v, references %v, and has:\n%s\nwant:\n%s",
+			p.cleared-was, p.enabled, p.tokens, p.anchor, want)
+	}
+	// A file without a whole lock takes nothing off.
+	if err := os.WriteFile(anchor, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Locker{}).Rest(); err == nil || p.anchor != want {
+		t.Errorf("with an empty file: %v; want it said, and the rules left:\n%s", err, p.anchor)
+	}
+	// And a lock that is off is not put on.
+	if _, err := (Locker{}).Disable(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Locker{}).Rest(); err != nil || p.anchor != "" || p.enabled {
+		t.Errorf("with the lock off: %v, on %v, %q; want nothing done", err, p.enabled, p.anchor)
+	}
+}
+
+// TestARuleBeforeTheLockIsSeen: one that lets traffic through turns the
+// lock off (S7-08). Enable loads the main ruleset again, and says it when
+// the rule is in its file.
+func TestARuleBeforeTheLockIsSeen(t *testing.T) {
+	ours := "anchor \"" + Anchor + "\" all\n"
+	for before, open := range map[string]bool{
+		"":                                       false,
+		"pass quick all flags S/SA keep state\n": true,
+		"pass out quick on en0 all flags S/SA keep state\n":      true,
+		"anchor \"other.vpn\" all\n":                             true,
+		"pass quick on lo0 all flags S/SA keep state\n":          false,
+		"pass all flags S/SA keep state\n":                       false, // ours come after, and are quick
+		"block drop quick all\n":                                 false,
+		"anchor \"com.apple.internet-sharing\" all\n":            false,
+		"scrub-anchor \"com.apple/*\" all fragment reassemble\n": false,
+	} {
+		if got := ruleBefore(before + ours + "pass quick all\n"); (got != "") != open {
+			t.Errorf("before the anchor %q: found %q; want one: %v", before, got, open)
+		}
+	}
+
+	main, _ := places(t)
+	p := &pf{}
+	p.use(t, rulesOfApple(t, main))
+	if on, err := (Locker{}).Enable(Options{}); err != nil || !on {
+		t.Fatal(on, err)
+	}
+	clean := p.main
+	p.main = "pass quick all\n" + p.main
+	if what, err := (Locker{}).State(); err != nil || what.On {
+		t.Errorf("with a pass before the anchor: %+v, %v; want not on", what, err)
+	}
+	if on, err := (Locker{}).Enable(Options{}); err != nil || !on || p.main != clean {
+		t.Errorf("Enable: on %v, %v; want on, and the rule gone from:\n%s", on, err, p.main)
+	}
+	data, err := os.ReadFile(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	with := strings.Replace(string(data), "anchor \""+Anchor, "pass quick all\nanchor \""+Anchor, 1)
+	if err := os.WriteFile(main, []byte(with), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.main = "pass quick all\n" + clean
+	if on, err := (Locker{}).Enable(Options{}); on || err == nil || !strings.Contains(err.Error(), "pass quick all") {
+		t.Errorf("Enable with the rule in the file: on %v, %v; want not on, and the rule said", on, err)
 	}
 }
 

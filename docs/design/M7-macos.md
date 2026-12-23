@@ -40,7 +40,7 @@ the middle: macOS has none for that (design M5, section 6). So the window
 is started as `sudo tuntap`. Without root it says so, with the words of
 `state.ErrNotAdmin`, and ends with the code 1.
 
-**For S7.** With it, the processes of WebKit that show the page run as
+With it, the processes of WebKit that show the page run as
 root too, where Windows keeps the processes of WebView2 below the
 administrator: on Windows the page reaches the elevated program only
 through the bridge, and here the page's own processes are elevated. What
@@ -49,7 +49,9 @@ loads nothing else (design M5, section 3); it reaches Go through one
 method, with the word of the run; every change waits for the yes of the
 administrator in a box of this program (`consent.go`); and a production
 build has neither the context menu nor the inspector of the engine. The
-policy of what the page may load (`policy.go`) is the same on both.
+policy of what the page may load (`policy.go`) is the same on both. What
+WebKit keeps goes into the home of root (`/var/root`), also when `sudo`
+keeps the `HOME` of the user: seen on 23 December 2026.
 
 ### 2.2 It does not start at sign-in
 
@@ -288,9 +290,24 @@ both were killed.
   in it, and the rules ask for root and that group. Before, every program
   of root was let through, and `airportd` sent while tuntap was dead. A
   program of root can take the group on purpose, and it could take the
-  rules off too. A ping has no owner for pf, and passes.
-- **DHCP** goes from any program only to the broadcast, and from root to a
-  server.
+  rules off too.
+- **Pings.** A ping has no owner for pf, so while there is an adapter every
+  ping passes. The rules without an adapter have none for a ping, and the
+  guard loads those when the server is gone and the kill switch is on. They
+  name no adapter, so an adapter of another program that gets the name of
+  ours later is stopped too.
+- **DHCP** goes from root alone, out and in, and keeps no state. pf makes a
+  state for every rule that does not say `no state`, also for one of what
+  comes in; another program on the same port would go by it.
+- **What pf remembers.** A state lives on when the rules change, for as long
+  as packets come: a ping of before the server died went on, although the
+  rules had none for it. `pfctl -F states` clears them when the lock goes
+  on, when the adapter changes, and in the guard. A change of the rules for
+  the same adapter keeps them, or the connections that tuntap sends on would
+  be cut.
+- **The place of the anchor.** A `pass quick`, or an anchor of another
+  program, before ours means that the lock is not on, and the main ruleset
+  is loaded again.
 - **The reports of groups of IPv6** of the newer kind (type 143) pass.
 - **pf** is asked for a reference of tuntap's own always, also when it is
   on. What it gave is in a file (`pf.token`), so that it is not lost with
@@ -318,6 +335,12 @@ In writing, on 23 December 2026, for macOS:
   Wi-Fi sends by itself.
 - With tuntap killed and the kill switch on, programs of root could still
   send (`airportd` did). The group in the rules is there to narrow that.
+- While tuntap runs with the adapter up, a ping of any program that is bound
+  to the card goes around the lists and the lock.
+- Every CX instance runs as the one account, so a CX program can read and
+  change the files of another, and end it.
+- A program with the right of Accessibility can say yes in the window of
+  root.
 
 Not decided: what goes to the router itself does not come to tuntap under
 capture, for macOS keeps a route of one address to it on the card. The lock
@@ -377,6 +400,18 @@ Mac:
   listens on the document since. The keys were tried again in a
   development build, with events of AppKit, and then by hand as root: they
   work.
+
+What 4.3 says of pings, of DHCP, of what pf remembers and of the place of the
+anchor was made after that, and ran as root in the evening of the same day:
+
+- with tuntap killed and the kill switch on, a ping that ran already stopped,
+  and in about 35 seconds no ping, no TCP and no UDP left by the card;
+- under those rules the card got a new address by DHCP, and a datagram of a
+  normal user from the port of DHCP did not leave;
+- a `pass quick all` put before the anchor was gone after 2 seconds;
+- `install` refused an account of our name that had a shell.
+
+The tests that need root were not run again after it.
 
 Not run of section 4: a restart of the Mac with this build, and Windows by
 hand.

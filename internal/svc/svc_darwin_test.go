@@ -263,12 +263,13 @@ func systemStandingIn(t *testing.T) (store *fakeStore, secured *[]string,
 	oldInstall, oldLock, oldGone, oldDevice := installLock, disableLock, uninstallLock, removeTheDevice
 	oldMake, oldDelete := makeTheAccount, deleteTheAccount
 	oldMakeG, oldDeleteG, oldDNS, oldCX := makeTheGroup, deleteTheGroup, takeDNSAway, endCXLeft
-	oldFiles, oldGuard := cleanFiles, guardFile
+	oldFiles, oldGuard, oldRest := cleanFiles, guardFile, restLock
 	note := func(what string) func() error {
 		return func() error { *lockAndAdapter = append(*lockAndAdapter, what); return nil }
 	}
 	makeTheGroup, deleteTheGroup = note("group made"), note("group gone")
 	takeDNSAway, endCXLeft = note("DNS gone"), note("CX ended")
+	restLock = note("rules rest")
 	cleanFiles = func() error { return nil }
 	guardFile = func() string { return filepath.Join(store.dir, "guard.lock") }
 	openState = func(string) (stateStore, error) { return store, nil }
@@ -284,7 +285,7 @@ func systemStandingIn(t *testing.T) (store *fakeStore, secured *[]string,
 	}
 	t.Cleanup(func() {
 		makeTheGroup, deleteTheGroup, takeDNSAway, endCXLeft = oldMakeG, oldDeleteG, oldDNS, oldCX
-		cleanFiles, guardFile = oldFiles, oldGuard
+		cleanFiles, guardFile, restLock = oldFiles, oldGuard, oldRest
 		openState, secureProgram, installLock, disableLock, uninstallLock, removeTheDevice,
 			makeTheAccount, deleteTheAccount =
 			oldOpen, oldSecure, oldInstall, oldLock, oldGone, oldDevice, oldMake, oldDelete

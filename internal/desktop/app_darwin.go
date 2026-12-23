@@ -30,8 +30,8 @@ import (
 // started from a terminal (design M5, section 6). So tuntap is started
 // with sudo, and without root it says so and does not run. With it, the
 // processes of WebKit that show the page run as root too, where Windows
-// keeps the processes of its web engine below the administrator: said for
-// the security review (S7). The page is ours and loads nothing else
+// keeps the processes of its web engine below the administrator.
+// The page is ours and loads nothing else
 // (design M5, section 3), and a production build has neither the context
 // menu nor the inspector of the engine.
 //

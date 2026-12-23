@@ -51,6 +51,12 @@ var root = state.IsAdmin
 // listenUnix makes the socket and listens on it. A test stands in for it,
 // to answer as the system does one at a time.
 var listenUnix = func(path string) (net.Listener, error) {
+	// The socket is made with the rights that the umask leaves, and others
+	// may pass through the folder: without this it is open to every account
+	// until its rights are given (S7-10). The umask is that of the whole
+	// process; what another goroutine makes in this moment is closed to
+	// others too, and nothing more.
+	defer syscall.Umask(syscall.Umask(0o077))
 	return net.Listen("unix", path)
 }
 

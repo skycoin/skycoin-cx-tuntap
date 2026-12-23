@@ -2133,6 +2133,19 @@ macOS
            which a program of root can take on purpose, and every ping,
            for it names no program; the lock goes on when the service
            starts, not at a boot, also with the kill switch on.
+           2026-12-23, after that: no ping passes the lock without an
+           adapter, so none with tuntap dead and the kill switch on;
+           DHCP passes from root alone; pf forgets what it let through
+           when the lock goes on and when the service died; a rule
+           before the lock that lets traffic through is seen; the
+           socket is never open to others; an account or a group of our
+           names that is not as we make it is refused. Run as root the
+           same day, and passed, with the packets counted on the card
+           (the moment of the socket has a test without root only; the
+           tests that need root were not run again). The owner accepted in writing: pings of every program
+           while tuntap runs with the adapter up; one account for every
+           CX instance; that a program with the right of Accessibility
+           can say yes in the window.
   [x] R7   Tech and code review of M7.
   [ ] S7   Security review of M7 (light).
            Areas: service and files, local API, network lock, CX

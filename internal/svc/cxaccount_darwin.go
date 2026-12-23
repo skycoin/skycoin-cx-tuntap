@@ -29,8 +29,8 @@ import (
 //
 // Every instance runs as that one account. Windows gives each instance a
 // token of its own, so that one CX program cannot reach the folder of
-// another; on macOS it can. That is a finding for the security review
-// (S7), and less than Windows gives.
+// another; on macOS it can. The owner accepted that for M7 (S7-03); an
+// account for each instance would close it, and cxCredential is its place.
 //
 // The number of the account is chosen when it is made: the highest below
 // cxUserTop that neither an account nor a group has. The accounts of
@@ -119,11 +119,19 @@ func userOf(out string) cxUser {
 }
 
 // ensureCXUser is the account of the CX processes, making it when it is
-// not there. It needs the rights of root.
+// not there. One that is there is taken only when it is as makeCXUser makes
+// it. It needs the rights of root.
 func ensureCXUser() (cxUser, error) {
 	user, there, err := findCXUser()
-	if err != nil || there {
-		return user, err
+	if err != nil {
+		return cxUser{}, err
+	}
+	if there {
+		if err := asMadeCXUser(user); err != nil {
+			return cxUser{}, fmt.Errorf("the account %s is there, and is not as tuntap makes it: %w. "+
+				"Take it away with \"sudo dscl . -delete /Users/%s\", or put it right", cxUserName, err, cxUserName)
+		}
+		return user, nil
 	}
 	if err := makeCXUser(); err != nil {
 		return cxUser{}, err
@@ -137,6 +145,55 @@ func ensureCXUser() (cxUser, error) {
 			cxUserName)
 	}
 	return user, nil
+}
+
+// asMadeCXUser says what of an account that is there is not as makeCXUser
+// makes it (S7-12): with a shell, a password, the number of root or of a
+// person, or the rights of another group, a CX process would get more than
+// it is to have.
+func asMadeCXUser(user cxUser) error {
+	if user.uid == 0 || user.uid >= cxUserTop {
+		return fmt.Errorf("its number is %d", user.uid)
+	}
+	out, err := dscl(".", "-read", "/Users/"+cxUserName, "UserShell", "Password")
+	if err != nil {
+		return err
+	}
+	if shell := valueOf(out, "UserShell"); shell != "/usr/bin/false" {
+		return fmt.Errorf("its shell is %q", shell)
+	}
+	if valueOf(out, "Password") != "*" {
+		return errors.New("it has a password") // which is not said
+	}
+	out, err = dscl(".", "-read", "/Groups/"+cxUserName, "PrimaryGroupID")
+	if err != nil {
+		return err
+	}
+	if gid := userOf(out).gid; gid == 0 || gid != user.gid {
+		return fmt.Errorf("its group is the number %d, and that of %s is %d", user.gid, cxUserName, gid)
+	}
+	out, err = dscl(".", "-search", "/Groups", "GroupMembership", cxUserName)
+	if err != nil {
+		return err
+	}
+	if group, _, _ := strings.Cut(strings.TrimSpace(out), "\t"); group != "" {
+		return fmt.Errorf("it is a member of the group %s", group)
+	}
+	return nil
+}
+
+// valueOf is the value of key in what "dscl . -read" printed. dscl puts a
+// value with a blank in it on the line after.
+func valueOf(out, key string) string {
+	_, rest, ok := strings.Cut("\n"+out, "\n"+key+":")
+	if !ok {
+		return ""
+	}
+	value, more, _ := strings.Cut(rest, "\n")
+	if value = strings.TrimSpace(value); value == "" && strings.HasPrefix(more, " ") {
+		value, _, _ = strings.Cut(more, "\n")
+	}
+	return strings.TrimSpace(value)
 }
 
 // makeCXUser makes the account and its group. When the account cannot be
@@ -287,18 +344,25 @@ var passCXFolder = state.PassCXFolder
 const ownGroupName = "_tuntap"
 
 // ensureOwnGroup is the number of the group of the service, making it when
-// it is not there.
+// it is not there. One that is there is taken only when nobody is a member
+// of it: what a member sends as root would pass the network lock (S7-12).
 func ensureOwnGroup() (uint32, error) {
 	record := "/Groups/" + ownGroupName
 	find := func() (uint32, error) {
-		out, err := dscl(".", "-read", record, "PrimaryGroupID")
+		out, err := dscl(".", "-read", record, "PrimaryGroupID", "GroupMembership", "NestedGroups")
 		if noRecord(out, err) {
 			return 0, nil
 		}
 		if err != nil {
 			return 0, err
 		}
-		if gid := userOf(out).gid; gid != 0 {
+		if valueOf(out, "GroupMembership") != "" || valueOf(out, "NestedGroups") != "" {
+			return 0, fmt.Errorf("the group %s has members, and is to have none", ownGroupName)
+		}
+		if gid := userOf(out).gid; gid >= cxUserTop {
+			return 0, fmt.Errorf("the group %s has the number %d, and is to have one below %d",
+				ownGroupName, gid, cxUserTop)
+		} else if gid != 0 {
 			return gid, nil
 		}
 		return 0, fmt.Errorf("the group %s has no number", ownGroupName)

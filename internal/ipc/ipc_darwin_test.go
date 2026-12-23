@@ -98,6 +98,29 @@ func TestTheSocketIsMadeAndTheServerIsReached(t *testing.T) {
 	conn.Close()
 }
 
+// TestTheSocketIsNeverOpenToOthers, not even before it gets its rights
+// (S7-10); and the umask of the process is as it was.
+func TestTheSocketIsNeverOpenToOthers(t *testing.T) {
+	socketForTest(t)
+	old := syscall.Umask(0o022)
+	defer syscall.Umask(old)
+	ln, err := listenUnix(socketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	info, err := os.Lstat(socketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		t.Errorf("the socket is made with the rights %o; want none for others", info.Mode().Perm())
+	}
+	if mask := syscall.Umask(0o022); mask != 0o022 {
+		t.Errorf("the umask is %o after it; want 022", mask)
+	}
+}
+
 func TestASecondServerIsRefused(t *testing.T) {
 	socketForTest(t)
 	ln, err := Listen()

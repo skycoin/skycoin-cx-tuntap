@@ -36,7 +36,8 @@ import (
 // So the server starts a second process of this program, "tuntap guard",
 // and holds the input of it open. The input ends when the server ends, in
 // whatever way. Then the guard takes away what was left, and ends. With the
-// kill switch on the rules stay: that is what it is for.
+// kill switch on the rules stay: that is what it is for. They stay as a boot
+// loads them, without the adapter that is gone and without the pings.
 //
 // One guard is in charge at a time: it holds a file locked (guardFile).
 // The guard of the next server waits for it, and the next server for its
@@ -76,7 +77,8 @@ var (
 	}
 	// afterServer is what the guard does when the server is gone.
 	afterServer = cleanAfterServer
-	// takeDNSAway and endCXLeft are parts of it, and of uninstall.
+	// restLock, takeDNSAway and endCXLeft are parts of it, and of uninstall.
+	restLock    = func() error { return lock.Locker{}.Rest() }
 	takeDNSAway = func() error { return netcfg.Configurer{}.Gone(nil) }
 	endCXLeft   = endLeftCX
 )
@@ -138,6 +140,8 @@ func cleanAfterServer() error {
 		if _, err := disableLock(); err != nil {
 			errs = append(errs, fmt.Errorf("taking the network lock off: %w", err))
 		}
+	} else if err := restLock(); err != nil {
+		errs = append(errs, fmt.Errorf("leaving the network lock with the rules that need no server: %w", err))
 	}
 	return errors.Join(append(errs, takeDNSAway(), endCXLeft())...)
 }

@@ -1657,8 +1657,9 @@ Risks:
     S5-07 is the open question of the engine's own files.
     On macOS (M7) the window runs as root, and the processes of WebKit
     that show the page run as root too. The page is ours and loads
-    nothing else, and every change waits for a yes. For S7
-    (docs/design/M7-macos.md, 2.1).
+    nothing else, and every change waits for a yes. What
+    a program with the right of Accessibility can do there is accepted
+    (docs/design/M7-macos.md, 2.1 and 4.5).
 
 
 ======================================================================

@@ -41,17 +41,27 @@ import (
 //     bound to it (M-Fixing): TCP and UDP of root, and the pings. pf
 //     finds the socket of a connection of TCP or UDP, and with it its
 //     user and its group; it finds none for ICMP, so the rule that lets
-//     the pings of the program through lets every ping through. A rule
-//     cannot name a program, so it names a group that the service alone
-//     is in (OnlyGroup): another program of root is stopped, unless it
-//     takes that group itself, which only root can. With no such group
+//     the pings of the program through lets every ping through. It is
+//     there only while there is an adapter, and so a server: the owner
+//     accepted that, and the rules without an adapter let no ping out
+//     (S7-01). A rule cannot name a program, so it names a group that
+//     the service alone is in (OnlyGroup): another program of root is
+//     stopped, unless it takes that group itself, which only root can. With no such group
 //     ("tuntap run" where nothing is installed) every program of root
-//     passes. Windows names the program: that this is less is said for the
-//     security review (S7). A CX process is not let through: it runs under
+//     passes. Windows names the program, which is more. A CX process is
+//     not let through: it runs under
 //     an account of its own (package svc), so what it sends goes by the
 //     routes, into the tunnel;
-//   - what a network needs to work: DHCP, and the neighbour discovery of
-//     IPv6.
+//   - what a network needs to work: DHCP, of root alone, as macOS asks
+//     with (S7-02), and the neighbour discovery of IPv6.
+//
+// pf remembers what a rule let through (its states), and lets what belongs
+// to it through without asking the rules again, also after the rules
+// changed: a ping or a datagram of before goes on for as long as it is
+// sent. So the states are cleared when the lock goes on, when the adapter
+// is another one or gone, and when the server is dead (Rest). What pf
+// remembers for other programs goes with them: under the lock it is to be
+// stopped too.
 //
 // Everything else is stopped: a connection of TCP is to be refused at
 // once, a datagram of UDP gets no way, and the rest is dropped. What
@@ -59,7 +69,7 @@ import (
 // lock was off is cut when the lock goes on: its packets find no state
 // (S6-17).
 //
-// Less than was meant, and said for the security review (S7): the rules
+// Less than was meant: the rules
 // ask pf to answer a blocked connection of TCP with a reset, and pf does
 // so only for a packet whose checksum it could check (pf_test_rule in
 // XNU). A machine that leaves the checksum of what it sends to its
@@ -196,8 +206,13 @@ func (Locker) Enable(opts Options) (on bool, err error) {
 		return what.On, err
 	}
 	madeMu.Lock()
+	another := made != name
 	made = name
 	madeMu.Unlock()
+	// What pf remembers from before these rules is cleared below. Rules
+	// changed for the same adapter keep it: it is what the program sends on
+	// for the machine now, and a connection would be cut without need.
+	forget := another || !enabled
 	// The file of the anchor is what a boot loads: with the kill switch
 	// on, the rules that need no adapter; with it off, nothing, so that no
 	// boot brings a lock nobody asked for. With no file there is no lock
@@ -218,7 +233,54 @@ func (Locker) Enable(opts Options) (on bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	if !what.On {
+		if main, err := pfctl("-sr"); err == nil && ruleBefore(main) != "" {
+			return false, fmt.Errorf("a rule of pf that comes before those of tuntap lets traffic "+
+				"through: %q. Take it out of %s, or end the program that put it there",
+				ruleBefore(main), mainRules)
+		}
+	}
+	if forget {
+		if err := clearStates(); err != nil {
+			// The rules are on; what was let through before may still go.
+			return what.On, &Behind{Err: err}
+		}
+	}
 	return what.On, nil
+}
+
+// clearStates makes pf forget what it let through, so that every packet is
+// asked of the rules that are on now.
+func clearStates() error {
+	if _, err := pfctl("-F", "states"); err != nil {
+		return fmt.Errorf("making pf forget what it let through before: %w", err)
+	}
+	return nil
+}
+
+// Rest leaves the lock as it is to be without a server, when the kill
+// switch is on: the rules that a boot loads, which name no adapter and let
+// no ping out, and nothing remembered of what the server let through. The
+// guard of the service asks for it when the server is gone. The name of the
+// adapter must go too: another program may get an adapter of that name. A
+// lock that is not on is not put on.
+func (Locker) Rest() error {
+	change.Lock()
+	defer change.Unlock()
+	if what, err := (Locker{}).State(); err == nil && !what.On {
+		return nil
+	}
+	rules, err := os.ReadFile(anchorAt())
+	if err != nil {
+		return fmt.Errorf("reading the rules that stay: %w", err)
+	}
+	if what := readRules(string(rules)); !what.On || !what.Stays {
+		return fmt.Errorf("%s holds no whole lock that stays, so the rules are left as they are", anchorAt())
+	}
+	if err := loadRules(string(rules)); err != nil {
+		return err
+	}
+	return clearStates()
 }
 
 // Disable takes every rule of tuntap off (Locker), also those that a
@@ -258,8 +320,10 @@ func (Locker) State() (State, error) {
 		return State{}, nil
 	}
 	// The anchor must be named by the main ruleset: flushed, it is asked
-	// of no packet, whatever its rules say.
-	if known, err := anchorKnown(); err != nil || !known {
+	// of no packet, whatever its rules say. And no rule before it may let
+	// through what it stops (S7-08).
+	main, err := mainRuleset()
+	if err != nil || !namedIn(main) || ruleBefore(main) != "" {
 		return State{}, err
 	}
 	rules, err := pfctl("-a", Anchor, "-sr")
@@ -306,12 +370,13 @@ func readRules(rules string) State {
 	return what
 }
 
-// ensureAnchor sees to it that pf knows the anchor: its lines are in the
-// main ruleset, and the kernel has them. What is there is left as it is.
+// ensureAnchor sees to it that pf knows the anchor, and asks it first: its
+// lines are in the main ruleset, and the kernel has them. What is there is
+// left as it is.
 //
 // The caller has change.
 func ensureAnchor() error {
-	if known, err := anchorKnown(); err == nil && known {
+	if main, err := mainRuleset(); err == nil && namedIn(main) && ruleBefore(main) == "" {
 		return nil
 	}
 	return install(false)
@@ -320,11 +385,41 @@ func ensureAnchor() error {
 // anchorKnown says whether the main ruleset that the kernel has names the
 // anchor.
 func anchorKnown() (bool, error) {
+	main, err := mainRuleset()
+	return err == nil && namedIn(main), err
+}
+
+// mainRuleset is the main ruleset as the kernel has it.
+func mainRuleset() (string, error) {
 	main, err := pfctl("-sr")
 	if err != nil {
-		return false, fmt.Errorf("reading the rules of pf: %w", err)
+		return "", fmt.Errorf("reading the rules of pf: %w", err)
 	}
-	return strings.Contains(main, `anchor "`+Anchor+`"`), nil
+	return main, nil
+}
+
+// namedIn says whether main, as the kernel has it, names the anchor.
+func namedIn(main string) bool { return strings.Contains(main, `anchor "`+Anchor+`"`) }
+
+// ruleBefore is the first rule of main, before the anchor, that may let
+// through what the lock stops: a "pass" that is quick, and an anchor of
+// another program, whose rules are not read. It is "" when there is none.
+// One for the loopback opens nothing. An anchor of Apple's is not counted:
+// macOS puts one there by itself, for the sharing of the internet, and the
+// main ruleset would be loaded again and again, each time ending that.
+func ruleBefore(main string) string {
+	for line := range strings.Lines(main) {
+		line = strings.TrimSpace(line)
+		switch words := strings.Fields(line); {
+		case strings.HasPrefix(line, `anchor "`+Anchor+`"`):
+			return ""
+		case strings.HasPrefix(line, "anchor ") && !strings.HasPrefix(line, `anchor "com.apple`),
+			strings.HasPrefix(line, "pass ") && slices.Contains(words, "quick") &&
+				!strings.Contains(line, " on lo0 "):
+			return line
+		}
+	}
+	return ""
 }
 
 // Install makes the anchor known to pf (Locker): its file is made, empty,
@@ -492,9 +587,13 @@ func ruleset(name string, stay bool) string {
 	b.WriteString("pass out quick inet6 proto tcp from any to any " + own + " flags S/SA keep state" + tag + "\n")
 	b.WriteString("pass out quick inet6 proto udp from any to any " + own + " keep state" + tag + "\n")
 	// The pings of the program. pf finds no socket for ICMP, so no user:
-	// every ping goes through (see the top of this file).
-	b.WriteString("pass out quick inet proto icmp from any to any icmp-type echoreq keep state" + tag + "\n")
-	b.WriteString("pass out quick inet6 proto icmp6 from any to any icmp6-type echoreq keep state" + tag + "\n")
+	// every ping goes through (see the top of this file). So only while
+	// there is an adapter: without one the program sends no ping on, and
+	// the rules that stay without a server let none out (S7-01).
+	if name != "" {
+		b.WriteString("pass out quick inet proto icmp from any to any icmp-type echoreq keep state" + tag + "\n")
+		b.WriteString("pass out quick inet6 proto icmp6 from any to any icmp6-type echoreq keep state" + tag + "\n")
+	}
 	// What a network needs to work: DHCP, of IPv4 and of IPv6; the
 	// neighbour discovery of IPv6 (router solicitation and advertisement,
 	// neighbour solicitation and advertisement), and the reports of the
@@ -505,16 +604,16 @@ func ruleset(name string, stay bool) string {
 	// let the answer in. A server of DHCPv6 answers from its link-local
 	// address to the one of this machine (RFC 8415).
 	//
-	// A request goes to the broadcast, or to the servers of DHCPv6. Only
-	// root, which macOS asks with, may ask a server by its address, as it
-	// does for more time: any program may take the port, and could reach
-	// every machine that listens on the port of a server (S6-03).
-	b.WriteString("pass out quick inet proto udp from any port 68 to 255.255.255.255 port 67 keep state" + tag + "\n")
-	b.WriteString("pass out quick inet proto udp from any port 68 to any port 67 user root keep state" + tag + "\n")
-	b.WriteString("pass in quick inet proto udp from any port 67 to any port 68" + tag + "\n")
-	b.WriteString("pass out quick inet6 proto udp from any port 546 to ff02::1:2 port 547 keep state" + tag + "\n")
-	b.WriteString("pass out quick inet6 proto udp from any port 546 to any port 547 user root keep state" + tag + "\n")
-	b.WriteString("pass in quick inet6 proto udp from fe80::/10 port 547 to fe80::/10 port 546" + tag + "\n")
+	// Root alone, which macOS asks with: any program may take the port of
+	// a client, and could speak with every machine that has the port of a
+	// server (S6-03, S7-02). And with no state, which pf keeps by itself
+	// when a rule does not say so: another program that takes the port
+	// would be let through by what macOS sent or got.
+	dhcp := " user root no state" + tag + "\n"
+	b.WriteString("pass out quick inet proto udp from any port 68 to any port 67" + dhcp)
+	b.WriteString("pass in quick inet proto udp from any port 67 to any port 68" + dhcp)
+	b.WriteString("pass out quick inet6 proto udp from any port 546 to any port 547" + dhcp)
+	b.WriteString("pass in quick inet6 proto udp from fe80::/10 port 547 to fe80::/10 port 546" + dhcp)
 	// 143 is the newer report of the listeners (RFC 3810).
 	b.WriteString("pass quick inet6 proto icmp6 from any to any icmp6-type { 130, 131, 132, 133, 134, 135, 136, 143 }" + tag + "\n")
 	// Everything else. A connection of TCP is to be refused at once, and a
