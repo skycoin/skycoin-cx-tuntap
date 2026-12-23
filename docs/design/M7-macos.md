@@ -349,16 +349,41 @@ Ran:
   the tray shows the flyout and hides it; without root the program says so
   and ends.
 
-Not run as root when this was written: what section 4 says, and so the
-lock with the group, a new address of DHCP under the narrower rules, and
-the guard after a kill for real. The tests have stand-ins for the system
-there, and `pfctl -n` took the rules.
+What section 4 says ran as root too, later on 23 December 2026, on the same
+Mac:
+
+- the lock with the group: a page goes through tuntap, and a program of
+  root bound to the card does not get out;
+- a new address of DHCP under the narrower rules;
+- `capture off` and `capture on` with a DNS server that only the capture
+  reached;
+- the service killed for real. With the kill switch off, the guard took the
+  rules and the DNS servers off, and the internet was there. With it on,
+  the rules stayed, and in 15 seconds nothing of TCP or UDP left by the
+  card but one request of DHCP. Pings left, to the router and to a server
+  of Apple, and ARP and the neighbours of IPv6;
+- `tuntap uninstall`, with nothing left but the two folders;
+- the tests that need root, a tenth time: nine of nine;
+- the guard with a CX process that was left when the service was killed: it
+  ended it;
+- the list of M5 for the window, point by point: the icon, the rules with a
+  no and a yes in the box, a CX program added, started, stopped and taken
+  away and one run once, the adapter down and up, the capture on and off,
+  the command line, no menu of the web engine, the window that stays, no
+  open port, the window without a network, and the menu of the icon. One
+  fault: Esc and Cmd+K did nothing while nothing in the page had the focus,
+  as when the window had just opened. The page listened for keys on its
+  container, and such a key goes to the body, which is around it. It
+  listens on the document since. The keys were tried again in a
+  development build, with events of AppKit, and then by hand as root: they
+  work.
+
+Not run of section 4: a restart of the Mac with this build, and Windows by
+hand.
 
 Less than was asked: that nothing leaves around tuntap was looked at on
-the card of the Mac itself, and not from outside the machine (4.5). The owner
-used the window as root with the service and saw no fault, but which points
-of the list of M5 were gone through was not written down. Not run: the
-Intel build, R7 and S7.
+the card of the Mac itself, and not from outside the machine (4.5). Not run:
+the Intel build, R7 and S7.
 
 ## 6. What is not made
 

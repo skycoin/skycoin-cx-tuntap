@@ -1618,8 +1618,9 @@ it. The rest of the local network is decided as everything else is.
 **What was seen, and what the owner accepted (2026-12-23).** With tuntap
 killed and the kill switch on, `airportd`, a program of root, still sent:
 the rules let every program of root through then. The owner accepted that,
-and the group in the rules is there since to narrow it; the lock with the
-group was not run as root when this was written. That nothing goes around
+and the group in the rules is there since to narrow it. With the group, on
+2026-12-23, nothing of TCP or UDP left in 15 seconds but one request of
+DHCP; pings, ARP and the neighbours of IPv6 did. That nothing goes around
 tuntap was looked at with `tcpdump` on the network card of the Mac itself,
 and not from another machine: the owner accepted that as enough. It does
 not show what other interfaces send, nor what the chip of the Wi-Fi sends

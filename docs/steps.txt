@@ -2091,9 +2091,7 @@ macOS
            window, a boot with the capture and the kill switch on, sudo
            tuntap uninstall, and the tests that need root a ninth time
            (nine of nine). What they found is in the commits and in
-           docs/design/M7-macos.md, section 3. The owner used the window
-           as root and saw no fault; which points of its list were gone
-           through was not written down.
+           docs/design/M7-macos.md, section 3.
            2026-12-23, after them (docs/design/M7-macos.md, section 4):
            the guard of the service, the group _tuntap in the rules of
            the lock, DHCP narrowed, the DNS servers taken off at every
@@ -2102,10 +2100,16 @@ macOS
            the window without its white frame. The owner accepted in
            writing that the leak test was looked at on the card of the
            Mac itself, and that programs of root could send with tuntap
-           killed. None of this ran as root yet: the lists with the
-           lock, a kill of the service, a new address of DHCP, "capture
-           off", uninstall and the tests that need root are to be run
-           again.
+           killed. Run as root later that day, and passed: the lock with
+           the group, a kill of the service with the kill switch off and
+           on, a new address of DHCP, "capture off" and on, uninstall,
+           and the tests that need root a tenth time (nine of nine),
+           the guard with a CX process that was left, and the list of
+           the window, point by point. One fault of the window: Esc and
+           Cmd+K did nothing while nothing in the page had the focus.
+           Fixed, and tried again by hand as root: they work.
+           Not run: a restart with this build, and "capture off"
+           by hand on Windows.
            What the lists were, with the build of the machine
            copied to /Library/PrivilegedHelperTools/tuntap: sudo tuntap
            install; sudo tuntap, the window, with the list of M5 by hand (the
