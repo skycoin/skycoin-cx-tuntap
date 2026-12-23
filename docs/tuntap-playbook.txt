@@ -1172,7 +1172,7 @@ decided for the window and what the runs found:
   list of M5 for the window, point by point.
 
   Not run: a restart of the Mac with those changes, "capture off" by hand
-  on Windows, and the Intel build. R7 is closed, and S7 is open.
+  on Windows, and the Intel build. R7 and S7 are closed.
 
 ----------------------------------------------------------------------
 M8. Android

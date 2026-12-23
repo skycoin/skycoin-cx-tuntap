@@ -434,7 +434,7 @@ playbook. M0 to M6 and M-Fixing are closed: the repository and its
 offline build, Windows with the adapter and the service, the lists, the
 CX manager, the window, the one program and all traffic, and the adapter
 that ends in the program, with a CX program that decides. M7, macOS, is
-coded, ran as root on a Mac, and waits for its security review, S7.
+coded, ran as root on a Mac, and has passed both its reviews.
 
 | Milestone | What comes with it |
 |-----------|--------------------|

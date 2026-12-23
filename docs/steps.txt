@@ -2147,7 +2147,7 @@ macOS
            CX instance; that a program with the right of Accessibility
            can say yes in the window.
   [x] R7   Tech and code review of M7.
-  [ ] S7   Security review of M7 (light).
+  [x] S7   Security review of M7 (light).
            Areas: service and files, local API, network lock, CX
            manager, build and supply chain, logs, all on macOS.
 

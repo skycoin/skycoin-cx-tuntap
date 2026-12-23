@@ -418,7 +418,7 @@ hand.
 
 Less than was asked: that nothing leaves around tuntap was looked at on
 the card of the Mac itself, and not from outside the machine (4.5). Not run:
-the Intel build and S7.
+the Intel build.
 
 ## 6. What is not made
 
