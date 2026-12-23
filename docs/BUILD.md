@@ -79,7 +79,7 @@ The build script does eight things, in this order:
    `third_party/MANIFEST.txt`: every listed file must be there with its
    SHA-256, and nothing else may be in the folder. It stops if one byte
    of a file differs.
-4. For a target where the window runs it checks that the two resource
+4. For Windows, `amd64` and `arm64`, it checks that the two resource
    files of `tuntap` are the ones this tool makes (next subsection).
 5. It builds `tuntap` with `-trimpath`, so that no path of the build
    machine is in it.
@@ -162,21 +162,26 @@ runs these checks, in this order, and stops at the first that fails:
    `*_windows.go` only for Windows, so without this step nothing would
    check that code on macOS or Linux. Most of the code for a system is
    in such files (rule C1).
-5. `go vet` with `GOOS=windows GOARCH=amd64` and the tag `production`
-   on the package of the GUI, as `tools/build` builds it: the file that
-   says what a production build is has that tag, and nothing else
-   compiles it.
+5. `go vet` on the package of the GUI and on `cmd/tuntap`, as
+   `tools/build` builds them: for `windows/amd64` with the tag
+   `production`, and for `darwin/amd64` with `production,purego`. The
+   file that says what a production build is has that tag, and nothing
+   else compiles it. And once for `windows/386`, where `tuntap` is built
+   without the window.
 6. `go tool staticcheck ./...`. staticcheck is a tool in `go.mod` and
    comes from `vendor/`.
 7. `staticcheck ./...` with `GOOS` set, as in step 4. `go tool` cannot
    be used for this: with `GOOS` set it builds staticcheck for that
    system, where it cannot run. `tools/check` builds it once for this
-   system instead, out of `vendor/`.
+   system instead, out of `vendor/`. Once more for macOS with the tags
+   `production,purego`, for the code of the window.
 8. `go test ./...`. The tests of the system that runs the check: a
    Windows-only test runs only on Windows, and one of macOS only on
    macOS. The tests need no rights: what only root or an administrator
    can do is stood in for. The few that do it for real skip themselves
    (below).
+9. On macOS only: `go test ./...` with the tags `production,purego`, and
+   the tests of the window with `purego` alone, as a developer builds it.
 
 Some code was taken over from others and is kept as it was written
 ("Code from others in internal/", below). vet and staticcheck complain
@@ -850,7 +855,8 @@ What happens then:
   that the machine is in by a card get a route into the adapter as
   well, with a smaller metric than the one of the card: what a program
   sends to the local network is decided as everything else is, and
-  still reaches it. Those routes are never in `config.json`; they are
+  still reaches it. On macOS the router itself is left out of that:
+  see "The network lock on macOS". Those routes are never in `config.json`; they are
   made again when the machine changes network, and exactly they are
   taken off when the capture goes off. A route of a card that cannot
   be made is said as a warning in `status`: the capture stays on, and
@@ -862,8 +868,12 @@ What happens then:
 - **DNS.** The adapter gets the servers of `dns`. Names are looked up
   through the adapter. With none named, the capture takes the defaults
   that the routes reach: 1.1.1.1, 8.8.8.8, 2606:4700:4700::1111 and
-  2001:4860:4860::8888. `capture off` takes the servers of the adapter
-  away, and the defaults are used again at the next capture on.
+  2001:4860:4860::8888. `capture off` takes the defaults away, and they
+  are used again at the next capture on. The servers that `dns` names
+  stay. One that only the routes to everything reached gets a route of
+  its own at `capture off`, of its one address, or it could not be
+  reached any more; the command says which. `capture on` takes those
+  routes out of `config.json` again.
 - **The network lock.** Rules in the Windows Filtering Platform stop
   what would go around the adapter, IPv4 and IPv6. They permit loopback
   traffic, the program itself (its TCP, its UDP and the ping of IPv4,
@@ -923,7 +933,7 @@ What happens then:
 
   | | off (the default) | on |
   |---|---|---|
-  | the rules of the lock | go when the server ends | stay in the system |
+  | the rules of the lock | go when the server ends (on macOS a second process of the service takes them off) | stay in the system |
   | the capture ends by itself | the machine uses the internet as before | nothing leaves the machine |
   | `tuntap down`, `tuntap capture off` | the lock goes off | the lock goes off, the same |
   | getting the network back | | `tuntap down`; with no server, `tuntap kill-switch off` |
@@ -1403,7 +1413,8 @@ build").
    - It puts the anchor of the network lock into `/etc/pf.conf` (two
      lines) and makes the file of the anchor in the state folder.
    - It makes the account `_tuntap-cx` and its group, for the CX
-     processes.
+     processes, and the group `_tuntap` for the service ("The network
+     lock on macOS").
    - It writes the property list of the service,
      `/Library/LaunchDaemons/com.skycoin.tuntap.plist`, for root alone
      to change. A service that launchd knows is taken out first, after
@@ -1476,10 +1487,12 @@ What is not as on Windows:
   `sudo nano`, and asks for no yes.
 - **The sign of the tunnel is the same picture on a light bar of the
   menu and on a dark one.**
-- **One frame of the window is white when it opens.** WebKit paints a
-  view only once its window is on the screen. The window opens once its
-  page is drawn, so it is one frame at most (on both systems the window
-  waits for its page now).
+- **The window is invisible for a moment when it opens the first time.**
+  WebKit paints a page only while its window is shown, and the window is
+  white until then. So it is shown invisible, and is seen once the page
+  says that it is painted: less than a tenth of a second when it was
+  measured. After two seconds it is seen in any case. On Windows the
+  window is shown once its page is drawn.
 - The log of the program is
   `/Library/Application Support/tuntap-gui/tuntap-gui.log`. An error
   that ends the program is said on the terminal.
@@ -1509,10 +1522,13 @@ build never says yes to the variable.
     /Library/Application Support/tuntap/cx/<name>.log   the log of a CX instance: two files of 1 MiB at most
     /Library/Application Support/tuntap/cx/<name>/      the folder of a CX instance: the account's, with the rights 0700
     /Library/Application Support/tuntap/pf.conf      the rules of the lock that a boot loads
+    /Library/Application Support/tuntap/pf.token     what pf gave tuntap for turning it on, while the lock is on
+    /Library/Application Support/tuntap/guard.lock   held locked by the guard of the service; empty
     /etc/pf.conf                                    two lines that name the anchor com.skycoin.tuntap
     /etc/paths.d/tuntap                             the folder of the programs, for the PATH
     /Library/Application Support/tuntap-gui/        the folder of the window (tuntap without a word): its log, tuntap-gui.log
     the account _tuntap-cx, and its group          in the directory service: dscl . -read /Users/_tuntap-cx
+    the group _tuntap                              the group of the service: dscl . -read /Groups/_tuntap
 
 Only root can read the state folder, and it is checked at every start
 of the server: it must belong to root and let no other account read or
@@ -1523,8 +1539,11 @@ below `cx` and is its own.
 
 `tuntap uninstall` takes the service out of launchd and the property
 list away, takes the rules of the lock off and the anchor out of
-`/etc/pf.conf`, takes the account of the CX processes away, and the
-file of the PATH. The adapter needs no taking away. The folder of the
+`/etc/pf.conf`, takes the DNS servers of the adapter out of the settings
+of the network, and takes the account of the CX processes away, the group
+of the service and the file of the PATH. When one of these cannot be
+done, it does the others and says what is left; run it again then. The
+adapter needs no taking away. The folder of the
 programs and the state folder stay, with `config.json`, the logs and
 the folders of the CX instances: delete the two folders to remove
 everything.
@@ -1537,18 +1556,35 @@ the system, pf. They are in an anchor of tuntap's own,
 `/etc/pf.conf` names the anchor in two lines, before the first rule of
 Apple's that filters, and nothing else of Apple's rules is changed. The
 lines are made by `tuntap install` and taken away by `tuntap uninstall`.
+pf reads the new file as a test before it is put in place, so a file that
+pf refuses is never left there.
+
+When `install` or `uninstall` changes `/etc/pf.conf`, or pf does not know
+the anchor, the whole file is loaded again. What another program, or macOS
+itself (the sharing of the internet, for example), put into the main rules
+while the Mac runs is gone then, until that program puts it there again.
+An `install` over a version that is there changes nothing in the file and
+loads nothing.
 
 The rules are loaded when the capture goes on, and taken off when it
 goes off. pf is enabled for it and disabled again by its reference count
 (`pfctl -E` and `pfctl -X`), so that pf stays on for whoever else uses
-it. What goes through:
+it. tuntap takes a reference of its own also when pf is on already, and
+keeps what pf gave for it in `pf.token`, so that a server after one that
+was killed can give it back. What goes through:
 
 - the loopback, and the adapter itself;
 - what tuntap sends on by the network card, from the sockets it bound
-  to it: TCP and UDP of root, and the pings of IPv4. pf names no
-  program, so another program of root passes too, and every ping does;
-- what a network needs to work: DHCP, and the neighbour discovery of
-  IPv6.
+  to it: TCP and UDP of root in the group `_tuntap`, and the pings of
+  IPv4. pf names no program, but it knows the account and the group that
+  made a socket. The service puts itself in that group, which `install`
+  makes and nobody is a member of. So another program of root is stopped,
+  unless it takes the group on purpose; and every ping passes, for pf
+  knows no owner of one;
+- what a network needs to work: DHCP, and the neighbour discovery and the
+  reports of groups of IPv6. A request of DHCP passes from every program
+  only to the broadcast (`ff02::1:2` for IPv6), and to a server by its
+  address only from root.
 
 Everything else is stopped: a connection of TCP is to be refused at once,
 a datagram of UDP gets no way, and the rest is dropped. Nothing comes in
@@ -1565,15 +1601,41 @@ instead of getting "connection refused" at once. Nothing gets through
 either way. The Mac on which M7 was tried (macOS 27.2, 21 December 2026)
 is of that kind, and the test of the lock accepts both answers.
 
+**When the service dies.** The rules of pf stay when the program that
+made them is gone, and so do the DNS servers in the settings of the
+network. So the service has a second process, `tuntap guard`, that waits
+for the end of the first. When the server is gone, in whatever way, the
+guard takes off the DNS servers, ends the CX processes that are left, and
+takes the rules of the lock off when the kill switch is off. Then it
+ends. A new server waits for the guard of the one before.
+
+**What goes to the router itself is not decided by the lists.** macOS
+keeps a route of its own to the one address of the router, on the card,
+and it wins over the routes of tuntap. Under capture a page of the router
+does not open for a program, also when the lists allow it: the lock stops
+it. The rest of the local network is decided as everything else is.
+
+**What was seen, and what the owner accepted (2026-12-23).** With tuntap
+killed and the kill switch on, `airportd`, a program of root, still sent:
+the rules let every program of root through then. The owner accepted that,
+and the group in the rules is there since to narrow it; the lock with the
+group was not run as root when this was written. That nothing goes around
+tuntap was looked at with `tcpdump` on the network card of the Mac itself,
+and not from another machine: the owner accepted that as enough. It does
+not show what other interfaces send, nor what the chip of the Wi-Fi sends
+by itself.
+
 To see the rules:
 
     sudo pfctl -a com.skycoin.tuntap -sr
     sudo tuntap status          says whether the lock is on, and whether it stays
 
 With the kill switch on, the file of the anchor holds the rules that
-need no adapter, and a boot loads them: nothing leaves the machine until
-the service is back. With it off, the file is empty, and a boot brings
-no lock. The rules name the adapter when the service puts them on: the
+need no adapter, and a boot loads them. But macOS does not turn pf on at a
+boot: until the service has started and turned it on, nothing is stopped.
+There is no kill switch from the first moment of a boot on macOS, as
+there is on Windows. With it off, the file is empty, and a boot brings no
+lock. The rules name the adapter when the service puts them on: the
 server sees when what is on is not as it made it, and puts the lock on
 again.
 
@@ -1602,11 +1664,13 @@ Less than Windows gives, and said for the security review S7:
   of its own, so that one CX program cannot reach the folder of another;
   on macOS it can.
 - macOS has no job object. A stop ends a process with all it started,
-  by a signal to its process group, but a server that dies leaves what
-  it started running, until the next server starts the instance anew.
+  by a signal to its process group. What a server that died left running
+  is ended by the guard of the service, or by the next server before it
+  starts an instance.
 - macOS keeps no limit on the memory of a process. The server reads the
-  memory of each CX process every second, and ends it when it uses more
-  than it may: a process can use more than its limit for a second.
+  memory of each CX process, with what it started, every second, and ends
+  them when they use more than they may: they can use more than their
+  limit for a second.
 
 ### Tests that need root on macOS
 
@@ -1648,7 +1712,9 @@ the run: it is root's, empty, and does no harm.
 - `internal/lock`: the anchor goes into `/etc/pf.conf` and into pf, and
   the lock goes on: a connection of nobody does not get through (refused
   at once, or dropped and timed out: see "The network lock on macOS"),
-  and one of root does. With the kill switch on, the file of a boot
+  and one of root does. With a group in the rules, a program of root
+  outside the group does not get through, and one in it does. With the
+  kill switch on, the file of a boot
   holds the rules. Off and uninstalled, `/etc/pf.conf` is what it was.
 - `internal/ipc`: the socket is root's with the rights 0600. Nobody is
   refused, a second server does not come up, and the file a dead server
@@ -1709,25 +1775,6 @@ check about 1 GB.
 commit `07e3604` (made with `git archive`, as GitHub makes it: 2968
 files, 18 MB, no `.git`).
 
-2026-12-21, with M7: `darwin/arm64` and `darwin/amd64` were built on a
-Mac with Apple Silicon, with Go 1.27.5, from a fresh clone of the code
-of `7705122`, with the network denied by the sandbox and an empty module
-cache and build cache. Each built, and the module cache held one file
-after each, the version of the commit. The program for the machine ran:
-`tuntap version` printed `tuntap 0.0.0`, and its `cx` printed `CX
-version 0.9.0-alpha2 darwin/arm64`. The Intel build was not run.
-
-2026-12-21, at the end of M7, with the window: `darwin/arm64`,
-`darwin/amd64` and `windows/amd64` were built in the same way, from a
-fresh clone of the code of `0fa6ce8`. Each built, and the module cache
-held one file after each, the version of the commit. `go version -m`
-says of the program of darwin/arm64 that it has `CGO_ENABLED=0` and the
-tags `production,purego`, and of the one of windows/amd64 that it has
-`CGO_ENABLED=0` and the tag `production`. Run as the user, without
-root, the window of darwin/arm64 says that it needs the rights and does
-not start, with the code 1. The other targets were built by the CI of
-the pull request.
-
 - The builds had the network denied by the sandbox of macOS, and a
   `PATH` with the folder of Go alone (`go` and `gofmt`): no Git and no
   other tool. Each of windows/amd64, windows/arm64, windows/386,
@@ -1776,6 +1823,25 @@ no `.git`).
 - `go run ./tools/check` ended with "all checks passed": 17 packages
   with tests (22 before part 6), none failed, and no file in the module
   cache. The sandbox let through only what stays on the machine.
+
+2026-12-21, with M7: `darwin/arm64` and `darwin/amd64` were built on a
+Mac with Apple Silicon, with Go 1.27.5, from a fresh clone of the code
+of `7705122`, with the network denied by the sandbox and an empty module
+cache and build cache. Each built, and the module cache held one file
+after each, the version of the commit. The program for the machine ran:
+`tuntap version` printed `tuntap 0.0.0`, and its `cx` printed `CX
+version 0.9.0-alpha2 darwin/arm64`. The Intel build was not run.
+
+2026-12-21, at the end of M7, with the window: `darwin/arm64`,
+`darwin/amd64` and `windows/amd64` were built in the same way, from a
+fresh clone of the code of `0fa6ce8`. Each built, and the module cache
+held one file after each, the version of the commit. `go version -m`
+says of the program of darwin/arm64 that it has `CGO_ENABLED=0` and the
+tags `production,purego`, and of the one of windows/amd64 that it has
+`CGO_ENABLED=0` and the tag `production`. Run as the user, without
+root, the window of darwin/arm64 says that it needs the rights and does
+not start, with the code 1. The other targets were built by the CI of
+the pull request.
 
 Not run: a build on Windows itself from the ZIP. The CI runs
 `tools/check` on Windows from a clone, and its builds on Ubuntu.
@@ -1996,15 +2062,18 @@ source.
 not follow. Run `go mod vendor`.
 
 **"Access is denied. Only an administrator can control tuntap"** (from
-`tuntap`). Start the command prompt with "Run as administrator".
+`tuntap`). Start the command prompt with "Run as administrator". On macOS
+the message is **"Only root can control tuntap on macOS"**: start the
+command with `sudo`.
 
 **"The tuntap service is not running"** (from any command). Start it
-with `net start tuntap`. When it is not installed, run `tuntap
-install`.
+with `net start tuntap`, and on macOS with `sudo tuntap service start`.
+When it is not installed, run `tuntap install`.
 
 **"the program files are not in Program Files"** (from `tuntap
 install`). The programs must be in the folder `tuntap` in Program
-Files. See "Running on Windows".
+Files. See "Running on Windows". On macOS the folder is
+`/Library/PrivilegedHelperTools/tuntap` ("Install on macOS").
 
 **"the state folder: ... is owned by ..."** or **"the state folder:
 ... does not have the protection that install gives the state
@@ -2025,12 +2094,14 @@ server failed while it started, for example because the protection of
 the state folder was changed after `install`. The Event Viewer
 (Windows Logs, Application, source `tuntap`) has the reason. Windows
 starts the service again after a while, and it fails again until that
-is fixed.
+is fixed. On macOS the reason is in `tuntap.log`, or in `output.log`, of
+`/Library/Application Support/tuntap`, and `sudo launchctl print
+system/com.skycoin.tuntap` says how the service ended.
 
 **The service is "running" but there is no adapter.** Run `tuntap
 status`: it shows the error of the last `up`. After a boot the server
 tries for five minutes to make the adapter; while it does, `status`
-says so. The log and the Event Viewer have the details.
+says so. The log has the details, and on Windows the Event Viewer too.
 
 **"the MTU ... is outside 576 to 1984"** (from `tuntap up`, as
 `config.json: invalid config: mtu ... is outside 576 to 1984`). Give

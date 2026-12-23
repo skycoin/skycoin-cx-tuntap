@@ -21,7 +21,7 @@ playbook.
 | M4 | CX manager | closed (on Windows a CX process has an account of low rights since 2026-12-12) |
 | M5 | The program of the tray (a desktop program; it was a web GUI first) | closed (it ran on the two Windows machines; the reading of the Wails packages that ship is for M10) |
 | M6 | Windows: one program (`tuntap`), and all system traffic | closed (it ran on the two Windows machines; WSL, Docker and virtual machines on a client are not supported yet, which the owner accepted in writing) |
-| M7 | macOS | coded on 2026-12-21 (the tests pass on a Mac and the build is proven without the network; the "done when" lists were not run with root on a Mac when this was written, and there is no window: it needs cgo there, which is open with the owner). R7 and S7 are open |
+| M7 | macOS | coded on 2026-12-21, with the window and without cgo (the tests pass on a Mac and the build is proven without the network); the "done when" lists were run by hand as root on 2026-12-22 and 23. R7 and S7 are open |
 | M8 | Android | open |
 | M9 | Linux | open |
 | M10 | Hardening and release | open |
@@ -176,8 +176,8 @@ The short list of all steps is in [`docs/steps.txt`](steps.txt).
 - On macOS `tuntap` runs since M7 (2026-12-21): a utun for the adapter,
   a daemon of launchd for the service, the routes and the DNS with the
   tools of the system, the network lock in an anchor of pf, and CX
-  under an account of low rights. There is no window there: it needs
-  cgo, which is open with the owner. The tests pass on a Mac with
-  Apple Silicon; the "done when" lists were not run with root when
-  this was written. On Linux `tuntap` has every command and says that
+  under an account of low rights. The window is there too, started with
+  `sudo tuntap`, and needs no cgo. The tests pass on a Mac with Apple
+  Silicon, and the "done when" lists were run by hand as root there on
+  2026-12-22 and 23. On Linux `tuntap` has every command and says that
   the window does not run there yet (M9).

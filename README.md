@@ -22,9 +22,8 @@ the repository as a ZIP file and install Go 1.27.5. Nothing else is
 needed, and from then on no internet connection.
 
 > **State: before the first release (version 0.0.0).** Windows works
-> today. macOS has the program since M7, without its window: the
-> adapter, the service and every command. Android and Linux come next,
-> in this order. There is no installer and no signed download yet: you
+> today. macOS has the program since M7: the adapter, the service, every
+> command and the window. Android and Linux come next, in this order. There is no installer and no signed download yet: you
 > build the program and install it with one command.
 
 - [What it does](#what-it-does)
@@ -135,9 +134,9 @@ commands of the terminal are described, with what to do in each, in
 | Windows 10, 64-bit | Works. Everything in this file was run there. |
 | Windows 11, 64-bit | Not run with the program as it is now, and no run was made with Memory Integrity on. |
 | Windows on ARM64, and 32-bit Windows | The program is built for them and was not run. The 32-bit build has the commands only: no window and no CX. |
-| macOS on Intel and on Apple Silicon | The program is there since M7: the `utun` adapter, a service of launchd, routes and DNS, a network lock with pf, and CX under an account of low rights. Its tests pass on a Mac, and the build without the network is proven for both processors. The tests that need root pass there (eight runs). The "done when" lists and the window as root were not run on a Mac with root when this was written: see [`docs/steps.txt`](docs/steps.txt), M7. |
+| macOS on Intel and on Apple Silicon | The program is there since M7: the `utun` adapter, a service of launchd, routes and DNS, a network lock with pf, and CX under an account of low rights. Its tests pass on a Mac, and the build without the network is proven for both processors. The tests that need root pass there, and the "done when" lists were run by hand as root on a Mac with Apple Silicon on 22 and 23 December 2026: see [`docs/steps.txt`](docs/steps.txt), M7. The Intel build was not run. |
 | Android | Planned (M8). |
-| Linux | Planned (M9). The program is built there today, as on macOS, and nothing runs. |
+| Linux | Planned (M9). The program is built there today, and nothing runs. |
 
 ## Quick start on Windows
 
@@ -383,9 +382,6 @@ for a decision; none is on the list of work below.
   no "Start at sign-in". The window runs as root, and so do the
   processes of WebKit that show its page; that is said for the security
   review S7 ([`docs/design/M7-macos.md`](docs/design/M7-macos.md)).
-- **One frame of the window is white when it opens.** WebKit paints a
-  view only once its window is on the screen. The window opens once its
-  page is drawn, so it is one frame at most.
 - **Everything needs `sudo`.** The command line opens a socket that
   only root can open.
 - **No signed programs, and no notarized ones.** macOS says so the
@@ -396,22 +392,25 @@ for a decision; none is on the list of work below.
   for the security review S7.
 - **A CX process that the server started is not ended when the server
   dies.** macOS has no job object, as Windows has: what a CX program
-  started runs on, until the next server starts the instance anew.
+  started runs on for a moment, until the guard of the service or the
+  next server ends it.
 - **The limit of the memory of a CX process is kept by tuntap,** which
-  reads the memory of the process every second and ends it over the
-  limit. macOS keeps no limit of its own.
-- **The network lock lets every connection of root through,** not only
-  those of tuntap, and every ping: pf names no program for them. It is
-  said for the security review S7.
+  reads the memory of the process and of what it started every second
+  and ends them over the limit. macOS keeps no limit of its own.
+- **The network lock lets every ping through,** and what a program of
+  root sends that puts itself in the group of tuntap: pf names no
+  program. It is said for the security review S7.
 - **The network lock goes on when the service starts,** and not at a
-  boot: what leaves the machine before that is not stopped, unless the
-  kill switch is on. With it on, a boot loads the rules that need no
-  adapter, and the service puts the rest on when it starts.
+  boot, also with the kill switch on: macOS loads the rules at a boot
+  and does not turn pf on. What leaves the machine before the service
+  has started is not stopped.
 - **The Intel build was not run.** It is built and proven without the
   network, on a Mac with Apple Silicon.
-- **What only root can do was not run when this was written.** The
-  tests are there, and the commands for them are in
-  [`docs/steps.txt`](docs/steps.txt), under M7.
+- **What changed after the runs as root of 23 December 2026 was not run
+  as root when this was written:** the group of the service in the rules
+  of the lock, the guard of the service, and the routes of the DNS
+  servers after `capture off`. See [`docs/steps.txt`](docs/steps.txt),
+  under M7.
 
 ## Still to come on Windows
 

@@ -261,12 +261,12 @@ The commands are the same. What is different:
   without them says what to do.
 - **The program is a console program** on macOS: the answer is on the
   screen, and the prompt comes back when it is done.
-- **Install is three lines** (see [Install on
+- **Install is four lines** (see [Install on
   macOS](BUILD.md#install-on-macos) in the manual): the program files
   go in `/Library/PrivilegedHelperTools/tuntap`, and from a new
   terminal `tuntap` is found from any folder.
-- **`tuntap sign-in` does nothing there:** it is a setting of the
-  window.
+- **`tuntap sign-in` does nothing there:** the window does not start at
+  sign-in on macOS.
 - **The adapter is named `tuntap` in "status"**, and macOS calls it
   `utun` with a number, which the log says.
 - **To stop and start the service by hand:**

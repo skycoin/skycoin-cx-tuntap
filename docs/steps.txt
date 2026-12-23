@@ -2080,14 +2080,33 @@ macOS
            Ran too, in a development build and as the user: the window
            opens under the icon of the tray (three recorded starts
            showed no frame of it in the corner of the screen), and
-           without root it says so and ends. One frame of it is white
-           at the start: WebKit paints a view only once its window is
-           on the screen (docs/design/M7-macos.md, 2.6).
+           without root it says so and ends. One frame of it was white
+           at the start, until 2026-12-23 (docs/design/M7-macos.md, 2.6).
            The command of the tests that need root is:
              TUNTAP_SERVICE_TEST=1 sudo -E env PATH="$PATH" \
                  go test -p 1 -run AsRoot -v ./internal/engine/ ./internal/lock/ \
                  ./internal/ipc/ ./internal/svc/
-           Not run, and for the owner, with the build of the machine
+           Run by the owner as root on 2026-12-22 and 23, on the Mac with
+           Apple Silicon: the lists below but for the points of the
+           window, a boot with the capture and the kill switch on, sudo
+           tuntap uninstall, and the tests that need root a ninth time
+           (nine of nine). What they found is in the commits and in
+           docs/design/M7-macos.md, section 3. The owner used the window
+           as root and saw no fault; which points of its list were gone
+           through was not written down.
+           2026-12-23, after them (docs/design/M7-macos.md, section 4):
+           the guard of the service, the group _tuntap in the rules of
+           the lock, DHCP narrowed, the DNS servers taken off at every
+           end, routes read back from the kernel, "capture off" with a
+           route for each DNS server of the file (on Windows too), and
+           the window without its white frame. The owner accepted in
+           writing that the leak test was looked at on the card of the
+           Mac itself, and that programs of root could send with tuntap
+           killed. None of this ran as root yet: the lists with the
+           lock, a kill of the service, a new address of DHCP, "capture
+           off", uninstall and the tests that need root are to be run
+           again.
+           What the lists were, with the build of the machine
            copied to /Library/PrivilegedHelperTools/tuntap: sudo tuntap
            install; sudo tuntap, the window, with the list of M5 by hand (the
            lists, a CX program added, started, stopped and taken away,
@@ -2104,12 +2123,12 @@ macOS
            (docs/design/M7-macos.md, 2.1); every CX instance
            runs as the one account, where Windows gives each a token
            of its own; macOS has no job object, so what a CX process
-           started outlives a server that dies; the limit of the
-           memory is kept a second late, and the process alone is
-           watched; pf lets every connection of root through and
-           every ping, for it names no program for them; the lock
-           goes on when the service starts, not at a boot, unless the
-           kill switch is on.
+           started outlives a server that dies, until the guard or the
+           next server ends it; the limit of the memory is kept a second
+           late; pf lets through what root sends in the group _tuntap,
+           which a program of root can take on purpose, and every ping,
+           for it names no program; the lock goes on when the service
+           starts, not at a boot, also with the kill switch on.
   [ ] R7   Tech and code review of M7.
   [ ] S7   Security review of M7 (light).
            Areas: service and files, local API, network lock, CX

@@ -1013,6 +1013,11 @@ packets outside it):
     (2026-12-15, the owner: accepted is a reset of TCP without data,
     which Windows may send for a connection of the dead program after
     the server is killed.)
+    (2026-12-23, the owner, for macOS: accepted is a capture on the
+    network card of the machine itself in the place of one outside it;
+    and that with tuntap killed programs of root could still send, as
+    airportd did. The rules ask for a group of tuntap's own since:
+    docs/design/M7-macos.md, 4.3 and 4.5.)
   - A config.json of version 9 is read: what it says of the tunnel
     is left out, and its lists and its CX instances are kept.
   - No package of the WireGuard project and none of SSH is in the
@@ -1160,11 +1165,15 @@ decided for the window and what the runs found:
   Linux; the window in a development build, as the user. What the CI
   found with the window, and what is fixed, is in the note (section 3).
 
-  Not run, for sudo asks for a password where this was coded: the
-  "done when" lists of M1 to M6 and M-Fixing on a Mac with root, and
-  the window as root with the service. Both are for the owner
-  (docs/steps.txt, M7). The Intel build was not run. R7 and S7 are
-  open.
+  Run by the owner as root, on 22 and 23 December 2026: the "done when"
+  lists of M1, M3, M4, M6 and M-Fixing, a boot with the capture and the
+  kill switch on, and "tuntap uninstall". The window was used as root
+  with the service, but which points of the list of M5 were gone
+  through was not written down.
+
+  Not run: what was changed on 23 December 2026 after those runs, as root
+  (docs/design/M7-macos.md, section 4), and the Intel build. R7 and S7
+  are open.
 
 ----------------------------------------------------------------------
 M8. Android

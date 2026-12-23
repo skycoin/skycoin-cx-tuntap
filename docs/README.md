@@ -8,7 +8,7 @@ call it so. Start with the tutorial. The manual has everything else.
 | Document | What is in it |
 |----------|---------------|
 | [`TUTORIAL.md`](TUTORIAL.md) | One Windows machine, step by step, from the build to a CX program that changes the lists |
-| [`USING.md`](USING.md) | The three ways to use tuntap: the window tab by tab, the command line of the window (`Ctrl+K`), and the main commands of the terminal. On macOS only the terminal is there |
+| [`USING.md`](USING.md) | The three ways to use tuntap: the window tab by tab, the command line of the window (`Ctrl+K`), and the main commands of the terminal. On macOS the window is started from a terminal, with `sudo tuntap` |
 | [`BUILD.md`](BUILD.md) | The manual. It began as the build instructions and kept the name |
 
 The manual, by what you want to do:

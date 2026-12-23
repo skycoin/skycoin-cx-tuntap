@@ -115,28 +115,33 @@ The lights of the title bar do what the buttons do on Windows: the red
 one brings back the flyout, and the yellow one minimizes. The green one
 is drawn off, for zooming is for a window that fills a screen.
 
-### 2.6 The window opens once the page is drawn
+### 2.6 The window is seen once the page is painted
 
-On both systems. Until the page is painted the web view is blank, and
-white: a recording of the start on macOS, on 21 December 2026, showed the
-window white for four frames, 70 ms. The page says now when it has drawn
-the window (`drawn`, in the bridge), and the window opens then, and
-never later than two seconds after the start.
+Until the page is painted the web view is blank, and white: a recording
+of the start on macOS, on 21 December 2026, showed the window white for
+four frames, 70 ms. The page says when it has drawn the window (`drawn`,
+in the bridge).
 
-**A limit that stays.** WebKit paints a view only once its window is on
-the screen, so the first frame of the window is that blank, one frame at
-most. With the page drawn first, four frames became one. Two ways would
-take it, and neither was taken:
+On Windows the window opens then, and never later than two seconds after
+the start.
 
-- the transparent backdrop of Wails. It makes the web view transparent
-  through a private key of WebKit, and the window non-opaque: a private
-  call that an update of the system may change, and a window that loses
-  its own shape, for one frame;
-- showing the window off the screen first, and moving it to the icon once
-  it is painted. Where "off the screen" is depends on the screens of the
-  machine.
+On macOS that left one white frame, for WebKit paints a page only while
+its window is shown. The owner decided on 23 December 2026 to take it
+away, with the alpha value of the window (`setAlphaValue:`, a public call
+of AppKit). Before the window is shown the first time its alpha is 0. It
+is shown at once, and counts as shown for WebKit. The page asks for two
+frames, and says that it is drawn when the second begins; then the alpha
+is 1. **It is 1 after two seconds in any case,** also when the page says
+nothing: a window that nobody sees would still take the clicks.
 
-If the first frame is seen and matters, it is a decision for the owner.
+Measured on 23 December 2026 with a development build, by asking macOS for
+the alpha of the window every few milliseconds, three starts: invisible
+for 66, 91 and 93 ms, and then seen. The moment at which the window is in
+the corner of the screen (the icon has no place yet) is invisible too. No
+recording of the screen was made.
+
+The call goes through purego, which Wails uses already: it is a direct
+dependency in `go.mod` now, and nothing in `vendor/` changed.
 
 ### 2.7 A development build
 
@@ -244,15 +249,79 @@ title of the box was in a file that is not built there, and on the runner
 of Windows a test shared by both systems asked Wails, which a test has
 not. `tools/check` vets windows/386 from now on.
 
-## 4. A finding for the owner
+## 4. What was changed on 23 December 2026, after the runs
 
-`tuntap capture off` is refused on a file whose DNS server is reached only
-by the route to everything: `SetRoutes` saves the routes, the file is read
-again, and `Validate` says that the server "is not reached through the
-adapter". The capture stays on, which fails closed. It is the design of
-M6, and it is so on Windows too. A way to take it: let `capture off` add
-a route of one address for each such server, as `up` does. Not changed,
-for it is a decision on M6.
+### 4.1 "capture off" and the DNS servers of the file
+
+`tuntap capture off` was refused on a file whose DNS server is reached only
+by the route to everything: without that route `Validate` says that the
+server "is not reached through the adapter". The capture stayed on. It was
+the design of M6, and so on Windows too. The owner decided:
+
+- `capture off` adds a route of one address (`/32`, or `/128`) for each
+  server of `dns` that no other route reaches, and the command names those
+  servers;
+- `capture on` takes the routes of one address of the servers in `dns` out
+  again, or they would pile up in the file. One that somebody wrote by hand
+  for such a server goes too: the route to everything has it;
+- such a route is not a network of the adapter (`Config.RouteOfDNS`,
+  `AdapterNetworks`): what goes to the server is sent on;
+- the adapter that is up keeps the servers of `dns` after `capture off`, as
+  an `up` with that file gives them to it. The defaults go.
+
+### 4.2 The guard of the service
+
+pf keeps its rules when the program that made them is gone, and the network
+settings keep the DNS servers. launchd starts a service that died again,
+but one that does not come back left the machine cut off, although the kill
+switch was off. So the server starts a second process, `tuntap guard`, and
+holds its input open. The input ends when the server ends, in whatever way.
+Then the guard takes the DNS servers off, ends the CX processes that are
+left, takes the rules off unless the kill switch is on, and ends. One guard
+is in charge at a time (`guard.lock`); a new server waits for the one
+before. A server that starts cleans up in the same way, for the case that
+both were killed.
+
+### 4.3 The rules of the lock
+
+- **A group.** `install` makes the group `_tuntap`, the service puts itself
+  in it, and the rules ask for root and that group. Before, every program
+  of root was let through, and `airportd` sent while tuntap was dead. A
+  program of root can take the group on purpose, and it could take the
+  rules off too. A ping has no owner for pf, and passes.
+- **DHCP** goes from any program only to the broadcast, and from root to a
+  server.
+- **The reports of groups of IPv6** of the newer kind (type 143) pass.
+- **pf** is asked for a reference of tuntap's own always, also when it is
+  on. What it gave is in a file (`pf.token`), so that it is not lost with
+  the server.
+- **`/etc/pf.conf`** is read by pf as a test before it is put in place, and
+  is loaded only when it changed or pf does not know the anchor.
+
+### 4.4 The routes and the DNS servers
+
+- `/sbin/route` can end with 0 although the kernel refused. What it printed
+  is read, and the table of the kernel is asked.
+- The pieces of all routes are put together, and each is made once.
+- A default route of IPv6 that macOS keeps for a tunnel of its own is no
+  way to the internet.
+- The DNS servers are taken off at every end of the adapter, at the start
+  of the service and at `uninstall`, also when there is no adapter.
+
+### 4.5 What the owner accepted
+
+In writing, on 23 December 2026, for macOS:
+
+- The capture for the leak test was made on the network card of the Mac
+  itself, and not outside the machine. It shows what the system gives to
+  that card, and not what other interfaces send or what the chip of the
+  Wi-Fi sends by itself.
+- With tuntap killed and the kill switch on, programs of root could still
+  send (`airportd` did). The group in the rules is there to narrow that.
+
+Not decided: what goes to the router itself does not come to tuntap under
+capture, for macOS keeps a route of one address to it on the card. The lock
+stops it (`docs/BUILD.md`, "The network lock on macOS").
 
 ## 5. What ran, and what did not
 
@@ -280,8 +349,13 @@ Ran:
   the tray shows the flyout and hides it; without root the program says so
   and ends.
 
+Not run as root when this was written: what section 4 says, and so the
+lock with the group, a new address of DHCP under the narrower rules, and
+the guard after a kill for real. The tests have stand-ins for the system
+there, and `pfctl -n` took the rules.
+
 Less than was asked: that nothing leaves around tuntap was looked at on
-the card of the Mac itself, and not from outside the machine. The owner
+the card of the Mac itself, and not from outside the machine (4.5). The owner
 used the window as root with the service and saw no fault, but which points
 of the list of M5 were gone through was not written down. Not run: the
 Intel build, R7 and S7.
