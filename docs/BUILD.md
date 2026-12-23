@@ -1369,10 +1369,11 @@ What differs from Windows:
 - **CX programs run under the account `_tuntap-cx`** ("The account of
   the CX processes on macOS").
 
-The build for Intel was not run when this was written: there was no
-Intel Mac. It is built the same way as the one for Apple Silicon, and
-proven without the network as that one is ("Proof of the offline
-build").
+The build for Intel was not tried on a Mac with an Intel processor:
+there was none. It is built the same way as the one for Apple Silicon,
+and proven without the network as that one is ("Proof of the offline
+build"). Its tests, with those that need root, passed on 2026-12-23 on a
+Mac with Apple Silicon, under Rosetta.
 
 ### Install on macOS
 
@@ -1860,7 +1861,8 @@ of `7705122`, with the network denied by the sandbox and an empty module
 cache and build cache. Each built, and the module cache held one file
 after each, the version of the commit. The program for the machine ran:
 `tuntap version` printed `tuntap 0.0.0`, and its `cx` printed `CX
-version 0.9.0-alpha2 darwin/arm64`. The Intel build was not run.
+version 0.9.0-alpha2 darwin/arm64`. The Intel build was not run that
+day.
 
 2026-12-21, at the end of M7, with the window: `darwin/arm64`,
 `darwin/amd64` and `windows/amd64` were built in the same way, from a

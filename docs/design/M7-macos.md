@@ -411,14 +411,29 @@ anchor was made after that, and ran as root in the evening of the same day:
 - a `pass quick all` put before the anchor was gone after 2 seconds;
 - `install` refused an account of our name that had a shell.
 
-The tests that need root were not run again after it.
+Last, on the finished code, on 23 December 2026 too:
 
-Not run of section 4: a restart of the Mac with this build, and Windows by
-hand.
+- the tests that need root, an eleventh time: nine of nine, for Apple
+  Silicon, and nine of nine again for the Intel build under Rosetta. The
+  other tests of the Intel build passed under Rosetta as well, but one,
+  which failed now and then on both processors: the stack said that a lost
+  adapter is gone an instant before it had closed it. It closes it first
+  since, and a test holds the order;
+- a restart of the Mac with the capture and the kill switch on: the lock was
+  on when the service started, the card got its address by DHCP 18 seconds
+  after that, a page went through tuntap, and a program bound to the card
+  did not get out, of root or not;
+- `capture off` by hand on Windows 10: the routes, the DNS servers of the
+  capture and the lock went. DNS servers of config.json stayed on the
+  adapter, each with a route of its own, and `capture on` took those routes
+  out again. With the adapter down, only config.json changed.
 
 Less than was asked: that nothing leaves around tuntap was looked at on
-the card of the Mac itself, and not from outside the machine (4.5). Not run:
-the Intel build.
+the card of the Mac itself, and not from outside the machine (4.5).
+
+Not run: the program on a Mac with an Intel processor, and the owner decided
+that this is not needed. The Intel build was not installed as a service with
+`tuntap install` either, and its window was not opened.
 
 ## 6. What is not made
 
