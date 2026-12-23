@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/ebitengine/purego/objc"
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/sign"
@@ -163,6 +164,24 @@ func (g *gui) trayClick() { g.worker(g.toggle) }
 // it says nothing, for Wails gives no way to ask (atTrayIcon).
 func (g *gui) nativeThere() bool {
 	return g.win.NativeWindow() != nil
+}
+
+// veils says that the window is invisible when it is shown the first time,
+// until its page is painted. WebKit paints a page only while its window is
+// shown, and one with the alpha value 0 counts as shown.
+const veils = true
+
+// setAlpha sets how much of the window is seen: 0 is nothing, 1 is all. Wails
+// has no call for it, so AppKit is asked, on the thread of the run loop.
+func (g *gui) setAlpha(alpha float64) error {
+	window := g.win.NativeWindow()
+	if window == nil {
+		return errors.New("the window is not made yet")
+	}
+	application.InvokeSync(func() {
+		objc.ID(uintptr(window)).Send(objc.RegisterName("setAlphaValue:"), alpha)
+	})
+	return nil
 }
 
 // atTrayIcon puts the flyout at the icon of the tray. Wails places the

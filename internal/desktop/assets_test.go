@@ -230,6 +230,10 @@ func TestThePageTakesTheSystemFromTheWorldAndSaysWhenItIsDrawn(t *testing.T) {
 		t.Errorf("main.js does not say that the page is drawn after the window was drawn, whatever the " +
 			"program answered")
 	}
+	frames := strings.Index(text, "requestAnimationFrame(() => requestAnimationFrame(painted))")
+	if frames < mounted || frames > drawn {
+		t.Error("main.js does not wait for two frames on macOS before it says that the page is drawn")
+	}
 	if strings.Count(text, "call('drawn'") != 1 {
 		t.Error("main.js does not say exactly once that the page is drawn")
 	}

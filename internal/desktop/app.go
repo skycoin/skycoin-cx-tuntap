@@ -84,6 +84,7 @@ type gui struct {
 
 	mu       sync.Mutex
 	pinned   bool
+	veiled   bool      // the first show of the window was made invisible (veil)
 	asking   int       // the boxes of the program that are up (confirm)
 	wentAway time.Time // when the window last went to the tray by itself
 	menuFor  string    // what the menu of the tray was made for
@@ -591,6 +592,9 @@ func (g *gui) ask(name string, args map[string]any) {
 // show opens the window: the flyout at the icon of the tray, and a window
 // that is kept open where the user left it, also from the taskbar.
 func (g *gui) show() {
+	if veils {
+		g.veil(g.setAlpha)
+	}
 	if g.pinnedNow() {
 		if g.win.IsMinimised() {
 			g.win.Restore()
@@ -612,10 +616,40 @@ func (g *gui) show() {
 // white: seen on macOS for 70 ms, on 21 December 2026. The page says that
 // it drew the window (drawn, in the bridge); a page that does not say it
 // in pageWait is not waited for, and the window opens as it is.
+//
+// Where a page is painted only while its window is shown (veils), the window
+// is shown at once, and is invisible until then (veil).
 func (g *gui) showWhenDrawn() {
-	if g.waitDrawn() {
+	if veils || g.waitDrawn() {
 		g.show()
 	}
+}
+
+// veil makes the window invisible before it is shown the first time, and
+// visible again when the page says that it is painted. After pageWait it is
+// visible in any case: the window never stays on the screen unseen, where it
+// would take the clicks. setAlpha is how much of the window is seen, from 0
+// to 1.
+func (g *gui) veil(setAlpha func(float64) error) {
+	g.mu.Lock()
+	first := !g.veiled
+	g.veiled = true
+	g.mu.Unlock()
+	if !first {
+		return
+	}
+	if err := setAlpha(0); err != nil {
+		g.log.Printf("the window opens before its page is painted: %v", err)
+		return
+	}
+	g.worker(func() {
+		if !g.waitDrawn() || !g.live() {
+			return // the program ends, and the window with it
+		}
+		if err := setAlpha(1); err != nil {
+			g.log.Printf("making the window visible: %v", err)
+		}
+	})
 }
 
 // waitDrawn waits for the page to say that it drew the window, and says

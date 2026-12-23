@@ -303,3 +303,10 @@ func inFamily(window, mine windows.HWND) bool {
 	root, _, _ := getAncestor.Call(uintptr(window), gaRootOwner)
 	return windows.HWND(root) == mine
 }
+
+// veils says that the window opens when its page is drawn, and is not shown
+// before it, as on macOS (app_darwin.go).
+const veils = false
+
+// setAlpha is not asked on Windows (veils).
+func (g *gui) setAlpha(float64) error { return nil }

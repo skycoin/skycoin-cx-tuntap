@@ -178,6 +178,54 @@ func TestTheEndLetsGoWhatWaits(t *testing.T) {
 	}
 }
 
+// TestTheWindowIsNeverLeftInvisible: the first show makes it invisible until
+// the page says that it is painted, or until pageWait is over; the shows after
+// it change nothing. When the system refuses, the window opens as it is.
+func TestTheWindowIsNeverLeftInvisible(t *testing.T) {
+	short, long := 20*time.Millisecond, pageWait
+	defer func() { pageWait = long }()
+	for _, says := range []bool{true, false} {
+		pageWait = long
+		if !says {
+			pageWait = short
+		}
+		g := &gui{log: log.New(io.Discard, "", 0), drawn: make(chan struct{}), ended: make(chan struct{})}
+		var (
+			mu  sync.Mutex
+			set []float64
+		)
+		setAlpha := func(alpha float64) error {
+			mu.Lock()
+			defer mu.Unlock()
+			set = append(set, alpha)
+			return nil
+		}
+		g.veil(setAlpha)
+		g.veil(setAlpha)
+		mu.Lock()
+		if len(set) != 1 || set[0] != 0 {
+			t.Errorf("the page says it %v: before it is painted the window was set to %v; want 0 once", says, set)
+		}
+		mu.Unlock()
+		if says {
+			g.pageDrawn()
+		}
+		g.workers.Wait()
+		g.veil(setAlpha)
+		g.workers.Wait()
+		if len(set) != 2 || set[1] != 1 {
+			t.Errorf("the page says it %v: the window was set to %v; want 0 and then 1", says, set)
+		}
+	}
+	g := &gui{log: log.New(io.Discard, "", 0), drawn: make(chan struct{}), ended: make(chan struct{})}
+	asked := 0
+	g.veil(func(float64) error { asked++; return errors.New("the window is not made yet") })
+	g.workers.Wait()
+	if asked != 1 {
+		t.Errorf("a window that could not be made invisible was set %d times; want once", asked)
+	}
+}
+
 // TestTheWindowOpensWhenThePageSaysItIsDrawn: at the start the window is
 // opened once the page said that it drew it, and not before: the web view
 // is blank until the page is painted. A page that does not say it is not
