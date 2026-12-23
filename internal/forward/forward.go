@@ -507,8 +507,10 @@ func (l *Local) pump() {
 		}
 		if err != nil {
 			if l.ctx.Err() == nil {
-				l.fail(err)
+				// In this order: who is told by Done that the adapter is
+				// gone finds it closed.
 				l.lostAdapter()
+				l.fail(err)
 			}
 			return
 		}
@@ -556,7 +558,8 @@ func (l *Local) mtu() uint32 {
 	return uint32(n)
 }
 
-// fail says that the adapter can be read no more, and ends pump.
+// fail tells the owner that the adapter can be read no more, and why (Done
+// and Err).
 func (l *Local) fail(err error) {
 	l.mu.Lock()
 	if l.readErr == nil {
