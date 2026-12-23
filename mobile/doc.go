@@ -1,5 +1,6 @@
-// Package mobile is the Go package exported to the Android app.
+// Package mobile is what the Go program of the Android app needs that the
+// other systems do not (M8). It is empty until M8 is coded.
 //
-// The app gives it the file descriptor of the tunnel. It starts and stops
-// with a file descriptor and a config, and offers the control API calls.
+// The app starts the program as a process of its own and gives it the file
+// descriptor of the adapter: docs/design/M8-android.md.
 package mobile

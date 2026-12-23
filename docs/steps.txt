@@ -2163,9 +2163,11 @@ Android
 
   Before M8: design note (one page), reviewed.
 
-  [ ] M8   Go package for the app, Kotlin app with the Android VPN
-           service, screens, key in the Android Keystore, build with
-           the NDK.
+  [ ] M8   The Go program for Android without cgo, the app in Java
+           with the Android VPN service, the screens, CX with the
+           programs of the app, the APK by tools/build.
+           The design note was accepted by the owner on 2026-12-23
+           (docs/design/M8-android.md). No code yet.
   [ ] R8   Tech and code review of M8.
   [ ] S8   Security review of M8 (full).
            Areas: Android, plus every area from S0 to S7.

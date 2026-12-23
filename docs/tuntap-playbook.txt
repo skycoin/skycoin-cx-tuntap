@@ -62,7 +62,8 @@ Build rules (self-contained, offline, dependencies in the repo)
   B5. Binary files from others live only in third_party/. Each one is
       listed in third_party/MANIFEST.txt with name, version, origin,
       SHA-256 and licence. The build checks the SHA-256.
-  B6. The only cgo exception is the Android library (M8).
+  B6. There is no cgo exception. (Until 2026-12-23 the Android library
+      of M8 was one; it is a program without cgo now.)
   B7. Secrets, signing keys and certificates are never committed.
 
 Dependency rules
@@ -128,8 +129,8 @@ Code rules
       svc/              run as a service, install, uninstall, per OS
       desktop/          tuntap-gui: the bridge between its page and the
                         service, and the window (Wails v3, Windows)
-    mobile/             Go package exported to the Android app (M8)
-    android/            Kotlin app (M8)
+    mobile/             what the Go program needs on Android (M8)
+    android/            the Android app, in Java (M8)
     tools/
       build/            build script, written in Go
       check/            check script, written in Go
@@ -1183,55 +1184,62 @@ decided for the window and what the runs found:
 M8. Android
 ----------------------------------------------------------------------
 
-Goal: an Android app that connects to the hub and enforces the lists.
-Android is a client only, and never a hub (the owner, 2026-12-10).
+Written anew on 2026-12-23, with the design note that the owner accepted
+that day: docs/design/M8-android.md. The text before it was from the time
+of the tunnel between machines, with a hub, peers and a private key.
 
-Before coding: a design note of at most one page (how Go is loaded,
-what the app stores, minimum Android version), reviewed first.
+Goal: an Android app that captures the traffic of the phone. It ends in
+tuntap on the phone, the lists are enforced, and a CX program can decide
+about what they do not name. Nothing goes to another machine.
 
 Work:
-  - mobile/: a small Go package for the app: start with a file
-    descriptor and a config, stop, and the control API calls. It
-    opens the device with tun.CreateUnmonitoredTUNFromFD.
-  - android/: a Kotlin app with a class that extends
-    android.net.VpnService. Steps: VpnService.prepare (the user
-    agrees once), Builder with addAddress, addRoute, addDnsServer
-    and setMtu, then establish(), then hand the file descriptor to
-    Go.
-  - The transport's own sockets must be excluded from the tunnel
-    with VpnService.protect, or the traffic loops.
+  - First, before any screen: a small app that shows on a phone that
+    the way below works (the note, section 6).
+  - The Go program for Android on ARM64, built with CGO_ENABLED=0. It
+    is in the APK as libtuntap.so, and the app starts it as a process
+    of its own. It gets the file descriptor of the adapter over a Unix
+    socket and opens it with tun.CreateUnmonitoredTUNFromFD. If this
+    fails on a phone, the way back is a library with cgo and the NDK.
+  - android/: the app, in Java and without Gradle, with a class that
+    extends android.net.VpnService. Steps: VpnService.prepare (the
+    user agrees once), Builder with addAddress, addRoute (0.0.0.0/0
+    and ::/0), addDnsServer and setMtu, then establish(), then hand
+    the file descriptor to the program.
+  - The sockets of the program must not come back into the adapter: the
+    app leaves itself out (addDisallowedApplication), or each socket
+    is given to VpnService.protect.
+  - The app tells the program the networks of the phone, and every
+    change of Wi-Fi and mobile data.
   - Manifest: the service has the permission BIND_VPN_SERVICE, is
     not exported, and has the intent filter android.net.VpnService.
-  - Screens: status, connect and disconnect, both lists (shown and
-    edited here, because Android has no CLI), connections.
-  - The private key is stored encrypted with the Android Keystore.
-  - Full tunnel: the route 0.0.0.0/0 (and ::/0) in the Builder.
-    Network lock: the user turns on "Always-on VPN" and "Block
-    connections without VPN" in the Android settings.
-  - CX on Android is not part of this milestone unless the boss asks
-    for it.
-  - Build: the Go code is built with cgo and the Android NDK. JDK,
-    Android SDK and NDK are installed on the build machine in fixed
-    versions, written in docs/BUILD.md. Try to keep Gradle's
-    libraries in a folder in the repo and run Gradle with --offline.
-    This is the one exception to rules B3 and B6.
+  - Screens: the page of the desktop window in a WebView, for a phone:
+    the state with on and off, the lists, the traffic with the app
+    that made each connection, the CX programs. They are drawn in
+    docs/images/android-screens.png.
+  - Kill switch: the user turns on "Always-on VPN" and "Block
+    connections without VPN" in the Android settings. The app shows
+    the way.
+  - CX: cx for Android, built without cgo, with its hash in
+    third_party. Only the CX programs that come with the app run.
+    decide.cx is chosen to decide from the first start, so that the
+    phone has web pages when tuntap is turned on.
+  - Build: "go run ./tools/build -os android" with Go, a JDK and the
+    Android SDK in fixed versions, written in docs/BUILD.md. No NDK,
+    no Gradle and no library from outside.
+  - Android 10 (API 29) or newer, on ARM64.
 
 Done when:
   - The app installs on a real phone and on an emulator.
-  - The phone reaches a Windows machine through the hub, and the
-    lists are enforced.
-  - The tunnel survives a change between Wi-Fi and mobile data.
-  - Disconnect leaves no VPN icon and no running service.
+  - The traffic of the phone goes through tuntap, the lists are
+    enforced, and a CX program decides about a connection.
+  - The capture survives a change between Wi-Fi and mobile data.
+  - With "Block connections without VPN" on, nothing of another app
+    leaves while tuntap is off or its program was ended.
+  - "Turn off" leaves no VPN icon and no running service.
   - The APK builds with the network switched off, on a machine that
     has the tools listed in docs/BUILD.md.
 
 Gates: R8, then S8 (full).
-
-Read first: wireguard-android
-tunnel/src/main/java/com/wireguard/android/backend/GoBackend.java
-and tunnel/tools/libwg-go/api-android.go. tailscale-android
-libtailscale/ and android/src/main/java/com/tailscale/ipn/
-IPNService.kt.
 
 ----------------------------------------------------------------------
 M9. Linux
@@ -1322,7 +1330,7 @@ Checklist:
 
   Build rules
     [ ] The offline proof passes.
-    [ ] No new download, no cgo outside the Android library.
+    [ ] No new download, no cgo.
     [ ] Every new dependency follows D1 to D5. The vendor/ diff was
         read.
     [ ] third_party/MANIFEST.txt is complete and the hashes match.
@@ -1523,10 +1531,13 @@ S<n> is the security review gate of milestone M<n>.
 
   Android (M8)
     [ ] The VPN service is not exported and needs BIND_VPN_SERVICE.
-    [ ] The key is stored with the Android Keystore, not in plain
-        files or preferences.
+    [ ] config.json is in the private folder of the app, and in no
+        backup.
+    [ ] The page in the WebView loads only files of the app, and the
+        socket of the program answers the app alone.
+    [ ] Only the CX programs that come with the app run.
     [ ] The app asks only for the permissions it needs.
-    [ ] The transport sockets are protected from the tunnel.
+    [ ] The sockets of the program do not come back into the adapter.
 
   Build and supply chain (every milestone)
     [ ] vendor/ changes were read.
@@ -1646,8 +1657,9 @@ Risks:
   - github.com/tailscale/wf says its API is not stable. Our copy in
     vendor/ does not change by itself, so this only matters when we
     update it.
-  - Android cannot follow all build rules: it needs cgo, and its
-    build tools cannot be stored in the repo.
+  - Android cannot follow all build rules: its build tools (a JDK and
+    the SDK) cannot be stored in the repo. And Android may end a
+    program that an app started: this is tried first in M8.
   - The macOS version cannot go into the Mac App Store without a
     different design.
   - Wintun creates adapters only with administrator rights, and some

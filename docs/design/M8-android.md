@@ -3,9 +3,9 @@
 - Date: 2026-12-23. Author: the M8 maintainer.
 - Status: accepted by the owner on 2026-12-23, with the four decisions of
   section 7. No code of M8 is written yet.
-- The text of M8 in the playbook is from before M-Fixing: it has a hub,
+- The text of M8 in the playbook was from before M-Fixing: it had a hub,
   peers and a private key. None of them is there any more. This note says
-  what M8 is now, and it stands over the playbook where the two differ.
+  what M8 is now, and the playbook was written anew after it.
 
 ## 1. What it is
 
@@ -43,6 +43,8 @@ starts it as a process of its own.
   Lists, Traffic and Programs. For the phone: the full screen, larger places
   to touch, the back key, and no command line and no shortcuts. The few
   classes around the page are Java, not Kotlin (section 5).
+  The screens are drawn, with example data:
+  [`docs/images/android-screens.png`](../images/android-screens.png).
 - **Outside the page:** the question of Android before the first start (may
   this app make a VPN connection), and a notification while tuntap runs,
   with "Turn off".
@@ -53,9 +55,16 @@ starts it as a process of its own.
 - **CX:** `cx` is a second program in the APK, started by tuntap as on the
   desktop. M8 has the example programs that come with the app, and one of
   them can be chosen to decide. Adding a program of one's own comes later.
-  Android gives an app one account, so a CX program has the rights of the
-  app: it can read and change `config.json`. That is why only programs that
-  come with the app run in M8.
+- **At the first start** `decide.cx` is chosen already. With empty lists and
+  no program that decides, everything is dropped, and "Turn on" would take
+  the internet away. `decide.cx` lets pings, names (port 53) and web pages
+  (80 and 443) through and blocks the rest. An app that uses another port is
+  blocked until the user allows it or chooses another program. When the
+  program does not run, the default of the lists holds: everything is
+  dropped.
+- **The rights of a CX program:** Android gives an app one account, so a CX
+  program has the rights of the app: it can read and change `config.json`.
+  That is why only programs that come with the app run in M8.
 
 ## 4. Versions
 
@@ -98,3 +107,6 @@ The owner accepted all four as they were proposed.
    we build it from their source and keep it in `third_party` with its hash,
    or ask them to add it to their releases, which is better.
 4. **Android 10 and ARM64 only** (section 4).
+
+And the same day, with the screens: `decide.cx` decides from the first start
+(section 3).
