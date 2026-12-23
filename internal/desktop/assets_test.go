@@ -274,6 +274,25 @@ func TestTheWindowHasTheWordsOfMac(t *testing.T) {
 	}
 }
 
+// TestTheKeysAreHeardWithoutAFocus: a key goes to the body of the page while
+// nothing in the window has the focus, as when it has just opened. Esc and
+// the command line did nothing then, while the page listened on its
+// container, which is in the body (the run by hand on macOS of 23 December
+// 2026).
+func TestTheKeysAreHeardWithoutAFocus(t *testing.T) {
+	app, err := fs.ReadFile(&assets, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(app)
+	if !strings.Contains(text, "document.addEventListener('keydown', (e) => onKey(e));") {
+		t.Error("the page does not listen for its keys on the document")
+	}
+	if strings.Contains(text, "container.addEventListener('keydown'") {
+		t.Error("the page listens for keys on its container, where they come only while something in it has the focus")
+	}
+}
+
 // TestAHeldWorldIsNotTakenForShown: a world that comes while somebody
 // types or selects is held and not drawn. It must not be remembered as
 // drawn: the program gives the same world again, and taken for drawn it

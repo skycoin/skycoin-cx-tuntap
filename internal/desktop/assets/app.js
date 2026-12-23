@@ -1712,7 +1712,12 @@
       render();
     });
 
-    container.addEventListener('keydown', (e) => onKey(e));
+    // The keys are heard on the document, and not on the container: while
+    // nothing has the focus, as when the window has just opened or after a
+    // click beside the buttons, a key goes to the body, which is around the
+    // container. Esc and the command line were dead then (seen on macOS, 23
+    // December 2026).
+    document.addEventListener('keydown', (e) => onKey(e));
     container.addEventListener('submit', (e) => e.preventDefault());
 
     function onKey(e) {
