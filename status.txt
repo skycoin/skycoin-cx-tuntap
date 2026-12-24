@@ -1,5 +1,5 @@
 TUNTAP: WHERE WE ARE
-Last change: 2026-12-24, after step 5 (the last checks)
+Last change: 2026-12-24, after step 5 (the last checks) and port 5228
 
 The milestone in work is M8 (Android). The plan is in
 docs/design/M8-android.md, and the list of all milestones in
@@ -52,15 +52,19 @@ WHAT ELSE WORKS
     memory of cx read the list of all processes each second).
 
 
-TO DECIDE
+DECIDED
 
-  - Allow port 5228 in decide.cx? The push messages of Google use it, and so
-    the notifications of many apps. While decide.cx decides they are
-    sometimes connected on port 443 and often not at all; in the hour above
-    they were not, and the messages came when tuntap was turned off. With
-    port 5228 allowed they are connected. My advice is to allow it.
-    decide.cx blocks ports 5222 and 5288 as well, which apps on the phone
-    asked for; what they are used for was not looked at.
+  - decide.cx allows TCP port 5228, which the push messages of Google use,
+    and so the notifications of many apps. While it was blocked they were
+    often held up until tuntap was turned off. Now they are connected each
+    time (tried on the phone, five times). The desktop has the same
+    decide.cx, so it is allowed there too when that program decides.
+
+
+KNOWN
+
+  - decide.cx blocks ports 5222 and 5288, which apps on the phone asked for.
+    What they are used for was not looked at.
 
 
 CHANGED FROM THE DRAWING
@@ -77,5 +81,5 @@ NOT TRIED
 
 WHERE THE WORK IS
 
-  On the branch of this task, and not on m8-android yet. The last changes
-  to this file and to the design note may not be committed yet.
+  On the branch of this task, and not on m8-android yet. Port 5228 in
+  decide.cx, its test and these notes may not be committed yet.

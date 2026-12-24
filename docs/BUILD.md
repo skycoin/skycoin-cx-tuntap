@@ -1112,8 +1112,9 @@ default too. The deny list is asked first, and stands over every
 answer. `tuntap conns` says who decided, and where a forwarded or processed
 connection went.
 
-The example `examples/decide.cx` decides by the port: a ping, a name
-and the ports 80 and 443 are accepted, everything else is blocked.
+The example `examples/decide.cx` decides by the port: a ping, a name, the
+ports 80 and 443, and TCP port 5228 (the push messages of Google, on a phone
+with Android) are accepted, everything else is blocked.
 
     tuntap cx add -control decide decide-by-port examples/decide.cx
     tuntap cx start decide-by-port

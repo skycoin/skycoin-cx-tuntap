@@ -92,11 +92,11 @@ starts it as a process of its own.
   that uses more memory than it may (256 MiB) is ended.
 - **At the first start** `decide.cx` is chosen already. With empty lists and
   no program that decides, everything is dropped, and "Turn on" would take
-  the internet away. `decide.cx` lets pings, names (port 53) and web pages
-  (80 and 443) through and blocks the rest. An app that uses another port is
-  blocked until the user allows it or chooses another program. When the
-  program does not run, the default of the lists holds: everything is
-  dropped.
+  the internet away. `decide.cx` lets pings, names (port 53), web pages
+  (80 and 443) and the push messages of Google (TCP port 5228) through, and
+  blocks the rest. An app that uses another port is blocked until the user
+  allows it or chooses another program. When the program does not run, the
+  default of the lists holds: everything is dropped.
 - **The rights of a CX program:** Android gives an app one account, so a CX
   program has the rights of the app: it can read and change `config.json`.
   That is why only programs that come with the app run in M8.
@@ -175,15 +175,17 @@ The app with its screens, on the same phone and on the emulator with Android
 | The processor under load (emulator) | 0.05 to 0.07 s for each MB, nearly all of it in the kernel: Android's adapter takes one packet at a time |
 | The processor on an idle phone | 1.4 % of one core at first. It was the watch over the memory of `cx`, which read the list of all processes each second; it does so every 10 s now, and about 0.5 % is left |
 
-`decide.cx` blocks port 5228 as well, which the push messages of Google use.
-When tuntap is turned on, the service of Google that carries them tries once
-to go another way: to another address with the same port, or to port 443.
-Only port 443 gets through. Of eight trials it was connected after three; in
-two it was connected on port 443 and closed that connection again at once; in
-three it got none. When it gets none, it keeps to port 5228 and waits longer
-after each try, up to 50 minutes: in the hour above it had no connection at
-all, and the messages came when tuntap was turned off. With the rule
-`0.0.0.0/0 tcp 5228` in the allow list it was connected on port 5228.
+At first `decide.cx` blocked port 5228 as well, which the push messages of
+Google use. When tuntap is turned on, the service of Google that carries them
+tries once to go another way: to another address with the same port, or to
+port 443. Only port 443 gets through. Of eight trials it was connected after
+three; in two it was connected on port 443 and closed that connection again
+at once; in three it got none. When it gets none, it keeps to port 5228 and
+waits longer after each try, up to 50 minutes: in the hour above it had no
+connection at all, and the messages came when tuntap was turned off. With the
+rule `0.0.0.0/0 tcp 5228` in the allow list it was connected on port 5228. So
+`decide.cx` allows that port now, and it was connected each of five times
+that tuntap was turned on.
 
 ## 7. Decided
 
