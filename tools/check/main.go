@@ -10,7 +10,8 @@
 //	go tool staticcheck ./...
 //	go test ./...
 //
-// vet and staticcheck also run for every other target system, with GOOS
+// vet and staticcheck run for Android too, on the packages of the program
+// in its app. vet and staticcheck also run for every other target system, with GOOS
 // set. A file named *_windows.go is not compiled on macOS or Linux
 // otherwise, and most of the code for a system is in such files (rule
 // C1). vet also runs with the tag "production" on the package of the
@@ -119,11 +120,15 @@ func run() error {
 				return vet(goBin, root, []string{"./internal/desktop/", "./cmd/tuntap/"},
 					"GOOS=windows", "GOARCH=386")
 			}},
+		{"go vet for android/arm64, of what is in the program of the app",
+			func() error { return vet(goBin, root, androidPackages, "GOOS=android", "GOARCH=arm64") }},
 		{"go tool staticcheck ./...", func() error {
 			return runStaticcheck(exec.Command(goBin, "tool", "staticcheck", "./..."), root)
 		}},
 		{"staticcheck with GOOS set for " + named,
 			func() error { return staticcheckFor(goBin, root, others) }},
+		{"staticcheck for android/arm64, of what is in the program of the app",
+			func() error { return staticcheckAndroid(goBin, root) }},
 		{"staticcheck with GOOS set for darwin and the tags production,purego",
 			func() error {
 				return staticcheckTagged(goBin, root, "production,purego")
@@ -204,6 +209,24 @@ func staticcheckFor(goBin, root string, systems []string) error {
 		}
 	}
 	return nil
+}
+
+// androidPackages are the packages of the program in the app of Android
+// that have files for it. The window and the commands of the terminal are
+// not in that program, and are not made for Android.
+var androidPackages = []string{"./cmd/tuntap-android/", "./mobile/", "./internal/state/",
+	"./internal/engine/", "./internal/filter/", "./internal/forward/", "./internal/svc/",
+	"./internal/tun/"}
+
+// staticcheckAndroid runs staticcheck on them.
+func staticcheckAndroid(goBin, root string) error {
+	bin, cleanup, err := buildStaticcheck(goBin, root)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	return runStaticcheck(exec.Command(bin, androidPackages...), root,
+		"GOOS=android", "GOARCH=arm64")
 }
 
 // staticcheckTagged runs staticcheck with GOOS set for macOS and with the

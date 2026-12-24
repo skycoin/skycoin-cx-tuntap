@@ -25,10 +25,12 @@ import (
 //
 // On macOS (cxproc_darwin.go) the process does not run as root, the
 // account of the service, but as the account of the CX processes
-// (cxaccount_darwin.go), with the folder of its instance as its own. The
-// system keeps no limit on its memory: the tree watches it and ends it
-// when it uses more than it may. And there is no job object: what the
-// process started outlives a server that dies.
+// (cxaccount_darwin.go), with the folder of its instance as its own.
+//
+// Neither system keeps a limit on its memory: the tree watches it and ends
+// it when it uses more than it may (cxmemory_other.go). And there is no job
+// object: what the process started outlives a server that dies. On Linux the
+// process itself does not (cxproc_linux.go).
 //
 // The manager itself is the same code on every system (package cxmgr).
 type CXProcesses struct{}

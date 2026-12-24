@@ -68,12 +68,20 @@ third_party/wintun/0.14.1/LICENSE.txt | 0.14.1 | https://www.wintun.net/builds/w
 # their list is in the file docs/dependencies.md of the CX repository.
 #
 # CX publishes no cx.exe for windows/386, and none is here.
+#
+# CX publishes no cx for Android either. The one here, in android-arm64/,
+# is not from a release: it was built for this repository on 2026-12-24, from
+# the tag v0.9.0-alpha2 (the revision above, with nothing modified), with the
+# flags of the CX Makefile, without cgo, and with Go 1.27.5, the version of
+# our go.mod. docs/BUILD.md, "CX", has the command. Built a second time in
+# another folder, from a new clone, it had the same SHA-256.
 
 # path | version | origin | sha256 | licence
 third_party/cx/v0.9.0-alpha2/amd64/cx.exe | v0.9.0-alpha2 | https://github.com/skycoin/skycoin-cx/releases/download/v0.9.0-alpha2/cx-v0.9.0-alpha2-windows-amd64.zip (bin/cx.exe) | 7c3af5f8221682570238e7857cac0a8fd8f0ef212ab343253b72d3dd8a8f87c4 | Licence of CX, in third_party/cx/v0.9.0-alpha2/LICENSE.txt
 third_party/cx/v0.9.0-alpha2/arm64/cx.exe | v0.9.0-alpha2 | https://github.com/skycoin/skycoin-cx/releases/download/v0.9.0-alpha2/cx-v0.9.0-alpha2-windows-arm64.zip (bin/cx.exe) | 9c810810435b529a7657e0bfa90b8955f227bfee11ebf6e12e461034cbaa9a45 | Licence of CX, in third_party/cx/v0.9.0-alpha2/LICENSE.txt
 third_party/cx/v0.9.0-alpha2/amd64/cx | v0.9.0-alpha2 | https://github.com/skycoin/skycoin-cx/releases/download/v0.9.0-alpha2/cx-v0.9.0-alpha2-darwin-amd64.tar.gz (bin/cx) | a91f3a78967a9ef90ed7b37c0e7456ef6c09de39ed114cf217cdea763952c4f7 | Licence of CX, in third_party/cx/v0.9.0-alpha2/LICENSE.txt
 third_party/cx/v0.9.0-alpha2/arm64/cx | v0.9.0-alpha2 | https://github.com/skycoin/skycoin-cx/releases/download/v0.9.0-alpha2/cx-v0.9.0-alpha2-darwin-arm64.tar.gz (bin/cx) | 3d34c74eda3d335a021bc5163ad65a19c8c025a9192fc94de29a49db39c1bc05 | Licence of CX, in third_party/cx/v0.9.0-alpha2/LICENSE.txt
+third_party/cx/v0.9.0-alpha2/android-arm64/cx | v0.9.0-alpha2 | built from https://github.com/skycoin/skycoin-cx at the tag v0.9.0-alpha2 with Go 1.27.5 (./t11-cx-command-cx) | ac98d5bb29d94cea3a94fe6809f1668941ecd6ee6ccd2d5c603496146b78a2c5 | Licence of CX, in third_party/cx/v0.9.0-alpha2/LICENSE.txt
 third_party/cx/v0.9.0-alpha2/LICENSE.txt | v0.9.0-alpha2 | https://github.com/skycoin/skycoin-cx/releases/download/v0.9.0-alpha2/cx-v0.9.0-alpha2-windows-amd64.zip (LICENSE) | 1c45da506b0bc072f719fdfac8d943ccd6cf597bee2dbecc505ad4b4f71c4484 | Licence of CX: this is the licence text
 
 # Go code from others, in internal/

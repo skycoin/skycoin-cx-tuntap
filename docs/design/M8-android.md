@@ -2,7 +2,9 @@
 
 - Date: 2026-12-23. Author: the M8 maintainer.
 - Status: accepted by the owner on 2026-12-23, with the four decisions of
-  section 7. No code of M8 is written yet.
+  section 7. The way of section 2 was tried on a phone on 2026-12-24 and
+  holds (section 6). The Go program, the service of the app and CX are
+  written; the screens are not.
 - The text of M8 in the playbook was from before M-Fixing: it had a hub,
   peers and a private key. None of them is there any more. This note says
   what M8 is now, and the playbook was written anew after it.
@@ -29,12 +31,21 @@ starts it as a process of its own.
 - The app keeps the descriptor open. When the program dies, the traffic
   stays captured and goes nowhere, and the app starts the program again.
 - The program's own sockets must not come back into the adapter: the app
-  leaves itself out of the capture (`addDisallowedApplication`). If that
-  fails under "Block connections without VPN", each socket is given to
-  `VpnService.protect`.
+  leaves itself out of the capture (`addDisallowedApplication`). This holds
+  under "Block connections without VPN" too, so `VpnService.protect` is not
+  needed.
 - Android does not let an app list the network cards. The app tells the
   program the addresses, the networks and every change of Wi-Fi and mobile
-  data.
+  data. It asks Android for the best network that is not a VPN: the default
+  network was the adapter itself on Android 17.
+- **Names:** the phone asks two fixed addresses, 192.0.2.53 and 192.0.2.54,
+  and the program asks the servers of the network of the moment. So a change
+  of the network needs no new adapter. The lists and the program that
+  decides see the fixed addresses.
+- **Pings:** an app may not open a raw socket. The program uses the ping
+  sockets that Android gives every app, one for each ping.
+- **Kill switch:** the program follows the setting of Android, and has none
+  of its own.
 
 ## 3. The app
 
@@ -55,6 +66,16 @@ starts it as a process of its own.
 - **CX:** `cx` is a second program in the APK, started by tuntap as on the
   desktop. M8 has the example programs that come with the app, and one of
   them can be chosen to decide. Adding a program of one's own comes later.
+  They are in the Go program, which writes them into the app's private
+  folder at each of its starts, in the place of what was there.
+- **Which programs:** `decide.cx`, `forward.cx`, `events.cx` and `hello.cx`.
+  `forward.cx` needs an address, so it is started from the screens, where
+  one can be given. `process.cx`, which was drawn too, is not in the app: it
+  is the end of a connection itself, on a port of the phone, and tuntap
+  gives it one only after it saw that the port is the program's own. Android
+  does not let an app see whose a port is.
+- **When tuntap dies,** Android ends the CX program with it. A CX program
+  that uses more memory than it may (256 MiB) is ended.
 - **At the first start** `decide.cx` is chosen already. With empty lists and
   no program that decides, everything is dropped, and "Turn on" would take
   the internet away. `decide.cx` lets pings, names (port 53) and web pages
@@ -89,11 +110,43 @@ cgo from the source of the version we use (`v0.9.0-alpha2`), ran there too:
 `hello.cx`, and `decide.cx`, which answered three questions rightly. All of
 it was started from a shell and not from an app.
 
-First in M8, on a phone, before any screen: a small app that starts the
-program, hands over the adapter and opens a page, also with "Block
-connections without VPN" on, after a change from Wi-Fi to mobile data, and
-after an hour in the background. Android may end the child process of an
-app. If this fails, the way back is the library with cgo and the NDK.
+Tried on 2026-12-24, with a small app, on a phone with Android 16 and on an
+emulator with Android 17:
+
+| What | Result |
+|---|---|
+| The app starts the program and hands over the adapter; a page opens | works |
+| The same with "Block connections without VPN" | works |
+| Wi-Fi to mobile data and back, also with that setting on | works |
+| The program is killed | the traffic stays in the adapter; a new program after about 1 s |
+| The whole app is killed, with that setting on | nothing leaves the phone; back after about 2 s |
+| An hour in the background, the phone in use | the same program all along |
+| An hour asleep in deep doze, on the emulator, with that setting on | the same program all along |
+| 23 minutes asleep in deep doze, on the phone, on its cable | the same program all along |
+
+The emulator froze once as a whole in an hour of sleep, for a reason that is
+not known; it did not in the next one. Not tried: Android 10, and a long
+sleep of the phone without its cable.
+
+The program with the engine, the lists, the names and the pings ran on the
+same phone that day: an empty list blocks everything, a rule opens or closes
+what it names, and all of it holds after each change of the network.
+
+CX ran there too, from the first start and with empty lists:
+
+| What | Result |
+|---|---|
+| Pages, names and pings | `decide.cx` lets them through |
+| Ports 8080 and 853 | refused at once, by `decide.cx` |
+| A rule of the deny list | stands over `decide.cx` |
+| `cx` is killed | what is new is refused; it decides again after about 1.5 s |
+| tuntap is killed | its `cx` ends too; both are back after about 1.3 s |
+| The whole app is killed, with "Block connections without VPN" on | nothing leaves; pages again after about 1.7 s |
+| `forward.cx` in the place of `decide.cx` | the connection goes to the other address |
+| What a question costs | about 3 ms for each new connection |
+
+`decide.cx` blocks port 5228 as well, which the push messages of Google try
+first. They can use port 443 in its place; whether they do was not tried.
 
 ## 7. Decided
 
