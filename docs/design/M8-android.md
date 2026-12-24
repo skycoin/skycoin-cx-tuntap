@@ -167,6 +167,7 @@ The app with its screens, on the same phone and on the emulator with Android
 | Turning on and off, from the screen and from the notification | works; after it neither the program, the adapter, the service nor the notification is there |
 | The app that made each connection | named, also of those that are refused |
 | `forward.cx`, with an address given on the screen | decides, also after the app was ended and opened again |
+| An hour in the background, the phone awake and on its cable, a page opened each minute | the same program and the same `cx` all along; 17 MB of memory at the start and 32 MB at the end |
 | The program is killed while the screen is open | the screen says so, and goes on after about 2 s |
 | "Block connections without VPN" on, and tuntap turned off, or the whole app killed (emulator) | nothing leaves |
 | Wi-Fi to mobile data and back (emulator) | works |
@@ -175,7 +176,14 @@ The app with its screens, on the same phone and on the emulator with Android
 | The processor on an idle phone | 1.4 % of one core at first. It was the watch over the memory of `cx`, which read the list of all processes each second; it does so every 10 s now, and about 0.5 % is left |
 
 `decide.cx` blocks port 5228 as well, which the push messages of Google use.
-PUSH_RESULT
+When tuntap is turned on, the service of Google that carries them tries once
+to go another way: to another address with the same port, or to port 443.
+Only port 443 gets through. Of eight trials it was connected after three; in
+two it was connected on port 443 and closed that connection again at once; in
+three it got none. When it gets none, it keeps to port 5228 and waits longer
+after each try, up to 50 minutes: in the hour above it had no connection at
+all, and the messages came when tuntap was turned off. With the rule
+`0.0.0.0/0 tcp 5228` in the allow list it was connected on port 5228.
 
 ## 7. Decided
 
