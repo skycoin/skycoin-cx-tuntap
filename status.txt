@@ -81,5 +81,4 @@ NOT TRIED
 
 WHERE THE WORK IS
 
-  On the branch of this task, and not on m8-android yet. Port 5228 in
-  decide.cx, its test and these notes may not be committed yet.
+  On the branch m8-android, all five steps. It is not on main yet.
