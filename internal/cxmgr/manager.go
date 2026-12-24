@@ -245,6 +245,31 @@ func (m *Manager) Remove(name string) error {
 	return nil
 }
 
+// Replace gives the instance of the name of def another definition: other
+// arguments, or another autostart. Its log and its folder stay. The caller
+// saves it in config.json first. The error is ErrRunning while the instance
+// runs: stop it first.
+func (m *Manager) Replace(def Instance) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.open(); err != nil {
+		return err
+	}
+	inst, err := m.the(def.Name)
+	if err != nil {
+		return err
+	}
+	if inst.proc != nil || inst.run {
+		return errRunning(def.Name)
+	}
+	if _, err := newInstance(def); err != nil {
+		return err
+	}
+	m.cancelRestart(inst)
+	inst.def = def
+	return nil
+}
+
 // Run starts a program once: an instance that is not in config.json,
 // named after its file, with no autostart and the policy "never"
 // (docs/design/M4-cx-manager.md, section 3). The caller gives it that

@@ -4,7 +4,9 @@ import (
 	"archive/zip"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -77,5 +79,44 @@ func TestJoinAPK(t *testing.T) {
 	want := []string{"AndroidManifest.xml=manifest", "lib/arm64-v8a/libtuntap.so=program"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the APK has %q, want %q", got, want)
+	}
+}
+
+// The app serves the files of the page that the build puts into the APK, all
+// of them and no others, and the page asks for no others.
+func TestThePageHasItsFiles(t *testing.T) {
+	root := filepath.Join("..", "..")
+	read := func(file string) string {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	names := func(text, pattern string) (found []string) {
+		for _, m := range regexp.MustCompile(pattern).FindAllStringSubmatch(text, -1) {
+			found = append(found, m[1])
+		}
+		slices.Sort(found)
+		return found
+	}
+	var built []string
+	for _, file := range pageFiles {
+		read(file)
+		built = append(built, path.Base(file))
+	}
+	slices.Sort(built)
+	java := read("android/java/com/skycoin/tuntap/Page.java")
+	if served := names(java, `"/([a-z.]+)", "text/`); !slices.Equal(served, built) {
+		t.Errorf("Page.java serves %q, and the APK has %q", served, built)
+	}
+	index := read("android/page/index.html")
+	if asked := append(names(index, `(?:src|href)="([^"]*)"`), "index.html"); !slices.Equal(asked,
+		[]string{"android.css", "android.js", "app.css", "app.js", "main.js", "index.html"}) {
+		t.Errorf("index.html asks for %q", asked)
+	}
+	// The bridge must be there before main.js asks for it.
+	if strings.Index(index, "android.js") > strings.Index(index, "main.js") {
+		t.Error("index.html runs main.js before android.js")
 	}
 }

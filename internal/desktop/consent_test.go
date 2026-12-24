@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/pagedata"
 )
 
 // The yes of the administrator before a change that the page asks for
@@ -556,7 +557,7 @@ func TestThePageIsToldWhatAnInstanceMayAsk(t *testing.T) {
 	b, hooks := startBridge(t, service)
 
 	w := ask(t, b, "snapshot", `{}`)
-	byName := map[string]cx{}
+	byName := map[string]pagedata.CX{}
 	for _, i := range w.CX {
 		byName[i.Name] = i
 	}

@@ -24,13 +24,21 @@ import (
 //	         {"on": true}         here is the adapter: its file descriptor
 //	                              comes with this line
 //	         {"on": false}        the user turned tuntap off
+//	         {"app": {...}}       the answer to "who" (apps.go)
+//	         {"call": {...}}      the page asks for something (page.go)
 //	program  {"settings": {...}}  what the adapter is made with, once
 //	         {"up": true}         the answer to "on", with "error" when the
-//	                              adapter did not come up
+//	                              adapter did not come up, and with
+//	                              "decides", the program that decides
+//	         {"decides": "..."}   another program decides now, or none
+//	         {"who": {...}}       whose is this connection
+//	         {"answer": {...}}    the answer to "call"
 type fromApp struct {
 	Network *Network `json:"network"`
 	Blocks  *bool    `json:"blocks"`
 	On      *bool    `json:"on"`
+	App     *named   `json:"app"`
+	Call    *call    `json:"call"`
 
 	// adapter is the descriptor that came with "on": true, and none (-1)
 	// in every other message. The one who reads the message has it to
@@ -43,6 +51,15 @@ type toApp struct {
 	Settings *settings `json:"settings,omitempty"`
 	Up       *bool     `json:"up,omitempty"`
 	Error    string    `json:"error,omitempty"`
+	Decides  *string   `json:"decides,omitempty"`
+	Who      *who      `json:"who,omitempty"`
+	Answer   *answer   `json:"answer,omitempty"`
+}
+
+// answer is what the page is told, to the call with the same ID.
+type answer struct {
+	ID   uint64 `json:"id"`
+	Body any    `json:"body"`
 }
 
 // none is no descriptor.

@@ -57,11 +57,11 @@ func TestTheMemoryOfAGroupIsAddedUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if both, err := residentOfGroup(pgid); err != nil || both <= alone {
+	if both, err := residentOfAll(pids); err != nil || both <= alone {
 		t.Errorf("the group uses %d bytes, %v, and its first process %d; want more", both, err, alone)
 	}
-	if _, err := residentOfGroup(2000000000); !errors.Is(err, syscall.ESRCH) {
-		t.Errorf("the memory of a group that is not there: %v; want ESRCH", err)
+	if _, err := residentOfAll([]uint32{2000000000}); !errors.Is(err, syscall.ESRCH) {
+		t.Errorf("the memory of processes that are not there: %v; want ESRCH", err)
 	}
 }
 
@@ -107,6 +107,11 @@ func startMemoryChild(t testing.TB, memory uint64) *memoryChild {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return startMemoryProgram(t, memory, exe, "-test.run=^TestMemoryHelperChild$")
+}
+
+func startMemoryProgram(t testing.TB, memory uint64, program string, args ...string) *memoryChild {
+	t.Helper()
 	inR, inW, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -119,8 +124,8 @@ func startMemoryChild(t testing.TB, memory uint64) *memoryChild {
 	}
 	tree, err := (CXProcesses{}).Start(cxmgr.Run{
 		Name:    "memory-test",
-		Program: exe,
-		Args:    []string{"-test.run=^TestMemoryHelperChild$"},
+		Program: program,
+		Args:    args,
 		Dir:     t.TempDir(),
 		Stdin:   inR,
 		Stdout:  outW,
@@ -190,6 +195,30 @@ func TestATreeThatUsesMoreMemoryThanItMayIsEnded(t *testing.T) {
 		!strings.Contains(exit.Err.Error(), "it was ended") {
 		t.Errorf("the end of the helper says %q; want that it used more memory than it may "+
 			"and was ended", exitText(exit))
+	}
+}
+
+// TestWhatAProgramStartsLaterCountsToo: the group of the process is listed
+// at some of the looks alone (listGroupEvery), and what it starts between two
+// of them is found at the next one.
+func TestWhatAProgramStartsLaterCountsToo(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	theMemoryEvery(t, 50*time.Millisecond)
+	child := startMemoryProgram(t, hogBytes/2, sh, "-c",
+		`exec 3<&0; sleep 0.3; "$0" '-test.run=^TestMemoryHelperChild$' <&3 & wait`, exe)
+	exit, ended := child.endedIn(30 * time.Second)
+	if !ended {
+		t.Fatalf("the program was not ended in 30 s, and %s", problemOf(child.tree))
+	}
+	if exit.Err == nil || !strings.Contains(exit.Err.Error(), "it was ended") {
+		t.Errorf("the end of the program says %q; want that it was ended for its memory", exitText(exit))
 	}
 }
 
