@@ -136,7 +136,7 @@ commands of the terminal are described, with what to do in each, in
 | Windows 11, 64-bit | Not run with the program as it is now, and no run was made with Memory Integrity on. Both come before the release (M10). |
 | Windows on ARM64, and 32-bit Windows | The program is built for them and was not run. The 32-bit build has the commands only: no window and no CX. |
 | macOS on Apple Silicon and on Intel | Works on Apple Silicon since M7: the `utun` adapter, a service of launchd, routes and DNS, a network lock with pf, and CX under an account of low rights. Its tests pass on a Mac, and the build without the network is proven for both processors. The tests that need root pass there, and the "done when" lists were run by hand as root on a Mac with Apple Silicon on 22 and 23 December 2026: see [`docs/steps.txt`](docs/steps.txt), M7. The tests of the Intel build pass there under Rosetta; it was not tried on a Mac with an Intel processor. |
-| Android | Planned (M8): Android 10 or newer, on ARM64. |
+| Android 10 or newer, on ARM64 | In work (M8). The app is built from this repository ([`docs/BUILD.md`](docs/BUILD.md)) and was run on a phone with Android 16 and on an emulator with Android 17: the capture of the traffic, the lists, the screens, and a CX program that decides. It was not run on Android 10. |
 | Linux | Planned (M9). The program is built there today, and nothing runs. |
 
 ## Quick start on Windows

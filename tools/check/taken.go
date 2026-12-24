@@ -88,12 +88,20 @@ func passOver(output string) (left string, passed int) {
 // nothing to do with WireGuard and with SSH.
 var notOurs = []string{"wireguard", "crypto/ssh"}
 
-// dependencies checks for every target that the program is made of no
-// package that notOurs names.
+// dependencies checks for every target, and for the program in the app of
+// Android, that the program is made of no package that notOurs names.
 func dependencies(goBin, root string) error {
-	var errs []error
+	type program struct {
+		gobuild.Target
+		command string
+	}
+	programs := []program{{gobuild.Target{OS: "android", Arch: "arm64"}, "./cmd/tuntap-android"}}
 	for _, t := range gobuild.Targets {
-		out, err := gobuild.OutputFor(goBin, root, []string{"list", "-deps", "./cmd/tuntap"},
+		programs = append(programs, program{t, "./cmd/tuntap"})
+	}
+	var errs []error
+	for _, t := range programs {
+		out, err := gobuild.OutputFor(goBin, root, []string{"list", "-deps", t.command},
 			"GOOS="+t.OS, "GOARCH="+t.Arch)
 		if err != nil {
 			return fmt.Errorf("for %s/%s: %w", t.OS, t.Arch, err)

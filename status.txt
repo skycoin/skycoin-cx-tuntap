@@ -1,5 +1,5 @@
 TUNTAP: WHERE WE ARE
-Last change: 2026-12-24, after step 5 (the last checks) and port 5228
+Last change: 2026-12-25, after the fixes for R8
 
 The milestone in work is M8 (Android). The plan is in
 docs/design/M8-android.md, and the list of all milestones in
@@ -18,7 +18,8 @@ THE STEPS OF M8
          Android.
   [x] 5  The last checks: the "Done when" list of M8 on a phone and on
          the emulator. What was not tried is below.
-  [ ] R8 Tech and code review.                            <- this is next
+  [ ] R8 Tech and code review. The fixes are written, and  <- this is next
+         are to be looked at again.
   [ ] S8 Security review (full). After R8.
 
 M8 is closed when R8 and S8 have both passed.

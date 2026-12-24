@@ -2,6 +2,7 @@ package mobile
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/netip"
@@ -67,6 +68,80 @@ func TestFirstConfig(t *testing.T) {
 	}
 	if s.sameRoutes(netcfg.Config{Routes: prefixes(state.DefaultRoute)}) {
 		t.Error("an adapter without the capture is taken for the one that was made")
+	}
+}
+
+// storeFake is a state folder with a config.json that is read as the real
+// one is. The real one is opened by root or an administrator alone.
+type storeFake struct{ dir string }
+
+func (s storeFake) Dir() string  { return s.dir }
+func (s storeFake) file() string { return filepath.Join(s.dir, state.ConfigFile) }
+
+func (s storeFake) Load() (state.Config, error) {
+	data, err := os.ReadFile(s.file())
+	if err != nil {
+		return state.Config{}, err
+	}
+	return state.ParseConfig(data)
+}
+
+func (s storeFake) Save(c state.Config) error {
+	data, err := json.Marshal(c)
+	return errors.Join(err, os.WriteFile(s.file(), data, 0o600))
+}
+
+func (s storeFake) SetUp(up bool) error {
+	return s.set(func(c *state.Config) { c.Up = up })
+}
+
+func (s storeFake) SetKillSwitch(on bool) error {
+	return s.set(func(c *state.Config) { c.KillSwitch = on })
+}
+
+func (s storeFake) set(change func(*state.Config)) error {
+	c, err := s.Load()
+	if err != nil {
+		return err
+	}
+	change(&c)
+	return s.Save(c)
+}
+
+func TestPrepare(t *testing.T) {
+	s := storeFake{t.TempDir()}
+	first := settingsOf(firstConfig())
+	same := func(c state.Config) bool {
+		got := settingsOf(c)
+		return slices.Equal(got.Addresses, first.Addresses) && got.MTU == first.MTU &&
+			slices.Equal(got.Names, first.Names) && first.sameRoutes(netcfg.Config{Routes: got.Routes})
+	}
+	if c, err := prepare(s); err != nil || !same(c) || c.Up || c.KillSwitch {
+		t.Errorf("a new installation: %+v, %v", c, err)
+	}
+
+	// What was on when the program died is off, and the rest stays.
+	c := firstConfig()
+	c.Up, c.KillSwitch, c.MTU = true, true, 1300
+	if err := s.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := prepare(s); err != nil || c.Up || c.KillSwitch || c.MTU != 1300 {
+		t.Errorf("after the program died: %+v, %v", c, err)
+	}
+
+	// The program goes on with a file that cannot be read, for the page to
+	// say so, and leaves the file as it is.
+	for _, broken := range []string{"", "{", `{"version":1,"no such":1}`} {
+		if err := os.WriteFile(s.file(), []byte(broken), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if c, err := prepare(s); err != nil || !same(c) {
+			t.Errorf("with %q: %+v, %v", broken, c, err)
+		}
+		if got, err := os.ReadFile(s.file()); err != nil || string(got) != broken {
+			t.Errorf("the file %q is now %q, %v", broken, got, err)
+		}
 	}
 }
 

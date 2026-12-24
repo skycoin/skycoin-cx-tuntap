@@ -16,8 +16,10 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
@@ -31,11 +33,14 @@ final class Apps {
 
     private static final String GOOGLE = "com.google.android.gms";
 
+    /** How many questions may wait, as many as in the program (maxWaiting). */
+    private static final int MOST_WAITING = 256;
+
     private final ConnectivityManager connections;
     private final PackageManager packages;
     // One thread: the link is read on, and the names need no lock.
-    private final ExecutorService asking =
-            Executors.newSingleThreadExecutor(r -> new Thread(r, "apps"));
+    private final ExecutorService asking = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(MOST_WAITING), r -> new Thread(r, "apps"));
     private final Map<Integer, String> names = new HashMap<>();
 
     Apps(Context context) {
@@ -47,7 +52,7 @@ final class Apps {
         asking.shutdownNow();
     }
 
-    /** Answers one question of the program. */
+    /** Answers one question of the program. One that finds no place gets no answer. */
     void ask(JSONObject who, Consumer<JSONObject> answer) {
         try {
             asking.execute(() -> {
@@ -58,7 +63,11 @@ final class Apps {
                 }
             });
         } catch (RejectedExecutionException e) {
-            Log.i("tuntap", "a question came as the program ended");
+            // Without a place, the connection stays without a name. A line for
+            // each would fill the log.
+            if (asking.isShutdown()) {
+                Log.i("tuntap", "a question came as the program ended");
+            }
         }
     }
 
