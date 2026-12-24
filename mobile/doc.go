@@ -11,7 +11,7 @@
 //	adapter_android.go  the adapter, as the engine opens it
 //	network.go          the addresses and the networks of the phone
 //	names.go            the addresses that the phone asks for names
-//	ping_android.go     the sockets that the pings go out on
+//	ping.go             the sockets that the pings go out on
 //	lock.go             what Android has on of the network lock
 //	run_android.go      the program itself
 package mobile

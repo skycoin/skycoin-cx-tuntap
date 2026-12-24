@@ -109,7 +109,7 @@ func (l *link) read() (fromApp, error) {
 // more reads what the app sent next, with the descriptors in it.
 func (l *link) more() error {
 	b, oob := make([]byte, 4096), make([]byte, unix.CmsgSpace(4*4))
-	n, oobn, _, _, err := l.conn.ReadMsgUnix(b, oob)
+	n, oobn, flags, _, err := l.conn.ReadMsgUnix(b, oob)
 	if err != nil {
 		return err
 	}
@@ -123,11 +123,12 @@ func (l *link) more() error {
 		if err != nil {
 			return err
 		}
-		for _, fd := range fds {
-			// No CX process is to get the adapter.
-			unix.CloseOnExec(fd)
-			l.fds = append(l.fds, fd)
-		}
+		// No CX process gets them: package net takes them with
+		// MSG_CMSG_CLOEXEC.
+		l.fds = append(l.fds, fds...)
+	}
+	if flags&unix.MSG_CTRUNC != 0 {
+		return errors.New("the app sent more descriptors than there is room for")
 	}
 	return nil
 }

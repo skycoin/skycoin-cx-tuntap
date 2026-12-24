@@ -196,9 +196,10 @@ runs these checks, in this order, and stops at the first that fails:
 1. `gofmt -l` on our Go files. It must print nothing. `vendor/`,
    `out/`, `testdata/` and `third_party/` are not ours and are not
    checked.
-2. `go list -deps ./cmd/tuntap` for each of the seven targets. It must
-   name no package with `wireguard` in its path, and none of
-   `crypto/ssh`: tuntap has nothing to do with either.
+2. `go list -deps ./cmd/tuntap` for each of the seven targets, and
+   `./cmd/tuntap-android` for `android/arm64`. It must name no package
+   with `wireguard` in its path, and none of `crypto/ssh`: tuntap has
+   nothing to do with either.
 3. `go vet ./...`
 4. `go vet ./...` again with `GOOS` set for every other target system
    (`GOOS=windows GOARCH=amd64`, and so on). Go compiles a file named

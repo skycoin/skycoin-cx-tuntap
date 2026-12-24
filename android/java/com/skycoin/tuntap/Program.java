@@ -3,6 +3,10 @@ package com.skycoin.tuntap;
 import android.content.Context;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import android.system.StructTimeval;
 import android.util.Log;
 
 import org.json.JSONException;
@@ -20,6 +24,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
@@ -47,6 +52,17 @@ final class Program {
     private static final long LONGEST_WAIT = 30_000;
     /** A program that ran this long did not fail at its start. */
     private static final long RAN_WELL = 60_000;
+    /**
+     * How long the program may take to end after its link was closed. It ends
+     * the CX programs first, which have 5 seconds (cxmgr, StopTimeout).
+     */
+    private static final long ENDS_WITHIN = 10_000;
+    /** How long it may take to be gone after its last word, or after it was killed. */
+    private static final long GONE_WITHIN = 2000;
+    /** How long a message may wait to be read. The main thread sends some. */
+    private static final long TAKEN_WITHIN = 2000;
+    /** How many calls of the page may be without an answer (mobile/run_android.go, maxCalls). */
+    private static final int MOST_ASKED = 32;
 
     // Under the lock of the class.
     private static Program current;
@@ -61,12 +77,19 @@ final class Program {
     private boolean closed;
     /** The program was started, and its link will be there. */
     private boolean starting = true;
+    /** The process, until it is told to end. */
+    private Process process;
+    /** The number of the process, once its link is there, and 0 before. */
+    private int pid;
     private LocalSocket link;
     private JSONObject settings;
     /** What was asked before the link was there. */
     private final List<JSONObject> early = new ArrayList<>();
     private final Map<Long, Consumer<String>> asked = new HashMap<>();
     private long lastAsked;
+
+    /** The thread that reads the link. Only the thread of keep has it. */
+    private Thread reader;
 
     private Program(Context context) {
         apps = new Apps(context);
@@ -95,14 +118,49 @@ final class Program {
         }
     }
 
-    /** Ends the program: it goes when its link is closed. */
     private void close() {
         synchronized (this) {
             closed = true;
-            closeLink();
+            end();
             notifyAll();
         }
         apps.close();
+    }
+
+    /**
+     * Ends the process: it goes when its link is closed, and one that hangs is
+     * killed. Nothing waits for it here. The caller has the lock.
+     */
+    private void end() {
+        closeLink();
+        if (process == null) {
+            return;
+        }
+        Process ending = process;
+        process = null;
+        int number = pid;
+        new Thread(() -> {
+            try {
+                if (!ending.waitFor(ENDS_WITHIN, TimeUnit.MILLISECONDS)) {
+                    Log.w(TAG, "the program does not end, and is killed");
+                    kill(ending, number);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "end").start();
+    }
+
+    /**
+     * Kills the process, which was not gone a moment ago. On Android
+     * destroyForcibly only asks it to end (SIGTERM), and one that hangs may
+     * not hear that. It is all there is before the link says the number.
+     */
+    private static void kill(Process process, int number) {
+        if (number > 0) {
+            android.os.Process.killProcess(number);
+        }
+        process.destroyForcibly();
     }
 
     /** What the program that runs now said, and null when it did not yet. */
@@ -125,14 +183,21 @@ final class Program {
             link.getOutputStream().write((message + "\n").getBytes(StandardCharsets.UTF_8));
             link.setFileDescriptorsForSend(null);
         } catch (IOException e) {
-            Log.w(TAG, "telling the program", e); // It ends, and another one is started.
+            // It ended, or reads nothing any more. Another one is started.
+            Log.w(TAG, "telling the program", e);
+            end();
         }
     }
 
     /** Passes a call of the page on. The answer is JSON, and comes from a thread of its own. */
     void call(String name, JSONObject args, Consumer<String> answer) {
+        String refused;
         synchronized (this) {
-            if (starting || link != null) {
+            if (!starting && link == null) {
+                refused = "tuntap is being started again.";
+            } else if (asked.size() >= MOST_ASKED) {
+                refused = "tuntap is busy. Try it again.";
+            } else {
                 lastAsked++;
                 asked.put(lastAsked, answer);
                 JSONObject message = message("call",
@@ -145,7 +210,7 @@ final class Program {
                 return;
             }
         }
-        answer.accept(error("tuntap is being started again."));
+        answer.accept(error(refused));
     }
 
     static String error(String text) {
@@ -220,16 +285,19 @@ final class Program {
 
     /** Runs the program once, until it ends. */
     private void run() throws IOException, InterruptedException {
+        Process now;
         synchronized (this) {
             if (closed) {
                 return;
             }
+            now = new ProcessBuilder(file.getPath(), folder.getPath())
+                    .redirectErrorStream(true).start();
+            process = now;
+            pid = 0;
         }
-        Process process = new ProcessBuilder(file.getPath(), folder.getPath())
-                .redirectErrorStream(true).start();
         String last = "";
         try (BufferedReader out = new BufferedReader(
-                new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                new InputStreamReader(now.getInputStream(), StandardCharsets.UTF_8))) {
             // The program writes its log to a file of its own too. It is read
             // here to its end, for a program whose output nobody reads stops.
             for (String line; (line = out.readLine()) != null; last = line) {
@@ -238,12 +306,38 @@ final class Program {
                 }
             }
         } finally {
-            process.destroy();
-            int code = process.waitFor();
-            if (code != 0) {
-                Log.w(TAG, "the program ended with " + code + ": " + last);
+            gone(now, last);
+            synchronized (this) {
+                process = null;
+                closeLink();
+            }
+            if (reader != null) {
+                // What the program said last is not heard after its end.
+                reader.join();
+                reader = null;
             }
         }
+    }
+
+    /** Waits until the process is gone, and kills it when it stays. */
+    private void gone(Process process, String last) throws InterruptedException {
+        boolean gone = process.waitFor(GONE_WITHIN, TimeUnit.MILLISECONDS);
+        if (!gone) {
+            int number;
+            synchronized (this) {
+                number = pid;
+            }
+            kill(process, number);
+            gone = process.waitFor(GONE_WITHIN, TimeUnit.MILLISECONDS);
+        }
+        if (!gone) {
+            // The kernel still has it. It runs no more, so it is not in the
+            // way of the next one.
+            Log.e(TAG, "the program was killed, and is not gone yet");
+        } else if (process.exitValue() != 0) {
+            Log.w(TAG, "the program ended with " + process.exitValue() + ": " + last);
+        }
+        process.destroy(); // It closes the streams.
     }
 
     private void connect() throws IOException {
@@ -255,18 +349,28 @@ final class Program {
             s.connect(new LocalSocketAddress(new File(folder, "app.sock").getPath(),
                     LocalSocketAddress.Namespace.FILESYSTEM));
             link = s;
+            pid = s.getPeerCredentials().getPid();
             starting = false;
+            try {
+                // A program that hangs must not hold up the one who sends,
+                // who has the lock.
+                Os.setsockoptTimeval(s.getFileDescriptor(), OsConstants.SOL_SOCKET,
+                        OsConstants.SO_SNDTIMEO, StructTimeval.fromMillis(TAKEN_WITHIN));
+            } catch (ErrnoException e) {
+                throw new IOException("the link", e);
+            }
+            InputStream in = s.getInputStream();
+            reader = new Thread(() -> read(s, in), "link");
+            reader.start();
             for (JSONObject message : early) {
                 send(message, null);
             }
             early.clear();
         }
-        InputStream in = s.getInputStream();
-        new Thread(() -> read(in), "link").start();
     }
 
-    /** Reads what the program says, until the link ends. */
-    private void read(InputStream in) {
+    /** Reads what the program says, until the link ends, and the program with it. */
+    private void read(LocalSocket from, InputStream in) {
         try (BufferedReader lines = new BufferedReader(
                 new InputStreamReader(in, StandardCharsets.UTF_8))) {
             for (String line; (line = lines.readLine()) != null; ) {
@@ -276,6 +380,12 @@ final class Program {
             Log.i(TAG, "the link ended: " + e.getMessage());
         } catch (JSONException e) {
             Log.e(TAG, "the program said what is not understood", e);
+        }
+        synchronized (this) {
+            // Nobody hears the program any more.
+            if (link == from) {
+                end();
+            }
         }
     }
 

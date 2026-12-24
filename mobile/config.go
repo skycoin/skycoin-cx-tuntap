@@ -1,7 +1,11 @@
 package mobile
 
 import (
+	"errors"
+	"io/fs"
 	"net/netip"
+	"os"
+	"path/filepath"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/netcfg"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
@@ -24,6 +28,41 @@ func firstConfig() state.Config {
 	c.CX.Instances = firstInstances()
 	c.Up = false
 	return c
+}
+
+// configStore is what prepare needs of the state folder (state.Store).
+type configStore interface {
+	Dir() string
+	Load() (state.Config, error)
+	Save(state.Config) error
+	SetUp(up bool) error
+	SetKillSwitch(on bool) error
+}
+
+// prepare writes the first config.json when there is none, and says in it
+// that the adapter is down and the kill switch off. On Android the app says
+// what they are (link.go): the adapter is the app's, and the kill switch is
+// a setting of Android, which may have changed since.
+//
+// A config.json that cannot be read is left as it is, and does not end the
+// program: the engine says in its log and in its status what is wrong with
+// the file, and the page says what to do. The adapter is made as that of a
+// new installation then. No "up" gets through with such a file, so what the
+// phone sends goes nowhere.
+func prepare(store configStore) (state.Config, error) {
+	_, err := os.Stat(filepath.Join(store.Dir(), state.ConfigFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		if err := store.Save(firstConfig()); err != nil {
+			return state.Config{}, err
+		}
+	}
+	if _, err := store.Load(); err != nil {
+		return firstConfig(), nil
+	}
+	if err := errors.Join(store.SetUp(false), store.SetKillSwitch(false)); err != nil {
+		return state.Config{}, err
+	}
+	return store.Load()
 }
 
 // settings is what the app makes the adapter with.

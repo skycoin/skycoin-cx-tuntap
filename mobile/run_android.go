@@ -23,6 +23,10 @@ import (
 	"github.com/skycoin/skycoin-cx-tuntap/internal/version"
 )
 
+// maxCalls is how many calls of the page are answered at a time. The app
+// asks for no more (Program.java, MOST_ASKED).
+const maxCalls = 32
+
 // The names in the folder that the app gives.
 const (
 	stateFolder = "tuntap"   // config.json, the log and the CX instances
@@ -110,26 +114,6 @@ func Run(dir string, stdout io.Writer) (err error) {
 	return p.run(local)
 }
 
-// prepare writes the first config.json when there is none, and says in it
-// that the adapter is down and the kill switch off. On Android the app says
-// what they are (link.go): the adapter is the app's, and the kill switch is
-// a setting of Android, which may have changed since.
-func prepare(store *state.Store) (state.Config, error) {
-	_, err := os.Stat(filepath.Join(store.Dir(), state.ConfigFile))
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		if err := store.Save(firstConfig()); err != nil {
-			return state.Config{}, err
-		}
-	case err != nil:
-		return state.Config{}, err
-	}
-	if err := errors.Join(store.SetUp(false), store.SetKillSwitch(false)); err != nil {
-		return state.Config{}, err
-	}
-	return store.Load()
-}
-
 // waitForApp gives the link to the app, and takes its socket away: there is
 // one app.
 func waitForApp(path string, stdout io.Writer) (*net.UnixConn, error) {
@@ -182,6 +166,7 @@ func (p *program) run(local net.Listener) error {
 	// The network is told at once, also while the adapter comes up; the
 	// rest is done one after the other.
 	orders := make(chan fromApp, 16)
+	calls := make(chan struct{}, maxCalls)
 	var working sync.WaitGroup
 	working.Add(1)
 	go func() {
@@ -220,10 +205,14 @@ func (p *program) run(local net.Listener) error {
 			p.page.apps.answered(*m.App)
 		}
 		if m.Call != nil {
+			// With no place left, the app is read on when a call is answered.
+			calls <- struct{}{}
 			working.Add(1)
 			go func() {
 				defer working.Done()
-				p.say(ctx, toApp{Answer: &answer{ID: m.Call.ID, Body: p.page.answer(ctx, *m.Call)}})
+				body := p.page.answer(ctx, *m.Call)
+				<-calls // before the app knows the answer, and asks again
+				p.say(ctx, toApp{Answer: &answer{ID: m.Call.ID, Body: body}})
 			}()
 		}
 		if m.Blocks != nil || m.On != nil {
@@ -266,7 +255,7 @@ func (p *program) turn(ctx context.Context, m fromApp) {
 	err = errors.Join(err, p.dev.set(m.adapter))
 	p.locks.held.Store(*m.On)
 	if *m.On {
-		err = p.eng.Up(ctx)
+		err = errors.Join(err, p.eng.Up(ctx))
 	}
 	up, decides := p.up(), decidedBy(p.eng.CXList())
 	done := toApp{Up: &up, Decides: &decides}

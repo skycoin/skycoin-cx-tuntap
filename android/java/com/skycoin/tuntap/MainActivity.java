@@ -25,6 +25,10 @@ import android.window.OnBackInvokedDispatcher;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
 /**
  * The screen: the page (Page), and what only an app can do for it. That is
  * Android's question before the first start (may this app make a VPN
@@ -39,9 +43,13 @@ public final class MainActivity extends Activity implements Program.Owner {
 
     private FrameLayout frame;
     private WebView view;
-    private boolean seen;
-    /** The call of the page that waits for the answer to Android's question. */
-    private int waits = -1;
+    /**
+     * The number of the page that is shown. The calls of each page are counted
+     * from 1, so an answer to one that is gone must not reach the next.
+     */
+    private int shown;
+    /** Who waits for the answer to Android's question. It is on the screen while there is one. */
+    private final List<Consumer<String>> waiting = new ArrayList<>();
 
     // The page calls from a thread of its own.
     private volatile Program program;
@@ -62,8 +70,12 @@ public final class MainActivity extends Activity implements Program.Owner {
     }
 
     private void showPage() {
-        view = Page.make(this, new Bridge(), () -> {
+        shown++;
+        view = Page.make(this, new Bridge(shown), () -> {
             // Android ended the process of the page, as when memory is short.
+            if (isDestroyed()) {
+                return;
+            }
             frame.removeAllViews();
             view.destroy();
             showPage();
@@ -104,7 +116,6 @@ public final class MainActivity extends Activity implements Program.Owner {
     @Override
     protected void onStart() {
         super.onStart();
-        seen = true;
         program = Program.take(this, this);
         view.onResume();
         // The user may come from the settings of Android with the kill switch.
@@ -114,13 +125,12 @@ public final class MainActivity extends Activity implements Program.Owner {
     /** A service that is on looks at the settings of Android again, and at its notification. */
     private void pokeService() {
         if (TuntapService.isOn()) {
-            startService(new Intent(this, TuntapService.class).setAction(TuntapService.ON));
+            startService(new Intent(this, TuntapService.class).setAction(TuntapService.LOOK));
         }
     }
 
     @Override
     protected void onStop() {
-        seen = false;
         view.onPause();
         Program.leave(this);
         super.onStop();
@@ -151,65 +161,86 @@ public final class MainActivity extends Activity implements Program.Owner {
     // What the page asks.
 
     private final class Bridge {
+        private final int page;
+
+        Bridge(int page) {
+            this.page = page;
+        }
+
         @JavascriptInterface
         public void call(int id, String name, String args) {
+            Consumer<String> to = body -> answer(page, id, body);
             JSONObject given;
             try {
                 given = new JSONObject(args);
             } catch (JSONException e) {
-                answer(id, Program.error("The page asked for what is not understood."));
+                to.accept(Program.error("The page asked for what is not understood."));
                 return;
             }
             switch (name) {
-                case "turnOn" -> runOnUiThread(() -> turnOn(id));
-                case "turnOff" -> runOnUiThread(() -> turnOff(id));
-                case "vpnSettings" -> runOnUiThread(() -> vpnSettings(id));
-                case "copy" -> runOnUiThread(() -> copy(id, given.optString("text")));
-                default -> program.call(name, given, body -> answer(id, body));
+                case "turnOn" -> runOnUiThread(() -> turnOn(to));
+                case "turnOff" -> runOnUiThread(() -> turnOff(to));
+                case "vpnSettings" -> runOnUiThread(() -> vpnSettings(to));
+                case "copy" -> runOnUiThread(() -> copy(to, given.optString("text")));
+                default -> program.call(name, given, to);
             }
         }
     }
 
-    private void answer(int id, String body) {
+    private void answer(int page, int id, String body) {
         runOnUiThread(() -> {
-            if (!isDestroyed()) {
+            if (!isDestroyed() && page == shown) {
                 view.evaluateJavascript("tuntapAnswer(" + id + "," + JSONObject.quote(body) + ")", null);
             }
         });
     }
 
-    private void turnOn(int id) {
+    private void turnOn(Consumer<String> to) {
         Intent question = VpnService.prepare(this);
         if (question == null) {
-            turnOnNow(id);
+            turnOnNow(List.of(to));
             return;
         }
-        waits = id;
+        waiting.add(to);
+        if (waiting.size() > 1) {
+            return; // The question is on the screen already.
+        }
         try {
             startActivityForResult(question, MAY_CONNECT);
         } catch (ActivityNotFoundException e) {
-            answer(id, Program.error("This phone lets no app make a VPN connection."));
+            tell(takeWaiting(), Program.error("This phone lets no app make a VPN connection."));
+        }
+    }
+
+    private List<Consumer<String>> takeWaiting() {
+        List<Consumer<String>> all = new ArrayList<>(waiting);
+        waiting.clear();
+        return all;
+    }
+
+    private static void tell(List<Consumer<String>> all, String body) {
+        for (Consumer<String> to : all) {
+            to.accept(body);
         }
     }
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
-        if (request != MAY_CONNECT || waits < 0) {
+        if (request != MAY_CONNECT || waiting.isEmpty()) {
             return;
         }
-        int id = waits;
-        waits = -1;
+        List<Consumer<String>> all = takeWaiting();
         if (result == RESULT_OK) {
-            turnOnNow(id);
+            turnOnNow(all);
         } else {
-            answer(id, Program.error("Android did not allow it. tuntap needs its yes to capture "
+            tell(all, Program.error("Android did not allow it. tuntap needs its yes to capture "
                     + "the traffic. If another app is the \"Always-on VPN\", turn that off first."));
         }
     }
 
-    private void turnOnNow(int id) {
+    private void turnOnNow(List<Consumer<String>> all) {
         startForegroundService(new Intent(this, TuntapService.class).setAction(TuntapService.ON));
-        answer(id, OK);
+        tell(all, OK);
         // The notification is shown only with the yes of the user. tuntap
         // works without it, so nothing waits for the answer.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -224,27 +255,27 @@ public final class MainActivity extends Activity implements Program.Owner {
         pokeService();
     }
 
-    private void turnOff(int id) {
+    private void turnOff(Consumer<String> to) {
         startService(new Intent(this, TuntapService.class).setAction(TuntapService.OFF));
-        answer(id, OK);
+        to.accept(OK);
     }
 
-    private void vpnSettings(int id) {
+    private void vpnSettings(Consumer<String> to) {
         try {
             startActivity(new Intent(Settings.ACTION_VPN_SETTINGS));
-            answer(id, OK);
+            to.accept(OK);
         } catch (ActivityNotFoundException e) {
-            answer(id, Program.error("Open the settings of Android, and look for VPN there."));
+            to.accept(Program.error("Open the settings of Android, and look for VPN there."));
         }
     }
 
-    private void copy(int id, String text) {
+    private void copy(Consumer<String> to, String text) {
         try {
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(TAG, text));
-            answer(id, OK);
+            to.accept(OK);
         } catch (RuntimeException e) { // a text that is too large for Android
             Log.w(TAG, "copying", e);
-            answer(id, Program.error("It could not be copied."));
+            to.accept(Program.error("It could not be copied."));
         }
     }
 }

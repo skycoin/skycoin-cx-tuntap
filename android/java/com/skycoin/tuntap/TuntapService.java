@@ -28,6 +28,8 @@ import java.io.IOException;
 public final class TuntapService extends VpnService implements Program.Owner, Networks.Listener {
     static final String ON = "com.skycoin.tuntap.ON";
     static final String OFF = "com.skycoin.tuntap.OFF";
+    /** Look at the settings of Android again. It turns nothing on. */
+    static final String LOOK = "com.skycoin.tuntap.LOOK";
 
     private static final String TAG = "tuntap";
     private static final String CHANNEL = "on";
@@ -36,6 +38,8 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
     private static volatile boolean on;
 
     // Under the lock of this object.
+    /** The latest start that Android told of. */
+    private int start;
     private Program program;
     /** The settings that the adapter was given to the program for. */
     private JSONObject given;
@@ -64,31 +68,34 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
      * it again: both are "on".
      */
     @Override
-    public int onStartCommand(Intent intent, int flags, int id) {
-        if (intent != null && OFF.equals(intent.getAction())) {
+    public synchronized int onStartCommand(Intent intent, int flags, int id) {
+        start = id;
+        String action = intent == null ? null : intent.getAction();
+        if (OFF.equals(action) || (LOOK.equals(action) && program == null)) {
             turnOff();
             return START_NOT_STICKY;
         }
-        synchronized (this) {
-            if (program == null) {
-                on = true;
-                notifyAs(R.string.starting);
-                networks = new Networks(this, this);
-                program = Program.take(this, this);
-                // It may run already, for the screen.
-                JSONObject settings = program.settings();
-                if (settings != null) {
-                    onSettings(program, settings);
-                }
-            } else {
-                notifyAs(text);
-                tellBlocks();
+        if (program == null) {
+            on = true;
+            notifyAs(R.string.starting);
+            networks = new Networks(this, this);
+            program = Program.take(this, this);
+            // It may run already, for the screen.
+            JSONObject settings = program.settings();
+            if (settings != null) {
+                onSettings(program, settings);
             }
+        } else {
+            notifyAs(text);
+            tellBlocks();
         }
         return START_STICKY;
     }
 
-    /** Another VPN took the place of this one, or the user forgot it. */
+    /**
+     * Another VPN took the place of this one, or the user forgot it. Android
+     * may call it from another thread than the rest.
+     */
     @Override
     public void onRevoke() {
         turnOff();
@@ -100,19 +107,24 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
         super.onDestroy();
     }
 
-    private void turnOff() {
+    /**
+     * Ends all of it in one step, for a start may come from another thread. A
+     * start that is on its way already stands: Android then keeps the service.
+     */
+    private synchronized void turnOff() {
         end();
         stopForeground(STOP_FOREGROUND_REMOVE);
-        stopSelf();
+        stopSelf(start);
     }
 
     private synchronized void end() {
-        on = false;
         if (networks != null) {
             networks.close();
             networks = null;
         }
         if (program != null) {
+            // Not without a program: a service after this one may be on.
+            on = false;
             // The program stays when the screen has it too.
             program.send(Program.message("on", false), null);
             Program.leave(this);
