@@ -176,3 +176,9 @@ func (t *adapterStack) Close() error {
 
 // An adapterStack is what stands behind the adapter.
 var _ Stack = (*adapterStack)(nil)
+
+// NewStack makes what stands behind the adapter with the sockets that o
+// gives the stack, and none that is bound to a network card. It is for a
+// StackMaker of a system that keeps the sockets of tuntap out of the
+// adapter by itself, as Android does (package mobile).
+func NewStack(o forward.Options) Stack { return newAdapterStack(o) }

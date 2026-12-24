@@ -1,0 +1,144 @@
+//go:build !windows
+
+package mobile
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"sync"
+
+	"golang.org/x/sys/unix"
+)
+
+// The link between the app and the program: one connection over a Unix
+// socket, and one message of JSON in a line. The app starts the program,
+// connects, and reads the settings; it closes the connection to end the
+// program.
+//
+//	app      {"network": {...}}   the network that the phone uses now,
+//	                              and {} when it has none
+//	         {"blocks": true}     "Block connections without VPN" is on
+//	         {"on": true}         here is the adapter: its file descriptor
+//	                              comes with this line
+//	         {"on": false}        the user turned tuntap off
+//	program  {"settings": {...}}  what the adapter is made with, once
+//	         {"up": true}         the answer to "on", with "error" when the
+//	                              adapter did not come up
+type fromApp struct {
+	Network *Network `json:"network"`
+	Blocks  *bool    `json:"blocks"`
+	On      *bool    `json:"on"`
+
+	// adapter is the descriptor that came with "on": true, and none (-1)
+	// in every other message. The one who reads the message has it to
+	// close. It is no os.File: that one would change whether a read of it
+	// waits, which is one setting for all the copies of a descriptor.
+	adapter int
+}
+
+type toApp struct {
+	Settings *settings `json:"settings,omitempty"`
+	Up       *bool     `json:"up,omitempty"`
+	Error    string    `json:"error,omitempty"`
+}
+
+// none is no descriptor.
+const none = -1
+
+// maxLine is the longest message that is read.
+const maxLine = 64 << 10
+
+type link struct {
+	conn *net.UnixConn
+	// kept is what was read after the last line, and fds the descriptors
+	// that no message took yet. Only the reader has them.
+	kept []byte
+	fds  []int
+
+	writing sync.Mutex
+}
+
+// read waits for the next message of the app.
+func (l *link) read() (fromApp, error) {
+	for {
+		if end := bytes.IndexByte(l.kept, '\n'); end >= 0 {
+			m := fromApp{adapter: none}
+			err := json.Unmarshal(l.kept[:end], &m)
+			l.kept = l.kept[end+1:]
+			if err != nil {
+				return m, fmt.Errorf("a message of the app: %w", err)
+			}
+			if m.On != nil && *m.On {
+				if len(l.fds) == 0 {
+					return m, errors.New("the app sent no adapter with its message")
+				}
+				m.adapter = l.fds[0]
+				l.fds = l.fds[1:]
+			}
+			return m, nil
+		}
+		if len(l.kept) > maxLine {
+			return fromApp{}, errors.New("a message of the app is too long")
+		}
+		if err := l.more(); err != nil {
+			return fromApp{}, err
+		}
+	}
+}
+
+// more reads what the app sent next, with the descriptors in it.
+func (l *link) more() error {
+	b, oob := make([]byte, 4096), make([]byte, unix.CmsgSpace(4*4))
+	n, oobn, _, _, err := l.conn.ReadMsgUnix(b, oob)
+	if err != nil {
+		return err
+	}
+	l.kept = append(l.kept, b[:n]...)
+	controls, err := unix.ParseSocketControlMessage(oob[:oobn])
+	if err != nil {
+		return err
+	}
+	for _, control := range controls {
+		fds, err := unix.ParseUnixRights(&control)
+		if err != nil {
+			return err
+		}
+		for _, fd := range fds {
+			// No CX process is to get the adapter.
+			unix.CloseOnExec(fd)
+			l.fds = append(l.fds, fd)
+		}
+	}
+	return nil
+}
+
+func (l *link) write(m toApp) error {
+	line, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	l.writing.Lock()
+	defer l.writing.Unlock()
+	_, err = l.conn.Write(append(line, '\n'))
+	return err
+}
+
+// close ends the link, and with it the reading. Asked again, it does
+// nothing.
+func (l *link) close() error {
+	if err := l.conn.Close(); !errors.Is(err, net.ErrClosed) {
+		return err
+	}
+	return nil
+}
+
+// drop closes the descriptors that no message took. The reader has ended.
+func (l *link) drop() {
+	for _, fd := range l.fds {
+		_ = unix.Close(fd)
+	}
+	l.fds = nil
+}

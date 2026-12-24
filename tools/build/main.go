@@ -2,9 +2,10 @@
 // the playbook (section 4):
 //
 //	go run ./tools/build [-os windows] [-arch amd64]
+//	go run ./tools/build -os android -sdk <folder> -jdk <folder>
 //	go run ./tools/build -resources
 //
-// Without flags it builds for the machine it runs on. The build
+// The second makes the APK of Android (android.go). Without flags it builds for the machine it runs on. The build
 //
 //   - stops with a clear error if the installed Go is not the version
 //     that go.mod fixes (rule B1);
@@ -58,7 +59,8 @@ type target struct {
 }
 
 // targets are the targets of the playbook: Windows first, then macOS
-// and Linux. "386" is what Go calls x86. Android is built another way.
+// and Linux. "386" is what Go calls x86. Android is
+// built another way (android.go).
 // CX publishes no cx for windows/386, and none for Linux.
 // The last field says where the window runs, and so where tuntap is a
 // production build.
@@ -98,7 +100,7 @@ func run(args []string) error {
 		}
 		return resources(root)
 	}
-	t, err := parseTarget(args)
+	t, sdk, err := parseArgs(args)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -142,6 +144,9 @@ func run(args []string) error {
 
 	out := filepath.Join(root, "out", t.osName+"_"+t.arch)
 	fmt.Println("building", t.osName+"/"+t.arch)
+	if t.osName == "android" {
+		return buildAPK(goBin, root, out, sdk)
+	}
 	if err := build(goBin, root, t, out); err != nil {
 		return err
 	}
@@ -164,21 +169,36 @@ func run(args []string) error {
 
 // parseTarget reads the flags and returns the target they name.
 func parseTarget(args []string) (target, error) {
+	t, _, err := parseArgs(args)
+	return t, err
+}
+
+// parseArgs reads the flags: the target, and what the build of Android
+// needs besides (android.go).
+func parseArgs(args []string) (target, androidSDK, error) {
 	flags := flag.NewFlagSet("build", flag.ContinueOnError)
-	osName := flags.String("os", runtime.GOOS, "operating system: windows, darwin or linux")
-	arch := flags.String("arch", runtime.GOARCH, "architecture: amd64 or arm64; 386 for windows only")
+	osName := flags.String("os", runtime.GOOS, "operating system: windows, darwin, linux or android")
+	arch := flags.String("arch", "", "architecture: amd64 or arm64; 386 for windows only; "+
+		"arm64 for android only (default: the one of this machine)")
+	sdk := androidFlags(flags)
 	if err := flags.Parse(args); err != nil {
-		return target{}, err
+		return target{}, *sdk, err
 	}
 	if flags.NArg() > 0 {
-		return target{}, fmt.Errorf("unexpected argument %q", flags.Arg(0))
+		return target{}, *sdk, fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	if *osName == "android" && (*arch == "" || *arch == "arm64") {
+		return target{osName: "android", arch: "arm64"}, *sdk, nil
+	}
+	if *arch == "" {
+		*arch = runtime.GOARCH
 	}
 	for _, t := range targets {
 		if t.osName == *osName && t.arch == *arch {
-			return t, nil
+			return t, *sdk, nil
 		}
 	}
-	return target{}, fmt.Errorf("%s/%s is not a target of this project. The targets are in tools/build/main.go", *osName, *arch)
+	return target{}, *sdk, fmt.Errorf("%s/%s is not a target of this project. The targets are in tools/build/main.go", *osName, *arch)
 }
 
 // build compiles tuntap into out, with the environment of rule B3 and

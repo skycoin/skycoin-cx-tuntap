@@ -1,4 +1,4 @@
-package com.skycoin.tuntap.trial;
+package com.skycoin.tuntap;
 
 import android.app.Activity;
 import android.content.Intent;
@@ -6,16 +6,21 @@ import android.net.VpnService;
 import android.os.Bundle;
 
 /**
- * Asks Android's question (may this app make a VPN connection) and passes
- * the order of adb on to the service: "do" is start, stop or kill.
+ * Asks Android's question before the first start (may this app make a VPN
+ * connection), and starts the service. It shows nothing yet.
  */
-public final class TrialActivity extends Activity {
+public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        if ("off".equals(getIntent().getStringExtra("do"))) {
+            startService(new Intent(this, TuntapService.class).setAction(TuntapService.OFF));
+            finish();
+            return;
+        }
         Intent question = VpnService.prepare(this);
         if (question == null) {
-            pass();
+            turnOn();
         } else if (saved == null) {
             startActivityForResult(question, 1);
         }
@@ -24,16 +29,14 @@ public final class TrialActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         if (result == RESULT_OK) {
-            pass();
+            turnOn();
         } else {
             finish();
         }
     }
 
-    private void pass() {
-        String order = getIntent().getStringExtra("do");
-        startForegroundService(new Intent(this, TrialService.class)
-                .setAction(order == null ? "start" : order));
+    private void turnOn() {
+        startForegroundService(new Intent(this, TuntapService.class).setAction(TuntapService.ON));
         finish();
     }
 }

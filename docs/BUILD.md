@@ -19,7 +19,8 @@ on. For a first walk on one machine, read
   "Download ZIP"), unpacked, or as a clone. Git is not needed for the
   ZIP: nothing in the build asks Git for anything.
 
-Nothing else, and no internet connection. There is no make and no shell
+Nothing else, and no internet connection; the app of Android needs two
+things more (below). There is no make and no shell
 script. The Go dependencies are in `vendor/`. The files from others are
 in `third_party/`. Server, CLI and GUI have no cgo, so no C compiler is
 needed.
@@ -117,6 +118,38 @@ Change the manifest or the drawing of the sign, run that, and commit the
 files with the change. A build stops when the files are not what the
 tool makes, and `tools/build` has a test for it.
 
+### The app of Android
+
+    go run ./tools/build -os android -sdk <Android SDK> -jdk <JDK>
+
+This makes `out/android_arm64/tuntap.apk`, for Android 10 or newer on
+ARM64. Besides Go it needs two things that cannot be in the repository. They
+are installed once, and the build itself downloads nothing:
+
+- **The Android SDK**, with the build-tools `36.0.0` and the platform
+  `android-36`. Its folder can be in `ANDROID_HOME` instead of `-sdk`.
+- **A JDK**, 17 or newer; 25 is the one that was used. The one in Android
+  Studio will do (on macOS `Android Studio.app/Contents/jbr/Contents/Home`).
+  Its folder can be in `JAVA_HOME` instead of `-jdk`.
+
+There is no Gradle, no NDK and no library from outside.
+
+| Flag     | Meaning                                                        |
+|----------|----------------------------------------------------------------|
+| `-key`   | The keystore that signs the APK. Its password is taken from `TUNTAP_KEY_PASSWORD`. Without the flag, a key for tests is made in `out/android_arm64/`. |
+| `-debug` | An app that `adb shell run-as com.skycoin.tuntap` can look into. |
+
+Android updates an installed app only with one that has the same key. The
+key of a release stays out of the repository.
+
+The app has no screen yet. It is turned on and off over adb:
+
+    adb install -r out/android_arm64/tuntap.apk
+    adb shell am start -n com.skycoin.tuntap/.MainActivity
+    adb shell am start -n com.skycoin.tuntap/.MainActivity --es do off
+
+With empty lists everything is blocked, as on the other systems.
+
 ## Build environment
 
 Every build runs with these variables (rule B3, and `GOWORK`):
@@ -167,14 +200,16 @@ runs these checks, in this order, and stops at the first that fails:
    `production`, and for `darwin/amd64` with `production,purego`. The
    file that says what a production build is has that tag, and nothing
    else compiles it. And once for `windows/386`, where `tuntap` is built
-   without the window.
+   without the window. And for `android/arm64`, on the packages of the
+   program in the app.
 6. `go tool staticcheck ./...`. staticcheck is a tool in `go.mod` and
    comes from `vendor/`.
 7. `staticcheck ./...` with `GOOS` set, as in step 4. `go tool` cannot
    be used for this: with `GOOS` set it builds staticcheck for that
    system, where it cannot run. `tools/check` builds it once for this
    system instead, out of `vendor/`. Once more for macOS with the tags
-   `production,purego`, for the code of the window.
+   `production,purego`, for the code of the window, and once for
+   Android, on the packages of step 5.
 8. `go test ./...`. The tests of the system that runs the check: a
    Windows-only test runs only on Windows, and one of macOS only on
    macOS. The tests need no rights: what only root or an administrator

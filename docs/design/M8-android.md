@@ -2,7 +2,9 @@
 
 - Date: 2026-12-23. Author: the M8 maintainer.
 - Status: accepted by the owner on 2026-12-23, with the four decisions of
-  section 7. No code of M8 is written yet.
+  section 7. The way of section 2 was tried on a phone on 2026-12-24 and
+  holds (section 6). The Go program and the service of the app are written;
+  the screens and CX are not.
 - The text of M8 in the playbook was from before M-Fixing: it had a hub,
   peers and a private key. None of them is there any more. This note says
   what M8 is now, and the playbook was written anew after it.
@@ -29,12 +31,21 @@ starts it as a process of its own.
 - The app keeps the descriptor open. When the program dies, the traffic
   stays captured and goes nowhere, and the app starts the program again.
 - The program's own sockets must not come back into the adapter: the app
-  leaves itself out of the capture (`addDisallowedApplication`). If that
-  fails under "Block connections without VPN", each socket is given to
-  `VpnService.protect`.
+  leaves itself out of the capture (`addDisallowedApplication`). This holds
+  under "Block connections without VPN" too, so `VpnService.protect` is not
+  needed.
 - Android does not let an app list the network cards. The app tells the
   program the addresses, the networks and every change of Wi-Fi and mobile
-  data.
+  data. It asks Android for the best network that is not a VPN: the default
+  network was the adapter itself on Android 17.
+- **Names:** the phone asks two fixed addresses, 192.0.2.53 and 192.0.2.54,
+  and the program asks the servers of the network of the moment. So a change
+  of the network needs no new adapter. The lists and the program that
+  decides see the fixed addresses.
+- **Pings:** an app may not open a raw socket. The program uses the ping
+  sockets that Android gives every app, one for each ping.
+- **Kill switch:** the program follows the setting of Android, and has none
+  of its own.
 
 ## 3. The app
 
@@ -89,11 +100,27 @@ cgo from the source of the version we use (`v0.9.0-alpha2`), ran there too:
 `hello.cx`, and `decide.cx`, which answered three questions rightly. All of
 it was started from a shell and not from an app.
 
-First in M8, on a phone, before any screen: a small app that starts the
-program, hands over the adapter and opens a page, also with "Block
-connections without VPN" on, after a change from Wi-Fi to mobile data, and
-after an hour in the background. Android may end the child process of an
-app. If this fails, the way back is the library with cgo and the NDK.
+Tried on 2026-12-24, with a small app, on a phone with Android 16 and on an
+emulator with Android 17:
+
+| What | Result |
+|---|---|
+| The app starts the program and hands over the adapter; a page opens | works |
+| The same with "Block connections without VPN" | works |
+| Wi-Fi to mobile data and back, also with that setting on | works |
+| The program is killed | the traffic stays in the adapter; a new program after about 1 s |
+| The whole app is killed, with that setting on | nothing leaves the phone; back after about 2 s |
+| An hour in the background, the phone in use | the same program all along |
+| An hour asleep in deep doze, on the emulator, with that setting on | the same program all along |
+| 23 minutes asleep in deep doze, on the phone, on its cable | the same program all along |
+
+The emulator froze once as a whole in an hour of sleep, for a reason that is
+not known; it did not in the next one. Not tried: Android 10, and a long
+sleep of the phone without its cable.
+
+The program with the engine, the lists, the names and the pings ran on the
+same phone that day: an empty list blocks everything, a rule opens or closes
+what it names, and all of it holds after each change of the network.
 
 ## 7. Decided
 
