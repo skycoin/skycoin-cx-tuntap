@@ -145,7 +145,7 @@ func run(args []string) error {
 	out := filepath.Join(root, "out", t.osName+"_"+t.arch)
 	fmt.Println("building", t.osName+"/"+t.arch)
 	if t.osName == "android" {
-		return buildAPK(goBin, root, out, sdk)
+		return buildAPK(goBin, root, out, sdk, entries)
 	}
 	if err := build(goBin, root, t, out); err != nil {
 		return err

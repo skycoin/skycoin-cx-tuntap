@@ -3,8 +3,8 @@
 - Date: 2026-12-23. Author: the M8 maintainer.
 - Status: accepted by the owner on 2026-12-23, with the four decisions of
   section 7. The way of section 2 was tried on a phone on 2026-12-24 and
-  holds (section 6). The Go program and the service of the app are written;
-  the screens and CX are not.
+  holds (section 6). The Go program, the service of the app and CX are
+  written; the screens are not.
 - The text of M8 in the playbook was from before M-Fixing: it had a hub,
   peers and a private key. None of them is there any more. This note says
   what M8 is now, and the playbook was written anew after it.
@@ -66,6 +66,16 @@ starts it as a process of its own.
 - **CX:** `cx` is a second program in the APK, started by tuntap as on the
   desktop. M8 has the example programs that come with the app, and one of
   them can be chosen to decide. Adding a program of one's own comes later.
+  They are in the Go program, which writes them into the app's private
+  folder at each of its starts, in the place of what was there.
+- **Which programs:** `decide.cx`, `forward.cx`, `events.cx` and `hello.cx`.
+  `forward.cx` needs an address, so it is started from the screens, where
+  one can be given. `process.cx`, which was drawn too, is not in the app: it
+  is the end of a connection itself, on a port of the phone, and tuntap
+  gives it one only after it saw that the port is the program's own. Android
+  does not let an app see whose a port is.
+- **When tuntap dies,** Android ends the CX program with it. A CX program
+  that uses more memory than it may (256 MiB) is ended.
 - **At the first start** `decide.cx` is chosen already. With empty lists and
   no program that decides, everything is dropped, and "Turn on" would take
   the internet away. `decide.cx` lets pings, names (port 53) and web pages
@@ -121,6 +131,22 @@ sleep of the phone without its cable.
 The program with the engine, the lists, the names and the pings ran on the
 same phone that day: an empty list blocks everything, a rule opens or closes
 what it names, and all of it holds after each change of the network.
+
+CX ran there too, from the first start and with empty lists:
+
+| What | Result |
+|---|---|
+| Pages, names and pings | `decide.cx` lets them through |
+| Ports 8080 and 853 | refused at once, by `decide.cx` |
+| A rule of the deny list | stands over `decide.cx` |
+| `cx` is killed | what is new is refused; it decides again after about 1.5 s |
+| tuntap is killed | its `cx` ends too; both are back after about 1.3 s |
+| The whole app is killed, with "Block connections without VPN" on | nothing leaves; pages again after about 1.7 s |
+| `forward.cx` in the place of `decide.cx` | the connection goes to the other address |
+| What a question costs | about 3 ms for each new connection |
+
+`decide.cx` blocks port 5228 as well, which the push messages of Google try
+first. They can use port 443 in its place; whether they do was not tried.
 
 ## 7. Decided
 

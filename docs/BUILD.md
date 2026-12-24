@@ -142,6 +142,11 @@ There is no Gradle, no NDK and no library from outside.
 Android updates an installed app only with one that has the same key. The
 key of a release stays out of the repository.
 
+The APK has two programs, under the names of libraries, for Android unpacks
+nothing else: tuntap (`libtuntap.so`) and cx (`libcx.so`, from
+`third_party/`). The CX programs that it brings are named in
+`mobile/programs.go`.
+
 The app has no screen yet. It is turned on and off over adb:
 
     adb install -r out/android_arm64/tuntap.apk
@@ -2065,8 +2070,8 @@ check its SHA-256 against wintun.net, add the files and their lines in
 ### CX
 
 `third_party/cx/v0.9.0-alpha2/` holds `cx.exe` for Windows `amd64` and
-`arm64`, `cx` for macOS `amd64` and `arm64` (M7), and its
-`LICENSE.txt`. The CX repository
+`arm64`, `cx` for macOS `amd64` and `arm64` (M7), `cx` for Android
+(`android-arm64`, M8), and its `LICENSE.txt`. The CX repository
 (`https://github.com/skycoin/skycoin-cx`) dropped `make build-core`;
 its core binary is built without cgo by `make build` (`netgo osusergo`).
 
@@ -2097,6 +2102,17 @@ the files: `go version -m cx` names the module
 1.27.4, `CGO_ENABLED=0` and `-trimpath`, as the build information of
 the two `cx.exe` does. To build them again as above, with `GOOS=darwin`
 and Go 1.27.4, is still to do.
+
+The `cx` of Android is in no release of CX, so it was built for this
+repository, on 2026-12-24, with Go 1.27.5, the version of our `go.mod`. In
+the clone from above:
+
+    GOOS=android GOARCH=arm64 CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=vendor \
+      go build -trimpath -ldflags="-s -X main.VERSION=0.9.0-alpha2" \
+      -tags="netgo osusergo" -o cx ./t11-cx-command-cx
+
+It gives the SHA-256 of `MANIFEST.txt`, in any folder. A new version of CX
+or of Go needs a new build, unless the CX project publishes one.
 
 The real-CX tests (`internal/svc`) and the CX-load benchmark
 (`internal/engine`) take the `cx` of `third_party/` for the system and

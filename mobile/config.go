@@ -9,7 +9,8 @@ import (
 
 // firstConfig is the config of a new installation on Android. All traffic
 // is captured from the first start, in both families, so that none of IPv6
-// goes around the adapter; and the names are asked at NamesAddresses.
+// goes around the adapter; the names are asked at NamesAddresses; and
+// decide.cx decides (firstInstances).
 func firstConfig() state.Config {
 	c := state.DefaultConfig()
 	c.SecondAddress = netip.MustParseAddr("fd74:756e:7461:70::2")
@@ -20,6 +21,7 @@ func firstConfig() state.Config {
 		netip.MustParsePrefix("fd74:756e:7461:70::/64"),
 	}
 	c.DNS = NamesAddresses
+	c.CX.Instances = firstInstances()
 	c.Up = false
 	return c
 }

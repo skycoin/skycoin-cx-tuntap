@@ -5,10 +5,14 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/forward"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/lock"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/netcfg"
@@ -45,6 +49,15 @@ func TestFirstConfig(t *testing.T) {
 	if c.Filter.Default != state.DefaultDeny {
 		t.Errorf("the default is %q", c.Filter.Default)
 	}
+	var decides []string
+	for _, i := range c.CX.Instances {
+		if i.Autostart && slices.Contains(i.Control, cxmgr.ControlDecide) {
+			decides = append(decides, i.File)
+		}
+	}
+	if !slices.Equal(decides, []string{"examples/decide.cx"}) {
+		t.Errorf("%v decide from the start, want decide.cx alone", decides)
+	}
 	s := settingsOf(c)
 	if want := prefixes("10.10.0.2/32", "fd74:756e:7461:70::2/128"); !slices.Equal(s.Addresses, want) {
 		t.Errorf("the addresses are %v, want %v", s.Addresses, want)
@@ -54,6 +67,36 @@ func TestFirstConfig(t *testing.T) {
 	}
 	if s.sameRoutes(netcfg.Config{Routes: prefixes(state.DefaultRoute)}) {
 		t.Error("an adapter without the capture is taken for the one that was made")
+	}
+}
+
+// The programs are there as they came, whatever was in the folder, and every
+// instance of the first config finds its own.
+func TestWritePrograms(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "cx-files")
+	for range 2 {
+		if err := writePrograms(dir); err != nil {
+			t.Fatal(err)
+		}
+		for _, i := range firstInstances() {
+			if _, err := os.Stat(filepath.Join(dir, i.File)); err != nil {
+				t.Errorf("the instance %s: %v", i.Name, err)
+			}
+		}
+		names, err := os.ReadDir(filepath.Join(dir, programsFolder))
+		if err != nil || len(names) != len(cxExamples) {
+			t.Errorf("the folder has %v, %v; want %v", names, err, cxExamples)
+		}
+		// What another put there, or in the place of a program, goes with
+		// the next start.
+		decide := filepath.Join(dir, programsFolder, "decide.cx")
+		if got, err := os.ReadFile(decide); err != nil || !strings.Contains(string(got), "func accept(") {
+			t.Errorf("decide.cx is %q, %v", got, err)
+		}
+		if err := errors.Join(os.Remove(decide), os.WriteFile(decide, []byte("other"), 0o600),
+			os.WriteFile(filepath.Join(dir, programsFolder, "other.cx"), nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

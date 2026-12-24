@@ -1,0 +1,72 @@
+TUNTAP: WHERE WE ARE
+Last change: 2026-12-24, after step 3 (CX)
+
+The milestone in work is M8 (Android). The plan is in
+docs/design/M8-android.md, and the list of all milestones in
+docs/steps.txt. M0 to M7 and M-Fixing are closed.
+
+
+THE STEPS OF M8
+
+  [x] 1  A small app that shows on a phone that the way works.
+  [x] 2  The Go program for Android, the app without a screen, and
+         the APK from "go run ./tools/build -os android".
+  [x] 3  CX: cx for Android in the app, and decide.cx decides from the
+         first start.
+  [ ] 4  The screens: on and off, Lists, Traffic with the app that made
+         each connection, Programs, and the way to the kill switch of
+         Android.                                          <- this is next
+  [ ] 5  The last checks: the "Done when" list of M8 on a phone and on
+         the emulator, and the open points below.
+  [ ] R8 Tech and code review. It can start when step 5 is done.
+  [ ] S8 Security review (full). After R8.
+
+M8 is closed when R8 and S8 have both passed.
+
+
+WHAT WORKS NOW (on a phone with Android 16)
+
+  - The app captures the traffic of the phone, and it ends in tuntap.
+  - decide.cx decides from the first start: pages, names and pings pass,
+    and every other port is refused. The deny list stands over it.
+  - With no program that decides, empty lists block everything; a rule
+    opens or closes what it names.
+  - Names and pings work, also after a change of Wi-Fi and mobile data.
+  - When tuntap is killed, the traffic is held, its cx ends with it, and
+    both run again after about 1.3 seconds. When cx alone is killed, new
+    connections are refused for about 1.5 seconds.
+  - With "Block connections without VPN" on, nothing goes around tuntap
+    when the whole app is killed. Pages open again after about 1.7
+    seconds.
+  - A CX program that uses more memory than it may is ended.
+
+
+WHAT DOES NOT WORK YET
+
+  - There is no screen. The app is turned on and off from a computer.
+  - forward.cx is in the app, but needs an address, which only a screen can
+    ask for.
+
+
+TO DECIDE
+
+  - process.cx is in the drawing of the screens and not in the app: Android
+    does not let tuntap see whose a port of the phone is, so it cannot work
+    safely. Leave it out of the screens?
+  - decide.cx blocks port 5228, which the push messages of Google try
+    first. They can use 443 too; whether they do was not tried. Allow 5228
+    as well?
+
+
+OPEN POINTS
+
+  - The processor time under load: about 0.4 seconds for each MB.
+  - Which app made a connection is not shown yet.
+  - Not tried: Android 10, a long sleep off the cable, a full hour with
+    the real app, a build of the APK with the network switched off.
+
+
+WHERE THE WORK IS
+
+  Steps 1 and 2 are committed on the branch of this task, and are not on
+  m8-android yet. Step 3 is not committed.

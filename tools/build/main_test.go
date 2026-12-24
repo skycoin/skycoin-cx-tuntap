@@ -137,7 +137,7 @@ func TestEveryCXFolderIsThere(t *testing.T) {
 	if !listed(entries, base+"LICENSE.txt") {
 		t.Errorf("%sLICENSE.txt is not in MANIFEST.txt", base)
 	}
-	for _, tg := range targets {
+	for _, tg := range append(slices.Clone(targets), target{osName: "android", arch: "arm64", cx: androidCX}) {
 		if tg.cx == "" {
 			continue
 		}

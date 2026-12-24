@@ -18,7 +18,7 @@ import (
 )
 
 // The build of the app of Android (docs/design/M8-android.md, section 5):
-// the Go program, the few classes around it, and the APK of both. It calls
+// the Go program, cx, the few classes around them, and the APK of all. It calls
 // the tools of the Android SDK and of a JDK itself. There is no Gradle and
 // no library from outside, so nothing is downloaded.
 
@@ -29,6 +29,9 @@ const (
 	androidMin      = "29"         // Android 10
 	// javaRelease is the version of Java that the classes are written in.
 	javaRelease = "17"
+	// androidCX is the folder of the cx program for Android in
+	// third_party/cx: CX is built for it by us (MANIFEST.txt).
+	androidCX = "android-arm64"
 )
 
 // androidSDK is what the build of Android is given.
@@ -100,7 +103,7 @@ func (a androidSDK) check() error {
 }
 
 // buildAPK makes out/android_arm64/tuntap.apk.
-func buildAPK(goBin, root, out string, a androidSDK) error {
+func buildAPK(goBin, root, out string, a androidSDK, entries []manifestEntry) error {
 	if err := a.check(); err != nil {
 		return err
 	}
@@ -120,6 +123,11 @@ func buildAPK(goBin, root, out string, a androidSDK) error {
 	if err := gobuild.Run(goBin, root,
 		[]string{"build", "-trimpath", "-o", program, "./cmd/tuntap-android"},
 		"GOOS=android", "GOARCH=arm64"); err != nil {
+		return err
+	}
+
+	// cx and its licence, checked against MANIFEST.txt.
+	if err := copyCX(root, entries, androidCX, "android", work); err != nil {
 		return err
 	}
 
@@ -160,7 +168,10 @@ func buildAPK(goBin, root, out string, a androidSDK) error {
 	joined, aligned := filepath.Join(work, "joined.apk"), filepath.Join(work, "aligned.apk")
 	if err := joinAPK(linked, joined, []apkFile{
 		{"classes.dex", filepath.Join(work, "classes.dex")},
+		// Android unpacks a program only when it has the name of a library.
 		{"lib/arm64-v8a/libtuntap.so", program},
+		{"lib/arm64-v8a/libcx.so", filepath.Join(work, "cx")},
+		{"assets/LICENSE-cx.txt", filepath.Join(work, "LICENSE-cx.txt")},
 	}); err != nil {
 		return err
 	}

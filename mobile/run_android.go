@@ -57,6 +57,10 @@ func Run(dir string, stdout io.Writer) (err error) {
 	log.SetOutput(logger.Writer())
 	logger.Printf("the program %s starts", version.Version)
 
+	programs := filepath.Join(dir, cxPrograms)
+	if err := writePrograms(programs); err != nil {
+		return err
+	}
 	cfg, err := prepare(store)
 	if err != nil {
 		return err
@@ -79,7 +83,7 @@ func Run(dir string, stdout io.Writer) (err error) {
 			return engine.NewStack(o), nil
 		},
 		CX: engine.CXOptions{Program: filepath.Join(filepath.Dir(exe), cxProgram),
-			Programs: filepath.Join(dir, cxPrograms), System: svc.CXProcesses{}},
+			Programs: programs, System: svc.CXProcesses{}},
 	})
 	if err != nil {
 		return err
