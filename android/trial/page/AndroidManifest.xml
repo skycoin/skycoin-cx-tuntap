@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Opens a page for the small app of M8, as any other app of the phone
+     does: tuntap itself is outside of the capture, so its own page would
+     show nothing. Only adb can start it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.skycoin.tuntap.trialpage"
+    android:versionCode="1"
+    android:versionName="trial">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <application android:label="tuntap trial page" android:allowBackup="false"
+        android:icon="@android:drawable/ic_menu_view">
+        <activity
+            android:name=".PageActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:permission="android.permission.DUMP"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+    </application>
+</manifest>
