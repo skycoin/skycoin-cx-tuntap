@@ -216,7 +216,7 @@ func staticcheckFor(goBin, root string, systems []string) error {
 // not in that program, and are not made for Android.
 var androidPackages = []string{"./cmd/tuntap-android/", "./mobile/", "./internal/state/",
 	"./internal/engine/", "./internal/filter/", "./internal/forward/", "./internal/svc/",
-	"./internal/tun/"}
+	"./internal/tun/", "./internal/pagedata/"}
 
 // staticcheckAndroid runs staticcheck on them.
 func staticcheckAndroid(goBin, root string) error {

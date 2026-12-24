@@ -17,6 +17,7 @@ import (
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/ipc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/pagedata"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/sign"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/version"
 )
@@ -562,13 +563,13 @@ func TestTheBridgeKeepsWhatThePageAsksSmall(t *testing.T) {
 	}
 
 	// The logs: as many as the limit are read, each from the service.
-	many := make([]string, maxWatchedLogs+1)
+	many := make([]string, pagedata.MaxWatchedLogs+1)
 	for n := range many {
 		many[n] = fmt.Sprintf("worker%d", n)
 	}
-	w := ask(t, b, "watch", list(many[:maxWatchedLogs]...))
-	if len(w.Logs) != maxWatchedLogs || !service.asked("GET /v1/cx/worker0/logs?lines=1000") {
-		t.Errorf("%d logs were asked for and %d came: %q", maxWatchedLogs, len(w.Logs), service.got)
+	w := ask(t, b, "watch", list(many[:pagedata.MaxWatchedLogs]...))
+	if len(w.Logs) != pagedata.MaxWatchedLogs || !service.asked("GET /v1/cx/worker0/logs?lines=1000") {
+		t.Errorf("%d logs were asked for and %d came: %q", pagedata.MaxWatchedLogs, len(w.Logs), service.got)
 	}
 	// One more, and none is read; the page keeps what it looked at.
 	before := asked()
@@ -589,9 +590,9 @@ func TestTheBridgeKeepsWhatThePageAsksSmall(t *testing.T) {
 	if asked() != before {
 		t.Errorf("the service was asked %d times by watches that are refused", asked()-before)
 	}
-	if w := ask(t, b, "snapshot", "{}"); len(w.Logs) != maxWatchedLogs {
+	if w := ask(t, b, "snapshot", "{}"); len(w.Logs) != pagedata.MaxWatchedLogs {
 		t.Errorf("after the refused watches the page looks at %d logs, want the %d of before",
-			len(w.Logs), maxWatchedLogs)
+			len(w.Logs), pagedata.MaxWatchedLogs)
 	}
 	call(t, b, "watch", `{"conns": false, "logs": []}`)
 
@@ -720,11 +721,6 @@ func TestTheWorldHasTheTimesOfTheServiceAsThePageReadsThem(t *testing.T) {
 	if !slices.Equal(w.Folder, []string{"ticker.cx", "worker.cx"}) ||
 		!slices.Equal(w.Logs["worker"], []string{"worker 0.3.1: mode fast", "job 1 done"}) {
 		t.Errorf("the folder of the world is %q and the logs are %q", w.Folder, w.Logs)
-	}
-	for _, none := range []string{"", "yesterday", "2026-13-40T99:00:00Z"} {
-		if millis(none) != 0 {
-			t.Errorf("millis(%q) is %d, want 0", none, millis(none))
-		}
 	}
 }
 

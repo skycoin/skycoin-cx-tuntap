@@ -19,24 +19,47 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- The apps whose names the list of the connections can show: those that
+         the user can open, and the services of Google, which make many
+         connections of their own. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <package android:name="com.google.android.gms" />
+    </queries>
+
     <!-- extractNativeLibs: Android runs a program only from the folder of
          the installed libraries, so it must be a file there.
          config.json goes into no backup, and to no other phone. -->
     <application
         android:label="@string/app"
-        android:icon="@android:drawable/ic_lock_lock"
+        android:icon="@drawable/launcher"
+        android:theme="@style/App"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/no_backup"
+        android:enableOnBackInvokedCallback="true"
         android:extractNativeLibs="true">
 
-        <!-- There is no screen yet. Until there is one, this asks the
-             question of Android and passes on what adb says; DUMP is a
-             permission that the shell of adb has, and no other app. -->
+        <!-- The page is of the app alone: the web view tells nobody how it
+             is used, and asks nobody whether an address is safe. -->
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
+        <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="false" />
+
+        <!-- configChanges: the page is not loaded anew when the phone is
+             turned, or goes dark. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:permission="android.permission.DUMP"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|fontScale|keyboard|keyboardHidden|navigation|locale|layoutDirection"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
 
         <service
             android:name=".TuntapService"

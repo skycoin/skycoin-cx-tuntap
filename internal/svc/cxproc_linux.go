@@ -46,6 +46,13 @@ func (CXProcesses) Start(run cxmgr.Run) (cxmgr.Tree, error) {
 	return lookAfter(cmd, output, run.Memory, ""), nil
 }
 
+// listGroupEvery is at how many looks at the memory of a CX process its group
+// is listed anew (cxProcess.limit). The list costs a look at every process of
+// the system: once a second, that was more than all else that tuntap did on
+// an idle phone. So what the process itself starts may use more than it may
+// for that many seconds.
+const listGroupEvery = 10
+
 // groupPIDs is every process in the group pgid that /proc shows. Android
 // shows an app its own processes alone, and those are all that can be in
 // the group.

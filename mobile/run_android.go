@@ -73,6 +73,7 @@ func Run(dir string, stdout io.Writer) (err error) {
 		dev      = &adapter{made: settingsOf(cfg), fd: none}
 		networks = &Networks{}
 		locks    = &Lock{}
+		names    = newApps()
 	)
 	eng, err := engine.New(engine.Options{
 		Store: store, Open: dev.open, Network: dev, Lock: locks, Logger: logger,
@@ -80,6 +81,7 @@ func Run(dir string, stdout io.Writer) (err error) {
 			networks.Fill(&o)
 			networks.Sockets(&o)
 			o.ListenEcho = listenEcho
+			names.watch(&o)
 			return engine.NewStack(o), nil
 		},
 		CX: engine.CXOptions{Program: filepath.Join(filepath.Dir(exe), cxProgram),
@@ -99,6 +101,12 @@ func Run(dir string, stdout io.Writer) (err error) {
 	}
 	p := &program{eng: eng, dev: dev, networks: networks, locks: locks, log: logger,
 		link: &link{conn: conn}}
+	client := api.NewClient(func(ctx context.Context) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", filepath.Join(dir, apiSocket))
+	})
+	defer client.Close()
+	p.page = &page{client: client, cx: eng, apps: names, decided: p.sayDecides}
 	return p.run(local)
 }
 
@@ -151,6 +159,7 @@ type program struct {
 	locks    *Lock
 	log      *log.Logger
 	link     *link
+	page     *page
 }
 
 // run serves the API and does what the app says until one of them ends.
@@ -186,6 +195,18 @@ func (p *program) run(local net.Listener) error {
 			}
 		}
 	}()
+	working.Add(1)
+	go func() {
+		defer working.Done()
+		for {
+			select {
+			case w := <-p.page.apps.questions:
+				p.say(ctx, toApp{Who: &w})
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
 	err := p.link.write(toApp{Settings: &p.dev.made})
 	for err == nil {
 		var m fromApp
@@ -194,6 +215,16 @@ func (p *program) run(local net.Listener) error {
 		}
 		if m.Network != nil {
 			p.networks.Set(*m.Network)
+		}
+		if m.App != nil {
+			p.page.apps.answered(*m.App)
+		}
+		if m.Call != nil {
+			working.Add(1)
+			go func() {
+				defer working.Done()
+				p.say(ctx, toApp{Answer: &answer{ID: m.Call.ID, Body: p.page.answer(ctx, *m.Call)}})
+			}()
 		}
 		if m.Blocks != nil || m.On != nil {
 			orders <- m
@@ -237,12 +268,24 @@ func (p *program) turn(ctx context.Context, m fromApp) {
 	if *m.On {
 		err = p.eng.Up(ctx)
 	}
-	answer := toApp{Up: new(bool)}
-	*answer.Up = p.up()
+	up, decides := p.up(), decidedBy(p.eng.CXList())
+	done := toApp{Up: &up, Decides: &decides}
 	if err != nil {
-		answer.Error = err.Error()
+		done.Error = err.Error()
 	}
-	if err := p.link.write(answer); err != nil && ctx.Err() == nil {
+	p.say(ctx, done)
+}
+
+// sayDecides tells the app who decides now, for its notification.
+func (p *program) sayDecides() {
+	decides := decidedBy(p.eng.CXList())
+	p.say(context.Background(), toApp{Decides: &decides})
+}
+
+// say tells the app something. That it went away meanwhile is no fault.
+func (p *program) say(ctx context.Context, m toApp) {
+	err := p.link.write(m)
+	if err != nil && ctx.Err() == nil && !errors.Is(err, net.ErrClosed) {
 		p.log.Printf("telling the app: %v", err)
 	}
 }

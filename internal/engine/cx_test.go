@@ -741,6 +741,41 @@ func TestCXRemoveKeepsTheInstanceWhenTheManagerRefusesIt(t *testing.T) {
 	}
 }
 
+func TestCXReplaceChangesTheFileAndTheManager(t *testing.T) {
+	cx, system := newCXSystem(t, "a.cx")
+	te := newTestEngineCX(t, downConfig(), cx)
+	if _, err := te.e.CXAdd(context.Background(), api.CXConfig{Name: "worker", File: "a.cx"}); err != nil {
+		t.Fatal(err)
+	}
+	other := api.CXConfig{Name: "worker", File: "a.cx", Args: []string{"10.0.0.1", "80"},
+		Autostart: true}
+
+	if _, err := te.e.CXStart("worker"); err != nil {
+		t.Fatal(err)
+	}
+	theError(t, te.e.CXReplace(other), http.StatusConflict)
+	if got := te.store.cfg.CX.Instances[0]; got.Autostart || len(got.Args) != 0 {
+		t.Errorf("config.json has %+v after a refused replace, want what it had", got)
+	}
+	if _, err := te.e.CXStop("worker"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := te.e.CXReplace(other); err != nil {
+		t.Fatal(err)
+	}
+	if got := te.store.cfg.CX.Instances[0]; !got.Autostart || !slices.Equal(got.Args, other.Args) {
+		t.Errorf("config.json has %+v", got)
+	}
+	if _, err := te.e.CXStart("worker"); err != nil {
+		t.Fatal(err)
+	}
+	if args := system.runs[1].Args; !slices.Equal(args[len(args)-2:], []string{"++10.0.0.1", "++80"}) {
+		t.Errorf("the process is started as %q", args)
+	}
+	theError(t, te.e.CXReplace(api.CXConfig{Name: "nobody", File: "a.cx"}), http.StatusNotFound)
+}
+
 func TestCXRunStartsAProgramOnceAndSavesNothing(t *testing.T) {
 	cx, system := newCXSystem(t, "a.cx", "saved.cx")
 	te := newTestEngineCX(t, downConfig(), cx)

@@ -239,6 +239,10 @@ func allPIDs() ([]uint32, error) {
 	return listPIDs(procAllProcs, 0)
 }
 
+// listGroupEvery is at how many looks at the memory of a CX process its group
+// is listed anew (cxProcess.limit). The kernel gives one group for little.
+const listGroupEvery = 1
+
 // groupPIDs is every process in the group pgid, as the kernel lists it.
 func groupPIDs(pgid int) ([]uint32, error) {
 	return listPIDs(procPGRPOnly, uintptr(pgid))

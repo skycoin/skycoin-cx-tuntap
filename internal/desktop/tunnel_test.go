@@ -1,26 +1,6 @@
 package desktop
 
-import (
-	"testing"
-
-	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
-)
-
-// Full-tunnel mode in the world of the page (M6).
-
-func TestTheWorldSaysFullTunnel(t *testing.T) {
-	got := statusOf(api.Status{Capture: true, KillSwitch: true, Lock: true,
-		DNS: []string{"1.1.1.1", "8.8.8.8"}})
-	if !got.Capture || !got.KillSwitch || !got.Lock || got.LockError != "" ||
-		len(got.DNS) != 2 || got.DNS[1] != "8.8.8.8" {
-		t.Errorf("the world is %+v; want the capture, the kill switch, the lock and the servers", got)
-	}
-	got = statusOf(api.Status{LockError: "the network lock is not on: no"})
-	if got.Capture || got.Lock || got.LockError != "the network lock is not on: no" ||
-		got.DNS == nil || len(got.DNS) != 0 {
-		t.Errorf("the world is %+v; want no capture, the error of the lock, and an empty list of servers", got)
-	}
-}
+import "testing"
 
 func TestTurningTheKillSwitchGivesTheWorldBack(t *testing.T) {
 	for _, c := range []struct {

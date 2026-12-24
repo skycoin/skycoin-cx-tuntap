@@ -147,13 +147,18 @@ nothing else: tuntap (`libtuntap.so`) and cx (`libcx.so`, from
 `third_party/`). The CX programs that it brings are named in
 `mobile/programs.go`.
 
-The app has no screen yet. It is turned on and off over adb:
+The screens are a page in a web view: the page of the window of the desktop
+(`internal/desktop/assets`), and what a phone needs besides
+(`android/page`). The build copies the files as they are. The page needs the
+"Android System WebView" in version 89 or newer. That is a part of Android
+which the store updates; on an older one the app says so.
+
+To install the app from a computer:
 
     adb install -r out/android_arm64/tuntap.apk
-    adb shell am start -n com.skycoin.tuntap/.MainActivity
-    adb shell am start -n com.skycoin.tuntap/.MainActivity --es do off
 
-With empty lists everything is blocked, as on the other systems.
+With `-debug`, the page can be looked into from Chrome on a computer
+(`chrome://inspect`).
 
 ## Build environment
 
@@ -1107,8 +1112,9 @@ default too. The deny list is asked first, and stands over every
 answer. `tuntap conns` says who decided, and where a forwarded or processed
 connection went.
 
-The example `examples/decide.cx` decides by the port: a ping, a name
-and the ports 80 and 443 are accepted, everything else is blocked.
+The example `examples/decide.cx` decides by the port: a ping, a name, the
+ports 80 and 443, and TCP port 5228 (the push messages of Google, on a phone
+with Android) are accepted, everything else is blocked.
 
     tuntap cx add -control decide decide-by-port examples/decide.cx
     tuntap cx start decide-by-port

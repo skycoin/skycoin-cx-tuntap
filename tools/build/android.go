@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -33,6 +34,18 @@ const (
 	// third_party/cx: CX is built for it by us (MANIFEST.txt).
 	androidCX = "android-arm64"
 )
+
+// pageFiles are the files of the page that the app shows: the page of the
+// window of the desktop, and what a phone needs besides
+// (android/java/com/skycoin/tuntap/Page.java serves them by these names).
+var pageFiles = []string{
+	"internal/desktop/assets/app.css",
+	"internal/desktop/assets/app.js",
+	"internal/desktop/assets/main.js",
+	"android/page/android.css",
+	"android/page/android.js",
+	"android/page/index.html",
+}
 
 // androidSDK is what the build of Android is given.
 type androidSDK struct {
@@ -165,14 +178,19 @@ func buildAPK(goBin, root, out string, a androidSDK, entries []manifestEntry) er
 		return err
 	}
 
-	joined, aligned := filepath.Join(work, "joined.apk"), filepath.Join(work, "aligned.apk")
-	if err := joinAPK(linked, joined, []apkFile{
+	files := []apkFile{
 		{"classes.dex", filepath.Join(work, "classes.dex")},
 		// Android unpacks a program only when it has the name of a library.
 		{"lib/arm64-v8a/libtuntap.so", program},
 		{"lib/arm64-v8a/libcx.so", filepath.Join(work, "cx")},
 		{"assets/LICENSE-cx.txt", filepath.Join(work, "LICENSE-cx.txt")},
-	}); err != nil {
+	}
+	for _, file := range pageFiles {
+		files = append(files, apkFile{"assets/page/" + path.Base(file),
+			filepath.Join(root, filepath.FromSlash(file))})
+	}
+	joined, aligned := filepath.Join(work, "joined.apk"), filepath.Join(work, "aligned.apk")
+	if err := joinAPK(linked, joined, files); err != nil {
 		return err
 	}
 	if err := runTool(a.tool("zipalign"), "-f", "4", joined, aligned); err != nil {

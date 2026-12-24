@@ -1,13 +1,9 @@
 package desktop
 
 import (
-	"errors"
-	"fmt"
 	"strings"
 	"testing"
 
-	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
-	"github.com/skycoin/skycoin-cx-tuntap/internal/ipc"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/version"
 )
 
@@ -98,43 +94,5 @@ func TestChangesSaysWhetherTheTrayAndThePageAreGivenTheWorldAfterIt(t *testing.T
 		if got := changes(test.argv); got != test.want {
 			t.Errorf("changes(%q) is %v, want %v", test.argv, got, test.want)
 		}
-	}
-}
-
-// TestFailureOfTheServiceIsInCodesOfTheWindow: 503 when it does not
-// run, 403 when this program may not ask, and 500 for the rest, with
-// what went wrong.
-func TestFailureOfTheServiceIsInCodesOfTheWindow(t *testing.T) {
-	for _, test := range []struct {
-		err  error
-		code int
-		text string
-	}{
-		{ipc.ErrNotRunning, 503, "The tuntap service is not running."},
-		{ipc.ErrDenied, 403, "The service answers only programs that run as administrator."},
-		{errors.New("i/o timeout"), 500,
-			"The service did not answer: GET /v1/status: i/o timeout"},
-	} {
-		f := failureOf(fmt.Errorf("GET /v1/status: %w", test.err))
-		if f == nil || f.Code != test.code || f.Text != test.text {
-			t.Errorf("%v gave %+v, want %d %q", test.err, f, test.code, test.text)
-		}
-	}
-}
-
-// TestWhatIsEmptyIsAnEmptyList: the page reads the length of every list,
-// so the world gives lists, also where the service sent none.
-func TestWhatIsEmptyIsAnEmptyList(t *testing.T) {
-	st := statusOf(api.Status{})
-	if st.Routes == nil || st.Filter.Allow == nil || st.Filter.Deny == nil {
-		t.Errorf("an empty status gives the lists %q, %q and %q",
-			st.Routes, st.Filter.Allow, st.Filter.Deny)
-	}
-	one := cxsOf([]api.CXStatus{{}})[0]
-	if one.Args == nil || one.Enable == nil || len(one.Args) != 0 {
-		t.Errorf("a program without arguments gives %q and %q", one.Args, one.Enable)
-	}
-	if connsOf(nil) == nil || len(connsOf([]api.Conn{{}})) != 1 {
-		t.Errorf("the connection table is not a list when the service sends none")
 	}
 }

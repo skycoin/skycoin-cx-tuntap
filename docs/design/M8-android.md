@@ -3,8 +3,8 @@
 - Date: 2026-12-23. Author: the M8 maintainer.
 - Status: accepted by the owner on 2026-12-23, with the four decisions of
   section 7. The way of section 2 was tried on a phone on 2026-12-24 and
-  holds (section 6). The Go program, the service of the app and CX are
-  written; the screens are not.
+  holds (section 6). The Go program, the app, its screens and CX are
+  written.
 - The text of M8 in the playbook was from before M-Fixing: it had a hub,
   peers and a private key. None of them is there any more. This note says
   what M8 is now, and the playbook was written anew after it.
@@ -53,9 +53,20 @@ starts it as a process of its own.
   of the app in it. On top is the state with on and off; under it the tabs
   Lists, Traffic and Programs. For the phone: the full screen, larger places
   to touch, the back key, and no command line and no shortcuts. The few
-  classes around the page are Java, not Kotlin (section 5).
+  classes around the page are Java, not Kotlin (section 5). The page is
+  given the files of the app alone, and its network is off. What it asks goes
+  to the program over the link; the app does itself only what a program
+  cannot: on and off, the settings of Android, and the clipboard. There is no
+  way for the page to say any other command (`mobile/page.go`).
   The screens are drawn, with example data:
   [`docs/images/android-screens.png`](../images/android-screens.png).
+- **Which app made a connection:** the program asks the app when a connection
+  is new, and the app asks Android (`getConnectionOwnerUid`). A connection
+  that passes does not wait for the name. One that is refused waits for it,
+  at most 0.1 s, for Android knows it only while the socket is there. Android
+  says it of TCP and UDP, not of pings. To have names, the app sees the apps
+  that the user can open; one without a screen has no name of its own. The
+  names stay in the memory of the program.
 - **Outside the page:** the question of Android before the first start (may
   this app make a VPN connection), and a notification while tuntap runs,
   with "Turn off".
@@ -69,20 +80,23 @@ starts it as a process of its own.
   They are in the Go program, which writes them into the app's private
   folder at each of its starts, in the place of what was there.
 - **Which programs:** `decide.cx`, `forward.cx`, `events.cx` and `hello.cx`.
-  `forward.cx` needs an address, so it is started from the screens, where
-  one can be given. `process.cx`, which was drawn too, is not in the app: it
-  is the end of a connection itself, on a port of the phone, and tuntap
-  gives it one only after it saw that the port is the program's own. Android
-  does not let an app see whose a port is.
+  `forward.cx` needs an address, which the screen asks for. `process.cx`,
+  which was drawn too, is not in the app: it is the end of a connection
+  itself, on a port of the phone, and tuntap gives it one only after it saw
+  that the port is the program's own. Android does not let an app see whose
+  a port is.
+- **One program decides at a time.** One that is started takes the place of
+  the one that decides, and decides after the next start too. When it does
+  not start, the former one decides again.
 - **When tuntap dies,** Android ends the CX program with it. A CX program
   that uses more memory than it may (256 MiB) is ended.
 - **At the first start** `decide.cx` is chosen already. With empty lists and
   no program that decides, everything is dropped, and "Turn on" would take
-  the internet away. `decide.cx` lets pings, names (port 53) and web pages
-  (80 and 443) through and blocks the rest. An app that uses another port is
-  blocked until the user allows it or chooses another program. When the
-  program does not run, the default of the lists holds: everything is
-  dropped.
+  the internet away. `decide.cx` lets pings, names (port 53), web pages
+  (80 and 443) and the push messages of Google (TCP port 5228) through, and
+  blocks the rest. An app that uses another port is blocked until the user
+  allows it or chooses another program. When the program does not run, the
+  default of the lists holds: everything is dropped.
 - **The rights of a CX program:** Android gives an app one account, so a CX
   program has the rights of the app: it can read and change `config.json`.
   That is why only programs that come with the app run in M8.
@@ -145,8 +159,33 @@ CX ran there too, from the first start and with empty lists:
 | `forward.cx` in the place of `decide.cx` | the connection goes to the other address |
 | What a question costs | about 3 ms for each new connection |
 
-`decide.cx` blocks port 5228 as well, which the push messages of Google try
-first. They can use port 443 in its place; whether they do was not tried.
+The app with its screens, on the same phone and on the emulator with Android
+17, the same day:
+
+| What | Result |
+|---|---|
+| Turning on and off, from the screen and from the notification | works; after it neither the program, the adapter, the service nor the notification is there |
+| The app that made each connection | named, also of those that are refused |
+| `forward.cx`, with an address given on the screen | decides, also after the app was ended and opened again |
+| An hour in the background, the phone awake and on its cable, a page opened each minute | the same program and the same `cx` all along; 17 MB of memory at the start and 32 MB at the end |
+| The program is killed while the screen is open | the screen says so, and goes on after about 2 s |
+| "Block connections without VPN" on, and tuntap turned off, or the whole app killed (emulator) | nothing leaves |
+| Wi-Fi to mobile data and back (emulator) | works |
+| The APK built from a copy without Git, with an empty cache of Go and all network refused | works, in 15 s |
+| The processor under load (emulator) | 0.05 to 0.07 s for each MB, nearly all of it in the kernel: Android's adapter takes one packet at a time |
+| The processor on an idle phone | 1.4 % of one core at first. It was the watch over the memory of `cx`, which read the list of all processes each second; it does so every 10 s now, and about 0.5 % is left |
+
+At first `decide.cx` blocked port 5228 as well, which the push messages of
+Google use. When tuntap is turned on, the service of Google that carries them
+tries once to go another way: to another address with the same port, or to
+port 443. Only port 443 gets through. Of eight trials it was connected after
+three; in two it was connected on port 443 and closed that connection again
+at once; in three it got none. When it gets none, it keeps to port 5228 and
+waits longer after each try, up to 50 minutes: in the hour above it had no
+connection at all, and the messages came when tuntap was turned off. With the
+rule `0.0.0.0/0 tcp 5228` in the allow list it was connected on port 5228. So
+`decide.cx` allows that port now, and it was connected each of five times
+that tuntap was turned on.
 
 ## 7. Decided
 

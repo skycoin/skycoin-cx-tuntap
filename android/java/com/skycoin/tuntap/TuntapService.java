@@ -33,11 +33,22 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
     private static final String CHANNEL = "on";
     private static final int NOTIFICATION = 1;
 
+    private static volatile boolean on;
+
     // Under the lock of this object.
     private Program program;
+    /** The settings that the adapter was given to the program for. */
+    private JSONObject given;
+    private String decides = "";
+    private int text = R.string.starting;
     private Networks networks;
     private ParcelFileDescriptor adapter;
     private JSONObject network = new JSONObject();
+
+    /** Whether tuntap is on, or starts. */
+    static boolean isOn() {
+        return on;
+    }
 
     @Override
     public void onCreate() {
@@ -60,12 +71,17 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
         }
         synchronized (this) {
             if (program == null) {
+                on = true;
                 notifyAs(R.string.starting);
                 networks = new Networks(this, this);
-                program = new Program(this, this);
-                program.start();
+                program = Program.take(this, this);
+                // It may run already, for the screen.
+                JSONObject settings = program.settings();
+                if (settings != null) {
+                    onSettings(program, settings);
+                }
             } else {
-                notifyAs(adapter == null ? R.string.starting : R.string.on);
+                notifyAs(text);
                 tellBlocks();
             }
         }
@@ -91,14 +107,17 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
     }
 
     private synchronized void end() {
+        on = false;
         if (networks != null) {
             networks.close();
             networks = null;
         }
         if (program != null) {
-            // The program ends when its link does.
-            program.close();
+            // The program stays when the screen has it too.
+            program.send(Program.message("on", false), null);
+            Program.leave(this);
             program = null;
+            given = null;
         }
         if (adapter != null) {
             try {
@@ -115,9 +134,10 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
 
     @Override
     public synchronized void onSettings(Program from, JSONObject settings) {
-        if (from != program) {
+        if (from != program || settings == given) {
             return;
         }
+        given = settings;
         try {
             if (adapter == null) {
                 adapter = make(settings);
@@ -128,9 +148,9 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
                 turnOff();
                 return;
             }
-            program.send(new JSONObject().put("network", network), null);
+            program.send(Program.message("network", network), null);
             tellBlocks();
-            program.send(new JSONObject().put("on", true), adapter.getFileDescriptor());
+            program.send(Program.message("on", true), adapter.getFileDescriptor());
         } catch (JSONException | PackageManager.NameNotFoundException
                 | IllegalArgumentException | IllegalStateException | SecurityException e) {
             Log.e(TAG, "making the adapter", e);
@@ -150,6 +170,15 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
     }
 
     @Override
+    public synchronized void onDecides(Program from, String file) {
+        if (from != program) {
+            return;
+        }
+        decides = file;
+        notifyAs(text);
+    }
+
+    @Override
     public synchronized void onEnded(Program from) {
         if (from == program) {
             notifyAs(R.string.trouble);
@@ -161,22 +190,13 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
     @Override
     public synchronized void onNetwork(JSONObject now) {
         network = now;
-        if (program == null) {
-            return;
-        }
-        try {
-            program.send(new JSONObject().put("network", now), null);
-        } catch (JSONException e) {
-            throw new AssertionError(e);
+        if (program != null) {
+            program.send(Program.message("network", now), null);
         }
     }
 
     private synchronized void tellBlocks() {
-        try {
-            program.send(new JSONObject().put("blocks", isLockdownEnabled()), null);
-        } catch (JSONException e) {
-            throw new AssertionError(e);
-        }
+        program.send(Program.message("blocks", isLockdownEnabled()), null);
     }
 
     private ParcelFileDescriptor make(JSONObject settings)
@@ -218,12 +238,19 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
         return Integer.parseInt(prefix.substring(prefix.indexOf('/') + 1));
     }
 
-    private void notifyAs(int text) {
+    private void notifyAs(int now) {
+        text = now;
+        PendingIntent open = PendingIntent.getActivity(this, 0,
+                new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent off = PendingIntent.getService(this, 0,
                 new Intent(this, TuntapService.class).setAction(OFF), PendingIntent.FLAG_IMMUTABLE);
         Notification notification = new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_lock_lock)
-                .setContentTitle(getString(text))
+                .setSmallIcon(R.drawable.notification)
+                .setColor(getColor(R.color.sign))
+                .setContentTitle(getString(now))
+                .setContentText(now != R.string.on ? null
+                        : decides.isEmpty() ? getString(R.string.lists) : getString(R.string.decides, decides))
+                .setContentIntent(open)
                 .setOngoing(true)
                 .addAction(new Notification.Action.Builder(null, getString(R.string.turn_off), off).build())
                 .build();

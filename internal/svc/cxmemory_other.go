@@ -67,12 +67,23 @@ func (t *cxProcess) limit(every time.Duration) {
 	}
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
-	for {
+	var pids []uint32
+	for look := 0; ; look++ {
 		select {
 		case <-t.waited:
 			return
 		case <-ticker.C:
-			used, err := residentOfGroup(t.PID())
+			var used uint64
+			err := error(syscall.ESRCH)
+			if look%listGroupEvery != 0 {
+				used, err = residentOfAll(pids)
+			}
+			// All that were known may be gone, and others be there.
+			if errors.Is(err, syscall.ESRCH) {
+				if pids, err = groupPIDs(t.PID()); err == nil {
+					used, err = residentOfAll(pids)
+				}
+			}
 			if errors.Is(err, syscall.ESRCH) {
 				return
 			}
@@ -129,13 +140,9 @@ func (t *cxProcess) Wait() cxmgr.Exit {
 	return exit
 }
 
-// residentOfGroup is the memory of all processes of the group pgid. ESRCH
-// says that there is none any more.
-func residentOfGroup(pgid int) (uint64, error) {
-	pids, err := groupPIDs(pgid)
-	if err != nil {
-		return 0, err
-	}
+// residentOfAll is the memory of the processes pids together. ESRCH says that
+// none of them is there any more.
+func residentOfAll(pids []uint32) (uint64, error) {
 	var sum uint64
 	found := false
 	for _, pid := range pids {

@@ -17,6 +17,9 @@ import (
 // as on the desktop: "examples/decide.cx".
 const programsFolder = "examples"
 
+// forwardName is the instance that is given an address.
+const forwardName = "forward"
+
 // cxExamples are the CX programs that the app brings, of those in
 // examples/cx. The others do not work on Android: process.cx and port.cx
 // need tuntap to see whose a port of the phone is, which Android does not
@@ -53,11 +56,14 @@ func writePrograms(dir string) error {
 // decides from the first start: with empty lists and no program that
 // decides, everything is dropped, and tuntap would take the internet away.
 // It is started again however it ended, for the phone has no internet
-// without it. forward.cx is not among them, for it needs an address.
+// without it. forward.cx takes its place when the user gives it an address,
+// and one of them decides at a time (page.start).
 func firstInstances() []state.CXInstance {
 	list := []state.CXInstance{
 		{Name: "decide", File: "decide.cx", Autostart: true, Restart: state.RestartAlways,
 			Control: []string{cxmgr.ControlDecide}},
+		{Name: forwardName, File: "forward.cx", Restart: state.RestartAlways,
+			Control: []string{cxmgr.ControlDecide, cxmgr.ControlForward}},
 		{Name: "events", File: "events.cx", Events: []string{"tunnel", "conns"}},
 		{Name: "hello", File: "hello.cx"},
 	}

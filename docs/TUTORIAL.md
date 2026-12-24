@@ -357,8 +357,9 @@ its first packet waits, and it answers `accept` or `block`. The deny
 list stands over it: what a rule of the deny list names is dropped
 whatever the program says.
 
-The example decides by the port at the other end: a ping, a name, and
-the ports 80 and 443 are accepted, everything else is blocked.
+The example decides by the port at the other end: a ping, a name, the
+ports 80 and 443, and TCP port 5228 (the push messages of Google, on a
+phone) are accepted, everything else is blocked.
 
 It is asked only about what the lists do not name. The rule of part 5
 allows everything, and with it no question is asked: take it out. Then

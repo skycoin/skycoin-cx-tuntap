@@ -298,6 +298,41 @@ func (e *Engine) CXRemove(name string) error {
 	return nil
 }
 
+// CXReplace gives an instance that does not run another definition, in
+// config.json and in the server: other arguments, or another autostart. The
+// app of Android asks for it (package mobile): there a program that was
+// started stays started, and the API has no request for it.
+func (e *Engine) CXReplace(config api.CXConfig) error {
+	def := instanceOf(config)
+	e.cxMu.Lock()
+	defer e.cxMu.Unlock()
+	cfg, err := e.opts.Store.Load()
+	if err != nil {
+		return err
+	}
+	before := cfg.CX.Instances
+	at := slices.IndexFunc(before, func(i state.CXInstance) bool { return i.Name == def.Name })
+	if at < 0 {
+		return api.NotFound("config.json has no instance with the name %q", def.Name)
+	}
+	// The file is saved first. When the manager cannot take the instance,
+	// the file gets back what it had.
+	after := slices.Clone(before)
+	after[at] = def
+	if err := e.opts.Store.SetCX(after); err != nil {
+		return cxError(err)
+	}
+	if err := e.cx.Replace(def); err != nil {
+		err = cxError(err)
+		if rerr := e.opts.Store.SetCX(before); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("and config.json could not get "+
+				"its instances back: %w", rerr))
+		}
+		return err
+	}
+	return nil
+}
+
 // cxError makes the error of the manager one of the API: what the request
 // got wrong is Invalid, Conflict or NotFound. The rest is a fault of the
 // server, and stays as it is.
