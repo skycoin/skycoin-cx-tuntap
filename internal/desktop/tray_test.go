@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/pagedata"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/sign"
 )
 
@@ -14,10 +15,10 @@ import (
 // trayWorld is a world as the service gives it when the tunnel is up.
 func trayWorld() world {
 	return world{
-		Status: statusOf(api.Status{
+		Status: &pagedata.Status{
 			Version: "1.2.3", State: api.StateUp, Address: "10.10.0.2",
-		}),
-		CX: []cx{{Name: "worker", State: api.CXStateRunning}, {Name: "ticker", State: "exited"}},
+		},
+		CX: []pagedata.CX{{Name: "worker", State: api.CXStateRunning}, {Name: "ticker", State: "exited"}},
 	}
 }
 
@@ -43,11 +44,11 @@ func TestTheTraySaysWhatTheTunnelIs(t *testing.T) {
 		arg              []string
 		icon             sign.State
 	}{
-		{"the service does not run", world{Fail: &failure{Code: 503}},
+		{"the service does not run", world{Fail: &pagedata.Failure{Code: 503}},
 			"The service is not running", "", "Start the service", nil, sign.Off},
-		{"the service says no", world{Fail: &failure{Code: 403, Text: "only an administrator"}},
+		{"the service says no", world{Fail: &pagedata.Failure{Code: 403, Text: "only an administrator"}},
 			"tuntap needs administrator rights", "only an administrator", "", nil, sign.Off},
-		{"the service fails", world{Fail: &failure{Code: 500, Text: "the pipe is closed"}},
+		{"the service fails", world{Fail: &pagedata.Failure{Code: 500, Text: "the pipe is closed"}},
 			"The service did not answer", "the pipe is closed", "", nil, sign.Off},
 		{"nothing was read", world{}, "tuntap", "", "", nil, sign.Off},
 		{"busy", busy, "tuntap is busy", "bringing the adapter up or taking it down", "", nil, sign.Busy},

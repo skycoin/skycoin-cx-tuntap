@@ -1,0 +1,80 @@
+TUNTAP: WHERE WE ARE
+Last change: 2026-12-25, M8 is closed
+
+M0 to M8 and M-Fixing are closed. The next milestone is M9 (Linux). The
+plan of M8 is in docs/design/M8-android.md, and the list of all milestones
+in docs/steps.txt.
+
+
+THE STEPS OF M8
+
+  [x] 1  A small app that shows on a phone that the way works.
+  [x] 2  The Go program for Android, the app without a screen, and
+         the APK from "go run ./tools/build -os android".
+  [x] 3  CX: cx for Android in the app, and decide.cx decides from the
+         first start.
+  [x] 4  The screens: on and off, Lists, Traffic with the app that made
+         each connection, Programs, and the way to the kill switch of
+         Android.
+  [x] 5  The last checks: the "Done when" list of M8 on a phone and on
+         the emulator. What was not tried is below.
+  [x] R8 Tech and code review.
+  [x] S8 Security review (full).
+
+
+THE "DONE WHEN" LIST OF M8
+
+  The phone has Android 16, the emulator Android 17.
+
+  - It installs on a phone and on an emulator:          both
+  - The traffic goes through tuntap, the lists are
+    enforced, and a CX program decides:                 both
+  - It survives a change of Wi-Fi and mobile data:      both
+  - With "Block connections without VPN" on, nothing
+    leaves while tuntap is off or was ended:            both
+  - "Turn off" leaves no icon and no running service:   phone
+  - The APK builds with the network switched off:       on this Mac, from
+    a copy without Git, in 15 seconds
+
+
+WHAT ELSE WORKS
+
+  - forward.cx: the screen asks for the address.
+  - tuntap is killed: the traffic is held, and it is back after about 2
+    seconds. The screen says so meanwhile.
+  - An hour in the background with the real app, the phone awake and on its
+    cable: the same program all along.
+  - An idle phone: about 0.5 % of one core (1.4 % before; the watch over the
+    memory of cx read the list of all processes each second).
+
+
+DECIDED
+
+  - decide.cx allows TCP port 5228, which the push messages of Google use,
+    and so the notifications of many apps. While it was blocked they were
+    often held up until tuntap was turned off. Now they are connected each
+    time (tried on the phone, five times). The desktop has the same
+    decide.cx, so it is allowed there too when that program decides.
+
+
+KNOWN
+
+  - decide.cx blocks ports 5222 and 5288, which apps on the phone asked for.
+    What they are used for was not looked at.
+
+
+CHANGED FROM THE DRAWING
+
+  - process.cx is not on the screens. Android does not let tuntap see whose
+    a port of the phone is, so it cannot work safely.
+
+
+NOT TRIED
+
+  - Android 10, the oldest version the app is made for.
+  - A long sleep of the phone off its cable.
+
+
+WHERE THE WORK IS
+
+  On the branch m8-android. It is not on main yet.

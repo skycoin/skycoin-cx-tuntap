@@ -2163,11 +2163,32 @@ Android
 
   Before M8: design note (one page), reviewed.
 
-  [ ] M8   Go package for the app, Kotlin app with the Android VPN
-           service, screens, key in the Android Keystore, build with
-           the NDK.
-  [ ] R8   Tech and code review of M8.
-  [ ] S8   Security review of M8 (full).
+  [x] M8   The Go program for Android without cgo, the app in Java
+           with the Android VPN service, the screens, CX with the
+           programs of the app, the APK by tools/build.
+           The design note was accepted by the owner on 2026-12-23
+           (docs/design/M8-android.md).
+           2026-12-24: coded, on the branch m8-android, in five steps:
+           a trial app; the Go program (mobile/, cmd/tuntap-android),
+           the app and its APK; cx for Android, with decide.cx
+           deciding from the first start; the screens; the last
+           checks. Where it stands is in status.txt.
+           The "done when" list, on a phone with Android 16 and an
+           emulator with Android 17: it installs on both; the lists
+           and a CX program decide on both; "Turn off" leaves nothing
+           that runs, on the phone; the APK builds with the network
+           refused. The change of Wi-Fi and mobile data, and "Block
+           connections without VPN", passed on both.
+           decide.cx lets TCP port 5228 through as well, for the push
+           messages of Google (on the desktop too).
+           Not run: Android 10, and a long sleep of the phone off its
+           cable.
+           2026-12-25: closed. What R8 and S8 found is fixed (7501aca,
+           6702fce). A CX program can open no socket, write no file
+           and start no program on Android; it can still read the
+           files of the app.
+  [x] R8   Tech and code review of M8.
+  [x] S8   Security review of M8 (full).
            Areas: Android, plus every area from S0 to S7.
 
 Linux

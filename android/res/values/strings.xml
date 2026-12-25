@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app">tuntap</string>
+    <string name="channel">While tuntap is on</string>
+    <string name="starting">tuntap starts</string>
+    <string name="on">tuntap is on</string>
+    <string name="decides">%1$s decides about connections</string>
+    <string name="lists">The lists alone decide about connections</string>
+    <string name="trouble">Nothing goes through: tuntap has a problem</string>
+    <string name="turn_off">Turn off</string>
+</resources>

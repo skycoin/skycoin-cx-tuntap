@@ -6,8 +6,12 @@
 // (new-app-ui), which shows the same window against sample data.
 //
 // Options: live (main.js), world (the world as the service says it is
-// now), theme ("light" or "dark"), platform ("win" or "mac"), and onRender,
-// called after every drawing with the app.
+// now), theme ("light" or "dark"), platform ("win", "mac" or "android"), and
+// onRender, called after every drawing with the app.
+//
+// The app of Android shows this page too (platform "android"). What a phone
+// has not is left out there: the command line, the service, the shortcuts,
+// and programs of one's own. What is its own is under "The phone", below.
 //
 // Nothing here reaches the service by itself. Every change is a command
 // of the CLI, asked through live.run, and the world is what the service
@@ -271,6 +275,54 @@
     return `<svg width="${size}" height="${size}" viewBox="0 0 16 16" ${paint} aria-hidden="true">${body}</svg>`;
   }
 
+  // ---------- Drawing in place ----------
+
+  // morph makes the children of an element those of another, and keeps every
+  // element that stays what it was. A phone needs that: the keyboard belongs
+  // to the field it was opened for, and letters are lost when the field is
+  // another one after each of them; and a finger that scrolls or touches
+  // holds on to the element under it. The field that is typed in keeps what
+  // it has: the page has it from there.
+  function morph(old, now) {
+    let x = old.firstChild;
+    let y = now.firstChild;
+    while (y) {
+      const nextY = y.nextSibling;
+      if (!x) old.appendChild(y);
+      else {
+        const nextX = x.nextSibling;
+        if (!sameNode(x, y)) old.replaceChild(y, x);
+        else if (x.nodeType !== Node.ELEMENT_NODE) {
+          if (x.data !== y.data) x.data = y.data;
+        } else {
+          for (const { name } of [...x.attributes]) if (!y.hasAttribute(name)) x.removeAttribute(name);
+          for (const { name, value } of [...y.attributes]) if (x.getAttribute(name) !== value) x.setAttribute(name, value);
+          if (x.tagName === 'INPUT') {
+            if (x !== document.activeElement && x.value !== y.value) x.value = y.value;
+            x.checked = y.checked;
+          }
+          morph(x, y);
+        }
+        x = nextX;
+      }
+      y = nextY;
+    }
+    while (x) {
+      const nextX = x.nextSibling;
+      x.remove();
+      x = nextX;
+    }
+  }
+
+  // sameNode says whether an element is the one of before: the same kind,
+  // and the same field, tab or layer.
+  function sameNode(x, y) {
+    if (x.nodeType !== y.nodeType || x.nodeName !== y.nodeName) return false;
+    if (x.nodeType !== Node.ELEMENT_NODE) return true;
+    const of = (e) => [e.dataset.in, e.dataset.pane, (e.getAttribute('class') || '').split(' ')[0]].join();
+    return of(x) === of(y);
+  }
+
   // ---------- The commands of the CLI ----------
 
   const COMMANDS = [
@@ -318,8 +370,11 @@
         check: '',
         traffic: { verdict: 'all', find: '', findOpen: false, paused: false },
         fresh: {},
+        // On the phone: the page of the kill switch in place of the tabs.
+        kill: false,
       },
     };
+    const phone = () => app.ui.platform === 'android';
     const mod = () => (app.ui.platform === 'mac' ? '⌘' : 'Ctrl');
     // cxRights is what a CX process may do on the machine, for the notes
     // under the programs. On Windows it is not the service: it runs as
@@ -416,6 +471,8 @@
       }
       app.ui.pinned = !!w.pinned;
       app.ui.signIn = !!w.sign_in;
+      // Paused: the connections stay as they were.
+      if (app.ui.traffic.paused && w.status) w.conns = app.w.conns;
       app.w = w;
       render();
     }
@@ -466,12 +523,12 @@
 
     function goUp() {
       app.ui.going = 'up';
-      return change(['up'], 'The adapter is up.');
+      return change(['up'], phone() ? 'tuntap is on.' : 'The adapter is up.');
     }
 
     function goDown() {
       app.ui.going = 'down';
-      return change(['down'], 'The adapter is down. Nothing goes through it.');
+      return change(['down'], phone() ? offText() : 'The adapter is down. Nothing goes through it.');
     }
 
     function toggleUp() {
@@ -503,10 +560,58 @@
     // its second when it has one, of the other family.
     const both = (x) => [x && x.address, x && (x.address6 || x.address4)].filter(Boolean).join(', ');
 
+    // ----- The phone -----
+
+    // offText says what a phone does while tuntap is off. While it is on,
+    // tuntap knows whether Android blocks the rest (kill_switch); it is asked
+    // before tuntap goes off.
+    const offText = () =>
+      st() && st().kill_switch
+        ? 'tuntap is off. Android lets nothing leave until it is on again.'
+        : 'tuntap is off. The phone uses the internet as before.';
+
+    // What the programs of the app do, by their names.
+    const PROGRAMS = {
+      decide: 'Decides by the port alone, for every app and address',
+      forward: 'Sends them elsewhere',
+      events: 'Prints what happens',
+      hello: 'Prints one line',
+    };
+
+    // fileOf is the file of a program, without its folder: "decide.cx".
+    const fileOf = (i) => i.file.slice(i.file.lastIndexOf('/') + 1);
+    const mayDecide = (i) => (i.control || []).includes('decide');
+
+    // deciderFile is the file of the program that decides now, and '' when
+    // the lists are alone.
+    function deciderFile() {
+      const i = st() && st().decider ? cxByName(st().decider) : null;
+      return i ? fileOf(i) : '';
+    }
+
+    // byText is who decided of a connection, in the words of the phone.
+    function byText(c) {
+      if (c.by === 'default') return 'no program decided';
+      if (c.by && c.by !== 'allow' && c.by !== 'deny') {
+        const i = cxByName(c.by);
+        return `decided by ${i ? fileOf(i) : c.by}`;
+      }
+      return `${c.by || c.verdict} list`;
+    }
+
+    const PORT = /^\d{1,5}$/;
+    function forwardWrong(v) {
+      const addr = v.addr.trim();
+      const port = v.port.trim();
+      if (addr && !parseIP(addr)) return `${addr} is not an address, as 192.0.2.7.`;
+      if (port && (!PORT.test(port) || Number(port) < 1 || Number(port) > 65535)) return `${port} is not a port, from 1 to 65535.`;
+      return '';
+    }
+
     const cxByName = (name) => app.w.cx.find((i) => i.name === name);
 
-    function cxStart(name) {
-      return change(['cx', 'start', name], `Started ${name}.`);
+    function cxStart(name, args = []) {
+      return change(['cx', 'start', name, ...args], phone() && mayDecide(cxByName(name) || {}) ? `${name}.cx decides now.` : `Started ${name}.`);
     }
 
     function cxStop(name, quiet) {
@@ -583,6 +688,10 @@
           return { file: app.w.folder[0] || '', args: '', memory: String(256 * MiB), file_: false, net: false };
         case 'logs':
           return { follow: true };
+        case 'forward': {
+          const [addr = '', port = ''] = (cxByName('forward') || { args: [] }).args;
+          return { addr, port };
+        }
         default:
           return {};
       }
@@ -623,6 +732,10 @@
         ui.sheet = null;
         return true;
       }
+      if (ui.kill) {
+        ui.kill = false;
+        return true;
+      }
       return false;
     }
 
@@ -644,8 +757,8 @@
         ${ui.pinned ? titlebar() : ''}
         ${plate()}
         ${notices()}
-        ${blocked ? whole() : tabs() + pane()}
-        ${footer()}
+        ${blocked ? whole() : tabs() + (ui.kill ? killPage() : pane())}
+        ${phone() ? '' : footer()}
         ${toastHTML()}
         ${layers()}
         <p class="vh" aria-live="polite">${ui.toast ? esc(ui.toast.text) : ''}</p>
@@ -678,10 +791,10 @@
     function route() {
       const s = st();
       return `<div class="p-route">
-        <span class="p-big">${esc(both(s))}</span>
+        <span class="p-big">${esc(phone() ? s.address : both(s))}</span>
         <span></span>
         <span></span>
-        <span class="p-small">this machine</span>
+        <span class="p-small">${phone() ? 'this phone' : 'this machine'}</span>
       </div>`;
     }
 
@@ -708,7 +821,9 @@
             ? app.ui.platform === 'mac'
               ? 'tuntap needs the rights of root'
               : 'tuntap needs administrator rights'
-            : 'The service did not answer';
+            : phone()
+              ? 'tuntap did not answer'
+              : 'The service did not answer';
         body = `<p class="p-text p-err">${esc(w.fail.text)}</p>`;
         acts = `<button class="pbtn solid" data-act="${w.fail.code === 403 ? 'elevate' : 'retry'}" data-fk="plate-act">Try again</button>`;
       } else if (w.badconfig) {
@@ -716,33 +831,34 @@
         m = mark('failed', 24);
         title = 'config.json has an error';
         body = `<p class="p-text p-err">${esc(s.error)}</p>`;
-        acts = `<button class="pbtn solid" data-act="openConfig" data-fk="plate-act">Open config.json</button><button class="pbtn" data-act="retry">Read it again</button>`;
+        acts = phone() ? '' : `<button class="pbtn solid" data-act="openConfig" data-fk="plate-act">Open config.json</button><button class="pbtn" data-act="retry">Read it again</button>`;
       } else if (s.busy) {
         tone = 'busy';
         m = mark('busy-plate', 26);
-        title = s.going === 'down' ? 'Taking it down' : 'Bringing it up';
-        body =
-          s.going === 'down'
+        title = phone() ? (s.going === 'down' ? 'Turning off' : 'Turning on') : s.going === 'down' ? 'Taking it down' : 'Bringing it up';
+        body = phone()
+          ? route()
+          : s.going === 'down'
             ? `<p class="p-text">The service is closing the connections and taking the adapter away.</p>`
             : `<p class="p-text">The service is making the adapter. After a restart${app.ui.platform === 'mac' ? '' : ' of Windows'} this can take a minute.</p>` +
               (s.error ? `<p class="p-text p-err">Last try: ${esc(s.error)}</p>` : '');
       } else if (s.state === 'down' && s.error) {
         tone = 'failed';
         m = mark('failed', 24);
-        title = 'The adapter could not come up';
+        title = phone() ? 'tuntap could not turn on' : 'The adapter could not come up';
         body = `<p class="p-text p-err">${esc(s.error)}</p>`;
         acts = `<button class="pbtn solid" data-act="retry" data-fk="plate-act">Try again</button><button class="pbtn" data-act="copy" data-arg="${esc(s.error)}" data-id="the error">Copy the error</button>`;
       } else if (s.state === 'down') {
         tone = 'down';
         m = mark('off-plate', 26);
-        title = 'Down';
-        top = `<button class="pbtn solid" data-act="toggleUp" data-fk="plate-act">Bring up</button>`;
+        title = phone() ? 'Off' : 'Down';
+        top = `<button class="pbtn solid" data-act="toggleUp" data-fk="plate-act">${phone() ? 'Turn on' : 'Bring up'}</button>`;
         body = route();
       } else {
         tone = 'up';
         m = mark('up-plate', 26);
-        title = 'Up';
-        top = `<button class="pbtn" data-act="toggleUp" data-fk="plate-act">Take down</button>`;
+        title = phone() ? 'On' : 'Up';
+        top = `<button class="pbtn" data-act="toggleUp" data-fk="plate-act">${phone() ? 'Turn off' : 'Take down'}</button>`;
         body = route();
       }
       return `<header class="plate" data-tone="${tone}">
@@ -758,6 +874,13 @@
       const out = [];
       if (s.warning) {
         out.push(`<div class="note" data-kind="warn" role="status">${mark('busy', 16)}<span>${esc(s.warning)}</span></div>`);
+      }
+      if (phone()) {
+        if (s.state === 'up' && !s.busy && !s.filter.allow.length && !s.decider) {
+          out.push(`<div class="note">${mark('info', 16)}<span><b>Nothing passes.</b> No program decides, and the allow list is empty.</span>
+            <span class="note-acts"><button class="btn small primary" data-act="cxStart" data-arg="decide" data-fk="note-act">Let decide.cx decide</button></span></div>`);
+        }
+        return out.join('');
       }
       if (s.state === 'up' && !s.busy && !s.filter.allow.length && s.routes.length) {
         out.push(`<div class="note">${mark('info', 16)}<span><b>Nothing passes yet.</b> An address in neither list gets the default, deny, and that is every address now.</span>
@@ -776,7 +899,7 @@
       ];
       return `<nav class="tabs" role="tablist" aria-label="Pages">${T.map(
         ([id, label, n], i) =>
-          `<button class="tab" role="tab" id="tab-${id}" data-act="tab" data-arg="${id}" data-fk="tab-${id}" aria-selected="${app.ui.tab === id}" tabindex="${app.ui.tab === id ? 0 : -1}" title="${label} (${mod()} ${i + 1})">${label}<span class="tab-n">${n || ''}</span></button>`,
+          `<button class="tab" role="tab" id="tab-${id}" data-act="tab" data-arg="${id}" data-fk="tab-${id}" aria-selected="${app.ui.tab === id}" tabindex="${app.ui.tab === id ? 0 : -1}" ${phone() ? '' : `title="${label} (${mod()} ${i + 1})"`}>${label}<span class="tab-n">${n ? n + (id === 'traffic' ? w.more_conns || 0 : 0) : ''}</span></button>`,
       ).join('')}</nav>`;
     }
 
@@ -816,6 +939,7 @@
           hit = j.list === 'default' ? 'default' : `${j.list}:${j.rule}`;
           if (j.list === 'deny') out = `${mark('deny', 16)}<span><b>Dropped</b> by deny ${esc(j.rule)}. Deny wins over allow.</span>`;
           else if (j.list === 'allow') out = `${mark('up', 16)}<span><b>Passes</b> by allow ${esc(j.rule)}.</span>`;
+          else if (phone() && deciderFile()) out = `${mark('info', 16)}<span>In neither list: <b>${esc(deciderFile())} decides</b>.</span>`;
           else out = `${mark('deny', 16)}<span><b>Dropped</b> by the default: it is in neither list. <button class="linkbtn" data-act="sheet" data-arg="addRule" data-id="allow" data-v="${esc(q.trim())}">Allow it</button></span>`;
         }
       }
@@ -842,8 +966,8 @@
         ${section('allow', 'Allow', `A match passes.`)}
         <section class="sec" aria-label="Everything else">
           <div class="sec-h"><h3>Everything else</h3></div>
-          <p class="sec-p">An address in neither list gets the default.</p>
-          <div class="row${hit === 'default' ? ' is-open' : ''}">${mark(f.default === 'allow' ? 'up' : 'deny')}<span class="r-main"><span class="r-title">${f.default === 'allow' ? 'Passes' : 'Dropped'}</span><span class="r-sub">The default, set in config.json</span></span><span></span><span></span></div>
+          <p class="sec-p">${phone() ? 'The program decides about what neither list names.' : 'An address in neither list gets the default.'}</p>
+          ${phone() && deciderFile() ? `<div class="row${hit === 'default' ? ' is-open' : ''}">${mark('info')}<span class="r-main"><span class="r-title">${esc(deciderFile())} decides</span><span class="r-sub">A CX program, chosen in Programs</span></span><span></span><span></span></div>` : phone() ? `<div class="row${hit === 'default' ? ' is-open' : ''}">${mark('deny')}<span class="r-main"><span class="r-title">Dropped</span><span class="r-sub">No program decides now</span></span><span></span><span></span></div>` : `<div class="row${hit === 'default' ? ' is-open' : ''}">${mark(f.default === 'allow' ? 'up' : 'deny')}<span class="r-main"><span class="r-title">${f.default === 'allow' ? 'Passes' : 'Dropped'}</span><span class="r-sub">The default, set in config.json</span></span><span></span><span></span></div>`}
         </section>
         <p class="foot">The filter matches the address at the other end of each packet, in both directions, and the protocol and the port when a rule gives them. A change applies at once and is saved in config.json.</p>`;
     }
@@ -870,20 +994,20 @@
         <button class="iconbtn" data-act="pause" data-fk="pause-btn" aria-pressed="${tf.paused}" aria-label="${tf.paused ? 'Go on' : 'Pause'}" title="${tf.paused ? 'Go on' : 'Pause'}">${icon(tf.paused ? 'play' : 'pause')}</button>
       </div>`;
       const find = tf.findOpen
-        ? `<div class="find"><input class="field" type="search" data-in="find" data-fk="find" placeholder="Address, port or protocol" spellcheck="false" value="${esc(tf.find)}" aria-label="Find"></div>`
+        ? `<div class="find"><input class="field" type="search" data-in="find" data-fk="find" placeholder="${phone() ? 'App, address, port or protocol' : 'Address, port or protocol'}" spellcheck="false" value="${esc(tf.find)}" aria-label="Find"></div>`
         : '';
       if (s.state !== 'up' && !all.length) {
-        return bar + empty(mark('off', 30), 'Nothing goes through', 'The adapter is down, so there is no traffic to show. Bring it up from the sign at the top.', '');
+        return bar + empty(mark('off', 30), 'Nothing goes through', phone() ? 'tuntap is off, so there is no traffic to show. Turn it on at the top.' : 'The adapter is down, so there is no traffic to show. Bring it up from the sign at the top.', '');
       }
       const q = tf.find.trim().toLowerCase();
       const list = all
         .map((c, i) => [c, i])
         .filter(([c]) => tf.verdict === 'all' || c.verdict === tf.verdict)
-        .filter(([c]) => !q || [c.src, c.dst, c.protocol, String(c.src_port || ''), String(c.dst_port || ''), c.icmp || ''].some((x) => x.toLowerCase().includes(q)));
+        .filter(([c]) => !q || [c.src, c.dst, c.protocol, String(c.src_port || ''), String(c.dst_port || ''), c.icmp || '', c.app || ''].some((x) => x.toLowerCase().includes(q)));
       const rows = list.map(([c, i]) => connRow(c, i)).join('');
       const paused = tf.paused ? `<p class="foot">Paused. New traffic is counted but not shown until you go on.</p>` : '';
       return `${bar}${find}${paused}${rows || empty('', 'Nothing matches', q ? `No entry has “${esc(tf.find)}”.` : 'No entry of this kind right now.', '')}
-        <p class="foot">Each entry is one connection, with the address at the other end. It goes after 10 minutes without a packet.</p>`;
+        <p class="foot">Each entry is one connection, with the address at the other end. It goes after 10 minutes without a packet.${w.more_conns ? ` The latest ${all.length} are shown; ${w.more_conns.toLocaleString('en-US')} more are not.` : ''}</p>`;
     }
 
     function connRow(c, i) {
@@ -904,6 +1028,17 @@
         : rule
           ? `<button class="mini r-hover" data-act="confirm" data-arg="removeRule" data-id="${esc(`deny:${rule}`)}" title="${esc(`deny ${rule} drops it`)}">Take rule out…</button>`
           : `<button class="mini r-hover" data-act="sheet" data-arg="addRule" data-id="allow" data-v="${esc(r.addr)}">Allow…</button>`;
+      if (phone()) {
+        // The app that made it, and who decided. Android does not know the
+        // app of a ping, nor of a connection that was gone too soon.
+        const to = c.direction === 'out' ? '' : 'in, ';
+        return `<div ${rowAttrs('', '', String(i), 'conn')} aria-label="${pass ? 'Passed' : 'Dropped'} ${esc(c.app || '')} ${esc(r.addr)}">
+          ${mark(pass ? 'up' : 'deny')}
+          <span class="r-main"><span class="r-title">${c.app ? `${esc(c.app)}<small>${esc(r.addr)}</small>` : esc(r.addr)}</span><span class="r-sub">${to}${esc(what)}, ${esc(byText(c))}${went ? ` → ${went}` : ''}</span></span>
+          <span class="r-side"><span class="r-num${pass ? '' : ' quiet'}">${ago(c.last_seen)}</span><span class="r-sub">${bytes(c.bytes)}</span></span>
+          ${rowMore('conn', String(i), c.app || r.addr)}
+        </div>`;
+      }
       return `<div ${rowAttrs('', '', String(i), 'conn')} aria-label="${pass ? 'Passed' : 'Dropped'} ${esc(r.addr)}">
         ${mark(pass ? 'up' : 'deny')}
         <span class="r-main"><span class="r-title">${esc(r.addr)}<small>${esc(what)}</small>${went ? `<small> → ${went}</small>` : ''}</span><span class="r-sub">${sub}</span></span>
@@ -935,11 +1070,47 @@
         ) + `<p class="foot">Programs run outside the path of the packets, each in a process of its own. ${cxRights()}</p>`;
       }
       const running = w.cx.filter((i) => i.state === 'running').length;
+      if (phone()) {
+        return `<div class="bar"><span class="bar-text">${plural(w.cx.length, 'program', 'programs')}, ${running} running</span></div>
+          ${w.cx.map(phoneCxRow).join('')}
+          <p class="foot">These programs come with the app. A program that decides is asked about every connection that neither list names. One program decides at a time.</p>`;
+      }
       return `<div class="bar"><span class="bar-text">${plural(w.cx.length, 'program', 'programs')}, ${running} running</span>
           <button class="btn small ghost" data-act="sheet" data-arg="run" data-fk="bar-run">Run once</button>
           <button class="btn small" data-act="sheet" data-arg="addProgram" data-fk="bar-add">${icon('plus', 14)} Add</button></div>
         ${w.cx.map(cxRow).join('')}
         <p class="foot">Each program runs in a process of its own, outside the packet path, so a program that fails does not take the adapter down. ${cxRights()}</p>`;
+    }
+
+    function phoneCxRow(i) {
+      const v = cxView(i);
+      const target = i.name === 'forward' && i.args.length === 2 && i.state === 'running' ? `Sends them to ${i.args[0]}, port ${i.args[1]}` : '';
+      const line = v.err ? `<span class="r-sub bad">${esc(v.err)}</span>` : `<span class="r-sub">${esc(target || PROGRAMS[i.name] || fileOf(i))}</span>`;
+      return `<div ${rowAttrs('sheet', 'logs', i.name, 'cx')} aria-label="Program ${esc(i.name)}, ${v.state}">
+        ${mark(v.m)}
+        <span class="r-main"><span class="r-title">${esc(i.name)}</span>${line}</span>
+        <span class="r-side"><span class="r-num${v.m === 'up' ? '' : ' quiet'}">${v.state}</span><span class="r-sub">${i.decides ? 'decides now' : i.state === 'running' ? ago(i.started_at, 'for') : v.sub}</span></span>
+        ${rowMore('cx', i.name, i.name)}
+      </div>`;
+    }
+
+    // killPage is the way to the kill switch of Android, which an app can
+    // neither turn on nor off.
+    function killPage() {
+      const step = (n, title, text) => `<li><span class="step-n">${n}</span><span><b>${title}</b>${text ? `<small>${text}</small>` : ''}</span></li>`;
+      return `<main class="pane kill" data-pane="kill">
+        <button class="linkbtn back" data-act="close" data-fk="kill-back">‹ Back</button>
+        <h3>Nothing leaves without tuntap</h3>
+        ${st().kill_switch ? `<p class="kill-on">${mark('up', 18)}<span><b>This is on.</b> Android stops all traffic while tuntap is off.</span></p>` : ''}
+        <p>Android can stop all traffic while tuntap is off. Only you can turn this on:</p>
+        <ol class="steps">
+          ${step(1, 'Open the VPN settings', 'The button below opens them.')}
+          ${step(2, 'Tap the wheel next to tuntap')}
+          ${step(3, 'Turn on “Always-on VPN”', 'tuntap then starts with the phone.')}
+          ${step(4, 'Turn on “Block connections without VPN”')}
+        </ol>
+        <button class="btn primary wide" data-act="vpnSettings" data-fk="kill-open">Open the VPN settings</button>
+      </main>`;
     }
 
     function cxRow(i) {
@@ -962,6 +1133,12 @@
     // is wrong, and there are no tabs.
     function whole() {
       const w = app.w;
+      if (phone()) {
+        // Nobody can open config.json on a phone, and only the app writes it.
+        return w.badconfig
+          ? `<div class="whole"><h3>What to do</h3><p>tuntap cannot read its settings, and stays off. Clear the storage of the app in the settings of Android: it then starts as new, with empty lists.</p></div>`
+          : `<div class="whole"><h3>Why this happens</h3><p>The part of tuntap that the traffic ends in does not run. The app starts it again by itself, and this page follows.</p><p>While tuntap is on, the traffic waits, and does not go around it.</p></div>`;
+      }
       if (w.badconfig) {
         return `<div class="whole"><h3>What to do</h3>
           <p>The service read config.json at its start and stopped at this line. The adapter stays down until the file is right.</p>
@@ -1011,6 +1188,7 @@
     }
 
     function cli(text) {
+      if (phone()) return '';
       return `<div class="cli"><span class="cli-label">CLI</span><code title="${esc(text)}">${esc(text)}</code><button class="iconbtn" data-act="copy" data-arg="${esc(text)}" data-id="the command" aria-label="Copy the command" title="Copy">${icon('copy', 14)}</button></div>`;
     }
 
@@ -1047,6 +1225,10 @@
           return sheetMachine();
         case 'logs':
           return sheetLogs(sh.id, sh.v);
+        case 'phone':
+          return sheetPhone();
+        case 'forward':
+          return sheetForward(sh.v);
         case 'addProgram':
           return sheetAddProgram(sh.v);
         case 'run':
@@ -1054,6 +1236,7 @@
         case 'confirm':
           return dialogConfirm(sh.id);
         case 'about':
+          if (phone()) return dialogWrap(`<h2 id="sh-${uid}">tuntap ${esc(app.w.version)}</h2><p>tuntap captures the traffic of this phone. The lists and a CX program say what passes. Nothing is sent to another machine for it.</p><p>It goes on when this screen is closed. The notification says so, and turns it off.</p><div class="sh-btns"><button class="btn primary" data-act="close" data-fk="dlg-ok">Close</button></div>`);
           return dialogWrap(`<h2 id="sh-${uid}">tuntap ${esc(app.w.version)}</h2><p>The window of tuntap. It shows the adapter and the capture that the tuntap service runs, and changes them as the CLI does.</p><p>The service and the adapter keep running when this window closes.</p><div class="sh-btns"><button class="btn primary" data-act="close" data-fk="dlg-ok">Close</button></div>`);
         default:
           return '';
@@ -1135,6 +1318,32 @@
         <div class="sh-foot">${cli('tuntap status')}<div class="sh-btns"><button class="btn" data-act="openConfig">Open config.json</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`);
     }
 
+    function sheetPhone() {
+      const s = st();
+      return sheetWrap(`${sheetHead('This phone', 'What tuntap has on it.')}
+        <div class="sh-body"><dl class="facts">
+          <dt>Address</dt><dd class="sign">${esc(both(s) || '—')}</dd>
+          <dt>Captured</dt><dd>${s.state === 'up' ? 'All traffic, but that of tuntap itself' : 'Nothing: tuntap is off'}</dd>
+          <dt>Kill switch</dt><dd class="with-btn"><span>${s.kill_switch ? 'on' : s.state === 'up' ? 'off' : 'known while tuntap is on'}</span><button class="btn small" data-act="killPage">Show the way</button></dd>
+          <dt>Version</dt><dd>${esc(s.version)}</dd>
+        </dl></div>
+        <div class="sh-foot"><div class="sh-btns"><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`);
+    }
+
+    function sheetForward(v) {
+      const wrong = forwardWrong(v);
+      const ok = !wrong && v.addr.trim() && v.port.trim();
+      return sheetWrap(`${sheetHead('Send connections elsewhere', 'forward.cx decides then, in the place of the program that decides now.')}
+        <div class="sh-body">
+          <label class="lab" for="fa-${uid}">Address</label>
+          <input class="field sign" id="fa-${uid}" data-in="v.addr" data-fk="f-addr" value="${esc(v.addr)}" placeholder="192.0.2.7" inputmode="text" autocapitalize="off" autocomplete="off" spellcheck="false">
+          <label class="lab" for="fp-${uid}">Port</label>
+          <input class="field sign" id="fp-${uid}" data-in="v.port" data-fk="f-port" value="${esc(v.port)}" placeholder="8443" inputmode="numeric" autocomplete="off">
+          <p class="hint${wrong ? ' bad' : ''}">${wrong ? esc(wrong) : 'Every connection that neither list names goes there, and not where it was going. Names and pings pass as before.'}</p>
+        </div>
+        <div class="sh-foot"><div class="sh-btns"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="submit" ${ok ? '' : 'disabled'}>Start</button></div></div>`);
+    }
+
     function logLine(l) {
       let out = '';
       for (const ch of String(l)) {
@@ -1179,7 +1388,7 @@
         i.run ? 'Run once, not saved' : restart,
         `At most ${memText(i.memory).replace(/(\d)([MG])/, '$1 $2')}`,
         i.enable.length ? `May use the ${i.enable.join(' and ')} ${i.enable.length > 1 ? 'libraries' : 'library'}` : 'No system library',
-        i.autostart ? 'Starts with the service' : 'Started by hand',
+        i.autostart ? (phone() ? 'Starts with tuntap' : 'Starts with the service') : 'Started by hand',
         ...cxStanding(i),
       ];
       const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -1193,7 +1402,7 @@
         </div>
         <div class="log" tabindex="0" aria-label="Log of ${esc(name)}" data-follow="${v.follow}">${lines.length ? lines.map(logLine).join('\n') : '<span class="log-empty">The program has printed nothing yet.</span>'}</div>
         <p class="log-meta">${meta.map(esc).join('. ')}.</p>
-        <div class="sh-foot">${cli(`tuntap cx logs ${name}`)}<div class="sh-btns"><button class="btn ghost left" data-act="confirm" data-arg="removeCx" data-id="${esc(name)}">Remove…</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`, true);
+        <div class="sh-foot">${cli(`tuntap cx logs ${name}`)}<div class="sh-btns"><button class="btn ghost left" data-act="confirm" data-arg="removeCx" data-id="${esc(name)}"${phone() ? ' hidden' : ''}>Remove…</button><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`, true);
     }
 
     const MEM = [64, 128, 256, 512, 1024].map((m) => m * MiB);
@@ -1273,6 +1482,10 @@
           : `${i && i.state === 'running' ? 'It stops, and it' : 'It'} is taken out of config.json.`;
         text += ' Its log and its folder stay.';
         cmd = `tuntap cx remove ${arg}`;
+      } else if (what === 'stopDecider') {
+        title = `Stop ${esc(arg)}?`;
+        text = 'No program decides then. What the allow list does not name is dropped, and most apps have no internet.';
+        btn = 'Stop it';
       }
       return dialogWrap(`<h2 id="sh-${uid}">${title}</h2><p>${text}</p>${cli(cmd)}
         <div class="sh-btns"><button class="btn" data-act="close" data-fk="dlg-cancel">Cancel</button><button class="btn danger" data-act="confirmYes" data-fk="dlg-ok">${btn}</button></div>`);
@@ -1289,6 +1502,15 @@
       switch (m.type) {
         case 'main': {
           const ok = !!s && !w.badconfig;
+          if (phone()) {
+            return [
+              item('This phone…', 'sheet', 'phone', '', { off: !ok }),
+              item('Kill switch…', 'killPage', '', '', { off: !ok }),
+              item('Copy my address', 'copy', s ? both(s) : '', 'your address', { off: !ok }),
+              sep,
+              item('About tuntap', 'sheet', 'about'),
+            ];
+          }
           return [
             item('This machine…', 'sheet', 'machine', '', { off: !ok }),
             item('Copy my address', 'copy', s ? both(s) : '', 'your address', { off: !ok, key: s && s.address }),
@@ -1337,6 +1559,15 @@
           const i = cxByName(m.id);
           if (!i) return [];
           const running = i.state === 'running';
+          if (phone()) {
+            const start = mayDecide(i) ? 'Let it decide' : 'Start';
+            return [
+              running ? item(i.decides ? 'Stop…' : 'Stop', 'cxStop', i.name) : item(i.name === 'forward' ? `${start}…` : start, 'cxStart', i.name, '', { off: i.state === 'stopping' }),
+              ...(running && i.name === 'forward' ? [item('Another address…', 'sheet', 'forward')] : []),
+              item('Restart', 'cxRestart', i.name, '', { off: !running }),
+              item('Show the log', 'sheet', 'logs', i.name),
+            ];
+          }
           return [
             running ? item('Stop', 'cxStop', i.name) : item('Start', 'cxStart', i.name, '', { off: i.state === 'stopping' }),
             item('Restart', 'cxRestart', i.name, '', { off: i.state === 'stopping' }),
@@ -1434,6 +1665,9 @@
       } else if (sh.type === 'addProgram') {
         if (!programFields(v, true).ok) return;
         asked = addProgram(v);
+      } else if (sh.type === 'forward') {
+        if (forwardWrong(v) || !v.addr.trim() || !v.port.trim()) return;
+        asked = cxStart('forward', [v.addr.trim(), v.port.trim()]);
       } else if (sh.type === 'run') {
         if (!programFields(v, false).ok) return;
         app.ui.tab = 'programs';
@@ -1465,6 +1699,8 @@
           if (i && i.state === 'running' && !(await cxStop(arg, true))) return false;
           return cxRemove(arg);
         })();
+      } else if (what === 'stopDecider') {
+        asked = cxStop(arg);
       } else return;
       doing(asked);
     }
@@ -1480,6 +1716,7 @@
         case 'tab':
           ui.tab = arg;
           ui.menu = null;
+          ui.kill = false;
           ui.refocus = `[data-fk="tab-${arg}"]`;
           break;
         case 'menu':
@@ -1608,6 +1845,7 @@
           break;
         case 'pause':
           ui.traffic.paused = !ui.traffic.paused;
+          if (!ui.traffic.paused) live.refresh();
           break;
         case 'moveRule': {
           const i = arg.indexOf(':');
@@ -1627,15 +1865,32 @@
         }
         case 'checkIn':
           ui.menu = null;
+          ui.kill = false;
           ui.tab = 'lists';
           ui.check = arg;
           break;
+        case 'killPage':
+          ui.menu = null;
+          ui.sheet = null;
+          ui.kill = true;
+          break;
+        case 'vpnSettings':
+          ask('vpnSettings').then(() => render());
+          break;
         case 'cxStart':
           ui.menu = null;
+          if (phone() && arg === 'forward') {
+            openSheet('forward');
+            break;
+          }
           doing(cxStart(arg));
           break;
         case 'cxStop':
           ui.menu = null;
+          if (phone() && (cxByName(arg) || {}).decides) {
+            openSheet('confirm', `stopDecider|${arg}`);
+            break;
+          }
           doing(cxStop(arg));
           break;
         case 'cxRestart':
@@ -1727,7 +1982,7 @@
       if (e.key === 'Escape') {
         e.preventDefault();
         if (closeTop()) render();
-        else if (!ui.pinned) live.call('hide', {});
+        else if (!ui.pinned && !phone()) live.call('hide', {});
         return;
       }
       if (modKey && e.key.toLowerCase() === 'k') {
@@ -1859,7 +2114,11 @@
       const logEl = container.querySelector('.log');
       const logScroll = logEl ? logEl.scrollTop : 0;
 
-      container.innerHTML = html();
+      if (phone() && app.mounted) {
+        const now = document.createElement('template');
+        now.innerHTML = html();
+        morph(container, now.content);
+      } else container.innerHTML = html();
 
       const np = container.querySelector('.pane');
       if (np && scroll && scroll[0] === np.dataset.pane) np.scrollTop = scroll[1];
@@ -1872,7 +2131,7 @@
       else if (ui.focusFirst) target = container.querySelector('.sheet input, .sheet select, .dialog [data-fk="dlg-ok"], .sheet [data-fk="dlg-ok"], .sheet [data-fk="log-main"]');
       else if (ui.refocus) target = container.querySelector(ui.refocus);
       else if (fk) target = container.querySelector(`[data-fk="${cssEsc(fk)}"]`);
-      if (target) {
+      if (target && !(phone() && target === document.activeElement)) {
         target.focus({ preventScroll: true });
         if (target === container.querySelector(`[data-fk="${cssEsc(fk || '')}"]`) && sel && typeof target.setSelectionRange === 'function') {
           try {
@@ -1926,11 +2185,19 @@
     };
     // take is how the program gives the page a new world between two
     // commands; busyNow says whether somebody is in the middle of typing,
-    // when the window must not be drawn again.
+    // when the window must not be drawn again. On a phone the field stays
+    // (morph), also when it has the focus and the keyboard is closed.
     app.take = (w) => take(w);
+    // back is the back key of a phone: it closes what lies on top, and says
+    // whether there was something.
+    app.back = () => {
+      const was = closeTop();
+      if (was) render();
+      return was;
+    };
     app.busyNow = () => {
       const a = document.activeElement;
-      return !!(a && a.matches && a.matches('.tt input, .tt select, .tt textarea')) ||
+      return (!phone() && !!(a && a.matches && a.matches('.tt input, .tt select, .tt textarea'))) ||
         !!(window.getSelection && !window.getSelection().isCollapsed);
     };
     app.key = onKey;

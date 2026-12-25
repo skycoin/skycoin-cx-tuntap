@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The arrow of the sign (mark up in app.js), small enough for every cut. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <group android:translateX="12" android:translateY="12">
+        <path android:strokeColor="#ffffff" android:strokeWidth="2.6"
+            android:strokeLineCap="round" android:pathData="M5.8,12h8" />
+        <path android:fillColor="#ffffff" android:pathData="M12.4,7.4L18.6,12l-6.2,4.6z" />
+    </group>
+</vector>

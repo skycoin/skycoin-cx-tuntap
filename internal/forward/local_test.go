@@ -246,6 +246,7 @@ func TestWhatTheStackDoesNotCarryCrossesNothing(t *testing.T) {
 	r := makeLocalRig(t, nil)
 	tcpFragments := fragmentsOf(tcpSeg(machine, web, 40000, 80, seqOne, 0, syn, make([]byte, 64)), 8)
 	udpFragments := fragmentsOf(udpSeg(machine, web, 40000, 80, make([]byte, 64)), 8)
+	pingFragments := fragmentsOf(pingPacket(machine, web, 1, 1, make([]byte, 64)), 8)
 	for _, c := range []struct {
 		what   string
 		packet []byte
@@ -269,6 +270,12 @@ func TestWhatTheStackDoesNotCarryCrossesNothing(t *testing.T) {
 		{"UDP", udpSeg(machine, dns, 53001, 53, nil), true},
 		{"an echo request of ICMP", pingPacket(machine, web, 1, 1, nil), true},
 		{"a fragment of UDP", udpFragments[0], true},
+		{"the first fragment of an echo request", pingFragments[0], true},
+		{"a later fragment of ICMP", pingFragments[1], true},
+		{"the first fragment of another message of ICMP",
+			fragmentsOf(ip(machine, web, 1, append([]byte{3, 3}, make([]byte, 60)...)), 8)[0], false},
+		{"a fragment of ICMP into the network of the adapter",
+			fragmentsOf(pingPacket(machine, other, 1, 1, make([]byte, 64)), 8)[1], false},
 		{"TCP of IPv6", tcp6Seg(machine, dns6, 40000, 443, seqOne, 0, syn, nil), true},
 		{"UDP of IPv6", udp6Seg(machine, dns6, 53001, 53, nil), true},
 	} {

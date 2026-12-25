@@ -341,6 +341,8 @@ type Local struct {
 	listsErr    error
 
 	echo echoRelay // the pings, under mu
+	// pieces are the pings that come in fragments. Only pump has them.
+	pieces echoPieces
 }
 
 // New makes the stack over dev, which is the adapter as its lists leave it:
@@ -365,6 +367,7 @@ func New(dev tun.Device, o Options) (*Local, error) {
 		upstreams: map[io.Closer]struct{}{},
 		shaken:    make(chan struct{}, 1),
 		requests:  map[stack.TransportEndpointID]struct{}{},
+		pieces:    echoPieces{},
 	}
 	if l.opts.Dial == nil {
 		l.opts.Dial = dialOfTheSystem
@@ -591,7 +594,8 @@ func destinationOf(packet []byte) (dst netip.Addr, protocol tcpip.NetworkProtoco
 // what TCP charges for it: a packet for every piece, and charged by its
 // bytes of data alone (S6-07, found with the stack on a hub). So only
 // UDP goes on in fragments: a datagram larger than a packet is sent so,
-// and by the byte.
+// and by the byte. A ping of IPv4 is put together before it goes on
+// (echoPieces).
 func fragmentOf(packet []byte) (fragment, udp bool) {
 	switch {
 	case len(packet) >= 20 && packet[0]>>4 == 4:
@@ -614,7 +618,7 @@ func fragmentOf(packet []byte) (fragment, udp bool) {
 // stack took an echo request of ICMPv6 for any address, and answered it
 // in the name of the internet: found on a machine at R6.) Only UDP goes
 // there in fragments of IP: a connection of TCP is not made of them (see
-// fragmentOf).
+// fragmentOf). A ping in fragments goes on when it is whole.
 func (l *Local) toInternet(packet []byte) {
 	dst, protocol, ok := destinationOf(packet)
 	if !ok {
@@ -629,7 +633,12 @@ func (l *Local) toInternet(packet []byte) {
 		return
 	}
 	if fragment, udp := fragmentOf(packet); fragment && !udp {
-		return
+		if !isPing(protocol, packet) {
+			return
+		}
+		if packet = l.pieces.add(packet, time.Now()); packet == nil {
+			return
+		}
 	}
 	// The sequence of a SYN that the stack takes is kept, for the refusal
 	// of the connection it begins (refuseRequest).

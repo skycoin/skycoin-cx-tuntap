@@ -22,7 +22,7 @@ playbook.
 | M5 | The program of the tray (a desktop program; it was a web GUI first) | closed (it ran on the two Windows machines; the reading of the Wails packages that ship is for M10) |
 | M6 | Windows: one program (`tuntap`), and all system traffic | closed (it ran on the two Windows machines; WSL, Docker and virtual machines on a client are not supported yet, which the owner accepted in writing) |
 | M7 | macOS | closed (coded on 2026-12-21, with the window and without cgo (the tests pass on a Mac and the build is proven without the network); the "done when" lists were run by hand as root on 2026-12-22 and 23. The Intel build passed its tests under Rosetta, and was not tried on a Mac with an Intel processor) |
-| M8 | Android | open |
+| M8 | Android | closed (coded on 2026-12-24, as an app in Java with the Go program and `cx` in it, without cgo; the "done when" list was run on a phone with Android 16 and on an emulator with Android 17. It was not run on Android 10) |
 | M9 | Linux | open |
 | M10 | Hardening and release | open |
 

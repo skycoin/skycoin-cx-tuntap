@@ -67,7 +67,7 @@ func (l *Local) Carried(packet []byte) bool {
 		return false // for nobody in particular, or for nowhere
 	}
 	if fragment, udp := fragmentOf(packet); fragment && !udp {
-		return false
+		return !l.inAdapter(dst) && isPing(protocol, packet) && isEchoPiece(packet)
 	}
 	if l.inAdapter(dst) {
 		return l.adapterPacketOK(dst, protocol, packet)

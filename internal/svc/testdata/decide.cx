@@ -17,11 +17,13 @@ var line [512]ui8
 // the question is asked once (docs/design/M-Fixing.md, section 4).
 //
 // What is accepted: a ping, a name asked of a server of names (53), plain
-// HTTP (80) and HTTPS (443). What is blocked: everything else, and the
-// program of the machine that asked reads "refused" at once. An
-// administrator can say the same with the lists, and what a rule of the
-// lists says stands over what is answered here: the deny list first, then
-// the allow list, then this program (section 4.2).
+// HTTP (80), HTTPS (443), and TCP to the port of Google's push messages
+// (5228), without which many apps on a phone with Android say nothing of
+// what is new. What is blocked: everything else, and the program of the
+// machine that asked reads "refused" at once. An administrator can say
+// the same with the lists, and what a rule of the lists says stands over
+// what is answered here: the deny list first, then the allow list, then
+// this program (section 4.2).
 //
 // This program connects to nothing itself. One that does would be asked
 // about its own connections while it waits in its connect, and would get
@@ -102,7 +104,7 @@ func word(question [512]ui8, n i32, space ui8, length i32) []ui8 {
 }
 
 // accept says what the example says of a protocol and a port at the other
-// end: a ping, 53, 80 and 443.
+// end: a ping, 53, 80, 443, and 5228 of TCP.
 func accept(proto str, port str) bool {
 	if string.EqualityByByteValue(proto, "icmp") {
 		return true
@@ -110,6 +112,10 @@ func accept(proto str, port str) bool {
 	if string.EqualityByByteValue(port, "53") ||
 		string.EqualityByByteValue(port, "80") ||
 		string.EqualityByByteValue(port, "443") {
+		return true
+	}
+	if string.EqualityByByteValue(proto, "tcp") &&
+		string.EqualityByByteValue(port, "5228") {
 		return true
 	}
 	return false

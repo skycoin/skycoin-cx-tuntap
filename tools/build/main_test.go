@@ -38,8 +38,13 @@ func TestParseTarget(t *testing.T) {
 			wantError: "windows/riscv64 is not a target",
 		},
 		{
-			args:      []string{"-os", "android"},
-			wantError: "is not a target",
+			// Android has one architecture, whatever this machine has.
+			args: []string{"-os", "android"},
+			want: target{osName: "android", arch: "arm64"},
+		},
+		{
+			args:      []string{"-os", "android", "-arch", "amd64"},
+			wantError: "android/amd64 is not a target",
 		},
 		{
 			args:      []string{"extra"},
@@ -132,7 +137,7 @@ func TestEveryCXFolderIsThere(t *testing.T) {
 	if !listed(entries, base+"LICENSE.txt") {
 		t.Errorf("%sLICENSE.txt is not in MANIFEST.txt", base)
 	}
-	for _, tg := range targets {
+	for _, tg := range append(slices.Clone(targets), target{osName: "android", arch: "arm64", cx: androidCX}) {
 		if tg.cx == "" {
 			continue
 		}

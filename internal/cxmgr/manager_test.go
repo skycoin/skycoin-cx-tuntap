@@ -1358,6 +1358,43 @@ func TestAddRefusesANameThatAnInstanceHasAndRemoveNeedsItStopped(t *testing.T) {
 	}
 }
 
+func TestReplaceChangesAnInstanceThatDoesNotRunAndKeepsItsLog(t *testing.T) {
+	tm := newTestManager(t)
+	tm.add(tm.instance("worker", "worker.cx"))
+	other := tm.instance("worker", "worker.cx")
+	other.Args = []string{"10.0.0.1", "80"}
+
+	tm.start("worker")
+	if err := tm.m.Replace(other); !errors.Is(err, ErrRunning) {
+		t.Errorf("replacing a running instance gave %v, want ErrRunning", err)
+	}
+	if _, err := tm.m.Stop("worker"); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(tm.files.dir, "worker.log")
+	before, err := os.Stat(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := other
+	bad.File = "../worker.cx"
+	if err := tm.m.Replace(bad); err == nil {
+		t.Error("an instance with a file outside of the folder was taken")
+	}
+	if err := tm.m.Replace(other); err != nil {
+		t.Fatal(err)
+	}
+	if got := tm.m.List()[0].Instance.Args; !slices.Equal(got, other.Args) {
+		t.Errorf("the arguments are %q, want %q", got, other.Args)
+	}
+	if after, err := os.Stat(log); err != nil || !os.SameFile(before, after) {
+		t.Errorf("the log is another one after the replace: %v", err)
+	}
+	if err := tm.m.Replace(tm.instance("nobody", "worker.cx")); !errors.Is(err, ErrNotFound) {
+		t.Errorf("replacing one that is not there gave %v, want ErrNotFound", err)
+	}
+}
+
 // TestAddingARemovedNameStartsWithAFreshSandboxAndLog verifies S4-09:
 // removing an instance leaves its log and sandbox on disk, and adding a
 // new definition with the same name cleans both so the new instance does

@@ -44,6 +44,7 @@ The manual, by what you want to do:
 | [`design/M6-all-traffic.md`](design/M6-all-traffic.md) | Full-tunnel mode, the network lock and the kill switch. A dated line at its top says that the tunnel between machines was taken out |
 | [`design/SSH-transport.md`](design/SSH-transport.md) | The transport over SSH. A dated line at its top says that the tunnel between machines was taken out |
 | [`design/M-Fixing.md`](design/M-Fixing.md) | The next step, written before its code: the adapter ends in the program on the same machine, a CX program decides about each connection, and the tunnel between machines is taken out. Parts 1 to 6 are coded |
+| [`design/M8-android.md`](design/M8-android.md) | Android, written before its code: the app, the program without cgo, the build |
 | [`BUILD.md`](BUILD.md), "Running on macOS" | What M7 brings to the Mac, and what is not there: the service of launchd, the lock in pf, the account of the CX processes |
 
 ## To know what was done, and what was found

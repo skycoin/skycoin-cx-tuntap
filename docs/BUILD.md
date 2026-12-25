@@ -19,7 +19,8 @@ on. For a first walk on one machine, read
   "Download ZIP"), unpacked, or as a clone. Git is not needed for the
   ZIP: nothing in the build asks Git for anything.
 
-Nothing else, and no internet connection. There is no make and no shell
+Nothing else, and no internet connection; the app of Android needs two
+things more (below). There is no make and no shell
 script. The Go dependencies are in `vendor/`. The files from others are
 in `third_party/`. Server, CLI and GUI have no cgo, so no C compiler is
 needed.
@@ -117,6 +118,64 @@ Change the manifest or the drawing of the sign, run that, and commit the
 files with the change. A build stops when the files are not what the
 tool makes, and `tools/build` has a test for it.
 
+### The app of Android
+
+    go run ./tools/build -os android -sdk <Android SDK> -jdk <JDK>
+
+This makes `out/android_arm64/tuntap.apk`, for Android 10 or newer on
+ARM64. Besides Go it needs two things that cannot be in the repository. They
+are installed once, and the build itself downloads nothing:
+
+- **The Android SDK**, with the build-tools `36.0.0` and the platform
+  `android-36`. Its folder can be in `ANDROID_HOME` instead of `-sdk`.
+- **A JDK**, 17 or newer; 25 is the one that was used. The one in Android
+  Studio will do (on macOS `Android Studio.app/Contents/jbr/Contents/Home`).
+  Its folder can be in `JAVA_HOME` instead of `-jdk`.
+
+There is no Gradle, no NDK and no library from outside.
+
+| Flag     | Meaning                                                        |
+|----------|----------------------------------------------------------------|
+| `-key`   | The keystore that signs the APK. Its password is taken from `TUNTAP_KEY_PASSWORD`. Without the flag, a key for tests is made in `out/android_arm64/`. |
+| `-debug` | An app that `adb shell run-as com.skycoin.tuntap` can look into. |
+
+Android updates an installed app only with one that has the same key. The
+key of a release stays out of the repository.
+
+The APK has two programs, under the names of libraries, for Android unpacks
+nothing else: tuntap (`libtuntap.so`) and cx (`libcx.so`, from
+`third_party/`). The CX programs that it brings are named in
+`mobile/programs.go`.
+
+A CX program has the account of the app there, for Android gives no other.
+So it gets no system library: an instance with `enable` is not started. And
+its process runs behind a filter of the kernel, without sockets, without
+other processes, and without writing files. It may still read the files of
+the app (`docs/design/M8-android.md`, section 3).
+
+The tests that need Android (`mobile/*_android_test.go`) run on a phone or an
+emulator, from a shell:
+
+    GOOS=android GOARCH=arm64 CGO_ENABLED=0 go test -c -o out/mobile.test ./mobile
+    adb push out/mobile.test /data/local/tmp/
+    adb shell 'cd /data/local/tmp && TMPDIR=/data/local/tmp ./mobile.test -test.v'
+
+`TestRunWithABrokenConfig` makes sockets in a folder, which Android lets no
+shell do: it runs in the account of an app of `-debug` (`run-as`).
+
+The screens are a page in a web view: the page of the window of the desktop
+(`internal/desktop/assets`), and what a phone needs besides
+(`android/page`). The build copies the files as they are. The page needs the
+"Android System WebView" in version 89 or newer. That is a part of Android
+which the store updates; on an older one the app says so.
+
+To install the app from a computer:
+
+    adb install -r out/android_arm64/tuntap.apk
+
+With `-debug`, the page can be looked into from Chrome on a computer
+(`chrome://inspect`).
+
 ## Build environment
 
 Every build runs with these variables (rule B3, and `GOWORK`):
@@ -153,9 +212,10 @@ runs these checks, in this order, and stops at the first that fails:
 1. `gofmt -l` on our Go files. It must print nothing. `vendor/`,
    `out/`, `testdata/` and `third_party/` are not ours and are not
    checked.
-2. `go list -deps ./cmd/tuntap` for each of the seven targets. It must
-   name no package with `wireguard` in its path, and none of
-   `crypto/ssh`: tuntap has nothing to do with either.
+2. `go list -deps ./cmd/tuntap` for each of the seven targets, and
+   `./cmd/tuntap-android` for `android/arm64`. It must name no package
+   with `wireguard` in its path, and none of `crypto/ssh`: tuntap has
+   nothing to do with either.
 3. `go vet ./...`
 4. `go vet ./...` again with `GOOS` set for every other target system
    (`GOOS=windows GOARCH=amd64`, and so on). Go compiles a file named
@@ -167,14 +227,16 @@ runs these checks, in this order, and stops at the first that fails:
    `production`, and for `darwin/amd64` with `production,purego`. The
    file that says what a production build is has that tag, and nothing
    else compiles it. And once for `windows/386`, where `tuntap` is built
-   without the window.
+   without the window. And for `android/arm64`, on the packages of the
+   program in the app.
 6. `go tool staticcheck ./...`. staticcheck is a tool in `go.mod` and
    comes from `vendor/`.
 7. `staticcheck ./...` with `GOOS` set, as in step 4. `go tool` cannot
    be used for this: with `GOOS` set it builds staticcheck for that
    system, where it cannot run. `tools/check` builds it once for this
    system instead, out of `vendor/`. Once more for macOS with the tags
-   `production,purego`, for the code of the window.
+   `production,purego`, for the code of the window, and once for
+   Android, on the packages of step 5.
 8. `go test ./...`. The tests of the system that runs the check: a
    Windows-only test runs only on Windows, and one of macOS only on
    macOS. The tests need no rights: what only root or an administrator
@@ -1067,8 +1129,11 @@ default too. The deny list is asked first, and stands over every
 answer. `tuntap conns` says who decided, and where a forwarded or processed
 connection went.
 
-The example `examples/decide.cx` decides by the port: a ping, a name
-and the ports 80 and 443 are accepted, everything else is blocked.
+The example `examples/decide.cx` decides by the port: a ping, a name, the
+ports 80 and 443, and TCP port 5228 (the push messages of Google, on a phone
+with Android) are accepted, everything else is blocked. It looks at the port
+alone: what a program sends to one of these ports is accepted whatever the
+program and the address are. The deny list stands over it.
 
     tuntap cx add -control decide decide-by-port examples/decide.cx
     tuntap cx start decide-by-port
@@ -2030,8 +2095,8 @@ check its SHA-256 against wintun.net, add the files and their lines in
 ### CX
 
 `third_party/cx/v0.9.0-alpha2/` holds `cx.exe` for Windows `amd64` and
-`arm64`, `cx` for macOS `amd64` and `arm64` (M7), and its
-`LICENSE.txt`. The CX repository
+`arm64`, `cx` for macOS `amd64` and `arm64` (M7), `cx` for Android
+(`android-arm64`, M8), and its `LICENSE.txt`. The CX repository
 (`https://github.com/skycoin/skycoin-cx`) dropped `make build-core`;
 its core binary is built without cgo by `make build` (`netgo osusergo`).
 
@@ -2062,6 +2127,17 @@ the files: `go version -m cx` names the module
 1.27.4, `CGO_ENABLED=0` and `-trimpath`, as the build information of
 the two `cx.exe` does. To build them again as above, with `GOOS=darwin`
 and Go 1.27.4, is still to do.
+
+The `cx` of Android is in no release of CX, so it was built for this
+repository, on 2026-12-24, with Go 1.27.5, the version of our `go.mod`. In
+the clone from above:
+
+    GOOS=android GOARCH=arm64 CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=vendor \
+      go build -trimpath -ldflags="-s -X main.VERSION=0.9.0-alpha2" \
+      -tags="netgo osusergo" -o cx ./t11-cx-command-cx
+
+It gives the SHA-256 of `MANIFEST.txt`, in any folder. A new version of CX
+or of Go needs a new build, unless the CX project publishes one.
 
 The real-CX tests (`internal/svc`) and the CX-load benchmark
 (`internal/engine`) take the `cx` of `third_party/` for the system and
