@@ -89,7 +89,7 @@ func Run(dir string, stdout io.Writer) (err error) {
 			return engine.NewStack(o), nil
 		},
 		CX: engine.CXOptions{Program: filepath.Join(filepath.Dir(exe), cxProgram),
-			Programs: programs, System: svc.CXProcesses{}},
+			Programs: programs, System: cxSystem{System: svc.CXProcesses{}, self: exe}},
 	})
 	if err != nil {
 		return err

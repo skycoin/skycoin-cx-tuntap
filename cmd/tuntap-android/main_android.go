@@ -12,6 +12,10 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 2 && os.Args[1] == mobile.CXCommand {
+		fmt.Fprintln(os.Stderr, "tuntap:", mobile.RunCX(os.Args[2:]))
+		os.Exit(1)
+	}
 	if len(os.Args) != 2 {
 		fmt.Fprintln(os.Stderr, "the app starts this program with its private folder")
 		os.Exit(2)

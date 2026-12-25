@@ -8,8 +8,10 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -141,25 +143,37 @@ func TestLinkDropsWhatNobodyTook(t *testing.T) {
 	}
 }
 
-// More descriptors than there is room for end the link. Some of them are lost
-// then, and one of them may be the adapter.
+// More descriptors than the app has adapters end the link, and none of them
+// stays open.
 func TestLinkRefusesTooManyDescriptors(t *testing.T) {
-	l, app := linked(t)
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	defer w.Close()
-	var fds []int
-	for range 16 {
-		fds = append(fds, int(w.Fd()))
-	}
-	if _, _, err := app.WriteMsgUnix([]byte(`{"on":true}`+"\n"), unix.UnixRights(fds...), nil); err != nil {
-		t.Fatal(err)
-	}
-	if m, err := l.read(); err == nil {
-		t.Errorf("read %+v", m)
+	for _, many := range []int{maxFDs + 1, 8, 64, 250} {
+		l, app := linked(t)
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fds := slices.Repeat([]int{int(w.Fd())}, many)
+		if _, _, err := app.WriteMsgUnix([]byte(`{"on":true}`+"\n"), unix.UnixRights(fds...), nil); err != nil {
+			t.Fatal(err)
+		}
+		if m, err := l.read(); err == nil {
+			t.Errorf("%d: read %+v", many, m)
+		}
+		if len(l.fds) != many {
+			t.Errorf("%d came, and %d are known", many, len(l.fds))
+		}
+		l.drop()
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		// The pipe is at its end only when every copy is closed.
+		if err := r.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := r.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+			t.Errorf("%d: read %d, %v: a descriptor is still open", many, n, err)
+		}
+		r.Close()
 	}
 }
 

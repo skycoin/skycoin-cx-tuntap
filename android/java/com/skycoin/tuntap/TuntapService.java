@@ -7,9 +7,13 @@ import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.database.ContentObserver;
 import android.net.VpnService;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.provider.Settings;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -35,7 +39,25 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
     private static final String CHANNEL = "on";
     private static final int NOTIFICATION = 1;
 
+    /**
+     * Where Android keeps "Block connections without VPN". An app may not read
+     * it, and is told when it changes. On a system that keeps it elsewhere, the
+     * screen asks when it is opened (LOOK).
+     */
+    private static final String LOCKDOWN = "always_on_vpn_lockdown";
+
     private static volatile boolean on;
+
+    private final ContentObserver lockdown = new ContentObserver(new Handler(Looper.getMainLooper())) {
+        @Override
+        public void onChange(boolean self) {
+            synchronized (TuntapService.this) {
+                if (program != null) {
+                    tellBlocks();
+                }
+            }
+        }
+    };
 
     // Under the lock of this object.
     /** The latest start that Android told of. */
@@ -60,6 +82,8 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(CHANNEL, getString(R.string.channel),
                         NotificationManager.IMPORTANCE_LOW));
+        getContentResolver().registerContentObserver(
+                Settings.Secure.getUriFor(LOCKDOWN), false, lockdown);
     }
 
     /**
@@ -103,6 +127,7 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
 
     @Override
     public void onDestroy() {
+        getContentResolver().unregisterContentObserver(lockdown);
         end();
         super.onDestroy();
     }

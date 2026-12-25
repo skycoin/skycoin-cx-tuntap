@@ -572,7 +572,7 @@
 
     // What the programs of the app do, by their names.
     const PROGRAMS = {
-      decide: 'Decides by the port',
+      decide: 'Decides by the port alone, for every app and address',
       forward: 'Sends them elsewhere',
       events: 'Prints what happens',
       hello: 'Prints one line',

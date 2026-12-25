@@ -147,6 +147,22 @@ nothing else: tuntap (`libtuntap.so`) and cx (`libcx.so`, from
 `third_party/`). The CX programs that it brings are named in
 `mobile/programs.go`.
 
+A CX program has the account of the app there, for Android gives no other.
+So it gets no system library: an instance with `enable` is not started. And
+its process runs behind a filter of the kernel, without sockets, without
+other processes, and without writing files. It may still read the files of
+the app (`docs/design/M8-android.md`, section 3).
+
+The tests that need Android (`mobile/*_android_test.go`) run on a phone or an
+emulator, from a shell:
+
+    GOOS=android GOARCH=arm64 CGO_ENABLED=0 go test -c -o out/mobile.test ./mobile
+    adb push out/mobile.test /data/local/tmp/
+    adb shell 'cd /data/local/tmp && TMPDIR=/data/local/tmp ./mobile.test -test.v'
+
+`TestRunWithABrokenConfig` makes sockets in a folder, which Android lets no
+shell do: it runs in the account of an app of `-debug` (`run-as`).
+
 The screens are a page in a web view: the page of the window of the desktop
 (`internal/desktop/assets`), and what a phone needs besides
 (`android/page`). The build copies the files as they are. The page needs the
@@ -1115,7 +1131,9 @@ connection went.
 
 The example `examples/decide.cx` decides by the port: a ping, a name, the
 ports 80 and 443, and TCP port 5228 (the push messages of Google, on a phone
-with Android) are accepted, everything else is blocked.
+with Android) are accepted, everything else is blocked. It looks at the port
+alone: what a program sends to one of these ports is accepted whatever the
+program and the address are. The deny list stands over it.
 
     tuntap cx add -control decide decide-by-port examples/decide.cx
     tuntap cx start decide-by-port

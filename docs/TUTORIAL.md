@@ -359,7 +359,8 @@ whatever the program says.
 
 The example decides by the port at the other end: a ping, a name, the
 ports 80 and 443, and TCP port 5228 (the push messages of Google, on a
-phone) are accepted, everything else is blocked.
+phone) are accepted, everything else is blocked. It looks at no address and
+at no program: what goes to one of these ports goes wherever it wants.
 
 It is asked only about what the lists do not name. The rule of part 5
 allows everything, and with it no question is asked: take it out. Then

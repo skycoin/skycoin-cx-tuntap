@@ -20,6 +20,9 @@ type Run struct {
 	// Args are the arguments of cx: its flags, the program, and the
 	// arguments of the program.
 	Args []string
+	// Enable is the system libraries of cx that Args name: a system that
+	// gives none refuses the start.
+	Enable []string
 	// Dir is the folder the process works in. It is there.
 	Dir string
 	// Stdin is what the process reads. It is a file, so that the system

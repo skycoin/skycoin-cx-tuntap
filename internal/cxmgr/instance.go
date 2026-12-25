@@ -278,6 +278,7 @@ func (m *Manager) launch(inst *instance) (*process, error) {
 		Name:    inst.def.Name,
 		Program: m.opts.Program,
 		Args:    cxArguments(inst.def, m.opts.Programs, prog.path, dir),
+		Enable:  inst.def.Enable,
 		Dir:     dir,
 		Stdin:   reader,
 		Stdout:  stdout,
