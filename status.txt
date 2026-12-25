@@ -1,9 +1,9 @@
 TUNTAP: WHERE WE ARE
-Last change: 2026-12-25, after the fixes for S8
+Last change: 2026-12-25, M8 is closed
 
-The milestone in work is M8 (Android). The plan is in
-docs/design/M8-android.md, and the list of all milestones in
-docs/steps.txt. M0 to M7 and M-Fixing are closed.
+M0 to M8 and M-Fixing are closed. The next milestone is M9 (Linux). The
+plan of M8 is in docs/design/M8-android.md, and the list of all milestones
+in docs/steps.txt.
 
 
 THE STEPS OF M8
@@ -18,11 +18,8 @@ THE STEPS OF M8
          Android.
   [x] 5  The last checks: the "Done when" list of M8 on a phone and on
          the emulator. What was not tried is below.
-  [ ] R8 Tech and code review. It passed; to be ticked.
-  [ ] S8 Security review (full). It passed. The fixes of what it found are
-         written, and are to be looked at.                <- this is next
-
-M8 is closed when R8 and S8 have both passed.
+  [x] R8 Tech and code review.
+  [x] S8 Security review (full).
 
 
 THE "DONE WHEN" LIST OF M8
@@ -32,11 +29,9 @@ THE "DONE WHEN" LIST OF M8
   - It installs on a phone and on an emulator:          both
   - The traffic goes through tuntap, the lists are
     enforced, and a CX program decides:                 both
-  - It survives a change of Wi-Fi and mobile data:      emulator; on the
-    phone with the app of step 3, before it had screens
+  - It survives a change of Wi-Fi and mobile data:      both
   - With "Block connections without VPN" on, nothing
-    leaves while tuntap is off or was ended:            emulator; on the
-    phone with the app of step 3, before it had screens
+    leaves while tuntap is off or was ended:            both
   - "Turn off" leaves no icon and no running service:   phone
   - The APK builds with the network switched off:       on this Mac, from
     a copy without Git, in 15 seconds
@@ -82,4 +77,4 @@ NOT TRIED
 
 WHERE THE WORK IS
 
-  On the branch m8-android, all five steps. It is not on main yet.
+  On the branch m8-android. It is not on main yet.
