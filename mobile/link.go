@@ -68,6 +68,16 @@ const none = -1
 // maxLine is the longest message that is read.
 const maxLine = 64 << 10
 
+const (
+	// mostSent is how many descriptors the kernel lets one message have
+	// (SCM_MAX_FD). There is room for all of them, for one that finds none
+	// may stay open with nobody who knows its number.
+	mostSent = 253
+	// maxFDs is how many may wait for their message. The app sends one with
+	// each "on".
+	maxFDs = 4
+)
+
 type link struct {
 	conn *net.UnixConn
 	// kept is what was read after the last line, and fds the descriptors
@@ -108,7 +118,7 @@ func (l *link) read() (fromApp, error) {
 
 // more reads what the app sent next, with the descriptors in it.
 func (l *link) more() error {
-	b, oob := make([]byte, 4096), make([]byte, unix.CmsgSpace(4*4))
+	b, oob := make([]byte, 4096), make([]byte, unix.CmsgSpace(mostSent*4))
 	n, oobn, flags, _, err := l.conn.ReadMsgUnix(b, oob)
 	if err != nil {
 		return err
@@ -127,8 +137,8 @@ func (l *link) more() error {
 		// MSG_CMSG_CLOEXEC.
 		l.fds = append(l.fds, fds...)
 	}
-	if flags&unix.MSG_CTRUNC != 0 {
-		return errors.New("the app sent more descriptors than there is room for")
+	if flags&unix.MSG_CTRUNC != 0 || len(l.fds) > maxFDs {
+		return errors.New("the app sent more descriptors than it has adapters")
 	}
 	return nil
 }

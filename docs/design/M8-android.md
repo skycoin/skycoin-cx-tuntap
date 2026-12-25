@@ -97,9 +97,20 @@ starts it as a process of its own.
   blocks the rest. An app that uses another port is blocked until the user
   allows it or chooses another program. When the program does not run, the
   default of the lists holds: everything is dropped.
+- **What `decide.cx` does not look at:** the app and the address. What any
+  app sends to one of these ports goes wherever the app wants. The deny list
+  stands over it.
 - **The rights of a CX program:** Android gives an app one account, so a CX
-  program has the rights of the app: it can read and change `config.json`.
-  That is why only programs that come with the app run in M8.
+  program has the account of the app. Two things keep it from what the
+  account may do. It gets no system library of `cx` (files, network,
+  commands), whatever `config.json` or the control API says. And its process
+  runs behind a filter of the kernel (seccomp, `mobile/confine_android.go`)
+  that holds even when `cx` itself has a fault: it opens no socket, starts no
+  process, changes no file, reaches no service of Android, and sends no
+  signal to another process. When the filter cannot be put on, the program
+  does not run. A filter sees no path, so the process may still read the
+  files of the app, `config.json` too; it can tell nobody but tuntap. Only
+  programs that come with the app run in M8.
 
 ## 4. Versions
 
