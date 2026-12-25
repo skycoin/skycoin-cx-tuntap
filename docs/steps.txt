@@ -2163,7 +2163,7 @@ Android
 
   Before M8: design note (one page), reviewed.
 
-  [ ] M8   The Go program for Android without cgo, the app in Java
+  [x] M8   The Go program for Android without cgo, the app in Java
            with the Android VPN service, the screens, CX with the
            programs of the app, the APK by tools/build.
            The design note was accepted by the owner on 2026-12-23
@@ -2178,16 +2178,17 @@ Android
            and a CX program decide on both; "Turn off" leaves nothing
            that runs, on the phone; the APK builds with the network
            refused. The change of Wi-Fi and mobile data, and "Block
-           connections without VPN", passed on the emulator with the
-           finished app, and on the phone with the app before it had
-           screens.
+           connections without VPN", passed on both.
            decide.cx lets TCP port 5228 through as well, for the push
            messages of Google (on the desktop too).
            Not run: Android 10, and a long sleep of the phone off its
            cable.
-           Open: R8 and S8. M8 is ticked when both have passed.
-  [ ] R8   Tech and code review of M8.
-  [ ] S8   Security review of M8 (full).
+           2026-12-25: closed. What R8 and S8 found is fixed (7501aca,
+           6702fce). A CX program can open no socket, write no file
+           and start no program on Android; it can still read the
+           files of the app.
+  [x] R8   Tech and code review of M8.
+  [x] S8   Security review of M8 (full).
            Areas: Android, plus every area from S0 to S7.
 
 Linux
