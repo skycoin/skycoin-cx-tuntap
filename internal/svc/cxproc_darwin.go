@@ -31,7 +31,7 @@ import (
 // no limit on what a process may allocate (neither the limit of its data
 // nor that of its address space stops a program). So the tree watches
 // its processes, and ends them when they use more than they may together
-// (limit). A process that leaves the group is not counted (S7-14).
+// (limit). A process that leaves the group is ended (endCXStrays).
 func (CXProcesses) Start(run cxmgr.Run) (cxmgr.Tree, error) {
 	cred, note, err := readyCXFolder(run.Dir)
 	if err != nil {
@@ -48,7 +48,7 @@ func (CXProcesses) Start(run cxmgr.Run) (cxmgr.Tree, error) {
 	// A process group of its own, with the process as its leader: a
 	// signal reaches the process and all it started, and nothing else.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Credential: cred}
-	if err := cmd.Start(); err != nil {
+	if err := startCX(cmd); err != nil {
 		return nil, errors.Join(err, output.abandon())
 	}
 	output.given()

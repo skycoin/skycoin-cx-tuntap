@@ -349,15 +349,17 @@ func joinOwnGroup() error {
 	return nil
 }
 
-// processesOf are the processes that run as the account uid.
+// processesOf are the processes that run as the account uid. One that ended,
+// and that nobody took note of yet, is none.
 func processesOf(uid uint32) ([]int, error) {
+	const zombie = 5 // SZOMB of sys/proc.h
 	table, err := unix.SysctlKinfoProcSlice("kern.proc.uid", int(uid))
 	if err != nil {
 		return nil, err
 	}
 	var pids []int
 	for i := range table {
-		if table[i].Eproc.Ucred.Uid == uid && table[i].Proc.P_pid > 1 {
+		if table[i].Eproc.Ucred.Uid == uid && table[i].Proc.P_pid > 1 && table[i].Proc.P_stat != zombie {
 			pids = append(pids, int(table[i].Proc.P_pid))
 		}
 	}

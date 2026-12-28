@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/lock"
 )
 
 // The account of the CX processes on Linux (S4-01). The service runs as root,
@@ -30,7 +30,7 @@ import (
 
 const (
 	// cxUserName is the name of the account, and of its group.
-	cxUserName = "tuntap-cx"
+	cxUserName = lock.CXAccount
 	// cxUserReal is the name people read.
 	cxUserReal = "tuntap CX"
 	// cxUserTop is above the highest number the account may have: people begin
@@ -216,33 +216,6 @@ func makeCXUser() error {
 // cxGoneWait is how long deleteCXUser waits for the processes of the account
 // that were ended (endLeftCX): userdel takes no account away that has one.
 const cxGoneWait = 5 * time.Second
-
-// takeCXFoldersBack gives the folder of each instance to root, before the account
-// goes: Linux gives its number to an account made later, and that one would have
-// the folders. What is in them stays as it is, for only root comes to it then;
-// the next start of the instance makes its folder anew.
-var takeCXFoldersBack = func() error {
-	folder := filepath.Join(state.DefaultDir(), state.CXFolder)
-	entries, err := os.ReadDir(folder)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	var errs []error
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		// The rights are set after that: a CX program may have opened its
-		// folder to everybody.
-		name := filepath.Join(folder, entry.Name())
-		if err := os.Lchown(name, 0, 0); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		errs = append(errs, os.Chmod(name, 0o700))
-	}
-	return errors.Join(errs...)
-}
 
 // deleteCXUser takes the account and its group away. Ones that are not there are
 // no error.

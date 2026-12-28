@@ -3,6 +3,7 @@
 package svc
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/roottest"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
@@ -203,6 +205,73 @@ func TestACXProcessIsNotTheServerAsRoot(t *testing.T) {
 		int(st.Gid) != int(user.gid) || info.Mode().Perm() != 0o700 {
 		t.Errorf("the folder of the instance is %v of %d:%d; want the account's, with 0700",
 			info.Mode().Perm(), uidOf(info), gidOf(info))
+	}
+}
+
+// TestNoCXProcessLeavesItsGroupAsRoot: a CX program starts a process in a session
+// of its own. It is ended while the program runs, for the limit of the memory
+// does not count it; and it does not outlive the program that is stopped. The
+// processes of another instance go on (S4-13, S7-14).
+func TestNoCXProcessLeavesItsGroupAsRoot(t *testing.T) {
+	if !roottest.Apart(t) {
+		return
+	}
+	theAccount(t)
+	theMemoryEvery(t, time.Hour) // nobody looks before a program ends
+	root := roottest.OpenToAll(t)
+	dir := filepath.Join(root, "state")
+	s, err := state.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	programs := filepath.Join(root, "cx")
+	if err := errors.Join(os.MkdirAll(programs, 0o700),
+		os.WriteFile(filepath.Join(programs, "account.cx"), []byte("package main\n"), 0o600),
+		state.SecureProgramTree(programs)); err != nil {
+		t.Fatal(err)
+	}
+	ct := newCXTestIn(t, standInCopy(t, root), programs, s.CXDir())
+	start := func(name string, tries ...string) (pid, left int) {
+		t.Helper()
+		pid = ct.start(instance(name, "account.cx", func(i *state.CXInstance) { i.Args = tries })).PID
+		for deadline := time.Now().Add(10 * time.Second); len(tries) > 1; time.Sleep(20 * time.Millisecond) {
+			for _, line := range ct.logs(name) {
+				if number, is := strings.CutPrefix(line, "left "); is {
+					if left, err = strconv.Atoi(number); err != nil {
+						t.Fatal(err)
+					}
+					return pid, left
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s started nothing: %q", name, ct.logs(name))
+			}
+		}
+		return pid, 0
+	}
+	other, _ := start("other", "stay=here")
+
+	leave := "leave=" + systemTool(t, "sleep")
+	_, left := start("stopped", leave, "stay=here")
+	if processGone(left) {
+		t.Fatal("the process that left the group ended by itself")
+	}
+	ct.stop("stopped")
+	if !processGone(left) {
+		t.Errorf("the process %d, which left its group, outlived the stop", left)
+	}
+
+	memoryEvery = 20 * time.Millisecond
+	runs, left := start("runs", leave, "stay=here")
+	for deadline := time.Now().Add(10 * time.Second); !processGone(left); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the process %d, which left its group, runs after 10 s", left)
+		}
+	}
+	for name, pid := range map[string]int{"other": other, "runs": runs} {
+		if processGone(pid) || ct.status(name).PID != pid {
+			t.Errorf("the process of %s was ended too: %+v", name, ct.status(name))
+		}
 	}
 }
 

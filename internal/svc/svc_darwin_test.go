@@ -221,13 +221,13 @@ func systemStandingIn(t *testing.T) (store *fakeStore, secured *[]string,
 	oldInstall, oldLock, oldGone, oldDevice := installLock, disableLock, uninstallLock, removeTheDevice
 	oldMake, oldDelete := makeTheAccount, deleteTheAccount
 	oldMakeG, oldDeleteG, oldDNS, oldCX := makeTheGroup, deleteTheGroup, takeDNSAway, endCXLeft
-	oldFiles, oldGuard, oldRest := cleanFiles, guardFile, restLock
+	oldFiles, oldGuard, oldRest, oldBack := cleanFiles, guardFile, restLock, takeCXFoldersBack
 	note := func(what string) func() error {
 		return func() error { *lockAndAdapter = append(*lockAndAdapter, what); return nil }
 	}
 	makeTheGroup, deleteTheGroup = note("group made"), note("group gone")
 	takeDNSAway, endCXLeft = note("DNS gone"), note("CX ended")
-	restLock = note("rules rest")
+	restLock, takeCXFoldersBack = note("rules rest"), note("folders back")
 	cleanFiles = func() error { return nil }
 	guardFile = func() string { return filepath.Join(store.dir, "guard.lock") }
 	openState = func(string) (stateStore, error) { return store, nil }
@@ -243,7 +243,7 @@ func systemStandingIn(t *testing.T) (store *fakeStore, secured *[]string,
 	}
 	t.Cleanup(func() {
 		makeTheGroup, deleteTheGroup, takeDNSAway, endCXLeft = oldMakeG, oldDeleteG, oldDNS, oldCX
-		cleanFiles, guardFile, restLock = oldFiles, oldGuard, oldRest
+		cleanFiles, guardFile, restLock, takeCXFoldersBack = oldFiles, oldGuard, oldRest, oldBack
 		openState, secureProgram, installLock, disableLock, uninstallLock, removeTheDevice,
 			makeTheAccount, deleteTheAccount =
 			oldOpen, oldSecure, oldInstall, oldLock, oldGone, oldDevice, oldMake, oldDelete
@@ -678,7 +678,7 @@ func TestInstallAndUninstallWithLaunchdStandingIn(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(paths, pathsFile)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the file of the PATH is still there: %v", err)
 	}
-	if !slices.Equal(*system, []string{"lock", "lock gone", "DNS gone", "CX ended", "account gone",
+	if !slices.Equal(*system, []string{"lock", "lock gone", "DNS gone", "CX ended", "folders back", "account gone",
 		"group gone", "adapter " + device.Name}) {
 		t.Errorf("what was asked of the system at the uninstall: %v", *system)
 	}
@@ -693,7 +693,8 @@ func TestInstallAndUninstallWithLaunchdStandingIn(t *testing.T) {
 		!strings.Contains(err.Error(), "no directory") {
 		t.Errorf("uninstall with two steps that fail: %v; want both said", err)
 	}
-	if !slices.Equal(*system, []string{"lock gone", "DNS gone", "CX ended", "group gone", "adapter " + device.Name}) {
+	if !slices.Equal(*system, []string{"lock gone", "DNS gone", "CX ended", "folders back", "group gone",
+		"adapter " + device.Name}) {
 		t.Errorf("after an error the uninstall did: %v; want every other step", *system)
 	}
 	disableLock = func() (bool, error) { return false, nil }

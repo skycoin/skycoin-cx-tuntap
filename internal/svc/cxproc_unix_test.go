@@ -3,10 +3,12 @@
 package svc
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,6 +41,9 @@ func accountNote() string {
 //	                 send it a signal
 //	dial=<address>   make a connection of TCP
 //	run=<shell>      start the shell with a command, and wait for it
+//	leave=<program>  start the program for a minute, in a session of its
+//	                 own, and say its number
+//	stay=<why>       wait until the process is ended
 //
 // It prints a line for each: "<what> <where>: let" or "<what> <where>:
 // refused: <why>". The test reads the lines from the log of the instance.
@@ -89,6 +94,14 @@ func standInAccount(tries []string) int {
 				!strings.Contains(string(out), "ran") {
 				err = fmt.Errorf("it printed %q", out)
 			}
+		case "leave":
+			cmd := exec.Command(where, "60")
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			if err = cmd.Start(); err == nil {
+				fmt.Println("left", cmd.Process.Pid)
+			}
+		case "stay":
+			time.Sleep(time.Minute)
 		default:
 			fmt.Println("account.cx knows no " + what)
 			return 6
@@ -97,6 +110,69 @@ func standInAccount(tries []string) int {
 	}
 	fmt.Println("account done")
 	return 0
+}
+
+// TestWhatIsInNoGroupOfACXProcessIsAStray: and what ended meanwhile is none.
+func TestWhatIsInNoGroupOfACXProcessIsAStray(t *testing.T) {
+	groupOf := func(pid int) (int, error) {
+		group, there := map[int]int{10: 10, 11: 10, 12: 12, 20: 20, 21: 1}[pid]
+		if !there {
+			return 0, syscall.ESRCH
+		}
+		return group, nil
+	}
+	got := straysOf([]int{10, 11, 12, 13, 20, 21}, map[int]bool{10: true, 20: true}, groupOf)
+	if !slices.Equal(got, []int{12, 21}) {
+		t.Errorf("the strays are %v; want 12 and 21", got)
+	}
+}
+
+// TestTheGroupOfACXProcessIsKnownWhileItRuns, and no longer: its number may be
+// another's then.
+func TestTheGroupOfACXProcessIsKnownWhileItRuns(t *testing.T) {
+	known := func(pid int) bool {
+		cxGroupsMu.Lock()
+		defer cxGroupsMu.Unlock()
+		return cxGroups[pid]
+	}
+	child := startMemoryProgram(t, 0, systemTool(t, "sleep"), "60")
+	pid := child.tree.PID()
+	if !known(pid) {
+		t.Error("the group of a process that runs is not known: it would be ended as a stray")
+	}
+	child.stopIt()
+	if known(pid) {
+		t.Error("the group of a process that ended is known still")
+	}
+	if err := startCX(exec.Command(t.TempDir() + "/none")); err == nil {
+		t.Error("a program that is not there was started")
+	}
+}
+
+// TestTheFoldersOfTheInstancesAreTakenBack: each folder is closed to all but its
+// new owner. A link in the place of one is not followed, and what is in a folder
+// stays as it is.
+func TestTheFoldersOfTheInstancesAreTakenBack(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "cx")
+	uid, gid := os.Getuid(), os.Getgid()
+	if err := takeFoldersBack(folder, uid, gid); err != nil {
+		t.Errorf("there is none yet: %v", err)
+	}
+	one, elsewhere := filepath.Join(folder, "one"), t.TempDir()
+	if err := errors.Join(os.MkdirAll(one, 0o755), os.Chmod(one, 0o777), os.Chmod(elsewhere, 0o755),
+		os.WriteFile(filepath.Join(one, "data"), nil, 0o644), os.Symlink(elsewhere, filepath.Join(folder, "two")),
+		os.WriteFile(filepath.Join(folder, "one.log"), nil, 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if err := takeFoldersBack(folder, uid, gid); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]os.FileMode{one: 0o700, filepath.Join(one, "data"): 0o644,
+		elsewhere: 0o755, filepath.Join(folder, "one.log"): 0o644} {
+		if info, err := os.Stat(name); err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s: %v, %v; want the rights %o", name, info, err, want)
+		}
+	}
 }
 
 // TestTheProcessesOfAnAccountAreFound: this process is one of its account,

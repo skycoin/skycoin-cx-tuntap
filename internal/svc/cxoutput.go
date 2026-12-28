@@ -16,6 +16,48 @@ import (
 // each, which is read in far less time. Past it, the output is cut.
 const cxOutputGrace = 500 * time.Millisecond
 
+// How much of what a process prints is read (S4-14): cxOutputRate bytes in a
+// second, and cxOutputBurst at once. A process that prints more waits in its
+// print until the rest was read. The log keeps two MiB of it, and a process that
+// prints without end would have the server write to the disk without end.
+const (
+	cxOutputRate  = 1 << 20
+	cxOutputBurst = 4 << 20
+)
+
+// cxPace holds back the copiers of one output.
+type cxPace struct {
+	// ended is closed when the process ended: what is left in the pipes is
+	// read at once.
+	ended chan struct{}
+
+	mu sync.Mutex
+	// until is the moment at which all that was read is paid for.
+	until time.Time
+}
+
+// took says that n bytes were read, and returns when more may be.
+func (p *cxPace) took(n int) {
+	const burst = time.Second * cxOutputBurst / cxOutputRate
+	now := time.Now()
+	p.mu.Lock()
+	if from := now.Add(-burst); p.until.Before(from) {
+		p.until = from
+	}
+	p.until = p.until.Add(time.Second * time.Duration(n) / cxOutputRate)
+	wait := p.until.Sub(now)
+	p.mu.Unlock()
+	if wait <= 0 {
+		return
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-p.ended:
+	}
+}
+
 // cxOutput is the output of a process of an instance: what the process
 // prints, on its output and on its errors, goes through two pipes that are
 // ours, and from there to where the manager says (the log of the instance).
@@ -35,6 +77,7 @@ type cxOutput struct {
 	read  [2]*os.File // the ends that are read: ours
 	write [2]*os.File // the ends the process writes to; nil once closed here
 	where [2]*cxSink  // where each goes
+	pace  *cxPace     // how fast both are read
 	wg    sync.WaitGroup
 
 	mu  sync.Mutex
@@ -49,7 +92,8 @@ var cxOutputNames = [2]string{"output", "errors"}
 // copiers. Nothing is printed before the process is started, so the order
 // in which the process prints is kept.
 func newCXOutput(run cxmgr.Run) (*cxOutput, error) {
-	o := &cxOutput{where: [2]*cxSink{{to: run.Stdout}, {to: run.Stderr}}}
+	pace := &cxPace{ended: make(chan struct{})}
+	o := &cxOutput{where: [2]*cxSink{{to: run.Stdout, pace: pace}, {to: run.Stderr, pace: pace}}, pace: pace}
 	for n := range o.read {
 		r, w, err := os.Pipe()
 		if err != nil {
@@ -97,11 +141,12 @@ func (o *cxOutput) copy(n int) {
 }
 
 // wait ends when both copiers ended, and returns what went wrong with the
-// output. It waits cxOutputGrace for the output to be closed. Is it still
+// output. It is asked once. It waits cxOutputGrace for the output to be closed. Is it still
 // open then, a process outside the tree of the process holds it, one that
 // left the process group or the job object: the output is cut, and the
 // error says so.
 func (o *cxOutput) wait() error {
+	close(o.pace.ended)
 	done := make(chan struct{})
 	go func() {
 		o.wg.Wait()
@@ -179,8 +224,9 @@ func (o *cxOutput) problem(err error) {
 // cxSink is where a pipe goes. It keeps the first error of writing: a
 // later one may be only what follows from the first.
 type cxSink struct {
-	to  io.Writer
-	err error // the first error of writing, when there was one
+	to   io.Writer
+	pace *cxPace
+	err  error // the first error of writing, when there was one
 }
 
 func (s *cxSink) Write(p []byte) (int, error) {
@@ -188,5 +234,6 @@ func (s *cxSink) Write(p []byte) (int, error) {
 	if err != nil && s.err == nil {
 		s.err = err
 	}
+	s.pace.took(n)
 	return n, err
 }
