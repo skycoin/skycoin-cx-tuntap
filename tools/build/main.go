@@ -24,9 +24,9 @@
 //   - copies wintun.dll and its licence next to them for Windows;
 //   - copies the cx program and its licence next to them for a target
 //     that CX is built for (playbook, M4): cx.exe on Windows, and cx on
-//     macOS with the rights of a program; and the example programs of
-//     examples/cx into the folder that the .cx files come from there,
-//     cx/examples on Windows and cx-files/examples on macOS.
+//     macOS and on Linux with the rights of a program; and the example
+//     programs of examples/cx into the folder that the .cx files come from
+//     there, cx/examples on Windows and cx-files/examples elsewhere.
 //
 // "-resources" makes the resource files of tuntap (resources.go) and stops.
 // It downloads nothing.
@@ -61,7 +61,10 @@ type target struct {
 // targets are the targets of the playbook: Windows first, then macOS
 // and Linux. "386" is what Go calls x86. Android is
 // built another way (android.go).
-// CX publishes no cx for windows/386, and none for Linux.
+// CX publishes no cx for windows/386. The folders amd64 and arm64 of
+// third_party/cx hold the programs of Windows and of macOS, which have
+// different names; the program of Linux has the name of that of macOS, and
+// so folders of its own.
 // The last field says where the window runs, and so where tuntap is a
 // production build.
 var targets = []target{
@@ -70,8 +73,8 @@ var targets = []target{
 	{"windows", "386", "x86", "", false},
 	{"darwin", "amd64", "", "amd64", true},
 	{"darwin", "arm64", "", "arm64", true},
-	{"linux", "amd64", "", "", false},
-	{"linux", "arm64", "", "", false},
+	{"linux", "amd64", "", "linux-amd64", false},
+	{"linux", "arm64", "", "linux-arm64", false},
 }
 
 // The versions of the files from others in third_party/. A new version
@@ -272,8 +275,8 @@ func cxName(osName string) string {
 }
 
 // copyCX puts the cx program for arch and its licence next to the
-// programs, as copyWintun does. On macOS the program keeps the rights of
-// a program (0755), as the file in third_party/ has them. A target that
+// programs, as copyWintun does. On macOS and on Linux the program keeps the
+// rights of a program (0755), as the file in third_party/ has them. A target that
 // CX is not built for gets none: the CX manager says then that cx is not
 // there.
 func copyCX(root string, entries []manifestEntry, arch, osName, out string) error {
@@ -305,14 +308,14 @@ const (
 	// examplesDir is the folder of the example programs of CX, which are
 	// ours.
 	examplesDir = "examples/cx"
-	// examplesWindows and examplesDarwin are where the examples go under
+	// examplesWindows and examplesUnix are where the examples go under
 	// the folder of the build: into the folder that the .cx files of an
 	// instance come from (svc.CXFiles). On Windows that is "cx", and on
-	// macOS "cx-files", where the program itself is named cx. So "tuntap
+	// macOS and Linux "cx-files", where the program itself is named cx. So "tuntap
 	// cx run examples/hello.cx" finds one after the folder of the build
 	// was copied to its place.
 	examplesWindows = "cx/examples"
-	examplesDarwin  = "cx-files/examples"
+	examplesUnix    = "cx-files/examples"
 )
 
 // examplesOutFor is where the example programs go under the folder of the
@@ -321,7 +324,7 @@ func examplesOutFor(osName string) string {
 	if osName == "windows" {
 		return examplesWindows
 	}
-	return examplesDarwin
+	return examplesUnix
 }
 
 // copyExamples puts the example programs of CX under the folder of the

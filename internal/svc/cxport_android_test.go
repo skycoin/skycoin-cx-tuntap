@@ -1,5 +1,3 @@
-//go:build !windows && !darwin
-
 package svc
 
 import (
@@ -9,7 +7,7 @@ import (
 	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 )
 
-func TestLinuxPortOwnerFailsClosed(t *testing.T) {
+func TestPortOwnerFailsClosed(t *testing.T) {
 	var tree cxTree
 	if ok, err := tree.OwnsListener("tcp", 7007); ok || !errors.Is(err, cxmgr.ErrPortCheckUnsupported) {
 		t.Errorf("OwnsListener returned (%v, %v); want (false, ErrPortCheckUnsupported)", ok, err)

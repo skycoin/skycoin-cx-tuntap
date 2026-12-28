@@ -15,7 +15,8 @@ that it runs, so the window also teaches the commands.
 
 On macOS the window is there too, started from a terminal as
 `sudo tuntap`; every command is typed with `sudo`
-([On macOS](#on-macos), below).
+([On macOS](#on-macos), below). On Linux there is no window yet, and every
+command is there ([On Linux](#on-linux), below).
 
 The pictures were taken on 2026-12-16 on Windows 10. The adapter is up,
 and the traffic of the machine is not captured: the connections in the
@@ -272,3 +273,18 @@ The commands are the same. What is different:
 - **To stop and start the service by hand:**
   `sudo launchctl stop com.skycoin.tuntap` and
   `sudo tuntap service start`.
+
+### On Linux
+
+The commands are the same. What is different:
+
+- **There is no window yet,** and `tuntap sign-in` says so.
+- **Every command is typed with `sudo`**, as `sudo tuntap status`.
+- **Install is three lines** (see [Install on
+  Linux](BUILD.md#install-on-linux) in the manual): the program files go in
+  `/opt/tuntap`.
+- **The capture ends a session of SSH to the machine:** nothing comes in from
+  outside while it is on.
+- **To stop and start the service by hand:** `sudo systemctl stop tuntap` and
+  `sudo tuntap service start`. `journalctl -u tuntap` shows what systemd says
+  of it.

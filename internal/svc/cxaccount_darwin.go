@@ -6,18 +6,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/lock"
-	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // The account of the CX processes on macOS (S4-01). The service runs as
@@ -44,17 +41,7 @@ const (
 	// cxUserTop is above the highest number the account may have. 500 is
 	// left free below the first account of a person.
 	cxUserTop = 499
-
-	// cxNoRootNote is what a process says of itself when the server that
-	// started it is not root (cxCredential).
-	cxNoRootNote = "the process runs as the account of the server, which is not " +
-		"root and cannot give it one of its own"
 )
-
-// cxUser is the account: its number and that of its group.
-type cxUser struct {
-	uid, gid uint32
-}
 
 // dsclTool is the command line of the directory service, by its full path.
 const dsclTool = "/usr/bin/dscl"
@@ -292,51 +279,6 @@ func highestFree(taken map[uint32]bool, top uint32) (uint32, error) {
 	return 0, errors.New("no number is free for the account below " + strconv.FormatUint(uint64(top), 10))
 }
 
-// The account, found once by a process: the server asks the directory
-// service for it at the first CX process, and what went wrong is not
-// kept, so that a later process finds it when it is there.
-var (
-	cxUserOnce sync.Mutex
-	cxUserHave *cxUser
-)
-
-// cxCredential is what a CX process runs as: the credential of the
-// account of the CX processes. note says what is not as it should be.
-//
-// A server that is not root cannot change the account of a process: the
-// process runs as the server then, and the note says so. That is not the
-// service, which runs as root. A server that is root and cannot get the
-// account starts no process: none runs as root (S4-01).
-func cxCredential() (cred *syscall.Credential, note string, err error) {
-	if euid() != 0 {
-		return nil, cxNoRootNote, nil
-	}
-	cxUserOnce.Lock()
-	defer cxUserOnce.Unlock()
-	if cxUserHave == nil {
-		user, err := ensureCXUser()
-		if err != nil {
-			return nil, "", fmt.Errorf("the account of the CX processes is not there, and could not be made: %w", err)
-		}
-		cxUserHave = &user
-	}
-	// The groups of the process are the account's group alone: a process
-	// must not keep the groups of root.
-	return &syscall.Credential{Uid: cxUserHave.uid, Gid: cxUserHave.gid,
-		Groups: []uint32{cxUserHave.gid}}, "", nil
-}
-
-// euid is os.Geteuid. A test stands in for it.
-var euid = os.Geteuid
-
-// giveCXFolder gives the folder of an instance to the account of its
-// process. A test stands in for it.
-var giveCXFolder = state.GiveCXFolder
-
-// passCXFolder makes the folder of all the instances one that the account
-// may pass through. A test stands in for it.
-var passCXFolder = state.PassCXFolder
-
 // ownGroupName is the group of the service. Nobody is a member of it: the
 // service puts itself in it, which only root can. The network lock lets
 // through what a process of root in this group sends, and so not every
@@ -405,27 +347,6 @@ func joinOwnGroup() error {
 	}
 	lock.OnlyGroup(int(gid))
 	return nil
-}
-
-// endLeftCX ends the processes of the CX account. It is asked when no
-// server runs: then they are what a server that was killed left, and one of
-// them may hold the port of the instance that is started next.
-func endLeftCX() error {
-	user, there, err := findCXUser()
-	if err != nil || !there || user.uid == 0 {
-		return err
-	}
-	pids, err := processesOf(user.uid)
-	if err != nil {
-		return fmt.Errorf("reading the processes of %s: %w", cxUserName, err)
-	}
-	var errs []error
-	for _, pid := range pids {
-		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-			errs = append(errs, fmt.Errorf("ending the process %d of %s: %w", pid, cxUserName, err))
-		}
-	}
-	return errors.Join(errs...)
 }
 
 // processesOf are the processes that run as the account uid.

@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || (linux && !android)
 
 package ipc
 
@@ -14,10 +14,11 @@ import (
 	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
-// The local socket of macOS: a Unix socket in the state folder
-// (playbook, section 5.4 and M7).
+// The local socket of macOS and of Linux: a Unix socket in the state folder
+// (playbook, section 5.4, M7 and M9).
 //
-//	socketPath   /Library/Application Support/tuntap/tuntap.sock
+//	macOS   /Library/Application Support/tuntap/tuntap.sock
+//	Linux   /var/lib/tuntap/tuntap.sock
 //
 // Only root can open it. The socket is in the state folder, where another
 // account can do nothing but pass through (package state), and it has the
@@ -40,9 +41,10 @@ var socketPath = func() string { return state.DefaultDir() + "/" + socketFile }
 // writes it.
 const privateSocketMode fs.FileMode = 0o600
 
-// socketPathMax is how many bytes the path of a socket may have: 104 in
-// the system, without the byte that ends it.
-const socketPathMax = 104 - 1
+// socketPathMax is how many bytes the path of a socket may have: what the
+// structure of the system holds, without the byte that ends the path. It
+// holds 104 on macOS and 108 on Linux.
+const socketPathMax = len(syscall.RawSockaddrUnix{}.Path) - 1
 
 // root says whether this process is root. A test stands in for it, as no
 // test runs as root.
@@ -79,12 +81,12 @@ func listen() (net.Listener, error) {
 			"server", ErrDenied)
 	}
 	path := socketPath()
-	// The system gives the path of a socket 104 bytes, the last of which
+	// The system gives the path of a socket so many bytes, the last of which
 	// ends it. Of a longer one it says only "invalid argument" (the root
 	// test of 21 December 2026, with a folder of the test).
 	if len(path) > socketPathMax {
-		return nil, fmt.Errorf("making the socket %s: its path is %d bytes, and macOS "+
-			"gives the path of a socket at most %d. The state folder is where it is; "+
+		return nil, fmt.Errorf("making the socket %s: its path is %d bytes, and the "+
+			"system gives the path of a socket at most %d. The state folder is where it is; "+
 			"it has to be moved to a shorter path", path, len(path), socketPathMax)
 	}
 	for tries := 0; ; tries++ {

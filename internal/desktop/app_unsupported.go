@@ -7,5 +7,5 @@ package desktop
 // Wails v3 does not support 32-bit Windows, and its engine on macOS and
 // on Linux needs either cgo, which rule B3 forbids, or that tag. A build
 // of macOS without the tag is one made by hand, and it says so and ends.
-// For Linux the point is open with the owner (playbook, section 10).
+// For Linux the window is a proposal (docs/design/M9-linux.md, section 4).
 func start(Options) error { return ErrUnsupported }

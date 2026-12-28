@@ -1,18 +1,18 @@
-//go:build linux
+//go:build !android
 
 package svc
 
-// The GUI comes to Linux with M9. Until then every part of it that needs
-// the system fails with ErrUnsupported.
+import "errors"
 
-func startTheService() error { return ErrUnsupported }
+// errNoWindow says that the window of tuntap is not on Linux yet.
+var errNoWindow = errors.New("the window of tuntap is not on Linux yet")
 
-func openFolder(string) error { return ErrUnsupported }
+func openFolder(string) error { return errNoWindow }
 
-func openConfig() error { return ErrUnsupported }
+func openConfig() error { return errNoWindow }
 
-func signInInstalled() (bool, error) { return false, ErrUnsupported }
+func signInInstalled() (bool, error) { return false, errNoWindow }
 
-func setSignIn(bool) error { return ErrUnsupported }
+func setSignIn(bool) error { return errNoWindow }
 
-func guiFolder() (string, error) { return "", ErrUnsupported }
+func guiFolder() (string, error) { return "", errNoWindow }

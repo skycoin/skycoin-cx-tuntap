@@ -109,8 +109,9 @@ func TestParseTargetNamesEveryTargetOnce(t *testing.T) {
 		if tg.osName != "windows" && tg.wintun != "" {
 			t.Errorf("the target %s/%s is not Windows but names the Wintun folder %q", tg.osName, tg.arch, tg.wintun)
 		}
-		if (tg.osName != "windows" && tg.osName != "darwin") && tg.cx != "" {
-			t.Errorf("the target %s/%s is neither Windows nor macOS but names the CX folder %q", tg.osName, tg.arch, tg.cx)
+		if want := tg.arch != "386"; (tg.cx != "") != want {
+			t.Errorf("the target %s/%s names the CX folder %q; CX is there for every system of 64 bits, and for no other",
+				tg.osName, tg.arch, tg.cx)
 		}
 		if tg.window != (tg.arch != "386" && (tg.osName == "windows" || tg.osName == "darwin")) {
 			t.Errorf("the target %s/%s has window = %v; the window runs on 64-bit Windows and on macOS",
@@ -303,10 +304,10 @@ func TestCopyExamples(t *testing.T) {
 	}
 	// On macOS the same, in the other folder.
 	mac := filepath.Join(root, "out", "darwin_arm64")
-	if err := copyExamples(root, examplesDarwin, mac); err != nil {
+	if err := copyExamples(root, examplesUnix, mac); err != nil {
 		t.Fatalf("copyExamples for macOS: %v", err)
 	}
-	if data, err := os.ReadFile(filepath.Join(mac, filepath.FromSlash(examplesDarwin), "hello.cx")); err != nil || string(data) != "package main" {
+	if data, err := os.ReadFile(filepath.Join(mac, filepath.FromSlash(examplesUnix), "hello.cx")); err != nil || string(data) != "package main" {
 		t.Errorf("on macOS the copy of hello.cx holds %q, %v", data, err)
 	}
 	if _, err := os.Stat(filepath.Join(mac, "cx")); !errors.Is(err, os.ErrNotExist) {

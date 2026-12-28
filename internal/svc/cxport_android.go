@@ -1,12 +1,10 @@
-//go:build !windows && !darwin
-
 package svc
 
 import "github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 
-// On Linux, port ownership checks are not implemented yet (M9). cxTree
-// implements cxmgr.PortOwner and fails closed so "process" and "port open"
-// are always refused. macOS has its own (cxport_darwin.go).
+// An app of Android may not read the table of the sockets. cxTree implements
+// cxmgr.PortOwner and fails closed, so "process" and "port open" are always
+// refused.
 var _ cxmgr.PortOwner = (*cxTree)(nil)
 
 // OwnsListener fails closed on systems where port ownership cannot be asked.

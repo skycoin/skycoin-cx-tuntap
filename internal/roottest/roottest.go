@@ -1,7 +1,7 @@
-//go:build darwin
+//go:build darwin || (linux && !android)
 
-// Package roottest is for the tests that need the rights of root on macOS
-// (playbook, M7): they say when such a test is to be skipped, and give
+// Package roottest is for the tests that need the rights of root on macOS and
+// on Linux (playbook, M7 and M9): they say when such a test is to be skipped, and give
 // what it needs.
 //
 // The tests run when TUNTAP_SERVICE_TEST is set and the test is root:
@@ -11,6 +11,8 @@
 //
 // They change what is on the machine while they run, and put it back. Run
 // them at the Mac: some cut the machine off from the network for a moment.
+// On Linux those run in a network of their own (InOwnNetwork), and the
+// network of the machine is not touched.
 // A machine with the service of tuntap on it is left alone by those that
 // would take the service out.
 //
@@ -37,9 +39,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// servicePlist is where install puts the service (package svc).
-const servicePlist = "/Library/LaunchDaemons/com.skycoin.tuntap.plist"
-
 // Asked skips the test unless it is asked for and runs as root. The first
 // test of the program that gets so far keeps the machine for the whole
 // program (theMachine): no other program of these tests runs with it.
@@ -56,12 +55,6 @@ func Asked(t testing.TB) {
 		t.Fatal(err)
 	}
 }
-
-// machineLock is the file by which the tests that need root keep the
-// machine to one program of them at a time. It is of root alone: no other
-// account makes it first. It is empty, and goes when the machine is
-// started again.
-const machineLock = "/var/run/tuntap-as-root.lock"
 
 // machineWait is how long a program waits for the machine, when another
 // holds it. The tests of a package take a minute at most, and a program
@@ -87,8 +80,8 @@ var (
 // December 2026.) The tests of a package run one after the other, so the
 // program is one test at a time all the same.
 //
-// The tests change what is on the machine: the rules of the lock in the
-// anchor of pf, the references by which pf is enabled, /etc/pf.conf, the
+// The tests change what is on the machine, on macOS: the rules of the lock in
+// the anchor of pf, the references by which pf is enabled, /etc/pf.conf, the
 // folder of the state, the service of launchd, the account of the CX
 // processes. "go test" runs the packages in parallel, so without the lock
 // the test of one package undid what that of another had just made: on
@@ -137,13 +130,9 @@ func holdMachine(f *os.File, wait time.Duration) error {
 // ServiceInstalled says whether the service of tuntap is installed on
 // this machine. A test that would take it out skips then.
 func ServiceInstalled() bool {
-	_, err := os.Stat(servicePlist)
+	_, err := os.Stat(serviceFile)
 	return err == nil
 }
-
-// nobody is the account "nobody" of the system, which may do nothing of
-// tuntap: its number is -2, as the system has it.
-const nobody = 4294967294
 
 // AsNobody makes cmd run as nobody.
 func AsNobody(cmd *exec.Cmd) {
@@ -152,11 +141,11 @@ func AsNobody(cmd *exec.Cmd) {
 }
 
 // OpenToAll makes a folder of the test that every account may pass through
-// and read, as the folders of the system are: under /private/tmp, by root,
+// and read, as the folders of the system are: under openFolder, by root,
 // and no other account can put anything in it. It goes when the test ends.
 func OpenToAll(t testing.TB) string {
 	t.Helper()
-	root, err := os.MkdirTemp("/private/tmp", "tuntap-as-root-")
+	root, err := os.MkdirTemp(openFolder, "tuntap-as-root-")
 	if err != nil {
 		t.Fatal(err)
 	}

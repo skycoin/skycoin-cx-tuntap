@@ -75,7 +75,7 @@ The short list of all steps is in [`docs/steps.txt`](steps.txt).
   Windows no longer runs under the service account (`SYSTEM`): it is
   `LOCAL SERVICE` with a restricted token of low integrity. Since
   2026-12-21 macOS has an account for them too, `_tuntap-cx`, made by
-  `tuntap install` (M7); Linux gets it with M9.
+  `tuntap install` (M7), and since 2026-12-28 Linux, `tuntap-cx` (M9).
 - **CX and the tunnel (2026-12-12):** the uses of CX that the proposal
   names, one by one (`docs/design/CX-and-the-tunnel.md`). No packet
   goes through a CX program in any of them.
@@ -180,5 +180,8 @@ The short list of all steps is in [`docs/steps.txt`](steps.txt).
   `sudo tuntap`, and needs no cgo. The tests pass on a Mac with Apple
   Silicon, and the "done when" lists were run by hand as root there on
   2026-12-22 and 23. The tests of the Intel build pass there too, under
-  Rosetta; no Mac with an Intel processor has run it. On Linux `tuntap` has every command and says that
-  the window does not run there yet (M9).
+  Rosetta; no Mac with an Intel processor has run it.
+- On Linux the service and every command run since 2026-12-28 (M9): the
+  adapter by `/dev/net/tun`, a service of systemd, the routes with netlink
+  in a table of their own, the network lock with nftables, and CX under the
+  account `tuntap-cx`. The window is not there yet.

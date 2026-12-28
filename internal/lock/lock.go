@@ -5,16 +5,16 @@ import "errors"
 // Options is what the lock needs to know.
 type Options struct {
 	// Tunnel is the interface of the tunnel: its LUID on Windows, and its
-	// index on macOS. What goes out there is the tunnel itself, and is not stopped. 0 when
+	// index on macOS and Linux. What goes out there is the tunnel itself, and is not stopped. 0 when
 	// there is no tunnel: then nothing goes through, as the lock is on
 	// because it should be (the kill switch) while the tunnel is not up.
 	Tunnel uint64
 	// Stay is the kill switch on (M6): the rules stay in the system when
 	// the server that made them dies, until they are taken off by name,
 	// at "down", at "kill-switch off" and at uninstall. Off, they go
-	// when the server that made them ends: on Windows by themselves, and on
-	// macOS a second process of the service takes them off (package svc,
-	// guard).
+	// when the server that made them ends: on Windows by themselves, on
+	// macOS a second process of the service takes them off, and on Linux
+	// systemd asks for it (package svc).
 	Stay bool
 	// With no tunnel between machines (M-Fixing: the adapter ends in the
 	// program, and nothing goes to another machine) the program itself
@@ -43,14 +43,14 @@ type State struct {
 	// the system can load the rules from their file (at a boot, or by
 	// "pfctl -f"): then they name no adapter, and what would go out on
 	// the adapter is stopped, although a whole lock is on. The server
-	// puts the lock on again (S6-12). On Windows a lock that is on is
-	// always as made.
+	// puts the lock on again (S6-12). On Linux it is no longer as made when
+	// anything of its table changed. On Windows a lock that is on is always
+	// as made.
 	AsMade bool
 }
 
-// ErrUnsupported says that this system has no network lock yet: it comes
-// with M9 for Linux.
-var ErrUnsupported = errors.New("the network lock is not supported on this system yet")
+// ErrUnsupported says that this program has no network lock on this system.
+var ErrUnsupported = errors.New("this program has no network lock on this system")
 
 // Locker enables and disables the network lock (playbook, M6, part 2).
 // The zero value is ready.
@@ -78,7 +78,8 @@ var ErrUnsupported = errors.New("the network lock is not supported on this syste
 // at the start of Windows, in force from the first packet until the
 // filtering engine has started (S6-14). On macOS they are in force only
 // once the service has started: the system loads them at a boot, and does
-// not turn its firewall on.
+// not turn its firewall on. On Linux a unit of systemd puts them on before
+// the network comes up.
 //
 // State reads what the firewall has. It is what "status" says of the
 // lock, and the server asks it from time to time while the tunnel is up,
@@ -90,7 +91,7 @@ var ErrUnsupported = errors.New("the network lock is not supported on this syste
 // "kill-switch off" and at uninstall. With the kill switch off it is not
 // asked for when the tunnel goes down by itself or the server ends: the
 // rules of a server that ended go by themselves on Windows, and on macOS
-// the guard of the service asks for Disable then (package svc). It says
+// and Linux the service asks for Disable then (package svc). It says
 // whether a whole lock is still on, read from the firewall when something went wrong.
 type Locker struct{}
 

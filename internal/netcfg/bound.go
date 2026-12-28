@@ -15,9 +15,11 @@ import (
 // the stack that sent it. So every socket that the stack opens to send
 // something on is bound to the interface of the way out, before it
 // connects. The choice of the interface is made here, without a system,
-// so that a test can follow it; the socket itself is bound in
+// so that a test can follow it (carried); the socket itself is bound in
 // bound_windows.go and bound_darwin.go (rule C1), which also say how the
-// table of routes is read, and how it is known that the table changed.
+// table of routes is read, and how it is known that the table changed
+// (bound_table.go). Linux asks the kernel for the way, and marks the socket
+// (bound_linux.go).
 
 // carried is the interface that carries addr when the routes of the
 // adapter (iface tunnel) are passed over: its index, as a socket option
@@ -34,38 +36,6 @@ var errNoWay = errors.New("the machine has no way to it without the adapter")
 // probe6 is an address of the IPv6 internet that the table of routes is
 // asked for (Bound.Way6), as the socket of package forward is.
 const probe6 = "2001:4860:4860::8888"
-
-// Interface is the interface that carries dst, as a socket is bound with
-// it: its index, of a copy of the table of routes that is read again when
-// the system says that the table changed. The error is errNoWay when the
-// machine has no way to dst without the adapter.
-func (b *Bound) Interface(dst netip.Addr) (uint32, error) {
-	if err := b.watch(); err != nil {
-		return 0, err
-	}
-	ipv4 := dst.Unmap().Is4()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.stale.Swap(false) || b.unwatched() {
-		b.table4, b.table6 = nil, nil
-	}
-	table := &b.table6
-	if ipv4 {
-		table = &b.table4
-	}
-	if *table == nil {
-		read, err := routesOf(ipv4)
-		if err != nil {
-			return 0, err
-		}
-		*table = read
-	}
-	index, ok := carried(*table, b.tunnel, dst)
-	if !ok {
-		return 0, fmt.Errorf("%w: %s", errNoWay, dst)
-	}
-	return index, nil
-}
 
 // Control is for the Control of a dialer or of a listener of Go: it binds
 // the socket to the interface that carries dst, before the socket

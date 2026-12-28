@@ -17,15 +17,6 @@ import (
 // as the code reads it. Making the account is tried with root alone
 // (TestTheAccountIsMadeAndTakenAwayAsRoot).
 
-// accountNote is what a process says of its account while the server is
-// not root, as the tests are: that it runs as the account of the server.
-func accountNote() string {
-	if os.Geteuid() != 0 {
-		return cxNoRootNote
-	}
-	return ""
-}
-
 // dsclFake stands in for the directory service: it knows the records that
 // a test gives, as dscl prints them, and keeps what it was asked.
 type dsclFake struct {

@@ -15,10 +15,10 @@ var (
 	ErrDenied = errors.New("access to the tuntap service is denied")
 	// ErrRunning: a server already listens on the socket.
 	ErrRunning = errors.New("another tuntap server is already running")
-	// ErrUnsupported: this system has no local socket yet (M9 for
-	// Linux).
+	// ErrUnsupported: this system has no local socket (Android: the app
+	// asks its server itself).
 	ErrUnsupported = errors.New(
-		"the local socket is not supported on this system yet")
+		"the local socket is not supported on this system")
 )
 
 // Listen opens the local socket for the server. It fails when another

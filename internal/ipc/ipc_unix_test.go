@@ -1,15 +1,17 @@
-//go:build darwin
+//go:build darwin || (linux && !android)
 
 package ipc
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -25,8 +27,8 @@ import (
 // socketForTest puts the socket of the tests in a new short temporary
 // folder, and says that the process is root (root). It gives the folder.
 // The folder is short, and not one of the temporary folders of the system:
-// macOS takes 104 bytes for the path of a Unix socket, and a temporary
-// folder of the system has a longer name than that.
+// macOS takes 104 bytes for the path of a Unix socket and Linux 108, and a
+// temporary folder of macOS has a longer name than that.
 func socketForTest(t *testing.T) string {
 	t.Helper()
 	folder, err := os.MkdirTemp("/tmp", "tuntap-ipc-")
@@ -149,8 +151,8 @@ func TestASocketThatAServerLeftBehindIsTakenAway(t *testing.T) {
 	}
 }
 
-// TestAPathTooLongSaysSo: macOS takes 104 bytes for the path of a socket,
-// and of a longer one the system says only "invalid argument" (the root
+// TestAPathTooLongSaysSo: macOS takes 104 bytes for the path of a socket and
+// Linux 108, and of a longer one the system says only "invalid argument" (the root
 // test of 21 December 2026). The error says how long the path is, and how
 // long it may be.
 func TestAPathTooLongSaysSo(t *testing.T) {
@@ -167,8 +169,8 @@ func TestAPathTooLongSaysSo(t *testing.T) {
 	listenUnix = func(string) (net.Listener, error) { asked = true; return nil, errors.New("asked") }
 	t.Cleanup(func() { listenUnix = oldListen })
 	_, err := Listen()
-	if err == nil || !strings.Contains(err.Error(), "is 104 bytes") ||
-		!strings.Contains(err.Error(), "at most 103") {
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("is %d bytes", socketPathMax+1)) ||
+		!strings.Contains(err.Error(), fmt.Sprintf("at most %d", socketPathMax)) {
 		t.Errorf("the error is %v, want that it says how long the path is and how long it may be", err)
 	}
 	if asked {
@@ -264,8 +266,9 @@ func TestTheSocketIsInTheStateFolder(t *testing.T) {
 	if got := socketPath(); got != place {
 		t.Errorf("the socket is at %s, want %s", got, place)
 	}
-	if !strings.HasPrefix(state.DefaultDir(), "/Library/") {
-		t.Errorf("the state folder of macOS is %s: it is below /Library, where only "+
-			"root makes a folder", state.DefaultDir())
+	above := map[string]string{"darwin": "/Library/", "linux": "/var/lib/"}[runtime.GOOS]
+	if !strings.HasPrefix(state.DefaultDir(), above) {
+		t.Errorf("the state folder is %s: it is below %s, where only root makes a folder",
+			state.DefaultDir(), above)
 	}
 }

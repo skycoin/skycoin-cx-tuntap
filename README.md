@@ -23,7 +23,8 @@ needed, and from then on no internet connection.
 
 > **State: before the first release (version 0.0.0).** Windows 10 and
 > macOS on Apple Silicon work today: the adapter, the service, every
-> command and the window. Android works too, as an app. Linux comes next.
+> command and the window. Android works too, as an app. On Linux the
+> adapter, the service and every command work; the window is not there yet.
 > There is no installer and no signed download yet: you build the
 > program and install it with one command.
 
@@ -32,11 +33,13 @@ needed, and from then on no internet connection.
 - [Where it runs](#where-it-runs)
 - [Quick start on Windows](#quick-start-on-windows)
 - [Quick start on macOS](#quick-start-on-macos)
+- [Quick start on Linux](#quick-start-on-linux)
 - [Using it](#using-it)
 - [CX programs](#cx-programs)
 - [Documents](#documents)
 - [What does not work on Windows today](#what-does-not-work-on-windows-today)
 - [What does not work on macOS today](#what-does-not-work-on-macos-today)
+- [What does not work on Linux today](#what-does-not-work-on-linux-today)
 - [Still to come on Windows](#still-to-come-on-windows)
 - [Roadmap](#roadmap)
 - [Security](#security)
@@ -137,7 +140,7 @@ commands of the terminal are described, with what to do in each, in
 | Windows on ARM64, and 32-bit Windows | The program is built for them and was not run. The 32-bit build has the commands only: no window and no CX. |
 | macOS on Apple Silicon and on Intel | Works on Apple Silicon since M7: the `utun` adapter, a service of launchd, routes and DNS, a network lock with pf, and CX under an account of low rights. Its tests pass on a Mac, and the build without the network is proven for both processors. The tests that need root pass there, and the "done when" lists were run by hand as root on a Mac with Apple Silicon on 22 and 23 December 2026: see [`docs/steps.txt`](docs/steps.txt), M7. The tests of the Intel build pass there under Rosetta; it was not tried on a Mac with an Intel processor. |
 | Android 10 or newer, on ARM64 | Works since M8. The app is built from this repository ([`docs/BUILD.md`](docs/BUILD.md)) and was run on a phone with Android 16 and on an emulator with Android 17: the capture of the traffic, the lists, the screens, and a CX program that decides. It was not run on Android 10. |
-| Linux | Planned (M9). The program is built there today, and nothing runs. |
+| Linux with systemd, 64-bit | The service and every command work, on Intel and AMD: the adapter, a service of systemd, routes and DNS, a network lock with nftables, and CX under an account of low rights. Run by hand as root on Ubuntu 26.04. The window is not there yet (M9). The program for ARM64 is built and was not run. |
 
 ## Quick start on Windows
 
@@ -263,6 +266,37 @@ Take everything away with `sudo tuntap uninstall`: the service, the
 rules of the lock and their anchor in pf, the account of the CX
 processes, and the folder of the programs out of the PATH. The adapter
 needs no taking away: a utun ends with the process that opened it.
+
+## Quick start on Linux
+
+You need one machine with systemd and nftables (the program `nft`), as
+Ubuntu, Debian and Fedora have them, and the rights of root on it. To
+build you need Go 1.27.5, on Windows, macOS or Linux.
+
+**1. Get the source and build.** As in step 1 for Windows, with
+
+    go run ./tools/build -os linux -arch amd64
+
+for Intel and AMD, and `-arch arm64` for ARM. The program is in
+`out/linux_amd64/` (in `out/linux_arm64/` for ARM), with `cx` and the
+example programs.
+
+**2. Install.** The program files must be in `/opt/tuntap`:
+
+    sudo mkdir -p /opt/tuntap
+    sudo cp -r --remove-destination out/linux_amd64/. /opt/tuntap/
+    sudo /opt/tuntap/tuntap install
+
+This makes the service `tuntap` of systemd and starts it: it runs as
+root, at every boot. It makes the account `tuntap-cx` that CX programs
+run under. `tuntap` can be typed from any folder.
+
+**3., 4. and 5.** The same as on Windows, with `sudo` before each
+command. When you work on the machine over SSH, read this first: with the
+capture on nothing comes in from outside, and your session ends there.
+
+Take everything away with `sudo tuntap uninstall`: the service, the rules
+of the lock, the routes, and the account of the CX processes.
 
 ## Using it
 
@@ -410,6 +444,21 @@ for a decision; none is on the list of work below.
   Its tests pass on a Mac with Apple Silicon, under Rosetta, those that
   need root too.
 
+## What does not work on Linux today
+
+- **There is no window yet.** Every command works in the terminal.
+- **Everything needs `sudo`.** The command line opens a socket that only
+  root can open.
+- **Containers and virtual machines behind the machine have no network
+  while the capture is on.** The lock stops what passes through.
+- **All CX programs run under the one account, `tuntap-cx`,** as on
+  macOS: one CX program can reach the folder of another.
+- **The limit of the memory of a CX process is kept by tuntap,** which
+  reads it every second, as on macOS.
+- **It needs systemd and nftables.** `tuntap install` says so where one of
+  them is not there. It was not tried on a system with SELinux, as Fedora
+  is.
+
 ## Still to come on Windows
 
 This is work that is planned, most of it for the release (M10).
@@ -440,7 +489,7 @@ Android.
 
 | Milestone | What comes with it |
 |-----------|--------------------|
-| M9, Linux | Everything of Windows on Linux: `/dev/net/tun`, a systemd service, netlink, a network lock with nftables, CX under an account of low rights. |
+| M9, Linux | Everything of Windows on Linux. The service and the commands are there; the window is still to come. |
 | M10, hardening and release | What is still open from the milestones before, installers for every system, signing, the upgrade test, the guides, and the first tagged release. |
 
 The plan is in
@@ -451,8 +500,9 @@ every step in [`docs/steps.txt`](docs/steps.txt).
 
 - The service runs as SYSTEM and owns the adapter. The command line and
   the window reach it over a named pipe that only administrators can
-  open. On macOS the service runs as root under launchd, and the
-  command line reaches it over a Unix socket that only root can open.
+  open. On macOS the service runs as root under launchd, and on Linux
+  under systemd; the command line reaches it over a Unix socket that only
+  root can open.
 - Only SYSTEM and administrators can read the state folder, with
   `config.json` and the log. The service refuses to start on a folder
   that another account made.

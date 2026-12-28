@@ -1,5 +1,3 @@
-//go:build linux
-
 package ipc
 
 import (
@@ -7,8 +5,8 @@ import (
 	"net"
 )
 
-// The local socket of Linux, a Unix socket that only root can open, comes
-// with M9. Until then every part fails with ErrUnsupported.
+// The app of Android hands the program its sockets itself (package mobile):
+// there is no local socket of the machine, and nothing here is asked for.
 
 func listen() (net.Listener, error) { return nil, ErrUnsupported }
 

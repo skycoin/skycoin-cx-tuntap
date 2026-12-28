@@ -40,8 +40,8 @@ func lookAfter(cmd *exec.Cmd, output *cxOutput, memory uint64, note string) *cxP
 const cxNice = 10
 
 // cxProcess is the tree of a CX process on macOS and Linux: the process
-// group (cxTree), with the memory of the process watched. On macOS the
-// sockets of the group are found for the decisions (cxport_darwin.go).
+// group (cxTree), with the memory of the process watched. The sockets of the
+// group are found for the decisions (cxport_unix.go).
 type cxProcess struct {
 	cxTree
 	// memory is the most the processes of the tree may use, in bytes.

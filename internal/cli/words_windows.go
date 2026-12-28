@@ -9,7 +9,6 @@ const (
 	startHint = `Start it with "net start tuntap".`
 	// rightsHint says how a command gets the rights of an administrator.
 	rightsHint = `Only an administrator can control tuntap: start the command prompt with "Run as administrator".`
-	// unsupportedHint says what is not on this system yet.
-	unsupportedHint = "tuntap does not do that on this system yet: Linux " +
-		"comes with M9."
+	// unsupportedHint says what is not on this system.
+	unsupportedHint = "tuntap does not do that on this system."
 )

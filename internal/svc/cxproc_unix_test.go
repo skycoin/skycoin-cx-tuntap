@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || (linux && !android)
 
 package svc
 
@@ -15,9 +15,19 @@ import (
 	"time"
 )
 
-// The processes of an account on macOS; and account.cx, the stand-in that says which account it runs as.
+// The processes of an account on macOS and Linux; and account.cx, the stand-in
+// that says which account it runs as.
 
-// standInAccount is account.cx on macOS: the process says which account it
+// accountNote is what a process says of its account while the server is
+// not root, as the tests are: that it runs as the account of the server.
+func accountNote() string {
+	if os.Geteuid() != 0 {
+		return cxNoRootNote
+	}
+	return ""
+}
+
+// standInAccount is account.cx: the process says which account it
 // runs as, and tries what its arguments name, as on Windows. Each argument
 // is "what=where":
 //
@@ -25,7 +35,7 @@ import (
 //	write=<file>     make the file, and write in it
 //	list=<folder>    read the names in the folder
 //	socket=<path>    open the Unix socket
-//	process=<pid>    ask the kernel for the memory of the process, and
+//	process=<pid>    look into the memory of the process (lookInto), and
 //	                 send it a signal
 //	dial=<address>   make a connection of TCP
 //	run=<shell>      start the shell with a command, and wait for it
@@ -64,8 +74,7 @@ func standInAccount(tries []string) int {
 				say(what, where, perr)
 				break
 			}
-			_, err = residentOf(pid)
-			say(what, where+" to read its memory", err)
+			say(what, where+" to read its memory", lookInto(pid))
 			err = syscall.Kill(pid, 0)
 			say(what, where+" to signal it", err)
 			continue
@@ -95,7 +104,7 @@ func standInAccount(tries []string) int {
 func TestTheProcessesOfAnAccountAreFound(t *testing.T) {
 	pids, err := processesOf(uint32(os.Geteuid()))
 	if err != nil || !slices.Contains(pids, os.Getpid()) || slices.Contains(pids, 1) {
-		t.Errorf("the processes of this account: %d of them, %v; want this one in it, and not launchd", len(pids), err)
+		t.Errorf("the processes of this account: %d of them, %v; want this one in it, and not the first of the system", len(pids), err)
 	}
 	if pids, err := processesOf(3999999999); err != nil || len(pids) != 0 {
 		t.Errorf("the processes of an account that is not there: %v, %v; want none", pids, err)

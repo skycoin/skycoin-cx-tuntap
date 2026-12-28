@@ -15,18 +15,6 @@ import (
 	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 )
 
-// accountNote is what a process says of its account while the server is
-// not root, as the tests are: nothing on Linux, where a CX process has the
-// account of the server until M9 gives it one of its own.
-func accountNote() string { return "" }
-
-// standInAccount is account.cx. On Linux a CX process has the account of
-// the server until M9 gives it one of its own.
-func standInAccount([]string) int {
-	fmt.Println("no account of its own on this system yet")
-	return 0
-}
-
 // TestDyingServerHelper is the server that dies, in a process of its own; it
 // does nothing when run normally. It starts a process as the manager starts
 // a CX program, says its pid, and waits to be killed.
@@ -34,15 +22,11 @@ func TestDyingServerHelper(t *testing.T) {
 	if len(os.Args) != 2 || os.Args[1] != "-test.run=^TestDyingServerHelper$" {
 		return
 	}
-	sleep, err := exec.LookPath("sleep")
-	if err != nil {
-		t.Fatal(err)
-	}
 	in, _, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	tree, err := (CXProcesses{}).Start(cxmgr.Run{Name: "orphan", Program: sleep,
+	tree, err := (CXProcesses{}).Start(cxmgr.Run{Name: "orphan", Program: systemTool(t, "sleep"),
 		Args: []string{"60"}, Dir: t.TempDir(), Stdin: in, Stdout: io.Discard, Stderr: io.Discard})
 	if err != nil {
 		t.Fatal(err)

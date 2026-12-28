@@ -15,15 +15,22 @@ import (
 	"github.com/skycoin/skycoin-cx-tuntap/internal/cxmgr"
 )
 
-// Start is cxmgr.System.Start on Linux and on Android. The process has the
-// account of the server: on Linux its own comes with M9, and on Android an
-// app has one account for all it starts (docs/design/M8-android.md,
-// section 3).
+// Start is cxmgr.System.Start on Linux and on Android. On Linux the process does
+// not run as root, the account of the service: it runs as the account of the CX
+// processes, and the folder of the instance is given to that account before
+// (cxaccount_unix.go). When the account cannot be had, no process is started
+// (S4-01). On Android an app has one account for all it starts
+// (docs/design/M8-android.md, section 3).
 //
 // The process is in a process group of its own, and its memory is watched,
 // as on macOS (cxmemory_other.go). When the server dies, the kernel ends the
-// process with it. What the process itself started is not ended then.
+// process with it. What the process itself started is not ended then: systemd
+// ends that, with the service, or the next server does (guard_linux.go).
 func (CXProcesses) Start(run cxmgr.Run) (cxmgr.Tree, error) {
+	cred, note, err := readyCXFolder(run.Dir)
+	if err != nil {
+		return nil, err
+	}
 	output, err := newCXOutput(run)
 	if err != nil {
 		return nil, err
@@ -38,12 +45,14 @@ func (CXProcesses) Start(run cxmgr.Run) (cxmgr.Tree, error) {
 	// Pdeathsig is sent when the thread that started the process ends. Go
 	// ends a thread only when a goroutine that is locked to it ends
 	// (runtime.LockOSThread), and nothing in the server does that on Linux.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	// The kernel forgets the signal when a process changes its account: Go
+	// asks for it after that.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL, Credential: cred}
 	if err := cmd.Start(); err != nil {
 		return nil, errors.Join(err, output.abandon())
 	}
 	output.given()
-	return lookAfter(cmd, output, run.Memory, ""), nil
+	return lookAfter(cmd, output, run.Memory, note), nil
 }
 
 // listGroupEvery is at how many looks at the memory of a CX process its group

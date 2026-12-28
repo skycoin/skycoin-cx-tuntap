@@ -86,13 +86,12 @@ The build script does eight things, in this order:
    machine is in it.
 6. For Windows it copies `wintun.dll` for the target's architecture
    and its licence next to the programs, and checks their SHA-256 hashes.
-7. For Windows `amd64` and `arm64`, and for macOS `amd64` and
-   `arm64`, it copies the cx program and its licence (`LICENSE-cx.txt`)
-   next to the programs, and checks their SHA-256 hashes. On macOS the
-   program gets the rights of a program, 0755. `windows/386` has no
-   `cx.exe`, and Linux no `cx`.
+7. For Windows, macOS and Linux, `amd64` and `arm64`, it copies the cx
+   program and its licence (`LICENSE-cx.txt`) next to the programs, and
+   checks their SHA-256 hashes. On macOS and Linux the program gets the
+   rights of a program, 0755. `windows/386` has no `cx.exe`.
 8. For the same targets it copies the `.cx` files of `examples/cx` into
-   `cx/examples` (Windows) or `cx-files/examples` (macOS) under the
+   `cx/examples` (Windows) or `cx-files/examples` (elsewhere) under the
    output folder. They are ours, so `MANIFEST.txt` does not list them;
    a test holds them equal to the programs that the tests run.
 
@@ -375,8 +374,8 @@ sends what passes on by the network card; a rule of the lists says a
 protocol and a port (parts 1 and 2). See "The capture, and the kill
 switch", `docs/design/M6-one-program.md`,
 `docs/design/M6-all-traffic.md` and `docs/design/M-Fixing.md`.
-macOS runs since M7, with the window ("Running on macOS", below).
-Linux (M9) does not run yet; the program says so.
+macOS runs since M7, with the window ("Running on macOS", below), and
+Linux with M9, without a window so far ("Running on Linux", below).
 
 ### Install
 
@@ -1068,8 +1067,8 @@ administrators or one user can read.
 
 On macOS a CX process runs as the account `_tuntap-cx`, which
 `tuntap install` makes ("The account of the CX processes on macOS").
-On Linux it still has the account of the server; its own account comes
-with M9. The design note is in `docs/design/M4-cx-manager.md`.
+On Linux it is the account `tuntap-cx`. The design note is in
+`docs/design/M4-cx-manager.md`.
 
 **The examples.** The build puts nine programs in
 `C:\Program Files\tuntap\cx\examples`, and `tuntap cx files` lists
@@ -1820,6 +1819,129 @@ the run: it is root's, empty, and does no harm.
   stand-in of the service is handed to launchd, started again when it is
   killed, and ended by the bootout.
 
+## Running on Linux
+
+The service and every command of the terminal are there, as on macOS. The
+window is not there yet. What was decided and why is in
+`docs/design/M9-linux.md`.
+
+It needs a 64-bit system with systemd, a kernel of 5.4 or later, and
+nftables: `install` says so where systemd or `nft` is not there. It was run
+on Ubuntu 26.04.
+
+What differs from macOS:
+
+- **The adapter is named `tuntap`** for the system too: `ip addr show
+  tuntap`. It goes when the service ends.
+- **No route of the machine is changed.** The routes of the adapter are in
+  a table of their own, 29813, and a rule asks it first: `ip rule` shows it
+  with the priority 5000. What tuntap itself sends on has a mark, 0x7475,
+  and the rule passes it over.
+- **The DNS servers** are given to systemd-resolved, for the adapter alone.
+  Where the machine does not use it, `/etc/resolv.conf` is put aside as
+  `/etc/resolv.conf.before-tuntap` while the capture is on, and comes back.
+- **NetworkManager leaves the adapter alone,** by a file that `install`
+  writes. Without it, NetworkManager looks for the internet through the
+  adapter, and `conns` fills with connections that nobody made.
+
+### Install on Linux
+
+1. Build for Linux (see "Build"). The folder `out/linux_amd64/`, or
+   `out/linux_arm64/`, holds `tuntap`, `cx`, `LICENSE-cx.txt` and the
+   folder `cx-files/examples`.
+2. In a terminal:
+
+       sudo mkdir -p /opt/tuntap
+       sudo cp -r --remove-destination out/linux_amd64/. /opt/tuntap/
+       sudo /opt/tuntap/tuntap install
+
+   It must be this one folder: `install` refuses every other, and lets only
+   root change what is in it. `--remove-destination` is for an update:
+   Linux writes into no program that runs ("Text file busy").
+
+   `install` makes the state folder `/var/lib/tuntap`, the account
+   `tuntap-cx`, the link `/usr/local/bin/tuntap` and two units of systemd,
+   and starts the service. It returns when the server is ready.
+
+   - `tuntap.service` is the server. It runs as root, with only the rights
+     it needs, starts at every boot, and systemd starts it again five
+     seconds after it ended with an error. When it ends, in whatever way,
+     `tuntap guard` runs: it takes off what a server that was killed left,
+     and leaves the lock when the kill switch is on.
+   - `tuntap-lock.service` loads the rules of the kill switch at a boot,
+     before the network comes up. Without the kill switch it does nothing.
+
+Check it:
+
+    systemctl status tuntap
+    sudo tuntap status
+
+`sudo systemctl stop tuntap` stops the service, and `sudo tuntap service
+start` starts it. `sudo tuntap run` runs the server in the terminal, for
+debugging; stop the service first.
+
+### What is where on Linux
+
+    /opt/tuntap/                                   the programs, tuntap and cx
+    /opt/tuntap/cx-files/                          the .cx programs (only root can change the folder), and examples/ in it
+    /usr/local/bin/tuntap                          a link to the program
+    /etc/systemd/system/tuntap.service             the service
+    /etc/systemd/system/tuntap-lock.service        the kill switch at a boot
+    /etc/NetworkManager/conf.d/tuntap.conf         NetworkManager leaves the adapter alone (where it is installed)
+    /var/lib/tuntap/config.json                    the configuration, with the lists and the CX instances
+    /var/lib/tuntap/tuntap.log                     the log: two files of 1 MiB at most
+    /var/lib/tuntap/tuntap.sock                    the local socket, with the rights 0600
+    /var/lib/tuntap/lock.nft                       the rules for a boot, while the kill switch is on
+    /var/lib/tuntap/cx/<name>.log                  the log of a CX instance: two files of 1 MiB at most
+    /var/lib/tuntap/cx/<name>/                     the folder of a CX instance: the account's, with the rights 0700
+    the account tuntap-cx, and its group           getent passwd tuntap-cx
+
+What systemd says of the service is in the journal: `journalctl -u tuntap`.
+
+`tuntap uninstall` takes away all of it but the programs and the state
+folder: delete `/opt/tuntap` and `/var/lib/tuntap` to remove everything. The
+folders of the CX instances belong to root after it.
+
+### The network lock on Linux
+
+The lock is one table of nftables, `inet tuntap`: `sudo nft list table inet
+tuntap` shows it while the capture is on. No rule of ufw, of firewalld or of
+another table is read or changed, and none of them can let through what the
+lock stops. It lets through:
+
+- the loopback, and the adapter;
+- what tuntap sends on, by its mark, and the answers to it. Only a program
+  with `CAP_NET_ADMIN` can set a mark, and such a program can take the lock
+  off anyway;
+- DHCP, of the accounts of the system alone, and the neighbour discovery of
+  IPv6.
+
+Everything else is stopped, of IPv4 and IPv6, going out and coming in: a
+connection of TCP is refused at once, and a datagram of UDP gets an error at
+once. **A session of SSH to the machine ends when the capture goes on.** What
+passes through the machine is stopped too: containers and virtual machines
+behind it have no network until the capture is off.
+
+With the kill switch on, the rules stay when the server ends. The way out
+without the server is `sudo tuntap kill-switch off`.
+
+### The account of the CX processes on Linux
+
+Every CX process runs as `tuntap-cx`: an account of the system with no
+password, no shell and no home, which `tuntap install` makes. No process is
+started when the account cannot be had. What the section on macOS says of the
+account holds here too: it is one account for all instances, and the server
+keeps the limit of the memory. One thing is better: systemd ends every CX
+process with the service, also when the server was killed.
+
+### Tests that need root on Linux
+
+    TUNTAP_SERVICE_TEST=1 sudo -E env PATH="$PATH" go test -run AsRoot -v ./...
+
+Those of the network run in a network, and with an `/etc`, of their own: they
+change nothing of the machine, and SSH to it goes on. The one of systemd makes
+a service `tuntap` for some seconds, and skips where tuntap is installed.
+
 ## Proof of the offline build
 
 In M0 and before every release (playbook, section 4):
@@ -1939,6 +2061,18 @@ tags `production,purego`, and of the one of windows/amd64 that it has
 root, the window of darwin/arm64 says that it needs the rights and does
 not start, with the code 1. The other targets were built by the CI of
 the pull request.
+
+2026-12-28, with M9: `linux/amd64` and `linux/arm64` were built on Ubuntu
+26.04 with Go 1.27.5, from a ZIP of the working tree before its commit (no
+`.git`), in a network namespace with nothing but the loopback (`curl` in it
+could not resolve a name), with a `PATH` with the folder of Go alone, and from
+an empty module cache and build cache. Each built in under a minute, and the
+module cache held no file after. The program for the machine ran: `tuntap
+version` printed `tuntap 0.0.0`, and its `cx` printed `CX version
+0.9.0-alpha2 linux/amd64`. A Mac made the same two programs from the same ZIP,
+byte for byte. `go run ./tools/check` ended there with "all checks passed": 24
+packages with tests, and no file in the module cache. The program for ARM64 was
+not run.
 
 Not run: a build on Windows itself from the ZIP. The CI runs
 `tools/check` on Windows from a clone, and its builds on Ubuntu.
@@ -2114,7 +2248,7 @@ same command `skycoin-cx`'s `Makefile` uses for `release-archives`):
 
 Both outputs are byte-identical to the official release archives and
 match the SHA-256 hashes in `third_party/MANIFEST.txt`. CX publishes no
-`windows/386` binary, and none for Linux.
+`windows/386` binary.
 
 The two `cx` of macOS are the programs of the release archives for
 `darwin-amd64` and `darwin-arm64`, checked against `SHA256SUMS` and
@@ -2127,6 +2261,10 @@ the files: `go version -m cx` names the module
 1.27.4, `CGO_ENABLED=0` and `-trimpath`, as the build information of
 the two `cx.exe` does. To build them again as above, with `GOOS=darwin`
 and Go 1.27.4, is still to do.
+
+The two `cx` of Linux are the programs of the release archives for
+`linux-amd64` and `linux-arm64`, checked in the same way on 2026-12-28.
+They were not built again from the sources either.
 
 The `cx` of Android is in no release of CX, so it was built for this
 repository, on 2026-12-24, with Go 1.27.5, the version of our `go.mod`. In
@@ -2141,8 +2279,8 @@ or of Go needs a new build, unless the CX project publishes one.
 
 The real-CX tests (`internal/svc`) and the CX-load benchmark
 (`internal/engine`) take the `cx` of `third_party/` for the system and
-the processor of the machine, on Windows and on macOS. On another
-system build `cx` for the host with the command above and pass its path
+the processor of the machine, on Windows, on macOS and on Linux. On
+another system build `cx` for the host with the command above and pass its path
 in `TUNTAP_CX`:
 
     TUNTAP_CX=/path/to/cx go test ./internal/svc ./internal/engine

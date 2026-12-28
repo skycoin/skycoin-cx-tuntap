@@ -13,9 +13,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/skycoin/skycoin-cx-tuntap/internal/lock"
-	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // The guard of the service, as a process for real. What it takes away is
@@ -159,62 +156,6 @@ func TestAServerWithNoGuardRunsAllTheSame(t *testing.T) {
 	end()
 }
 
-// TestWhatTheGuardTakesAway: the rules, unless the kill switch is on; the
-// DNS servers and the CX processes always, and each although another fails.
-func TestWhatTheGuardTakesAway(t *testing.T) {
-	_, _, did := systemStandingIn(t)
-	old := readLock
-	t.Cleanup(func() { readLock = old })
-	has := func(what string) bool { return strings.Contains(strings.Join(*did, ","), what) }
-	for _, c := range []struct {
-		name      string
-		rules     lock.State
-		rulesErr  error
-		config    bool
-		configErr error
-		stays     bool
-	}{
-		{name: "kill switch off", rules: lock.State{On: true}},
-		{name: "kill switch on", rules: lock.State{On: true, Stays: true}, config: true, stays: true},
-		{name: "on in the rules alone", rules: lock.State{On: true, Stays: true}, stays: true},
-		{name: "on in the file alone", rules: lock.State{On: true}, config: true, stays: true},
-		{name: "a file that cannot be read", rules: lock.State{On: true}, configErr: errors.New("broken")},
-		{name: "nothing can be read", rulesErr: errors.New("no pf"), configErr: errors.New("broken"), stays: true},
-		{name: "pf cannot be read, off in the file", rulesErr: errors.New("no pf")},
-	} {
-		*did = nil
-		readLock = func() (lock.State, error) { return c.rules, c.rulesErr }
-		openState = func(string) (stateStore, error) {
-			return &killSwitchStore{on: c.config, err: c.configErr}, nil
-		}
-		if err := cleanAfterServer(); err != nil {
-			t.Errorf("%s: %v", c.name, err)
-		}
-		if has("rules rest") != c.stays {
-			t.Errorf("%s: it did %v; want the rules left as they are to be without a server: %v", c.name, *did, c.stays)
-		}
-		if has("lock") == c.stays || !has("DNS gone") || !has("CX ended") {
-			t.Errorf("%s: it took away %v; want the rules to stay: %v, and the rest gone", c.name, *did, c.stays)
-		}
-	}
-	*did = nil
-	disableLock = func() (bool, error) { return true, errors.New("pf is stuck") }
-	if err := cleanAfterServer(); err == nil || !has("DNS gone") || !has("CX ended") {
-		t.Errorf("with a pf that is stuck: %v, and %v; want it said, and the rest gone", err, *did)
-	}
-}
-
-// killSwitchStore is a config.json that says the kill switch.
-type killSwitchStore struct {
-	fakeStore
-	on  bool
-	err error
-}
-
-func (s *killSwitchStore) Load() (state.Config, error) {
-	return state.Config{KillSwitch: s.on}, s.err
-}
-
 // TestAGroupWithMembersIsNotTaken: what they send as root would pass the
 // lock (S7-12).
 func TestAGroupWithMembersIsNotTaken(t *testing.T) {
@@ -235,19 +176,6 @@ func TestAGroupWithMembersIsNotTaken(t *testing.T) {
 	theDscl(t, d)
 	if gid, err := ensureOwnGroup(); err != nil || gid != 497 {
 		t.Errorf("the group as install makes it: %d, %v; want 497", gid, err)
-	}
-}
-
-// TestWhyTheServiceEndedIsWritten where it is kept, with its time.
-func TestWhyTheServiceEndedIsWritten(t *testing.T) {
-	var out bytes.Buffer
-	old := serviceErrors
-	serviceErrors = &out
-	t.Cleanup(func() { serviceErrors = old })
-	serviceLog(0, 0, "tuntap ended with an error: the disk is full")
-	if !strings.HasSuffix(out.String(), " tuntap: tuntap ended with an error: the disk is full\n") ||
-		!strings.HasPrefix(out.String(), "20") {
-		t.Errorf("it wrote %q", out.String())
 	}
 }
 

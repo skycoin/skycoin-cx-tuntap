@@ -1,0 +1,140 @@
+# M9 — Linux: design note
+
+- Date: 2026-12-28. Author: the M9 maintainer.
+- Status: sections 1 to 3 are built, and section 5 says what the runs found.
+  **Section 4, the window, is a proposal: it is built after the owner has said
+  yes to it.**
+- The text of M9 in the playbook is from before M-Fixing. It has a hub with
+  forwarding and NAT. There is no tunnel between machines any more, so there
+  is no hub, as for M7 and M8. What counts are the "done when" lists of M1 to
+  M6 and of M-Fixing, on one Linux machine.
+
+## 1. What is of Linux
+
+| What | macOS | Linux |
+| --- | --- | --- |
+| The adapter | utun, named by the system | `/dev/net/tun`, with the name `tuntap` |
+| Addresses, routes | `ifconfig`, `route` | netlink, with code of our own |
+| DNS servers | `scutil` | systemd-resolved, or `/etc/resolv.conf` where it does not run |
+| The service | a daemon of launchd | a service of systemd, `tuntap.service`, as root |
+| After a crash | a guard process | `ExecStopPost` of the service |
+| The socket | in the state folder, 0600 | the same, `/var/lib/tuntap/tuntap.sock` |
+| The lock | pf | nftables, in the table `inet tuntap` |
+| CX | the account `_tuntap-cx` | the account `tuntap-cx` |
+| Programs | `/Library/PrivilegedHelperTools/tuntap` | `/opt/tuntap`, and a link in `/usr/local/bin` |
+
+It needs systemd, nftables (the program `nft`) and a kernel of 5.4 or later.
+Nothing needs cgo, and no Go dependency is new.
+
+## 2. The way of the packets
+
+Tried on the kernel 7.0 of Ubuntu 26.04 on 2026-12-28, in a network namespace.
+
+- **A table of routes of our own.** The routes of the adapter are in the
+  table 29813, and a rule with the priority 5000 asks it before the table of
+  the machine. So no route of the machine is changed, no metric has to win,
+  and the networks the machine is in go into the adapter too without a route
+  for each.
+- **A mark on the sockets of tuntap.** Every socket by which the stack sends
+  on has the mark 0x7475 in its lower 16 bits. The rule passes them over, so
+  they take the way the machine had without the adapter. The kernel finds that
+  way, also when the machine changes its network. Only a program with
+  `CAP_NET_ADMIN` can set a mark, and such a program can take the lock off
+  anyway.
+- **The strict check of the way back.** Where `rp_filter` is 1, the kernel
+  drops the answers to those sockets: without the mark, the way back is the
+  adapter. The table of the lock puts the mark on the answers, and
+  `src_valid_mark` is 1 while the capture is on. It is put back after it.
+- **The routes have the scope of a route to somewhere else, not of a link.**
+  With the scope of a link, a default route that somebody gives the machine by
+  a router ("ip route add default via ...") would land on the adapter.
+- **NetworkManager is told to leave the adapter alone,** by a file of `tuntap
+  install`. It looked for the internet through the adapter at every "up": forty
+  connections in `conns` that nobody made.
+- **The rule may be taken away by others.** systemd-networkd takes rules away
+  that it does not know when it starts. The rule and the routes are watched
+  while the capture is on, and made again. Until then the lock stops what
+  would go around the adapter.
+
+## 3. The lock
+
+One table, loaded as one change of nftables: it is there whole or not at all.
+All that is not named is dropped, of IPv4 and IPv6, going out, coming in and
+passing through.
+
+- Let through: the loopback, the adapter, the marked sockets of tuntap and
+  their answers, DHCP, and the neighbour discovery of IPv6.
+- A connection of TCP is refused at once, and a datagram of UDP gets an error
+  at once. A program does not wait.
+- The answers are known by a mark on the connection. A connection from before
+  the lock has none, and is cut (S6-17).
+- **What passes through the machine is stopped:** containers and virtual
+  machines behind it have no network while the capture is on.
+- **Kill switch:** the rules stay in the kernel without the server. For a
+  start of the machine they are in a file, and `tuntap-lock.service` loads it
+  before the network comes up, as Windows does it (S6-14). macOS has a gap
+  there. It runs after `nftables.service`, which takes every rule away when it
+  starts.
+
+Every CX program runs under `tuntap-cx`: a system account with no password, no
+shell and no home. systemd ends what a CX program started when the service
+ends, in whatever way. An uninstall gives the folders of the instances to root:
+Linux gives the free number of the account to the next one that is made.
+
+Whose a port of the machine is ("process" and "port open") is read from `/proc`.
+Linux shares a port only between sockets of one account, so the socket with
+which tuntap asks whether a port is shared is given to `tuntap-cx`.
+
+## 4. The window: a proposal
+
+The window is that of Windows and macOS, with GTK 4 and WebKitGTK 6.0 of the
+system, loaded without cgo. The part to decide is how it gets the rights:
+only root may talk to the service.
+
+- **Proposed: the window runs as the user.** The first time it needs the
+  service, it asks for the password in the dialog of the desktop (polkit,
+  `pkexec`). That starts a small second process of tuntap as root. It hands
+  the questions of the window to the service, and ends with the window. The
+  page and the processes of WebKit never have the rights of root.
+- **Not proposed: the window as root**, with `sudo tuntap`, as on macOS. A
+  desktop of Wayland is not made for it, the icon in the tray needs the
+  session of the user, and WebKit would run as root.
+
+With the proposal, "Start at sign-in" is possible too: the window starts
+without rights, and asks when it is used. GNOME shows an icon in the tray only
+with an extension, which Ubuntu has on. Where there is none, the program opens
+its window directly.
+
+## 5. What the runs found
+
+On 2026-12-28, on one machine with Ubuntu 26.04 (kernel 7.0, systemd 259, an
+Intel i3-10100 with 4 cores and 8 threads), on its real network by Wi-Fi.
+
+The "done when" lists of M1, M3, M4, M6 and M-Fixing were run by hand as root,
+with the program installed. Not run yet: a reboot, with the kill switch on and
+without; the list of M5, for there is no window; and the program for ARM64.
+What a packet capture on the card of the machine showed:
+
+- With the capture on and nothing allowed, 8 seconds of tries left one packet
+  on the wire, an answer of ARP.
+- With the kill switch on and the server killed, for 15 seconds of tries of root
+  and of a normal account: 96 packets came in, and none went out.
+- With the kill switch off and the server killed, the machine had its network
+  back within half a second. After an uninstall, with the capture and the kill
+  switch on, it had it at once, and its rules, routes, tables, accounts and DNS
+  servers were those of before.
+
+The throughput, with a server in a network namespace behind the lock, in Mbit/s:
+
+| | down | up |
+| --- | --- | --- |
+| without tuntap | 75,900 | 20,200 |
+| through the adapter | 1,760 | 3,070 |
+| the same, the program that decides at full CPU | 1,520 | 2,870 |
+| the same, eight CX programs at full CPU, one for each thread | 1,040 | 1,700 |
+
+The number of M2 is 114 to 140 Mbit/s, on other machines. With every thread
+taken, the server shares its cores with the CX programs. A lower class of the
+scheduler (`SCHED_IDLE`) for them would give a part of it back (1,440 and
+2,040), and would leave a program that decides without a turn on a busy
+machine. They have a nice value of 10, as on macOS.
