@@ -143,7 +143,12 @@ There is no Gradle, no NDK and no library from outside.
 | `-debug` | An app that `adb shell run-as com.skycoin.tuntap` can look into. |
 
 Android updates an installed app only with one that has the same key. The
-key of a release stays out of the repository.
+key of a release stays out of the repository. Who has it builds with
+
+    TUNTAP_KEY_PASSWORD=$(cat tuntap-android-release.password) \
+      go run ./tools/build -os android -key tuntap-android-release.keystore
+
+`.gitignore` names both files, for they may lie in the folder of the project.
 
 The APK has two programs, under the names of libraries, for Android unpacks
 nothing else: tuntap (`libtuntap.so`) and cx (`libcx.so`, from

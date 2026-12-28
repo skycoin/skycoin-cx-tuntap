@@ -2222,7 +2222,7 @@ Linux
 Hardening and release
 
   [ ] M10  Fix the findings still open from R0 to R9 and S0 to S9,
-           stronger key storage, installers, signing, upgrade test,
+           installers and archives, signing, upgrade test,
            documents, release tag.
            Before the release: the program on Windows 11, also with
            Memory Integrity on (the owner, 2026-12-23).

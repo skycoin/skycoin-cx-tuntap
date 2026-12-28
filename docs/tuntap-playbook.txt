@@ -1296,13 +1296,21 @@ Work:
     S0 to S9).
   - CX under a low-privilege account on every platform, if still
     open.
-  - Stronger key storage: DPAPI on Windows, Keychain on macOS.
-  - Installers: Windows installer, macOS package, Linux archive,
-    Android APK.
-  - Signing: Windows code signing, Apple signing and notarization,
-    Android app signing. Keys stay outside the repo.
+  - Stronger key storage: dropped (the owner, 2026-12-28). tuntap has
+    no private key since the tunnel between machines is gone.
+  - The first release is 0.1.0 (the owner, 2026-12-28).
+  - Installers, and an archive (ZIP) of each system besides (the
+    owner, 2026-12-28): Windows installer, macOS package, .deb and
+    .rpm for Linux, Android APK. The programs themselves build from
+    the ZIP of the repository with Go alone, as before.
+  - Signing: there is no certificate for Windows and no Apple
+    Developer account yet, so 0.1.0 goes out unsigned on both (the
+    owner, 2026-12-28), and the documents say what the user sees.
+    The Android app is signed with the key of the release, which the
+    owner keeps. Keys stay outside the repo.
   - Windows 11: run the program there before the release, also with
-    Memory Integrity on (the owner, 2026-12-23).
+    Memory Integrity on (the owner, 2026-12-23). The owner gives a
+    machine for it before the release.
   - Upgrade test: install the previous build, upgrade, and the state
     is kept.
   - Documents: user guide, admin guide, SECURITY.md, and one file

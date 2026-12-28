@@ -15,6 +15,7 @@
 *.pfx
 *.jks
 *.keystore
+*.password
 *.snk
 *.mobileprovision
 *.p8
