@@ -1,4 +1,4 @@
-//go:build !windows && !darwin
+//go:build !windows && !darwin && !(linux && !android)
 
 package desktop
 
@@ -16,3 +16,6 @@ const pagePlatform = ""
 // openConfigChange is what would be said yes to before config.json is
 // opened from the page, where the page ran.
 const openConfigChange = "open config.json in an editor, with the rights of an administrator"
+
+// flyout says whether the window can be one at the icon of the tray.
+const flyout = true

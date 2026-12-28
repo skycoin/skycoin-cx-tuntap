@@ -94,7 +94,7 @@ type World struct {
 	// sign-in.
 	SignInErr string `json:"sign_in_error,omitempty"`
 	Pinned    bool   `json:"pinned"`
-	// Platform is the system the page is on, "win", "mac" or "android": the
+	// Platform is the system the page is on, "win", "mac", "linux" or "android": the
 	// page has words of its own for each.
 	Platform string `json:"platform"`
 	// What could not be read, when a part of the service did not answer.

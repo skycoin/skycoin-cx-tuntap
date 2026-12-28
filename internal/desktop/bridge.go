@@ -83,8 +83,12 @@ var (
 // real ones (app_windows.go); a test gives fakes.
 type Hooks struct {
 	StartService func() error
-	OpenFolder   func() error
-	OpenConfig   func() error
+	// Elevate asks for the rights that the window needs to speak to the
+	// service, and does not wait for them: on Linux, where the desktop asks
+	// for the password.
+	Elevate    func()
+	OpenFolder func() error
+	OpenConfig func() error
 	// SignIn says whether the program starts at sign-in. Asking takes a
 	// moment, so the bridge asks once, and after each change.
 	SignIn    func() (bool, error)
@@ -119,6 +123,7 @@ func (h Hooks) missing() error {
 		set  bool
 	}{
 		{"starting the service", h.StartService != nil},
+		{"asking for the rights", h.Elevate != nil},
 		{"opening the folder", h.OpenFolder != nil},
 		{"opening config.json", h.OpenConfig != nil},
 		{"asking about the sign-in task", h.SignIn != nil},
@@ -230,6 +235,7 @@ func (p *pageBridge) Call(token, name, args string) (string, error) {
 //	cli          {"argv": [...]} or      a command of the CLI, with what it
 //	              {"line": "..."}        said, and the world after it
 //	startService {}                      start the service, wait for it
+//	elevate      {}                      ask for the rights, where the window can
 //	openFolder   {}                      the folder of the CX programs
 //	openConfig   {}                      config.json in the editor of the system
 //	setSignIn    {"on": bool}            start at sign-in, or not
@@ -306,6 +312,14 @@ func (b *Bridge) call(name, args string, page bool) (string, error) {
 		w := b.world(b.watching())
 		b.tellTray(trayOf(w))
 		return b.answer(w)
+	case "elevate":
+		// The box of the system that asks for the password is what asks for
+		// the yes.
+		if err := decode(args, &nothing); err != nil {
+			return "", err
+		}
+		b.hooks.Elevate()
+		return b.answer(b.world(b.watching()))
 	case "openFolder", "openConfig":
 		if err := decode(args, &nothing); err != nil {
 			return "", err
@@ -585,7 +599,7 @@ func (b *Bridge) world(w watch) world {
 	out.Platform = pagePlatform
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out.Pinned = b.pinned
+	out.Pinned = b.pinned || !flyout
 	if b.signInKnown {
 		on := b.signInOn
 		out.SignIn = &on

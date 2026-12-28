@@ -264,6 +264,7 @@ func (h *fakeHooks) hooks() Hooks {
 			h.starts++
 			return h.startErr
 		},
+		Elevate:    func() { _ = h.opened("rights") },
 		OpenFolder: func() error { return h.opened("folder") },
 		OpenConfig: func() error { return h.opened("config") },
 		SignIn: func() (bool, error) {
@@ -691,7 +692,7 @@ func TestASnapshotIsTheWorldOfTheService(t *testing.T) {
 		st.Filter.Default != api.VerdictDeny {
 		t.Errorf("the lists of the world are %+v", st.Filter)
 	}
-	if w.Version != version.Version || w.Pinned || w.Badconfig || w.SignIn != nil {
+	if w.Version != version.Version || w.Pinned == flyout || w.Badconfig || w.SignIn != nil {
 		t.Errorf("the world says version %q, pinned %v, badconfig %v, sign_in %v",
 			w.Version, w.Pinned, w.Badconfig, w.SignIn)
 	}
@@ -1013,8 +1014,12 @@ func TestTheWindowAsksTheProgram(t *testing.T) {
 		t.Errorf("the world says pinned %v after the window was kept open", w.Pinned)
 	}
 	call(t, b, "setPinned", `{"on": false}`)
-	if w := ask(t, b, "snapshot", "{}"); w.Pinned || !slices.Equal(hooks.pins, []bool{true, false}) {
+	if w := ask(t, b, "snapshot", "{}"); w.Pinned == flyout || !slices.Equal(hooks.pins, []bool{true, false}) {
 		t.Errorf("the world says pinned %v; the program was pinned %v", w.Pinned, hooks.pins)
+	}
+
+	if w := ask(t, b, "elevate", "{}"); w.Status == nil || hooks.opens[len(hooks.opens)-1] != "rights" {
+		t.Errorf("asking for the rights gave %+v; what was opened: %q", w.Fail, hooks.opens)
 	}
 
 	if answer := call(t, b, "copy", `{"text": "10.10.0.2"}`); answer != "{}" ||

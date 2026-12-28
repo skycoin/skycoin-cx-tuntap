@@ -19,3 +19,7 @@ const pagePlatform = "win"
 // config.json is opened from the page: Notepad starts with the rights of
 // this program, which are the administrator's.
 const openConfigChange = "open config.json in Notepad, with the rights of an administrator"
+
+// flyout says whether the window can be one at the icon of the tray, that goes
+// away with the focus: it is one until it is kept open.
+const flyout = true

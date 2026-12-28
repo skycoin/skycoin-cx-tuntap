@@ -35,8 +35,8 @@ const Name = "tuntap"
 
 // ErrUnsupported says that the window does not run on this system. It
 // runs on 64-bit Windows and on macOS in a build with the tag purego, as
-// tools/build makes it. Wails v3 does not support 32-bit Windows; on
-// Linux the window is not built yet (docs/design/M9-linux.md, section 4).
+// tools/build makes it. Wails v3 does not support 32-bit Windows. On Linux it is
+// a program of its own (launch_linux.go).
 var ErrUnsupported = errors.New(
 	"the window of tuntap does not run on this system yet: it needs 64-bit " +
 		"Windows, or macOS in a build with the tag purego, as tools/build " +

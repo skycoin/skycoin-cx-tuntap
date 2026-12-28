@@ -21,3 +21,7 @@ const pagePlatform = "mac"
 // The file is root's, and the answer of openConfig says how it is edited
 // from a terminal (svc.OpenConfig).
 const openConfigChange = ""
+
+// flyout says whether the window can be one at the icon of the tray, that goes
+// away with the focus: it is one until it is kept open.
+const flyout = true

@@ -1,4 +1,4 @@
-//go:build (windows && (amd64 || arm64)) || (darwin && purego)
+//go:build (windows && (amd64 || arm64)) || (darwin && purego) || (linux && !android && purego)
 
 package desktop
 
@@ -18,7 +18,6 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/api"
-	"github.com/skycoin/skycoin-cx-tuntap/internal/ipc"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/sign"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/svc"
@@ -125,15 +124,15 @@ func start(opts Options) error {
 	if err != nil {
 		return shown(err, "Without its log tuntap does not start.")
 	}
-	client := api.NewClient(ipc.DialContext)
+	client := api.NewClient(dialService)
 	ctx, cancel := context.WithCancel(context.Background())
-	g := &gui{log: logger, cancel: cancel, started: time.Now(),
+	g := &gui{log: logger, cancel: cancel, started: time.Now(), pinned: !flyout,
 		ended: make(chan struct{}), drawn: make(chan struct{})}
 	// From here everything that was opened is closed when start returns,
 	// whether the program ran or not, in the order of end (R5-D03). What
 	// went wrong and what did not close are returned together.
 	stop := func(cause error) error {
-		return errors.Join(cause, g.end(client.Close, logFile.Close))
+		return errors.Join(cause, g.end(func() { client.Close(); closeRights() }, logFile.Close))
 	}
 	bridge, err := NewBridge(client, g.hooks())
 	if err != nil {
@@ -221,7 +220,9 @@ func start(opts Options) error {
 	g.win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		e.Cancel()
 		g.setPinned(false)
-		g.hide()
+		if flyout {
+			g.hide()
+		}
 	})
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		if !opts.Hidden {
@@ -350,7 +351,8 @@ func (g *gui) quit() {
 // hooks is what the bridge may do outside the service.
 func (g *gui) hooks() Hooks {
 	return Hooks{
-		StartService: svc.StartService,
+		StartService: startService,
+		Elevate:      elevate,
 		OpenFolder: func() error {
 			place, err := svc.CXFiles()
 			if err != nil {
@@ -607,8 +609,12 @@ func (g *gui) show() {
 	}
 	g.win.Focus()
 	g.mu.Lock()
+	first := g.shown.IsZero()
 	g.shown = time.Now()
 	g.mu.Unlock()
+	if first {
+		elevate() // on Linux the password is asked for now, and not at sign-in
+	}
 }
 
 // showWhenDrawn opens the window at the start, when its page is drawn.
@@ -707,6 +713,11 @@ func waitFor(tries int, wait time.Duration, ok func() bool) bool {
 
 // hide brings the window back to the tray.
 func (g *gui) hide() {
+	if !trayThere() {
+		// Nothing would bring the window back. The service goes on.
+		g.quit()
+		return
+	}
 	g.win.Hide()
 	g.mu.Lock()
 	g.wentAway = time.Now()
@@ -741,7 +752,16 @@ func (g *gui) toggle() {
 // setPinned keeps the window open as a window, or brings back the flyout.
 // The window stays without a frame either way: the page draws the title
 // bar of a window that is kept open, and the page of the flyout has none.
+//
+// Where the window cannot be a flyout it is always kept open, and this only brings
+// it back to the tray.
 func (g *gui) setPinned(on bool) {
+	if !flyout {
+		if !on {
+			g.hide()
+		}
+		return
+	}
 	g.mu.Lock()
 	g.pinned = on
 	g.mu.Unlock()

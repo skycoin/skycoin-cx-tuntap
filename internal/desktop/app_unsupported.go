@@ -1,4 +1,4 @@
-//go:build !((windows && (amd64 || arm64)) || (darwin && purego))
+//go:build !((windows && (amd64 || arm64)) || (darwin && purego) || (linux && !android))
 
 package desktop
 
@@ -7,5 +7,5 @@ package desktop
 // Wails v3 does not support 32-bit Windows, and its engine on macOS and
 // on Linux needs either cgo, which rule B3 forbids, or that tag. A build
 // of macOS without the tag is one made by hand, and it says so and ends.
-// For Linux the window is a proposal (docs/design/M9-linux.md, section 4).
+// On Linux the window is a program of its own (launch_linux.go).
 func start(Options) error { return ErrUnsupported }

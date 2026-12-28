@@ -6,7 +6,7 @@
 // (new-app-ui), which shows the same window against sample data.
 //
 // Options: live (main.js), world (the world as the service says it is
-// now), theme ("light" or "dark"), platform ("win", "mac" or "android"), and
+// now), theme ("light" or "dark"), platform ("win", "mac", "linux" or "android"), and
 // onRender, called after every drawing with the app.
 //
 // The app of Android shows this page too (platform "android"). What a phone
@@ -376,6 +376,9 @@
     };
     const phone = () => app.ui.platform === 'android';
     const mod = () => (app.ui.platform === 'mac' ? '⌘' : 'Ctrl');
+    const linux = () => app.ui.platform === 'linux';
+    // On macOS and on Linux the rights are those of root.
+    const unix = () => app.ui.platform === 'mac' || linux();
     // cxRights is what a CX process may do on the machine, for the notes
     // under the programs. On Windows it is not the service: it runs as
     // LOCAL SERVICE with a token of its own, of low rights, and it writes
@@ -383,7 +386,9 @@
     // cxtoken_windows.go). Where the service starts the process as itself
     // (cxproc_other.go), the note says that.
     const cxRights = () =>
-      app.ui.platform === 'mac'
+      linux()
+        ? 'A program does not have the rights of the tuntap service: it runs as the account tuntap-cx, and can write only in its own folder.'
+        : app.ui.platform === 'mac'
         ? 'Programs run with the rights of the tuntap service.'
         : 'A program does not have the rights of the tuntap service: it runs as LOCAL SERVICE with low rights, and can write only in its own folder.';
     const keyOf = (k) => (k ? String(k) : '');
@@ -818,14 +823,14 @@
         m = mark('info', 24);
         title =
           w.fail.code === 403
-            ? app.ui.platform === 'mac'
+            ? unix()
               ? 'tuntap needs the rights of root'
               : 'tuntap needs administrator rights'
             : phone()
               ? 'tuntap did not answer'
               : 'The service did not answer';
         body = `<p class="p-text p-err">${esc(w.fail.text)}</p>`;
-        acts = `<button class="pbtn solid" data-act="${w.fail.code === 403 ? 'elevate' : 'retry'}" data-fk="plate-act">Try again</button>`;
+        acts = `<button class="pbtn solid" data-act="${w.fail.code === 403 ? 'elevate' : 'retry'}" data-fk="plate-act">${w.fail.code === 403 && linux() ? 'Give the password' : 'Try again'}</button>`;
       } else if (w.badconfig) {
         tone = 'failed';
         m = mark('failed', 24);
@@ -840,7 +845,7 @@
           ? route()
           : s.going === 'down'
             ? `<p class="p-text">The service is closing the connections and taking the adapter away.</p>`
-            : `<p class="p-text">The service is making the adapter. After a restart${app.ui.platform === 'mac' ? '' : ' of Windows'} this can take a minute.</p>` +
+            : `<p class="p-text">The service is making the adapter. After a restart${unix() ? '' : ' of Windows'} this can take a minute.</p>` +
               (s.error ? `<p class="p-text p-err">Last try: ${esc(s.error)}</p>` : '');
       } else if (s.state === 'down' && s.error) {
         tone = 'failed';
@@ -1146,9 +1151,9 @@
           <p>The lists and the CX programs come back with the file; nothing in them is lost.</p></div>`;
       }
       if (w.fail.code === 503) {
-        if (app.ui.platform === 'mac') {
+        if (unix()) {
           return `<div class="whole"><h3>Why this happens</h3>
-          <p>The service was stopped, or it is not installed on this Mac. Nothing can change until it runs again.</p>
+          <p>The service was stopped, or it is not installed on this ${linux() ? 'machine' : 'Mac'}. Nothing can change until it runs again.</p>
           <p>Start the service does what this does from a terminal with the rights of root:</p>${cli('sudo tuntap service start')}
           <p>${cli('sudo tuntap install')} installs it, when it is not installed.</p>
           <p>tuntap checks every second, and shows the adapter as soon as the service answers.</p></div>`;
@@ -1157,6 +1162,11 @@
           <p>The service was stopped, or it did not start with Windows. Nothing can change until it runs again.</p>
           <p>Start the service does what this does from a command prompt that runs as administrator:</p>${cli('net start tuntap')}
           <p>tuntap checks every second, and shows the adapter as soon as the service answers.</p></div>`;
+      }
+      if (w.fail.code === 403 && linux()) {
+        return `<div class="whole"><h3>Why this happens</h3>
+          <p>The service answers only root, and this window runs as you. When it opens, the desktop asks for the password of an administrator: with it, a small part of tuntap runs as root and passes on what the window asks, until the window is closed.</p>
+          <p>Give the password asks again. The adapter and the programs go on without this window.</p></div>`;
       }
       if (w.fail.code === 403) {
         const who =
@@ -1518,7 +1528,7 @@
             item('Open config.json', 'openConfig'),
             item('Open the CX folder', 'openFolder'),
             sep,
-            item('Keep open as a window', 'pin', '', '', { check: app.ui.pinned }),
+            ...(linux() ? [] : [item('Keep open as a window', 'pin', '', '', { check: app.ui.pinned })]),
             item('Start at sign-in', 'signIn', '', '', { check: app.ui.signIn }),
             sep,
             item('About tuntap', 'sheet', 'about'),
@@ -1768,8 +1778,9 @@
         case 'elevate':
           // On Windows the program runs as administrator by its manifest,
           // so the service does not say no there. Where it does, asking
-          // again is all the window can do.
-          doing(live.refresh());
+          // again is all the window can do. On Linux the desktop asks for the
+          // password, and the window shows the adapter when it was given.
+          doing(ask('elevate').then((r) => r && !r.error && take(r)));
           break;
         case 'allowRoute':
           doing(addRule('allow', st().routes[0]));
@@ -1788,6 +1799,11 @@
           // bar, a button in the taskbar, and it does not go back to the
           // tray when it loses the focus.
           ui.menu = null;
+          if (linux()) {
+            // The window is always one that is kept open: this puts it away.
+            live.call('setPinned', { on: false });
+            break;
+          }
           ui.pinned = !ui.pinned;
           live.call('setPinned', { on: ui.pinned });
           if (!ui.pinned) live.call('hide', {});

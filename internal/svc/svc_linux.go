@@ -202,7 +202,9 @@ WantedBy=multi-user.target
 
 // lockUnitText is what systemd reads about the rules for the start of the
 // machine. They come after those of nftables.service, whose file begins by
-// taking every rule away, and before any network.
+// taking every rule away, and before any network. It counts as
+// running after that: while a machine starts, systemd starts one that ended
+// again (three times, on 28 December 2026).
 func lockUnitText(nft, file string) string {
 	return `# tuntap install writes this file. Do not edit it.
 [Unit]
@@ -217,6 +219,7 @@ Conflicts=shutdown.target
 
 [Service]
 Type=oneshot
+RemainAfterExit=yes
 ExecStart=` + nft + ` -f ` + file + `
 
 [Install]

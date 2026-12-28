@@ -73,8 +73,8 @@ var targets = []target{
 	{"windows", "386", "x86", "", false},
 	{"darwin", "amd64", "", "amd64", true},
 	{"darwin", "arm64", "", "arm64", true},
-	{"linux", "amd64", "", "linux-amd64", false},
-	{"linux", "arm64", "", "linux-arm64", false},
+	{"linux", "amd64", "", "linux-amd64", true},
+	{"linux", "arm64", "", "linux-arm64", true},
 }
 
 // The versions of the files from others in third_party/. A new version
@@ -211,7 +211,13 @@ func build(goBin, root string, t target, out string) error {
 		return err
 	}
 	env := []string{"GOOS=" + t.osName, "GOARCH=" + t.arch}
-	return gobuild.Run(goBin, root, buildArgs(t, out), env...)
+	if err := gobuild.Run(goBin, root, buildArgs(t, out), env...); err != nil {
+		return err
+	}
+	if t.osName != "linux" {
+		return nil
+	}
+	return gobuild.Run(goBin, root, windowArgs(out), env...)
 }
 
 // buildArgs is what go build is given for the target. out is the file of
@@ -228,7 +234,7 @@ func build(goBin, root string, t target, out string) error {
 // there that the window does not run.
 func buildArgs(t target, out string) []string {
 	args := []string{"build", "-trimpath"}
-	if t.window {
+	if t.window && t.osName != "linux" {
 		tags := "production"
 		if t.osName == "darwin" {
 			tags += ",purego"
@@ -239,6 +245,13 @@ func buildArgs(t target, out string) []string {
 		args = append(args, "-ldflags", "-H=windowsgui")
 	}
 	return append(args, "-o", out, "./cmd/tuntap")
+}
+
+// windowArgs is what go build is given for the window on Linux, which is a program
+// of its own there (cmd/tuntap-window says why): with the tags that tuntap has on
+// macOS.
+func windowArgs(out string) []string {
+	return []string{"build", "-trimpath", "-tags", "production,purego", "-o", out, "./cmd/tuntap-window"}
 }
 
 // copyWintun puts the Wintun DLL for arch and its licence next to the
