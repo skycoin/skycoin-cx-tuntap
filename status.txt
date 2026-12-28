@@ -14,13 +14,14 @@ THE STEPS OF M10
          trial v0.1.0-rc1 passed.
   [x] 5  The program on Windows 11, also with Memory Integrity on.
   [ ] 6  F-Droid. The recipe, the listing and the build are ready. Open: the run
-         in the image of F-Droid's server, photos of the screen, and what comes
-         after the release (docs/BUILD.md, "F-Droid").
-  [ ] 7  The upgrade test, the guides for users and administrators, SECURITY.md,
-         and one file with all licence notices.
+         in the image of F-Droid's server, and what comes after the release
+         (docs/BUILD.md, "F-Droid").
+  [x] 7  One file with all licence notices, LICENSES-OTHERS.txt.
+  [ ] 8  The upgrade test, the guides for users and administrators, and
+         SECURITY.md.
   [ ] R10  Tech and code review.
   [ ] S10  Security review of the whole project.
-  [ ] 8  The tag v0.1.0.
+  [ ] 9  The tag v0.1.0.
 
 
 DECIDED

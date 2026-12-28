@@ -574,7 +574,9 @@ tuntap is licensed under the [GNU Affero General Public License v3.0](LICENSE)
 cannot comply with the AGPL: see
 [`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md).
 
-Code and programs from others keep their own licences.
+Code and programs from others keep their own licences. All of them, with their
+texts, are in [`LICENSES-OTHERS.txt`](LICENSES-OTHERS.txt), which comes with every
+build.
 Code of others is taken over only under MIT or BSD-3, and with its
 notices. Three packages in
 `internal/` are such code: the library of the adapter and the addresses

@@ -56,7 +56,7 @@ func (a *adapter) open(string, int) (tun.Device, error) {
 
 // errCapture is that the routes of the adapter were asked to change.
 var errCapture = errors.New("on Android the adapter is made with its routes: " +
-	"turn tuntap off to end the capture")
+	"turn CX TUNTAP off to end the capture")
 
 // Apply is what the engine asks of the network of the adapter. The app made
 // the adapter with its addresses, routes and servers of names, so there is

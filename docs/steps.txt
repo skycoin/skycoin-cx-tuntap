@@ -2263,9 +2263,11 @@ Hardening and release
            programs of F-Droid: lint, checkupdates, the scanner and
            the build, with Go from its source; and the APK of the
            normal build came out. Not run: the same in the image of
-           their server (go run ./tools/fdroid). Open: photos of the
-           screen, and the two values of the recipe that the first
-           release gives.
+           their server (go run ./tools/fdroid). The photos of the
+           screen are from the owner's phone. Open: the two values of
+           the recipe that the first release gives.
+           LICENSES-OTHERS.txt has the licences of all code from
+           others, and comes with every build.
            2026-12-12, ahead of M10 and at the owner's request: the
            README.md is the front page of the project now (what it
            does, where it runs, a quick start, what does not work on

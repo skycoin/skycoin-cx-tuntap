@@ -1335,7 +1335,9 @@ Work:
   - Upgrade test: install the previous build, upgrade, and the state
     is kept.
   - Documents: user guide, admin guide, SECURITY.md, and one file
-    with all licence notices of the code and files from others.
+    with all licence notices of the code and files from others. That
+    file is LICENSES-OTHERS.txt (2026-12-29). It comes with every
+    build, and a test looks for each module in it.
   - The small points that the gates left, all low. Done on 2026-12-28:
       - What a CX program starts outside its process group (setsid) is
         ended: at a stop, and with the look at the memory (S4-13,
