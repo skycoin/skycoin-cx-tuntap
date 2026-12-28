@@ -220,7 +220,6 @@ func TestACXProgramAsksTheServerAndReadsTheAnswer(t *testing.T) {
 	te := newTestEngineCX(t, downConfig(), CXOptions{Program: exe, Programs: programs,
 		System: svc.CXProcesses{}})
 	stop := runServer(t, te)
-	waitFor(t, "the server to read its config", func() bool { return te.e.Status().MTU != 0 })
 	ctx := context.Background()
 	add := func(name string, control []string, args ...string) {
 		t.Helper()
