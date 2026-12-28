@@ -5,6 +5,7 @@ package lock
 import (
 	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -83,6 +84,32 @@ func TestTheLockIsPutOnAndOff(t *testing.T) {
 
 // TestTheKillSwitchHasAFileForTheStart: with it on the file is there, for
 // root alone, with rules that name no adapter; and it goes with the switch.
+// TestTheCXProcessesAreNotLetThroughForDHCP: their account is one of the system,
+// which the rules of DHCP are for.
+func TestTheCXProcessesAreNotLetThroughForDHCP(t *testing.T) {
+	old := lookUpAccount
+	t.Cleanup(func() { lookUpAccount = old })
+	for _, c := range []struct {
+		is   *user.User
+		err  error
+		want string
+	}{
+		{&user.User{Uid: "990"}, nil, "meta skuid < 1000 meta skuid != 990 accept\n"},
+		{nil, user.UnknownUserError(CXAccount), "meta skuid < 1000 accept\n"},
+		{&user.User{Uid: "0 accept; #"}, nil, "meta skuid < 1000 accept\n"},
+	} {
+		lookUpAccount = func(name string) (*user.User, error) {
+			if name != "tuntap-cx" {
+				t.Errorf("%s was looked for", name)
+			}
+			return c.is, c.err
+		}
+		if got := strings.Count(ruleset(0, false), "dport 67 "+c.want) + strings.Count(ruleset(0, false), "dport 547 "+c.want); got != 2 {
+			t.Errorf("%+v, %v: %d rules of DHCP end with %q; want the two", c.is, c.err, got, c.want)
+		}
+	}
+}
+
 func TestTheKillSwitchHasAFileForTheStart(t *testing.T) {
 	k := nftStandsIn(t)
 	if _, err := (Locker{}).Enable(Options{Tunnel: 7, Stay: true}); err != nil {

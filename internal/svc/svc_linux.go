@@ -227,7 +227,9 @@ WantedBy=` + serviceTarget + `
 // failure of the unit (ExecReload=-).
 //
 // It runs one program, which reads one file and changes the rules, and it may do no
-// more. It has no PrivateTmp: that would have it wait for /tmp.
+// more. It has no PrivateTmp: that would have it wait for /tmp. And it has no
+// NoNewPrivileges: under SELinux nft is a domain of its own, which systemd may not
+// start it in with that, and the unit fails (Fedora 45).
 func lockUnitText(nft, file string) string {
 	return `# tuntap install writes this file. Do not edit it.
 [Unit]
@@ -247,7 +249,6 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStart=` + nft + ` -f ` + file + `
 ExecReload=-` + nft + ` -f ` + file + `
-NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateDevices=yes

@@ -9,13 +9,14 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/netcfg"
-	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/tempfile"
 )
 
@@ -42,7 +43,9 @@ import (
 //     it is cut (S6-17), and nothing has to be forgotten for that;
 //   - what a network needs to work: DHCP, of the accounts of the system
 //     alone, and the neighbour discovery of IPv6. Only the system can use
-//     the ports of a client of DHCP on Linux.
+//     the ports of a client of DHCP on Linux, unless the machine is set
+//     otherwise (net.ipv4.ip_unprivileged_port_start). The account of the
+//     CX processes is one of the system too, and is not let through.
 //
 // Everything else is stopped at once, and says so: a connection of TCP is
 // refused, and a datagram is not taken.
@@ -70,6 +73,27 @@ const (
 	staysNote = "tuntap.stays"
 )
 
+// CXAccount is the account that the CX processes run as (package svc).
+const CXAccount = "tuntap-cx"
+
+// lookUpAccount asks the system for an account. A test stands in for it.
+var lookUpAccount = user.Lookup
+
+// ofTheSystem is the condition that who sends is an account of the system, and
+// not that of the CX processes. The accounts of the system are below 1000. Which
+// of them asks for an address is of the machine: root, or systemd-network.
+func ofTheSystem() string {
+	const system = "meta skuid < 1000"
+	cx, err := lookUpAccount(CXAccount)
+	if err != nil {
+		return system // there is none, and no CX process either
+	}
+	if _, err := strconv.ParseUint(cx.Uid, 10, 32); err != nil {
+		return system
+	}
+	return system + " meta skuid != " + cx.Uid
+}
+
 // nftTimeout is how long nft may take. It answers at once.
 const nftTimeout = 30 * time.Second
 
@@ -92,9 +116,11 @@ func Tool() (string, error) {
 }
 
 // BootFile is the file of the rules that are to be there at a start of the
-// machine. It is there only while the kill switch holds the lock. A test
-// points it at a folder of its own.
-var BootFile = func() string { return filepath.Join(state.DefaultDir(), "lock.nft") }
+// machine. It is there only while the kill switch holds the lock, and so is its
+// folder. It is in /etc, as the rules of the system are, and not in the state
+// folder: under SELinux nft reads nothing in /var/lib (Fedora 45). A test points it
+// at a folder of its own.
+var BootFile = func() string { return "/etc/tuntap/lock.nft" }
 
 // nft runs nft with args and gives it rules to read. It returns what it
 // printed. A test stands in for it.
@@ -267,6 +293,7 @@ func ruleset(adapter uint64, stay bool) string {
 	mark := fmt.Sprintf("%#x", netcfg.Mark)
 	mask := fmt.Sprintf("%#x", netcfg.MarkMask)
 	others := fmt.Sprintf("%#x", 0xffffffff&^uint32(netcfg.MarkMask))
+	system := ofTheSystem()
 	out, in := "", ""
 	if adapter != 0 {
 		out = fmt.Sprintf("\t\toif %d accept\n", adapter)
@@ -288,10 +315,8 @@ func ruleset(adapter uint64, stay bool) string {
 		out +
 		"\t\tmeta mark & " + mask + " == " + mark + " meta l4proto { tcp, udp, icmp, ipv6-icmp }" +
 		" ct mark set ct mark & " + others + " | " + mark + " accept\n" +
-		// The accounts of the system are below 1000. Which of them asks for
-		// an address is of the machine: root, or systemd-network.
-		"\t\tmeta nfproto ipv4 udp sport 68 udp dport 67 meta skuid < 1000 accept\n" +
-		"\t\tmeta nfproto ipv6 udp sport 546 udp dport 547 meta skuid < 1000 accept\n" +
+		"\t\tmeta nfproto ipv4 udp sport 68 udp dport 67 " + system + " accept\n" +
+		"\t\tmeta nfproto ipv6 udp sport 546 udp dport 547 " + system + " accept\n" +
 		discovery +
 		"\t\tmeta l4proto tcp reject with tcp reset\n" +
 		"\t\tmeta l4proto udp reject with icmpx type admin-prohibited\n" +
@@ -321,6 +346,9 @@ const bootFilePattern = ".lock-*.nft"
 // whole or not at all.
 func writeBootFile(rules string) (err error) {
 	name := BootFile()
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		return fmt.Errorf("making the folder of the rules for the start of the machine: %w", err)
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(name), bootFilePattern) // for root alone
 	if err != nil {
 		return fmt.Errorf("writing the rules for the start of the machine: %w", err)
@@ -344,6 +372,7 @@ func removeBootFile() error {
 	if err := os.Remove(BootFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("taking the rules for the start of the machine away: %w", err)
 	}
+	_ = os.Remove(filepath.Dir(BootFile())) // it stays when something else is in it
 	return nil
 }
 
