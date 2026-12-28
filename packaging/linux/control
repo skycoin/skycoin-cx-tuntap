@@ -1,0 +1,16 @@
+Package: tuntap
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Skycoin <contact@skycoin.com>
+Homepage: https://github.com/skycoin/skycoin-cx-tuntap
+Section: net
+Priority: optional
+Depends: systemd, nftables
+Recommends: libgtk-4-1, libwebkitgtk-6.0-4, pkexec
+Description: virtual network adapter with lists and CX programs
+ tuntap makes a network adapter whose traffic ends in a program: lists of
+ addresses say what may pass, and programs of CX can decide of the rest,
+ answer it or send it on.
+ .
+ The window needs GTK 4 and WebKitGTK 6.0. The service and the commands of the
+ terminal need neither.

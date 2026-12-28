@@ -1,0 +1,213 @@
+# The release. It runs when a tag of a version is pushed, and never else:
+#
+#   check     the check of ci.yml, on three systems
+#   package   the programs (tools/build), and of them the archives and the
+#             installers (tools/package), for every target
+#   android   the APK
+#   try       each installer on a system of its own: installed, installed over an
+#             older version, and taken away (packaging/try)
+#   release   the release on GitHub, with all these files. It is made when
+#             everything above went well, and by nothing else.
+#
+# A tag with "-rc" and a number after the version (v0.1.0-rc1) is a trial: all of
+# it runs but the last. The files are with the run, under "Artifacts".
+#
+# docs/BUILD.md, "Making a release", says the rest. The tools download nothing on
+# the runners (rule B4): what they need is in the repository, and the tools of the
+# installers are on the runners of GitHub.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+# The workflow only reads the repository. The job "release" alone may write.
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check
+    uses: ./.github/workflows/ci.yml
+
+  # Every target of the playbook. The programs of any target can be built on any
+  # system; the installers need the tools of their own.
+  package:
+    name: Package ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows
+            runner: windows-latest
+            arches: amd64 arm64 386
+          - os: darwin
+            runner: macos-latest
+            arches: amd64 arm64
+          - os: linux
+            runner: ubuntu-latest
+            arches: amd64 arm64
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      # out/try gets the same programs as a version before, for the job "try".
+      - name: Build and package
+        shell: bash
+        run: |
+          for arch in $ARCHES; do
+            go run ./tools/build -os "$TARGET" -arch "$arch"
+            go run ./tools/package -os "$TARGET" -arch "$arch" -tag "$GITHUB_REF_NAME"
+            go run ./tools/package -os "$TARGET" -arch "$arch" -as 0.0.1 -out out/try
+          done
+        env:
+          GOFLAGS: -mod=vendor
+          GOPROXY: "off"
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+          GOWORK: "off"
+          TARGET: ${{ matrix.os }}
+          ARCHES: ${{ matrix.arches }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.os }}
+          path: out/release/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: try-${{ matrix.os }}
+          path: out/try/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # The APK. It has the key of the release, from the secrets of the repository, and
+  # is refused with another one: Android updates an app only with the key it came
+  # with. A trial without the secrets has a key for tests, and says so in its name.
+  android:
+    name: Package android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build and package
+        run: |
+          build() { go run ./tools/build -os android -sdk "$ANDROID_HOME" -jdk "$JAVA_HOME_25_X64" "$@"; }
+          if [ -z "$KEYSTORE" ] || [ -z "$TUNTAP_KEY_PASSWORD" ]; then
+            case $GITHUB_REF_NAME in *-rc*) ;; *)
+              echo "::error::the secrets TUNTAP_ANDROID_KEYSTORE and TUNTAP_ANDROID_PASSWORD are not set (docs/BUILD.md)"
+              exit 1 ;;
+            esac
+            echo "::warning::the secrets of the key are not set: the APK has a key for tests"
+            build
+            go run ./tools/package -os android -tag "$GITHUB_REF_NAME" -test-key
+            exit
+          fi
+          key=$RUNNER_TEMP/release.keystore
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf %s "$KEYSTORE" | base64 -d > "$key")
+          build -key "$key"
+          "$JAVA_HOME_25_X64/bin/java" -jar "$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar" \
+            verify --print-certs out/android_arm64/tuntap.apk | tee certificate.txt
+          grep -q "SHA-256 digest: $CERTIFICATE" certificate.txt
+          go run ./tools/package -os android -tag "$GITHUB_REF_NAME"
+        env:
+          GOFLAGS: -mod=vendor
+          GOPROXY: "off"
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+          GOWORK: "off"
+          KEYSTORE: ${{ secrets.TUNTAP_ANDROID_KEYSTORE }}
+          TUNTAP_KEY_PASSWORD: ${{ secrets.TUNTAP_ANDROID_PASSWORD }}
+          # The certificate of the key. It is in every APK, and no secret.
+          CERTIFICATE: 0f1c226f2b6072cb15fcc60b5d0d594d47b8f61fe78352c286d93bee06c36887
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-android
+          path: out/release/*
+          if-no-files-found: error
+
+  # Each installer on a system that is thrown away after it.
+  try:
+    name: Try ${{ matrix.file }} (${{ matrix.runner }})
+    needs: package
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-latest, os: windows, file: windows-amd64-setup.exe}
+          - {runner: windows-11-arm, os: windows, file: windows-arm64-setup.exe}
+          - {runner: macos-latest, os: darwin, file: macos-arm64.pkg}
+          - {runner: ubuntu-latest, os: linux, file: linux-amd64.deb}
+          - {runner: ubuntu-26.04-arm, os: linux, file: linux-arm64.deb}
+          # In a container of Fedora, which has no systemd: the files alone.
+          - {runner: ubuntu-latest, os: linux, file: linux-amd64.rpm}
+    env:
+      FILE: ${{ matrix.file }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-${{ matrix.os }}
+          path: new
+      - uses: actions/download-artifact@v8
+        with:
+          name: try-${{ matrix.os }}
+          path: old
+      - name: Windows
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: ./packaging/try/windows.ps1 (Get-Item "old/*-$env:FILE") (Get-Item "new/*-$env:FILE")
+      - name: macOS
+        if: matrix.os == 'darwin'
+        run: sudo ./packaging/try/macos.sh old/*-"$FILE" new/*-"$FILE"
+      - name: Ubuntu
+        if: matrix.os == 'linux' && endsWith(matrix.file, '.deb')
+        run: sudo ./packaging/try/linux.sh old/*-"$FILE" new/*-"$FILE"
+      - name: Fedora
+        if: endsWith(matrix.file, '.rpm')
+        run: |
+          docker run --rm -v "$PWD:/tuntap:ro" -w /tuntap -e FILE registry.fedoraproject.org/fedora:45 \
+            bash -c 'packaging/try/linux.sh old/*-"$FILE" new/*-"$FILE"'
+
+  # The release. It is there with all its files, or not at all. A trial has none.
+  release:
+    name: Release
+    if: ${{ !contains(github.ref_name, '-') }}
+    needs: [check, package, android, try]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: files
+      - name: Make the release
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "::error::$GITHUB_REF_NAME is on a commit that main does not have"
+            exit 1
+          }
+          version=${GITHUB_REF_NAME#v}
+          sed "s/@VERSION@/$version/g" packaging/release-notes.md > notes.md
+          cd files
+          # Every file that the notes name is there: seven ZIPs, nine installers
+          # and the APK.
+          ls -l
+          [ "$(ls | wc -l)" -eq 17 ]
+          sha256sum -- * > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "tuntap $version" --notes-file ../notes.md -- *
+        env:
+          GH_TOKEN: ${{ github.token }}

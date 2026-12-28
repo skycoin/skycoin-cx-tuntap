@@ -2230,7 +2230,13 @@ Hardening and release
            licence, the AGPL v3 and a commercial one, as Skywire (the
            owner). The build puts it next to the programs. The small
            points that the gates left are fixed, or stay with the reason
-           (playbook, M10). Run on Fedora 45 with SELinux on.
+           (playbook, M10). Run on Fedora 45 with SELinux on. The
+           version is 0.1.0. tools/package makes a ZIP and an
+           installer for each system. When a tag of a version is
+           pushed, and never else, GitHub makes and tries them, and
+           makes the release. The .deb
+           was installed, updated and taken away on Ubuntu 26.04, and
+           the .rpm on Fedora 45.
            2026-12-12, ahead of M10 and at the owner's request: the
            README.md is the front page of the project now (what it
            does, where it runs, a quick start, what does not work on

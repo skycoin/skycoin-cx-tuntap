@@ -21,12 +21,13 @@ in the tray (on Linux the window is a second file next to it). It is written in 
 the repository as a ZIP file and install Go 1.27.5. Nothing else is
 needed, and from then on no internet connection.
 
-> **State: before the first release (version 0.0.0).** Windows 10 and
+> **State: before the first release, which is 0.1.0.** Windows 10 and
 > macOS on Apple Silicon work today: the adapter, the service, every
 > command and the window. So does Linux, on Ubuntu 26.04. Android works
 > too, as an app.
-> There is no installer and no signed download yet: you build the
-> program and install it with one command.
+> There is no download yet: you build the program and install it with
+> one command. The installers of the release are made by GitHub Actions
+> ([`docs/BUILD.md`](docs/BUILD.md#making-a-release)).
 
 - [What it does](#what-it-does)
 - [Three ways to use it](#three-ways-to-use-it)
@@ -470,10 +471,9 @@ for a decision; none is on the list of work below.
 
 This is work that is planned, most of it for the release (M10).
 
-- **An installer.** Today the folder is copied by hand and `tuntap
-  install` does the rest.
-- **Signed programs.** `tuntap.exe` and `cx.exe` are not signed yet;
-  `wintun.dll` is the official one, signed by WireGuard LLC.
+- **Signed programs.** `tuntap.exe`, `cx.exe` and the setup program are
+  not signed, and 0.1.0 comes out so; `wintun.dll` is the official one,
+  signed by WireGuard LLC.
 - **An upgrade test:** install the build before, upgrade, and the state
   is kept. A `config.json` of every older version is read today.
 - **Pictures of the window as it is now** (each tab, the forms, the
@@ -483,7 +483,7 @@ This is work that is planned, most of it for the release (M10).
   ARM64, and the internet over IPv6.
 - **A user guide, an admin guide, `SECURITY.md`,** and one file with all
   licence notices.
-- **A version number and a tagged release.**
+- **The first tagged release,** with a setup program and a ZIP.
 
 ## Roadmap
 

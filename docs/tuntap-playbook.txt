@@ -137,6 +137,9 @@ Code rules
     tools/
       build/            build script, written in Go
       check/            check script, written in Go
+      package/          the archives and the installers of a release (M10)
+    packaging/          the texts of the installers, and the scripts that
+                        try them (M10)
     third_party/
       MANIFEST.txt
       wintun/0.14.1/amd64/wintun.dll   (also arm64, x86)
@@ -1302,7 +1305,10 @@ Work:
   - Installers, and an archive (ZIP) of each system besides (the
     owner, 2026-12-28): Windows installer, macOS package, .deb and
     .rpm for Linux, Android APK. The programs themselves build from
-    the ZIP of the repository with Go alone, as before.
+    the ZIP of the repository with Go alone, as before. GitHub
+    Actions makes them all, tries them, and makes the release, when a
+    tag of a version is pushed and never else (the owner,
+    2026-12-28): BUILD.md, "Making a release".
   - Signing: there is no certificate for Windows and no Apple
     Developer account yet, so 0.1.0 goes out unsigned on both (the
     owner, 2026-12-28), and the documents say what the user sees.

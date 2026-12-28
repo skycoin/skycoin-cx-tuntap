@@ -324,7 +324,8 @@ the build environment, because this step downloads:
 
 GitHub Actions runs both commands for every pull request and for
 every push to the main branch. The workflow is
-`.github/workflows/ci.yml`.
+`.github/workflows/ci.yml`. The installers and the release are made by another
+one, for a tag alone ("Making a release").
 
 - `Check`: `go run ./tools/check`. It runs on Ubuntu, on Windows and
   on macOS. The Windows job is the only one that runs the Windows-only
@@ -350,10 +351,81 @@ every push to the main branch. The workflow is
 - `Build`: `go run ./tools/build`, one job for each of the seven
   targets.
 
-`actions/setup-go` puts the Go version of `go.mod` on each runner.
-Both jobs download nothing there either (rule B4). The `Build` jobs
-run on Ubuntu. The macOS runner has Apple Silicon: the tests of the
-Intel build run by hand there, if there is an Intel Mac.
+`actions/setup-go` puts the Go version of `go.mod` on each runner. The
+tools download nothing there either (rule B4). The macOS runner has Apple
+Silicon: the tests of the Intel build run by hand there, if there is an
+Intel Mac.
+
+## The archives and the installers
+
+    go run ./tools/build -os linux -arch amd64
+    go run ./tools/package -os linux -arch amd64
+
+The second takes the folder that the first made, and puts a ZIP of it and the
+installer into `out/release/`. The programs need Go alone. The installers need
+a tool of their system besides:
+
+| System | Installer | Made with | Made on |
+|--------|-----------|-----------|---------|
+| Windows | `...-setup.exe` | Inno Setup 6.4 or newer | Windows |
+| macOS | `....pkg` | `pkgbuild`, `productbuild` | macOS |
+| Linux | `....deb` and `....rpm` | `dpkg-deb`, `rpmbuild` | Linux |
+| Android | `....apk` | what `tools/build` needs for it | any |
+
+`-zip` makes the ZIP alone, on any system. The folder of the build must have the
+files of tuntap and no other, or nothing is made.
+
+An installer puts the files where `tuntap install` wants them, and runs it. Over
+an older version that is an update: the service is started anew, and the state
+folder stays. Before the files go, `tuntap uninstall` runs; when it fails, the
+package stays, and says why. The state folder stays then too, but for
+`apt purge`, which takes it away with everything in the program folder. macOS has
+no way to take a package away: the last page of the installer names the three
+commands. The texts of the installers are in `packaging/`.
+
+## Making a release
+
+1. Set the version in `internal/version`, `cmd/tuntap/tuntap.manifest` and
+   `android/AndroidManifest.xml`, and run `go run ./tools/build -resources`. A
+   test compares the three. Bring that to `main`.
+2. Put the tag on that commit of `main`, "v" and the version, and push it:
+
+       git tag v0.1.0
+       git push origin v0.1.0
+
+GitHub does the rest (`.github/workflows/release.yml`). It runs for such a tag and
+never else:
+
+- `Check`, as for every change.
+- `Package`: the programs of every target, and of them the archives and the
+  installers.
+- `Try`: each installer on a machine of GitHub that is thrown away after it.
+  It is installed, installed over a package of an older version, and taken
+  away, and each time the script looks at what is there: the service, the
+  adapter, the lists that were kept, and what is left. The scripts are in
+  `packaging/try`. The `.rpm` is tried in a container without systemd, where
+  the files alone can be looked at. The packages for Intel Macs, for 32-bit
+  Windows and the `.rpm` for ARM64 are made and not tried.
+- `Release`: the release, with the 17 files and their `SHA256SUMS`.
+
+When one thing fails there is no release. A tag of another version than the
+programs say, or on a commit that `main` does not have, is refused.
+
+**A trial** has a tag with `-rc` and a number after the version, `v0.1.0-rc1`, on
+any commit. All of it runs but the last step: nothing is released, and the files
+are with the run, under "Artifacts".
+
+The APK of a release needs the key of the app, once, as two secrets of the
+repository. With the GitHub CLI, from the folder that has the two files:
+
+    base64 -i tuntap-android-release.keystore | gh secret set TUNTAP_ANDROID_KEYSTORE
+    gh secret set TUNTAP_ANDROID_PASSWORD < tuntap-android-release.password
+
+Only the job that makes the APK reads them, and it refuses a key with another
+certificate than the one that the workflow names. A trial without them has an APK
+with a key for tests. The programs for Windows and macOS are not
+signed: `packaging/release-notes.md` says what a user sees, and is the text of the
+release.
 
 ## What a built program says about itself
 

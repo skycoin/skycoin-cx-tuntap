@@ -1,0 +1,13 @@
+tuntap is installed, and its service runs.
+
+Open a new terminal, and type:
+
+    sudo tuntap            the window
+    sudo tuntap status     the state of the adapter
+    sudo tuntap help       every command
+
+To take it away again:
+
+    sudo tuntap uninstall
+    sudo rm -r /Library/PrivilegedHelperTools/tuntap
+    sudo pkgutil --forget com.skycoin.tuntap
