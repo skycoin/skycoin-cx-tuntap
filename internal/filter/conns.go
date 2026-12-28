@@ -334,6 +334,17 @@ func (t *table) denied(p *Packet, now time.Time) {
 	e.bytes += uint64(p.Length)
 }
 
+// refused notes that nothing of the connection k passes any more, when it has an
+// entry. Who decided of it, and where it went, stay in the entry. One that has
+// no entry gets none.
+func (t *table) refused(k connKey2) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if e, there := t.live[k]; there {
+		e.allow = false
+	}
+}
+
 // decidedLocked is the entry of the connection k with what was decided of
 // it, seen at now. The caller has the mutex, and the table holds at least
 // one entry.

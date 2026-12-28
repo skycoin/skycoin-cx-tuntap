@@ -624,7 +624,7 @@ func (l *Local) toInternet(packet []byte) {
 	if !ok {
 		return
 	}
-	if !dst.IsGlobalUnicast() || broadcast(dst, nil) {
+	if l.forNobody(dst) {
 		// For nobody in particular, or for nowhere (a broadcast, the
 		// loopback, a link-local address): nothing is asked of the
 		// internet. Go takes a directed broadcast of IPv4 for a unicast
@@ -768,6 +768,23 @@ func (l *Local) forbidden(dst netip.Addr) bool {
 	// Not known, and the last answer too old to go by: nothing is sent
 	// on, for the address may be the machine's own (S6-16).
 	return !known || broadcast(dst, casts) || slices.Contains(own, dst)
+}
+
+// forNobody says whether a packet of the machine to dst is for nobody in
+// particular, or for nowhere: nothing is asked of the lists or of the internet
+// for it. The broadcast of a network of the machine that is smaller than a /24
+// is known by the mask alone (R-Fixing-35). Every packet comes by here, so the
+// networks are looked at only for an address that can be such a one: its last
+// two bits are set.
+func (l *Local) forNobody(dst netip.Addr) bool {
+	if !dst.IsGlobalUnicast() || broadcast(dst, nil) {
+		return true
+	}
+	if dst = dst.Unmap(); !dst.Is4() || dst.As4()[3]&3 != 3 {
+		return false
+	}
+	_, casts, _ := l.ownNow()
+	return slices.Contains(casts, dst)
 }
 
 // forbiddenForward says whether dst cannot be the target of a "forward"

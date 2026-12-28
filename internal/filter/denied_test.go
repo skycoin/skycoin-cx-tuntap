@@ -176,6 +176,22 @@ func TestAnOpenConnectionThatARuleClosesHasOneEntry(t *testing.T) {
 	table("by deny: "+fmt.Sprintf(entry, 3, 120), "after one more packet")
 }
 
+// TestAConnectionThatIsRefusedLaterSaysSo: its entry keeps who let it through and
+// where it went, and says that it passes no more. What has no entry gets none.
+func TestAConnectionThatIsRefusedLaterSaysSo(t *testing.T) {
+	packet, other := ip4(here, there, protoUDP, udp(50000, 53, 8)), ip4(here, there, protoUDP, udp(50001, 53, 8))
+	d, inner := byConnection(t, 1)
+	d.DecidedTo(keyOf(t, packet), true, "relay", "127.0.0.1:5353")
+	inner.give(packet)
+	readOnce(t, d, 1)
+	d.Refused(keyOf(t, packet))
+	d.Refused(keyOf(t, other))
+	want := []string{"by relay: deny out udp 10.10.0.2 -> 10.10.0.1 50000 -> 53 1 pkts 36 B to 127.0.0.1:5353"}
+	if got := whoLines(d.Conns()); !slices.Equal(got, want) {
+		t.Errorf("the table is\n got %q\nwant %q", got, want)
+	}
+}
+
 // TestManyDeniedConnections: a program tries many connections that the deny
 // list names. The table keeps its limit, and the entries that were not seen
 // for the longest make room, whoever decided of them. An open connection with

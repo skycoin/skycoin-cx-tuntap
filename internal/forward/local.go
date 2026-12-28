@@ -63,7 +63,7 @@ func (l *Local) Err() error {
 // what crosses nothing is not in the table of the connections.
 func (l *Local) Carried(packet []byte) bool {
 	dst, protocol, ok := destinationOf(packet)
-	if !ok || !dst.IsGlobalUnicast() || broadcast(dst, nil) {
+	if !ok || l.forNobody(dst) {
 		return false // for nobody in particular, or for nowhere
 	}
 	if fragment, udp := fragmentOf(packet); fragment && !udp {

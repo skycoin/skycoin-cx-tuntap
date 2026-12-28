@@ -45,6 +45,14 @@ func TestNothingIsSentToABroadcast(t *testing.T) {
 	r.l.mu.Lock()
 	r.l.ownAt = time.Time{} // asked anew
 	r.l.mu.Unlock()
+	// The filter is told that it crosses nothing, so it has no entry in the
+	// table (R-Fixing-35).
+	for dst, carried := range map[netip.Addr]bool{long: false, long.Prev(): true, long.Next(): true,
+		netip.MustParseAddr("192.0.2.127"): true} {
+		if got := r.l.Carried(udpSeg(machine, dst, 53003, 9, nil)); got != carried {
+			t.Errorf("Carried says %v of %s; want %v", got, dst, carried)
+		}
+	}
 	r.send(udpSeg(machine, long, 53003, 9, []byte("to the last of the network")))
 	r.noMore(t, 0, 300*time.Millisecond)
 	if sent, _ := r.udp.wrote(); len(sent) != 0 {
