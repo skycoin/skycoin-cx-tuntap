@@ -146,6 +146,13 @@ func Start(ctx context.Context, program string, args ...string) (*Helper, error)
 	if _, err := os.Stat(pkexec); err != nil {
 		return nil, ErrNoPkexec
 	}
+	// The socket is the way to root. No other program of the user is to take it out
+	// of this process, or to look in: on some systems every one could
+	// (kernel.yama.ptrace_scope is 0). It is not done earlier: the services of the
+	// desktop answer no process that is closed to them, and they know this one now.
+	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+		return nil, fmt.Errorf("closing the window to other programs: %w", err)
+	}
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return nil, fmt.Errorf("making the sockets of the helper: %w", err)

@@ -158,6 +158,9 @@ type Bridge struct {
 	token  string
 	client *api.Client
 	hooks  Hooks
+	// trayAsks says whether the menu of the tray waits for the yes too
+	// (words_*.go).
+	trayAsks bool
 	// clock is the time, for the answers of the administrator.
 	clock func() time.Time
 
@@ -197,7 +200,7 @@ func NewBridge(client *api.Client, hooks Hooks) (*Bridge, error) {
 		return nil, fmt.Errorf("making the word of the bridge: %w", err)
 	}
 	return &Bridge{token: hex.EncodeToString(b), client: client, hooks: hooks,
-		clock: time.Now}, nil
+		trayAsks: trayAsks, clock: time.Now}, nil
 }
 
 // Token is the word of this run. The app writes it into the page.
@@ -255,19 +258,19 @@ func (b *Bridge) Call(token, name, args string) (string, error) {
 // Tray is a call of the menu of the tray, with the names and the arguments
 // of Call. The menu is of this program and not of the page: Windows lets
 // no program below the administrator choose in it, so what it asks is
-// made without the box.
+// made without the box. On Linux every program of the user can choose in
+// it, and a change waits for the yes as one of the page does (trayAsks).
 func (b *Bridge) Tray(name, args string) (string, error) {
-	return b.call(name, args, false)
+	return b.call(name, args, b.trayAsks)
 }
 
-// call answers a call of the table of Call. page says that the page asks,
-// and not the program itself: then a change waits for the yes of the
-// administrator.
-func (b *Bridge) call(name, args string, page bool) (string, error) {
+// call answers a call of the table of Call. asks says that a change waits for
+// the yes of the administrator: always when the page asks.
+func (b *Bridge) call(name, args string, asks bool) (string, error) {
 	// refused is the answer to a change that the administrator did not
 	// say yes to, and whether there is one.
 	refused := func(change string) (string, bool) {
-		if !page || change == "" {
+		if !asks || change == "" {
 			return "", false // no change of this system: nothing is asked
 		}
 		why := b.consent(change)
@@ -297,7 +300,7 @@ func (b *Bridge) call(name, args string, page bool) (string, error) {
 		b.mu.Unlock()
 		return b.answer(b.world(w))
 	case "cli":
-		return b.runCLI(args, page)
+		return b.runCLI(args, asks)
 	case "startService":
 		if err := decode(args, &nothing); err != nil {
 			return "", err
@@ -345,7 +348,7 @@ func (b *Bridge) call(name, args string, page bool) (string, error) {
 		}
 		change := "do not open tuntap at sign-in any more"
 		if on.On {
-			change = "open tuntap at sign-in, with the rights of an administrator"
+			change = signInChange
 		}
 		if why, no := refused(change); no {
 			return b.answer(failed{Error: why})
@@ -448,9 +451,9 @@ type cliResult struct {
 }
 
 // runCLI runs a command of the CLI, as tuntap runs it, in this
-// process. page says that the page asks: then a command that changes
-// anything is shown to the administrator first, and run after a yes.
-func (b *Bridge) runCLI(args string, page bool) (string, error) {
+// process. asks says that a command that changes anything is shown to the
+// administrator first, and run after a yes.
+func (b *Bridge) runCLI(args string, asks bool) (string, error) {
 	var a struct {
 		Argv []string `json:"argv"`
 		Line string   `json:"line"`
@@ -486,7 +489,7 @@ func (b *Bridge) runCLI(args string, page bool) (string, error) {
 	if command == nil {
 		return b.answer(cliResult{Code: code, Out: out.String(), Err: errOut.String()})
 	}
-	if page && changes(argv) {
+	if asks && changes(argv) {
 		// The words are shown as they are run, also when they came as a
 		// line: the line is cut into them above.
 		if why := b.consentWith(commandText(argv), b.mayAsk(argv)); why != "" {

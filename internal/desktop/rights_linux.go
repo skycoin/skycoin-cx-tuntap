@@ -15,6 +15,7 @@ import (
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/helper"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/ipc"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/svc"
 )
 
 // passwordWait is how long the box that asks for the password may stay.
@@ -37,13 +38,14 @@ type rights struct {
 // ofWindow are the rights of this program.
 var ofWindow = &rights{start: startHelper}
 
-// startHelper starts tuntap, next to this program, as the helper.
+// startHelper starts the tuntap that is installed as the helper, wherever this
+// program is: what runs as root is a file that only root can change.
 func startHelper(ctx context.Context) (*helper.Helper, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, fmt.Errorf("finding the folder of tuntap: %w", err)
+	program := filepath.Join(svc.ProgramFolder, svc.Name)
+	if _, err := os.Stat(program); err != nil {
+		return nil, fmt.Errorf("tuntap is not installed: %w", err)
 	}
-	return helper.Start(ctx, filepath.Join(filepath.Dir(exe), "tuntap"), helper.Command)
+	return helper.Start(ctx, program, helper.Command)
 }
 
 // ask asks for the rights, when there are none and no box is up. It does not wait.

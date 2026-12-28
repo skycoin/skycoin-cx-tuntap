@@ -73,7 +73,7 @@ passing through.
   start of the machine they are in a file, and `tuntap-lock.service` loads it
   before the network comes up, as Windows does it (S6-14). macOS has a gap
   there. It runs after `nftables.service`, which takes every rule away when it
-  starts.
+  starts or reads its file again, and again each time that service does it.
 
 Every CX program runs under `tuntap-cx`: a system account with no password, no
 shell and no home. systemd ends what a CX program started when the service
@@ -95,7 +95,16 @@ only root may talk to the service.
   small second process of tuntap as root (package `helper`). It opens the
   connections to the service and hands them to the window, starts the service,
   and ends with the window. The page and the processes of WebKit never have the
-  rights of root.
+  rights of root. What runs as root is the program that is installed, wherever
+  the window was started from.
+- **Every change is asked about in a box, also one of the menu of the tray.** On
+  Windows no program of the user can choose in that menu. On Linux it is on the
+  bus of the desktop (D-Bus), where every program of the user can. So the box
+  holds back a program that asks through the page or through the menu. No other
+  program can look into the memory of the window or take its connection
+  (`PR_SET_DUMPABLE`). What the box does not hold back is a program that has taken
+  the session of the user over: it can do in the window what the user can, as
+  with `sudo`.
 - **Not taken: the window as root**, with `sudo tuntap`, as on macOS. A
   desktop of Wayland is not made for it, the icon in the tray needs the
   session of the user, and WebKit would run as root.
@@ -119,8 +128,12 @@ On 2026-12-28, on one machine with Ubuntu 26.04 (kernel 7.0, systemd 259, an
 Intel i3-10100 with 4 cores and 8 threads), on its real network by Wi-Fi.
 
 The "done when" lists of M1, M3 to M6 and M-Fixing were run by hand, with the
-program installed. Not run: the program for ARM64.
-What a packet capture on the card of the machine showed:
+program installed. The program for ARM64 was run on the same day in a virtual
+machine with Ubuntu 26.04: the tests that need root, the service, CX programs, the
+capture, starts of the machine with the kill switch on, and the window. There the
+rules of the kill switch were back 60 ms at most after `nftables.service` was
+started again or read its file again, with the service of tuntap stopped.
+What a packet capture on the card of the first machine showed:
 
 - With the capture on and nothing allowed, 8 seconds of tries left one packet
   on the wire, an answer of ARP.

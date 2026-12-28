@@ -286,6 +286,8 @@ The commands and the window are the same. What is different:
   it brings it to the tray: a click on the icon opens a menu, and **Open
   tuntap** opens the window. A desktop without a tray has no icon, and closing
   the window ends it; the service goes on.
+- **The box before a change comes for the menu of the tray too:** on Linux every
+  program of yours can choose in that menu.
 - **`tuntap sign-in on` is typed without `sudo`:** it is a setting of yours.
   At a sign-in tuntap starts in the tray, and asks for the password when you
   open the window. It is the tuntap of `/opt/tuntap` that starts: one that you

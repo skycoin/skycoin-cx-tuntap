@@ -25,6 +25,12 @@ import (
 // that press its buttons (UIPI).
 //
 // The menu of the tray is the program's own, and is not asked (Tray).
+//
+// On Linux the window runs as the user, and nothing of the system stands
+// between it and another program of the user. The box holds back one that asks
+// through the page or through the menu of the tray, which is on the bus of the
+// desktop: there both wait for the yes (trayAsks). It holds nothing back of one
+// that takes the desktop of the user over, as sudo does not either.
 
 const (
 	// minAnswer is how long a box must have been there for its yes to
@@ -128,8 +134,7 @@ func boxText(change, note string, again bool) string {
 	if note != "" {
 		text += note + "\n\n"
 	}
-	text += "Make it?\n\nIf you did not ask for it in the window, answer No. " +
-		"Another program of this user can ask through the window. It cannot answer here."
+	text += "Make it?\n\n" + whoAsks
 	if again {
 		text += "\n\nThe yes came in under a second, and was not taken. Read the change, and answer again."
 	}

@@ -114,7 +114,8 @@ func TestTheUnitsAreWhatSystemdReads(t *testing.T) {
 			t.Errorf("the unit of the service has no %q", want)
 		}
 	}
-	for _, want := range []string{"\nExecStart=" + exe + " -f " + dir + "/lock.nft\n", "\nRemainAfterExit=yes\n", "\nBefore=network-pre.target ", "\nAfter=nftables.service\n", "\nWantedBy=sysinit.target\n",
+	for _, want := range []string{"\nExecStart=" + exe + " -f " + dir + "/lock.nft\n", "\nRemainAfterExit=yes\n", "\nBefore=network-pre.target ", "\nAfter=nftables.service\n", "\nPartOf=nftables.service\n", "\nReloadPropagatedFrom=nftables.service\n",
+		"\nWantedBy=sysinit.target nftables.service\n", "\nCapabilityBoundingSet=CAP_NET_ADMIN\n",
 		"\nConditionPathExists=" + dir + "/lock.nft\n"} {
 		if !strings.Contains(lockText, want) {
 			t.Errorf("the unit of the lock has no %q", want)
@@ -271,6 +272,7 @@ func TestUninstallGoesOnWithoutSystemd(t *testing.T) {
 	// What "systemctl enable" makes, and what an install that was killed left.
 	left := []string{filepath.Join(units, "multi-user.target.wants", serviceUnit),
 		filepath.Join(units, "sysinit.target.wants", lockUnit),
+		filepath.Join(units, "nftables.service.wants", lockUnit),
 		filepath.Join(filepath.Dir(launcherFile()), "."+filepath.Base(launcherFile())+"-12"),
 		filepath.Join(filepath.Dir(iconFile()), "."+filepath.Base(iconFile())+"-34"),
 		filepath.Join(units, "."+serviceUnit+"-56")}

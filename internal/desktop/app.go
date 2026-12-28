@@ -547,7 +547,7 @@ func (g *gui) menu(w *world) {
 				// before it calls (the S5 Windows run found it taken for what
 				// it was, so that the click changed nothing).
 				on := ctx.IsChecked()
-				g.worker(func() { g.ask("setSignIn", map[string]any{"on": on}) })
+				g.worker(func() { g.askSignIn(on) })
 			})
 	}
 	menu.AddSeparator()
@@ -589,6 +589,17 @@ func (g *gui) ask(name string, args map[string]any) {
 		g.log.Printf("the menu of the tray ran a command of the CLI, which ended with %d: %s",
 			said.Code, said.Err)
 	}
+}
+
+// askSignIn turns the start at sign-in on or off for the menu of the tray, and
+// has the menu made again: the click has turned its check over already, also
+// when the answer was no or it could not be done.
+func (g *gui) askSignIn(on bool) {
+	g.ask("setSignIn", map[string]any{"on": on})
+	g.mu.Lock()
+	g.menuFor = ""
+	g.mu.Unlock()
+	g.bridge.PushNow()
 }
 
 // show opens the window: the flyout at the icon of the tray, and a window

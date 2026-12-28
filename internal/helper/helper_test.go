@@ -68,6 +68,10 @@ func TestTheWindowGetsItsConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// No other program of the user can take the socket out of this process.
+	if open, err := unix.PrctlRetInt(unix.PR_GET_DUMPABLE, 0, 0, 0, 0); err != nil || open != 0 {
+		t.Errorf("this process is open to other programs of the user: %d, %v", open, err)
+	}
 	if _, err := h.Dial(t.Context()); !errors.Is(err, ipc.ErrNotRunning) {
 		t.Errorf("without a service: %v; want ErrNotRunning", err)
 	}

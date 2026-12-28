@@ -1932,8 +1932,17 @@ else. It speaks to the window over a pair of sockets that no other process has,
 and ends with it.
 
 With the password given, the window can do what an administrator can, until it is
-closed. Another program of the same user could ask through it: every change is
-asked about in a box, as on Windows.
+closed. Another program of the same user could ask through it, or through the menu
+of the tray, which every program of the user can reach on Linux. So every change
+is asked about in a box, also one of the menu. Answer No to a change that you did
+not ask for.
+
+The box is no wall. The window runs as you, and a program that has taken your
+session over (it is in your `~/.bashrc`, in what your desktop starts, or it
+presses the buttons of other windows) can do in the window what you can. So it is
+with `sudo` too. No other program can look into the memory of the window or take
+its connection. A user whose programs are not trusted uses the commands, with
+`sudo`, from a terminal.
 
 ### The network lock on Linux
 
@@ -1958,13 +1967,23 @@ behind it have no network until the capture is off.
 With the kill switch on, the rules stay when the server ends. The way out
 without the server is `sudo tuntap kill-switch off`.
 
+`nftables.service` takes every rule of the machine away when it is started again
+or reads its file again, and so does `nft flush ruleset`. While tuntap runs, it puts
+its rules back within some seconds. With the kill switch on, `tuntap-lock.service`
+puts those of the kill switch back as soon as `nftables.service` is done, also when
+tuntap does not run. After `nft flush ruleset` without tuntap, or when
+`nftables.service` is stopped, nobody does: start tuntap, or type
+`sudo systemctl restart tuntap-lock`.
+
 ### The account of the CX processes on Linux
 
 Every CX process runs as `tuntap-cx`: an account of the system with no
 password, no shell and no home, which `tuntap install` makes. No process is
 started when the account cannot be had. What the section on macOS says of the
-account holds here too: it is one account for all instances, and the server
-keeps the limit of the memory. One thing is better: systemd ends every CX
+account holds here too: it is one account for all instances, so an instance can
+read the folder of another and end its processes, and the server keeps the limit
+of the memory. Instances that must not see each other belong on two machines. One
+thing is better: systemd ends every CX
 process with the service, also when the server was killed.
 
 ### Tests that need root on Linux

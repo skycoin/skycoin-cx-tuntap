@@ -149,10 +149,12 @@ func install(opts InstallOptions) error {
 	return nil
 }
 
-// The targets of systemd that start the two units with the machine.
+// The targets of systemd that start the two units with the machine, and the service
+// that loads the rules of the machine, where it has one.
 const (
 	serviceTarget = "multi-user.target"
 	lockTarget    = "sysinit.target"
+	firewallUnit  = "nftables.service"
 )
 
 // serviceUnitText is what systemd reads about the service.
@@ -184,6 +186,7 @@ ExecStopPost=` + exe + ` ` + GuardCommand + `
 Restart=on-failure
 RestartSec=5
 KillMode=mixed
+UMask=0077
 TimeoutStartSec=` + seconds(startTimeout) + `
 TimeoutStopSec=` + seconds(stopWaitHint) + `
 NoNewPrivileges=yes
@@ -202,7 +205,8 @@ RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID CAP_KILL CAP_CHOWN CAP_FOWNER CAP_FSETID CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_SYS_PTRACE CAP_SYS_NICE CAP_AUDIT_WRITE
+SystemCallArchitectures=native
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID CAP_KILL CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_SYS_PTRACE CAP_SYS_NICE CAP_AUDIT_WRITE
 
 [Install]
 WantedBy=` + serviceTarget + `
@@ -214,6 +218,16 @@ WantedBy=` + serviceTarget + `
 // taking every rule away, and before any network. It counts as
 // running after that: while a machine starts, systemd starts one that ended
 // again (three times, on 28 December 2026).
+//
+// When nftables.service is started again, on a machine that runs, or reads its file
+// again, that takes the rules away as well. So this unit is started with it and after
+// it, whether it ran before or not (WantedBy, PartOf), and reads its file again with it
+// (ReloadPropagatedFrom): a kill switch stands also when the service of tuntap does
+// not run. The file is gone when the kill switch was turned off since, and that is no
+// failure of the unit (ExecReload=-).
+//
+// It runs one program, which reads one file and changes the rules, and it may do no
+// more. It has no PrivateTmp: that would have it wait for /tmp.
 func lockUnitText(nft, file string) string {
 	return `# tuntap install writes this file. Do not edit it.
 [Unit]
@@ -223,16 +237,37 @@ RequiresMountsFor=` + filepath.Dir(file) + `
 ConditionPathExists=` + file + `
 Wants=network-pre.target
 Before=network-pre.target shutdown.target
-After=nftables.service
+After=` + firewallUnit + `
+PartOf=` + firewallUnit + `
+ReloadPropagatedFrom=` + firewallUnit + `
 Conflicts=shutdown.target
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=` + nft + ` -f ` + file + `
+ExecReload=-` + nft + ` -f ` + file + `
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=CAP_NET_ADMIN
 
 [Install]
-WantedBy=` + lockTarget + `
+WantedBy=` + lockTarget + ` ` + firewallUnit + `
 `
 }
 
@@ -387,13 +422,13 @@ func uninstall() error {
 		}
 		step("turning "+name+" off", err)
 	}
-	// The unit, and the link by which it starts with the machine: that one is
-	// there still when systemd could not turn it off.
-	for name, target := range map[string]string{serviceUnit: serviceTarget, lockUnit: lockTarget} {
-		for _, file := range []string{unitFile(name), filepath.Join(unitFolder, target+".wants", name)} {
-			if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				step("removing the unit of the service", err)
-			}
+	// The units, and the links by which they are started: those are there still
+	// when systemd could not turn a unit off.
+	wants := func(by, name string) string { return filepath.Join(unitFolder, by+".wants", name) }
+	for _, file := range []string{unitFile(serviceUnit), wants(serviceTarget, serviceUnit),
+		unitFile(lockUnit), wants(lockTarget, lockUnit), wants(firewallUnit, lockUnit)} {
+		if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			step("removing the unit of the service", err)
 		}
 	}
 	if installed {
