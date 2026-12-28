@@ -128,6 +128,10 @@ func (d *Device) DecidedTo(k Key, allow bool, by, to string) {
 	d.table.decided(k.key2(), allow, by, to, time.Now())
 }
 
+// Refused notes that the connection k, when it has an entry, is refused from now
+// on by the one who let it through: an open port was closed. No entry is made.
+func (d *Device) Refused(k Key) { d.table.refused(k.key2()) }
+
 // Verdicts says what the lists of the moment say of one end of a
 // connection: its address, its protocol and its port, as the question of
 // section 4.4 names them. denied says that the deny list names it, allowed

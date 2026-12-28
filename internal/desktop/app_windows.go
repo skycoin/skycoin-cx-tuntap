@@ -206,7 +206,7 @@ func (g *gui) boxInFront() bool {
 // error.
 func shown(err error, more string) error {
 	text, terr := windows.UTF16PtrFromString(err.Error() + "\n\n" + more)
-	caption, _ := windows.UTF16PtrFromString("tuntap")
+	caption, _ := windows.UTF16PtrFromString(windowTitle)
 	if terr == nil {
 		_, _ = windows.MessageBox(0, text, caption,
 			windows.MB_OK|windows.MB_ICONERROR|windows.MB_SETFOREGROUND)

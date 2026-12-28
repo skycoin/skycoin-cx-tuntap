@@ -39,7 +39,7 @@ func iconFile() string {
 func launcherText(exe string) string {
 	return `[Desktop Entry]
 Type=Application
-Name=tuntap
+Name=CX TUNTAP
 Comment=The adapter, its lists and its CX programs
 Exec=` + exe + `
 TryExec=` + filepath.Join(filepath.Dir(exe), WindowProgram) + `

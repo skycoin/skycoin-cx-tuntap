@@ -134,12 +134,12 @@ func TestTheProgramIsOneOfTheTrayOnMac(t *testing.T) {
 // the error with what follows it.
 func TestAnErrorThatEndsTheProgramIsSaidWithWhatFollows(t *testing.T) {
 	cause := errors.New("opening the log of tuntap in /a/folder: permission denied")
-	err := shown(cause, "Without its log tuntap does not start.")
-	want := cause.Error() + "\n\nWithout its log tuntap does not start."
+	err := shown(cause, "Without its log CX TUNTAP does not start.")
+	want := cause.Error() + "\n\nWithout its log CX TUNTAP does not start."
 	if !errors.Is(err, cause) || err.Error() != want {
 		t.Errorf("shown gave %q (%v), want %q", err, errors.Is(err, cause), want)
 	}
-	if !strings.Contains(said(cause).Error(), "The log of tuntap may say more") {
+	if !strings.Contains(said(cause).Error(), "The log of CX TUNTAP may say more") {
 		t.Error("said does not say where more may be")
 	}
 }

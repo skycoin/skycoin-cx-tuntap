@@ -58,10 +58,10 @@ const (
 // The answers to a change that is not made. Each says why, for the page
 // to show.
 const (
-	saidNo   = "The administrator said no in the box of tuntap. Nothing is changed."
+	saidNo   = "The administrator said no in the box of CX TUNTAP. Nothing is changed."
 	saidFast = "The yes came in under a second each time, as a click that was " +
 		"meant for something else does. Nothing is changed. Ask again, and read the box."
-	oneAtATime = "Another change waits for an answer in the box of tuntap. " +
+	oneAtATime = "Another change waits for an answer in the box of CX TUNTAP. " +
 		"This one is not made."
 )
 
@@ -130,7 +130,7 @@ func (b *Bridge) consentWith(change, note string) string {
 // "". again is for a box that is shown once more, because its yes came too
 // soon.
 func boxText(change, note string, again bool) string {
-	text := "The window of tuntap asks for this change:\n\n    " + change + "\n\n"
+	text := "The window of CX TUNTAP asks for this change:\n\n    " + change + "\n\n"
 	if note != "" {
 		text += note + "\n\n"
 	}
@@ -184,7 +184,7 @@ func (b *Bridge) mayAsk(argv []string) string {
 	defer cancel()
 	instances, err := b.client.CXList(ctx)
 	if err != nil {
-		return "The service did not say what the program of this instance may ask of tuntap."
+		return "The service did not say what the program of this instance may ask of CX TUNTAP."
 	}
 	for _, i := range instances {
 		if i.Name == argv[2] {
@@ -204,7 +204,7 @@ var controlSays = map[string]string{
 	"decide":  "decide of the connections the lists do not name",
 	"forward": "forward a connection to another place",
 	"process": "be the end of a connection",
-	"ports":   "open ports at the address of tuntap",
+	"ports":   "open ports at the address of CX TUNTAP",
 }
 
 // maxStanding is the most words of one kind that the box names. The
@@ -233,7 +233,7 @@ func standingText(i api.CXStatus) string {
 	}
 	var said []string
 	if len(i.Control) > 0 {
-		said = append(said, "its program may ask tuntap to: "+words(i.Control, controlSays))
+		said = append(said, "its program may ask CX TUNTAP to: "+words(i.Control, controlSays))
 	}
 	if len(i.Events) > 0 {
 		said = append(said, "its program is told these events: "+words(i.Events, nil))

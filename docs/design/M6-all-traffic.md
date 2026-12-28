@@ -147,6 +147,21 @@ stays (the firewall refuses a rule that is both), and it is made only
 under the provider and the sublayer of the kill switch, which stay. With
 the tunnel there are 23 twins.
 
+What comes in and is stopped is stopped without a word (2026-12-29).
+Windows answers a packet of TCP that a block threw away with a reset, and
+the reset goes by none of the three places. The Windows Firewall keeps it
+back with a rule where packets are thrown away, which is there only while
+its service runs. A restart of Windows 11 with the kill switch on was
+captured at its card: from the start of the filtering engine until that
+service was ready (1 to 6 seconds) resets went out to who knocked, and
+with the Windows Firewall turned off they went out all the time. Nothing
+that a program sent was among them. The lock has that rule itself now, for
+both families, with a twin for the start of Windows. It leaves loopback
+alone, where a program is told at once that a port is closed, and the
+tunnel. A rule of this kind neither permits nor blocks: whatever takes the
+lock off takes every kind of rule, for one that is left keeps the sublayer
+and the lock on.
+
 The exception for the program is the connection to the hub and nothing
 else: the application `tuntap.exe`, UDP, to the address of the hub and to
 the port it is reached at. The address is a number, because the endpoint

@@ -4,10 +4,14 @@ package lock
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"os"
+	"os/user"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -147,6 +151,72 @@ func TestTheLockStopsAllButTuntapAsRoot(t *testing.T) {
 	}
 	if on, err := l.Disable(); err != nil || on {
 		t.Errorf("off a second time: %v, %v; want off, nil", on, err)
+	}
+}
+
+// asAccount runs do on a thread that is the account uid, and that ends with it.
+// Only what do asks of the kernel itself is asked as that account.
+func asAccount(uid uintptr, do func() error) error {
+	done := make(chan error)
+	go func() {
+		runtime.LockOSThread() // and it is never unlocked
+		if _, _, errno := unix.RawSyscall(unix.SYS_SETRESUID, uid, uid, uid); errno != 0 {
+			done <- errno
+			return
+		}
+		done <- do()
+	}()
+	return <-done
+}
+
+// TestDHCPIsNotForTheCXProcessesAsRoot: where the machine lets every account
+// have every port, the account of the CX processes does not get out by those of
+// DHCP. The account of another part of the system does, and that of a person does
+// not.
+func TestDHCPIsNotForTheCXProcessesAsRoot(t *testing.T) {
+	if !roottest.InOwnNetwork(t) {
+		return
+	}
+	stateFolder(t)
+	in := roottest.NewInternet(t)
+	if err := os.WriteFile("/proc/sys/net/ipv4/ip_unprivileged_port_start", []byte("0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const cx, network, person = 990, 991, 1000
+	old := lookUpAccount
+	t.Cleanup(func() { lookUpAccount = old })
+	lookUpAccount = func(string) (*user.User, error) { return &user.User{Uid: strconv.Itoa(cx)}, nil }
+	l := Locker{}
+	if on, err := l.Enable(Options{}); err != nil || !on {
+		t.Fatalf("the lock is on: %v, %v; want on, nil", on, err)
+	}
+	for _, c := range []struct {
+		uid uintptr
+		out bool
+	}{{cx, false}, {network, true}, {person, false}} {
+		in.Forget()
+		err := asAccount(c.uid, func() error {
+			fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+			if err != nil {
+				return err
+			}
+			defer unix.Close(fd)
+			if err := unix.Bind(fd, &unix.SockaddrInet4{Port: 68}); err != nil {
+				return errors.Join(errors.New("the port of DHCP"), err)
+			}
+			err = unix.Sendto(fd, []byte("x"), 0, &unix.SockaddrInet4{Port: 67, Addr: roottest.Far.As4()})
+			if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) || errors.Is(err, unix.EHOSTUNREACH) {
+				return nil // the lock said no: the cable tells
+			}
+			return err
+		})
+		if err != nil {
+			t.Errorf("the account %d: %v", c.uid, err)
+		}
+		left := slices.ContainsFunc(in.Seen(), func(line string) bool { return strings.HasSuffix(line, ":67") })
+		if left != c.out {
+			t.Errorf("a datagram of the account %d by the ports of DHCP left the machine: %v; want %v", c.uid, left, c.out)
+		}
 	}
 }
 

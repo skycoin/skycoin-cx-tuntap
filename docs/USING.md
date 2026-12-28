@@ -144,7 +144,7 @@ of.
 "..." at the top has the rest: the details of this machine and its
 address, `config.json` and the folder of the CX programs, "Keep open as
 a window" (the window then stays open and has a button in the taskbar),
-"Start at sign-in", "About tuntap" with the version, and "Quit tuntap".
+"Start at sign-in", "About CX TUNTAP" with the version, and "Quit CX TUNTAP".
 Quitting ends the window only: the service and the adapter keep
 running.
 
@@ -162,7 +162,7 @@ about in the box first.
 ### Before a change, tuntap asks
 
 When the window is about to change something, a box of Windows comes
-first: "tuntap asks before a change", with the command that would run.
+first: "CX TUNTAP asks before a change", with the command that would run.
 "Yes" makes the change, "No" does not. What only shows something is not
 asked about. Answer "No" to a change that you did not ask for.
 

@@ -114,6 +114,24 @@ const (
 	// client forwards nothing. A rule there names no way: a forwarded
 	// packet is in at one card and out at another.
 	atForward
+	// atDiscard is where Windows throws away a packet that came in and
+	// that nobody gets, and says whether the sender is told. Without a
+	// rule there Windows answers a packet of TCP with a reset, though a
+	// block threw it away, and the reset goes by none of the other
+	// places. The firewall of Windows keeps it from that, but only while
+	// its service runs: at a start of Windows that is seconds after the
+	// lock (seen on Windows 11, 29 December 2026).
+	atDiscard
+)
+
+// The parts of Windows that throw a packet away without a word, for the
+// rules at atDiscard (FWPM_CALLOUT_WFP_TRANSPORT_LAYER_V4_SILENT_DROP and
+// the one of V6, fwpmu.h). The library knows them and does not give them.
+var (
+	silentDropV4 = wf.CalloutID{Data1: 0xeda08606, Data2: 0x2494, Data3: 0x4d78,
+		Data4: [8]byte{0x89, 0xbc, 0x67, 0x83, 0x7c, 0x03, 0xb9, 0x69}}
+	silentDropV6 = wf.CalloutID{Data1: 0x8693cc74, Data2: 0xa075, Data3: 0x4156,
+		Data4: [8]byte{0xb4, 0x76, 0x92, 0x86, 0xee, 0xce, 0x81, 0x4e}}
 )
 
 // layerAt is the layer of a place, for a family and a way.
@@ -124,6 +142,11 @@ func layerAt(v4, outbound bool, at place) wf.LayerID {
 			return wf.LayerIPForwardV4
 		}
 		return wf.LayerIPForwardV6
+	case atDiscard:
+		if v4 {
+			return wf.LayerInboundTransportV4Discard
+		}
+		return wf.LayerInboundTransportV6Discard
 	case atTransport:
 		if v4 {
 			if outbound {
@@ -513,8 +536,8 @@ func (Locker) Enable(o Options) (on bool, err error) {
 			return err
 		}
 		if sublayer != nil && sublayer.Weight != sublayerDepth {
-			err := errors.Join(takeRules(s, ruleIDs(ofAction(left, wf.ActionPermit))),
-				takeRules(s, ruleIDs(ofAction(left, wf.ActionBlock))), s.DeleteSublayer(want.sublayer))
+			err := errors.Join(takeRules(s, ruleIDs(permits(left, true))),
+				takeRules(s, ruleIDs(permits(left, false))), s.DeleteSublayer(want.sublayer))
 			if err != nil {
 				return fmt.Errorf("making the sublayer of tuntap anew: %w", err)
 			}
@@ -821,8 +844,8 @@ func takeOff(s session, m mode) error {
 	if err != nil {
 		return err
 	}
-	errs := []error{takeRules(s, ruleIDs(ofAction(rules, wf.ActionBlock))),
-		takeRules(s, ruleIDs(ofAction(rules, wf.ActionPermit)))}
+	errs := []error{takeRules(s, ruleIDs(permits(rules, false))),
+		takeRules(s, ruleIDs(permits(rules, true)))}
 	if sublayers, err := s.Sublayers(m.provider); err == nil {
 		for _, sublayer := range sublayers {
 			if err := s.DeleteSublayer(sublayer.ID); err != nil {
@@ -867,11 +890,13 @@ func ruleIDs(rules []*wf.Rule) []wf.RuleID {
 	return ids
 }
 
-// ofAction is the rules that have an action.
-func ofAction(rules []*wf.Rule, action wf.Action) []*wf.Rule {
+// permits is the rules that permit, or all the others: those that block and
+// those that silence. No kind of rule is in neither: one that a teardown
+// passed over would keep the sublayer, and the whole lock, on.
+func permits(rules []*wf.Rule, permit bool) []*wf.Rule {
 	var some []*wf.Rule
 	for _, r := range rules {
-		if r.Action == action {
+		if (r.Action == wf.ActionPermit) == permit {
 			some = append(some, r)
 		}
 	}
@@ -1011,6 +1036,14 @@ func makeRules(o Options) ([]*wf.Rule, error) {
 			if at == atForward {
 				ways = forward
 			}
+			// Only a rule that silences names a part of Windows.
+			var callout wf.CalloutID
+			if action == wf.ActionCalloutTerminating {
+				callout = silentDropV6
+				if family.v4 {
+					callout = silentDropV4
+				}
+			}
 			for _, w := range ways {
 				if !family.there || !w.there {
 					continue
@@ -1028,6 +1061,7 @@ func makeRules(o Options) ([]*wf.Rule, error) {
 					Weight:     weight,
 					Conditions: conditions,
 					Action:     action,
+					Callout:    callout,
 					BootTime:   boot,
 				})
 			}
@@ -1048,6 +1082,24 @@ func makeRules(o Options) ([]*wf.Rule, error) {
 	if o.Stay {
 		add(atTransport, true, "that is not allowed", weightRest, true, true, true, true, wf.ActionBlock)
 		add(atForward, true, "that is not allowed", weightRest, true, true, true, true, wf.ActionBlock)
+	}
+
+	// What is thrown away is thrown away without a word. Not on loopback:
+	// a program that asks for a closed port of its own machine is told so
+	// at once, and does not wait. And not on the tunnel, where everything
+	// goes as it is.
+	notLoopback := &wf.Match{Field: wf.FieldFlags, Op: wf.MatchTypeFlagsNoneSet,
+		Value: wf.ConditionFlagIsLoopback}
+	quiet := []*wf.Match{notLoopback}
+	if o.Tunnel != 0 {
+		quiet = append(quiet, &wf.Match{Field: wf.FieldIPLocalInterface,
+			Op: wf.MatchTypeNotEqual, Value: o.Tunnel})
+	}
+	add(atDiscard, false, "that nobody gets", weightRest, true, true, true, false,
+		wf.ActionCalloutTerminating, quiet...)
+	if o.Stay {
+		add(atDiscard, true, "that nobody gets", weightRest, true, true, true, false,
+			wf.ActionCalloutTerminating, notLoopback)
 	}
 
 	// permit is what goes through: where the connection is made, with
@@ -1141,8 +1193,11 @@ func makeRules(o Options) ([]*wf.Rule, error) {
 
 // verb names what a rule does, for who reads the rules of the firewall.
 func verb(action wf.Action) string {
-	if action == wf.ActionPermit {
+	switch action {
+	case wf.ActionPermit:
 		return "permit"
+	case wf.ActionCalloutTerminating:
+		return "silence"
 	}
 	return "block"
 }

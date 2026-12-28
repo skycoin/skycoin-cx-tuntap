@@ -51,8 +51,9 @@ For another target:
 `386` is what Go calls x86. Any target can be built on any of the
 three systems because the build uses no cgo. Without target flags,
 the default follows the installed Go toolchain's OS and architecture.
-For Windows the programs end with `.exe`, `wintun.dll` and its
-`LICENSE.txt` are copied next to them. For Windows `amd64` and `arm64`,
+The licence of tuntap is copied next to the programs as `LICENSE.txt`.
+For Windows the programs end with `.exe`, and `wintun.dll` and its
+`LICENSE-wintun.txt` are copied next to them. For Windows `amd64` and `arm64`,
 and for macOS `amd64` and `arm64`, the cx program (`cx.exe` on Windows,
 `cx` on macOS) and its `LICENSE-cx.txt` are copied next to them too,
 and the example programs of CX from `examples/cx` go into `cx/examples`
@@ -142,7 +143,12 @@ There is no Gradle, no NDK and no library from outside.
 | `-debug` | An app that `adb shell run-as com.skycoin.tuntap` can look into. |
 
 Android updates an installed app only with one that has the same key. The
-key of a release stays out of the repository.
+key of a release stays out of the repository. Who has it builds with
+
+    TUNTAP_KEY_PASSWORD=$(cat tuntap-android-release.password) \
+      go run ./tools/build -os android -key tuntap-android-release.keystore
+
+`.gitignore` names both files, for they may lie in the folder of the project.
 
 The APK has two programs, under the names of libraries, for Android unpacks
 nothing else: tuntap (`libtuntap.so`) and cx (`libcx.so`, from
@@ -318,7 +324,8 @@ the build environment, because this step downloads:
 
 GitHub Actions runs both commands for every pull request and for
 every push to the main branch. The workflow is
-`.github/workflows/ci.yml`.
+`.github/workflows/ci.yml`. The installers and the release are made by another
+one, for a tag alone ("Making a release").
 
 - `Check`: `go run ./tools/check`. It runs on Ubuntu, on Windows and
   on macOS. The Windows job is the only one that runs the Windows-only
@@ -344,10 +351,81 @@ every push to the main branch. The workflow is
 - `Build`: `go run ./tools/build`, one job for each of the seven
   targets.
 
-`actions/setup-go` puts the Go version of `go.mod` on each runner.
-Both jobs download nothing there either (rule B4). The `Build` jobs
-run on Ubuntu. The macOS runner has Apple Silicon: the tests of the
-Intel build run by hand there, if there is an Intel Mac.
+`actions/setup-go` puts the Go version of `go.mod` on each runner. The
+tools download nothing there either (rule B4). The macOS runner has Apple
+Silicon: the tests of the Intel build run by hand there, if there is an
+Intel Mac.
+
+## The archives and the installers
+
+    go run ./tools/build -os linux -arch amd64
+    go run ./tools/package -os linux -arch amd64
+
+The second takes the folder that the first made, and puts a ZIP of it and the
+installer into `out/release/`. The programs need Go alone. The installers need
+a tool of their system besides:
+
+| System | Installer | Made with | Made on |
+|--------|-----------|-----------|---------|
+| Windows | `...-setup.exe` | Inno Setup 6.4 or newer | Windows |
+| macOS | `....pkg` | `pkgbuild`, `productbuild` | macOS |
+| Linux | `....deb` and `....rpm` | `dpkg-deb`, `rpmbuild` | Linux |
+| Android | `....apk` | what `tools/build` needs for it | any |
+
+`-zip` makes the ZIP alone, on any system. The folder of the build must have the
+files of tuntap and no other, or nothing is made.
+
+An installer puts the files where `tuntap install` wants them, and runs it. Over
+an older version that is an update: the service is started anew, and the state
+folder stays. Before the files go, `tuntap uninstall` runs; when it fails, the
+package stays, and says why. The state folder stays then too, but for
+`apt purge`, which takes it away with everything in the program folder. macOS has
+no way to take a package away: the last page of the installer names the three
+commands. The texts of the installers are in `packaging/`.
+
+## Making a release
+
+1. Set the version in `internal/version`, `cmd/tuntap/tuntap.manifest` and
+   `android/AndroidManifest.xml`, and run `go run ./tools/build -resources`. A
+   test compares the three. Bring that to `main`.
+2. Put the tag on that commit of `main`, "v" and the version, and push it:
+
+       git tag v0.1.0
+       git push origin v0.1.0
+
+GitHub does the rest (`.github/workflows/release.yml`). It runs for such a tag and
+never else:
+
+- `Check`, as for every change.
+- `Package`: the programs of every target, and of them the archives and the
+  installers.
+- `Try`: each installer on a machine of GitHub that is thrown away after it.
+  It is installed, installed over a package of an older version, and taken
+  away, and each time the script looks at what is there: the service, the
+  adapter, the lists that were kept, and what is left. The scripts are in
+  `packaging/try`. The `.rpm` is tried in a container without systemd, where
+  the files alone can be looked at. The packages for Intel Macs, for 32-bit
+  Windows and the `.rpm` for ARM64 are made and not tried.
+- `Release`: the release, with the 17 files and their `SHA256SUMS`.
+
+When one thing fails there is no release. A tag of another version than the
+programs say, or on a commit that `main` does not have, is refused.
+
+**A trial** has a tag with `-rc` and a number after the version, `v0.1.0-rc1`, on
+any commit. All of it runs but the last step: nothing is released, and the files
+are with the run, under "Artifacts".
+
+The APK of a release needs the key of the app, once, as two secrets of the
+repository. With the GitHub CLI, from the folder that has the two files:
+
+    base64 -i tuntap-android-release.keystore | gh secret set TUNTAP_ANDROID_KEYSTORE
+    gh secret set TUNTAP_ANDROID_PASSWORD < tuntap-android-release.password
+
+Only the job that makes the APK reads them, and it refuses a key with another
+certificate than the one that the workflow names. A trial without them has an APK
+with a key for tests. The programs for Windows and macOS are not
+signed: `packaging/release-notes.md` says what a user sees, and is the text of the
+release.
 
 ## What a built program says about itself
 
@@ -387,9 +465,9 @@ Linux since M9, with the window too ("Running on Linux", below).
 ### Install
 
 1. Build for Windows (see "Build"). The folder `out/windows_amd64/`
-   holds `tuntap.exe`, `wintun.dll`, `LICENSE.txt`, `cx.exe` and
-   `LICENSE-cx.txt`, and the folder `cx\examples` with a few programs of
-   CX to try. The machine needs the WebView2 Runtime of Microsoft
+   holds `tuntap.exe`, `wintun.dll`, `cx.exe`, their licences
+   (`LICENSE.txt` is the one of tuntap), and the folder `cx\examples` with a
+   few programs of CX to try. The machine needs the WebView2 Runtime of Microsoft
    Edge for the window, installed for all users; Windows 10 and Windows 11
    have it. A copy that one user installed is refused: the program runs
    as administrator, and it must not load the runtime from a folder that
@@ -952,8 +1030,12 @@ What happens then:
   machine send and take, at three places: where a connection is made,
   where the packets of a connection go by, and where Windows forwards
   a packet of another machine. So a connection that a program made
-  before the lock went on is cut when the lock goes on. **WSL, Docker
-  and virtual machines are not supported yet under the capture.**
+  before the lock went on is cut when the lock goes on. What comes in
+  and is stopped gets no answer: Windows would send a reset for a
+  packet of TCP, and the Windows Firewall keeps that back only while
+  it is on and its service runs, so the lock has rules of its own for
+  it. **WSL, Docker and virtual machines are not supported yet under
+  the capture.**
   While the lock is on, Windows forwards nothing for a virtual machine
   or a WSL behind this machine (the Default Switch of Hyper-V, WSL in
   NAT mode, Docker, the sharing of a connection), and one that is
@@ -1071,6 +1153,11 @@ or make it there: it gets the protection of the folder. A file that is
 moved there keeps the protection it had, and the program may not be
 able to read it. A program cannot read a file anywhere else that only
 administrators or one user can read.
+
+What a program prints is read at 1 MiB a second at most, after 4 MiB at
+once: one that prints more waits in its print. Nothing limits how much a
+program writes into its folder: a program that is not trusted with the
+disk is not to be run.
 
 On macOS a CX process runs as the account `_tuntap-cx`, which
 `tuntap install` makes ("The account of the CX processes on macOS").
@@ -1313,7 +1400,7 @@ administrator, and the sign of the adapter is in the tray. A click on
 the sign opens the window; a click on it again, Esc, or the focus that
 goes to another program closes it. Right-click gives the menu of the
 tray, with what the adapter is and the one thing to do from there;
-"Quit tuntap" ends the program. The service and the adapter go on when
+"Quit CX TUNTAP" ends the program. The service and the adapter go on when
 it ends.
 
 The window shows the sign of the adapter, with what is to do ("Bring
@@ -1328,13 +1415,17 @@ and "Quit".
 
 What to know:
 
+- The window is started only once: a second start brings the first one to
+  the front. In the same way another program of your session can bring it
+  to the front, or keep it from opening, and nothing more. The commands of
+  the terminal work then too.
 - `tuntap` runs as administrator, with everything in it. The page
   is in the program and loads nothing from anywhere else (a content
   security policy that names no other origin), and the program listens
   on no port: there is no address to open and nothing to reach from
   another program.
 - Before the window changes anything, tuntap asks in a box of its own,
-  "tuntap asks before a change", with the command that would run: Yes
+  "CX TUNTAP asks before a change", with the command that would run: Yes
   makes the change, No does not. For `cx start` and `cx restart` the box
   also says what the instance may do while it runs, without being asked
   again: what its program may ask tuntap to do, and which events it is
@@ -1449,7 +1540,7 @@ Mac with Apple Silicon, under Rosetta.
 ### Install on macOS
 
 1. Build for macOS (see "Build"). The folder `out/darwin_arm64/`, or
-   `out/darwin_amd64/` for Intel, holds `tuntap`, `cx`, `LICENSE-cx.txt`
+   `out/darwin_amd64/` for Intel, holds `tuntap`, `cx`, their licences
    and the folder `cx-files/examples` with a few programs of CX to try.
 2. Copy that folder, with what is in it, to
    `/Library/PrivilegedHelperTools/tuntap`. It must be this one folder:
@@ -1534,6 +1625,11 @@ service:
   only one server can run: stop the service first with
   `sudo launchctl stop com.skycoin.tuntap`. A program that was not
   started by launchd does not say it is the service.
+
+`sudo` takes the first `tuntap` of your PATH, as it does with every
+program. Where a program that you do not trust can write into a folder of
+your PATH, give the whole path:
+`sudo /Library/PrivilegedHelperTools/tuntap/tuntap`.
 
 ### The window on macOS
 
@@ -1623,8 +1719,8 @@ of the service and the file of the PATH. When one of these cannot be
 done, it does the others and says what is left; run it again then. The
 adapter needs no taking away. The folder of the
 programs and the state folder stay, with `config.json`, the logs and
-the folders of the CX instances: delete the two folders to remove
-everything.
+the folders of the CX instances, which belong to root after it: delete the
+two folders to remove everything.
 
 ### The network lock on macOS
 
@@ -1682,6 +1778,11 @@ through, or an anchor of another program, comes before it, the lock counts
 as off: the service loads `/etc/pf.conf` again, and when the rule is in that
 file, `tuntap status` says that the lock is not on and the log names the
 rule. An anchor of Apple's is not counted.
+
+An answer of UDP that comes in fragments, larger than the network card
+takes in one packet, does not arrive under the lock: pf cannot tell whose
+the later fragments are, and drops them. DNS has no such answer in
+practice.
 
 One thing is less than was meant. The rules ask pf to answer a blocked connection of TCP with a reset, and pf
 does so only for a packet whose checksum it could check. A machine that
@@ -1766,9 +1867,13 @@ Less than Windows gives:
   that for M7 on 2026-12-23; an account for each instance would close it.
   CX programs that must not see each other belong on Windows until then.
 - macOS has no job object. A stop ends a process with all it started,
-  by a signal to its process group. What a server that died left running
-  is ended by the guard of the service, or by the next server before it
-  starts an instance.
+  by a signal to its process group. A CX program cannot start a process
+  that stays: one that leaves the group (`setsid`) is ended with the next
+  look at the memory, within a second (on Linux within ten), and at every
+  stop. So is every
+  other process of the account `_tuntap-cx`, whoever started it. What a
+  server that died left running is ended by the guard of the service, or
+  by the next server before it starts an instance.
 - macOS keeps no limit on the memory of a process. The server reads the
   memory of each CX process, with what it started, every second, and ends
   them when they use more than they may: they can use more than their
@@ -1834,7 +1939,7 @@ macOS. What was decided and why is in `docs/design/M9-linux.md`.
 It needs a 64-bit system with systemd, a kernel of 5.4 or later, and
 nftables: `install` says so where systemd or `nft` is not there. The window
 needs a desktop besides, with GTK 4, WebKitGTK 6.0 and `pkexec`. It was run on
-Ubuntu 26.04.
+Ubuntu 26.04, and without the window on Fedora 45 with SELinux on.
 
 What differs from macOS:
 
@@ -1855,7 +1960,7 @@ What differs from macOS:
 
 1. Build for Linux (see "Build"). The folder `out/linux_amd64/`, or
    `out/linux_arm64/`, holds `tuntap`, `tuntap-window`, `cx`,
-   `LICENSE-cx.txt` and the folder `cx-files/examples`. A machine without a
+   their licences and the folder `cx-files/examples`. A machine without a
    desktop can do without `tuntap-window`.
 2. In a terminal:
 
@@ -1899,11 +2004,11 @@ debugging; stop the service first.
     /var/lib/tuntap/config.json                    the configuration, with the lists and the CX instances
     /var/lib/tuntap/tuntap.log                     the log: two files of 1 MiB at most
     /var/lib/tuntap/tuntap.sock                    the local socket, with the rights 0600
-    /var/lib/tuntap/lock.nft                       the rules for a boot, while the kill switch is on
+    /etc/tuntap/lock.nft                           the rules for a boot, while the kill switch is on
     /var/lib/tuntap/cx/<name>.log                  the log of a CX instance: two files of 1 MiB at most
     /var/lib/tuntap/cx/<name>/                     the folder of a CX instance: the account's, with the rights 0700
     the account tuntap-cx, and its group           getent passwd tuntap-cx
-    /usr/local/share/applications/skycoin.tuntap.desktop    tuntap among the programs of the desktop, with its icon in
+    /usr/local/share/applications/skycoin.tuntap.desktop    CX TUNTAP among the programs of the desktop, with its icon in
                                                    /usr/local/share/icons/hicolor/128x128/apps/
     ~/.local/state/tuntap-gui/tuntap-gui.log       the log of the window, in the folder of the user
     ~/.config/autostart/tuntap.desktop             the start at sign-in, of the user, when it is on
@@ -1955,8 +2060,8 @@ lock stops. It lets through:
 - what tuntap sends on, by its mark, and the answers to it. Only a program
   with `CAP_NET_ADMIN` can set a mark, and such a program can take the lock
   off anyway;
-- DHCP, of the accounts of the system alone, and the neighbour discovery of
-  IPv6.
+- DHCP, of the accounts of the system alone and not of the CX processes, and
+  the neighbour discovery of IPv6.
 
 Everything else is stopped, of IPv4 and IPv6, going out and coming in: a
 connection of TCP is refused at once, and a datagram of UDP gets an error at

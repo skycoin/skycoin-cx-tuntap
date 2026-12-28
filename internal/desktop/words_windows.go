@@ -29,7 +29,7 @@ const flyout = true
 const trayAsks = false
 
 // signInChange is what is said yes to before "Start at sign-in" is turned on.
-const signInChange = "open tuntap at sign-in, with the rights of an administrator"
+const signInChange = "open CX TUNTAP at sign-in, with the rights of an administrator"
 
 // whoAsks is what the box says of a change that nobody asked for.
 const whoAsks = "If you did not ask for it in the window, answer No. " +

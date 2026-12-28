@@ -174,7 +174,7 @@ func serviceUnitText(exe string) string {
 	seconds := func(d time.Duration) string { return strconv.Itoa(int(d / time.Second)) }
 	return `# tuntap install writes this file. Do not edit it: use "systemctl edit tuntap".
 [Unit]
-Description=tuntap
+Description=CX TUNTAP
 Wants=network.target
 After=network.target systemd-resolved.service dbus.socket ` + lockUnit + `
 StartLimitIntervalSec=0
@@ -227,11 +227,13 @@ WantedBy=` + serviceTarget + `
 // failure of the unit (ExecReload=-).
 //
 // It runs one program, which reads one file and changes the rules, and it may do no
-// more. It has no PrivateTmp: that would have it wait for /tmp.
+// more. It has no PrivateTmp: that would have it wait for /tmp. And it has no
+// NoNewPrivileges: under SELinux nft is a domain of its own, which systemd may not
+// start it in with that, and the unit fails (Fedora 45).
 func lockUnitText(nft, file string) string {
 	return `# tuntap install writes this file. Do not edit it.
 [Unit]
-Description=tuntap: the kill switch, until the service runs
+Description=CX TUNTAP: the kill switch, until the service runs
 DefaultDependencies=no
 RequiresMountsFor=` + filepath.Dir(file) + `
 ConditionPathExists=` + file + `
@@ -247,7 +249,6 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStart=` + nft + ` -f ` + file + `
 ExecReload=-` + nft + ` -f ` + file + `
-NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateDevices=yes

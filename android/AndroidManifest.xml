@@ -3,8 +3,8 @@
      APK of it, without Gradle. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.skycoin.tuntap"
-    android:versionCode="1"
-    android:versionName="0.1">
+    android:versionCode="100"
+    android:versionName="0.1.0">
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
 

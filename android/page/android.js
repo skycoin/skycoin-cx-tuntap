@@ -18,7 +18,7 @@
   const engine = /Chrome\/(\d+)/.exec(navigator.userAgent);
   if (engine && Number(engine[1]) < ENGINE) {
     document.getElementById('window').textContent =
-      'tuntap needs a newer "Android System WebView". Update it in the store, and open tuntap again.';
+      'CX TUNTAP needs a newer "Android System WebView". Update it in the store, and open CX TUNTAP again.';
   }
 
   // ----- Asking the app -----
@@ -78,7 +78,7 @@
     } finally {
       turning = false;
     }
-    return wrong(on ? 'tuntap did not turn on.' : 'tuntap did not turn off.');
+    return wrong(on ? 'CX TUNTAP did not turn on.' : 'CX TUNTAP did not turn off.');
   }
 
   const calls = {

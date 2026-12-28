@@ -80,6 +80,9 @@ Dependency rules
       wireguard-go, whose two files are under BSD-3, of the Go
       Authors and of Microsoft. And code under MIT or BSD-3 may be
       taken over before the project has a licence of its own.)
+      (2026-12-28: the licence is the AGPL v3, and a commercial one
+      is given too. The rule stays: code under the GPL could not go
+      into a program under the commercial licence.)
   D5. wintun.dll: only the official file from wintun.net, unchanged,
       with its licence text next to it, and used only through its
       API. Its licence allows shipping it under these conditions.
@@ -134,6 +137,9 @@ Code rules
     tools/
       build/            build script, written in Go
       check/            check script, written in Go
+      package/          the archives and the installers of a release (M10)
+    packaging/          the texts of the installers, and the scripts that
+                        try them (M10)
     third_party/
       MANIFEST.txt
       wintun/0.14.1/amd64/wintun.dll   (also arm64, x86)
@@ -1293,32 +1299,65 @@ Work:
     S0 to S9).
   - CX under a low-privilege account on every platform, if still
     open.
-  - Stronger key storage: DPAPI on Windows, Keychain on macOS.
-  - Installers: Windows installer, macOS package, Linux archive,
-    Android APK.
-  - Signing: Windows code signing, Apple signing and notarization,
-    Android app signing. Keys stay outside the repo.
+  - Stronger key storage: dropped (the owner, 2026-12-28). tuntap has
+    no private key since the tunnel between machines is gone.
+  - The first release is 0.1.0 (the owner, 2026-12-28).
+  - Installers, and an archive (ZIP) of each system besides (the
+    owner, 2026-12-28): Windows installer, macOS package, .deb and
+    .rpm for Linux, Android APK. The programs themselves build from
+    the ZIP of the repository with Go alone, as before. GitHub
+    Actions makes them all, tries them, and makes the release, when a
+    tag of a version is pushed and never else (the owner,
+    2026-12-28): BUILD.md, "Making a release".
+  - Signing: there is no certificate for Windows and no Apple
+    Developer account yet, so 0.1.0 goes out unsigned on both (the
+    owner, 2026-12-28), and the documents say what the user sees.
+    The Android app is signed with the key of the release, which the
+    owner keeps. Keys stay outside the repo.
   - Windows 11: run the program there before the release, also with
-    Memory Integrity on (the owner, 2026-12-23).
+    Memory Integrity on (the owner, 2026-12-23). Done on 2026-12-29,
+    on a machine of the owner in the cloud (steps.txt, M10).
+  - The app is called CX TUNTAP wherever a person reads its name (the
+    owner, 2026-12-29). What is typed, or what a system knows the
+    program by, stays "tuntap".
   - Upgrade test: install the previous build, upgrade, and the state
     is kept.
   - Documents: user guide, admin guide, SECURITY.md, and one file
     with all licence notices of the code and files from others.
-  - Left from M9, all low (S9-07). On Linux, unless it says more:
-      - A program that a CX program started in a session of its own
-        (setsid) goes on after "cx stop", and the limit of the memory
-        does not count it. It ends with the service. As on macOS.
-      - Another program of the user can take the name on the bus of
-        the desktop by which the window is started only once: then
-        the window does not open.
-      - The cx programs in third_party were built with Go 1.27.4.
-      - The rule of the lock for DHCP is for every account of the
-        system, and so for tuntap-cx too. It can open no port below
-        1024, which DHCP needs.
-      - Run it on a system with SELinux, as Fedora.
-  - On macOS an uninstall leaves the folders of the CX instances to
-    the number of the account that it took away. On Linux they go back
-    to root (takeCXFoldersBack).
+  - The small points that the gates left, all low. Done on 2026-12-28:
+      - What a CX program starts outside its process group (setsid) is
+        ended: at a stop, and with the look at the memory (S4-13,
+        S7-14, S9-07; macOS and Linux).
+      - The rule of the lock for DHCP is not for the CX processes
+        (S9-07, Linux).
+      - An uninstall on macOS gives the folders of the CX instances to
+        root, as on Linux (S7-11).
+      - The output of a CX program is read at a rate (S4-14).
+      - "conns" says "deny" of what comes to a UDP port that was
+        closed (R-Fixing-34), and has no entry for the broadcast of a
+        network smaller than a /24 (R-Fixing-35).
+      - Run on Fedora 45 with SELinux on. The kill switch did not stand
+        at a boot there, until the service ran: SELinux did not let nft
+        start, nor read the state folder. The rules are in
+        /etc/tuntap/lock.nft now.
+      - Run on Windows 11. Under the kill switch Windows answered who
+        knocked with a reset of TCP, in the seconds before its own
+        firewall ran, or when that was turned off. The lock silences
+        it.
+  - What stays of them, with the reason:
+      - Another program of the user can keep the window from opening
+        (S5-13, S7-05, S9-07). The library of the window does it so,
+        and such a program can end the window as well.
+      - Nothing limits what a CX program writes to the disk (S4-14).
+        The systems have no such limit for a folder, and a program can
+        write elsewhere too.
+      - The cx programs in third_party were built with Go 1.27.4
+        (S7-13). CX has no later release.
+      - The web engine has no filter for navigation (S5-11), and the
+        editor of config.json has the rights of the window on Windows
+        (S5-15).
+      - The reading of the Wails packages that ship (R5-D05): for R10
+        and S10.
   - Tag the release.
 
 Done when:
@@ -1664,6 +1703,8 @@ Open with the boss (proposal, section 14):
     2026-12-15, the owner: the packages that the program needs of the
     WireGuard project were taken over without it, for MIT and BSD-3
     allow that under any licence. The licence stays open.
+    2026-12-28, the owner: the licences of Skywire, the AGPL v3
+    (LICENSE) and a commercial one (COMMERCIAL-LICENSE.md). Closed.
   - cgo for the GUI on macOS and Linux (added with M5). Wails v3 needs
     cgo for its window there, and B3 forbids it; its backend without
     cgo is called experimental by Wails itself. Needed before M7 and

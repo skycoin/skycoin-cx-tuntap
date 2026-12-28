@@ -2222,10 +2222,34 @@ Linux
 Hardening and release
 
   [ ] M10  Fix the findings still open from R0 to R9 and S0 to S9,
-           stronger key storage, installers, signing, upgrade test,
+           installers and archives, signing, upgrade test,
            documents, release tag.
            Before the release: the program on Windows 11, also with
            Memory Integrity on (the owner, 2026-12-23).
+           2026-12-28, on the branch m10-release: the project has its
+           licence, the AGPL v3 and a commercial one, as Skywire (the
+           owner). The build puts it next to the programs. The small
+           points that the gates left are fixed, or stay with the reason
+           (playbook, M10). Run on Fedora 45 with SELinux on. The
+           version is 0.1.0. tools/package makes a ZIP and an
+           installer for each system. When a tag of a version is
+           pushed, and never else, GitHub makes and tries them, and
+           makes the release. The .deb
+           was installed, updated and taken away on Ubuntu 26.04, and
+           the .rpm on Fedora 45.
+           2026-12-29: the app is called CX TUNTAP wherever a person
+           reads its name (the owner); the command, the service, the
+           folders and the adapter stay "tuntap". Run on Windows 11
+           Pro 23H2, on a machine in the cloud, without and with
+           Memory Integrity: the setup program (install, update,
+           uninstall, and each way it can fail), the Windows-only
+           tests, the lists, a CX program, the window, the capture,
+           the kill switch with the service killed and stopped, and
+           restarts with both on. Found there and fixed: at a start
+           of Windows with the kill switch on, Windows answered who
+           knocked with a reset of TCP for 1 to 6 seconds, until the
+           service of its own firewall ran; the lock silences that
+           itself now (docs/design/M6-all-traffic.md, section 5).
            2026-12-12, ahead of M10 and at the owner's request: the
            README.md is the front page of the project now (what it
            does, where it runs, a quick start, what does not work on

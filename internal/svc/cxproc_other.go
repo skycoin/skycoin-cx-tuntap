@@ -90,6 +90,9 @@ func (t *cxTree) wait() {
 	if err := cxSignal(t.cmd.Process.Pid, syscall.SIGKILL); err != nil {
 		exit.Err = errors.Join(exit.Err, fmt.Errorf("ending what the process started: %w", err))
 	}
+	if err := cxGroupEnded(t.cmd.Process.Pid); err != nil {
+		exit.Err = errors.Join(exit.Err, err)
+	}
 	if err := t.output.wait(); err != nil {
 		exit.Err = errors.Join(exit.Err, err)
 	}

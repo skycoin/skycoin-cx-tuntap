@@ -225,7 +225,7 @@ func TestThePageTakesTheSystemFromTheWorldAndSaysWhenItIsDrawn(t *testing.T) {
 		t.Error("main.js does not give the window the system that the world says")
 	}
 	drawn := strings.Index(text, "call('drawn', {});")
-	mounted := strings.Index(text, "document.getElementById('window').textContent = 'tuntap cannot open its window")
+	mounted := strings.Index(text, "document.getElementById('window').textContent = 'CX TUNTAP cannot open its window")
 	if drawn < 0 || mounted < 0 || drawn < mounted {
 		t.Errorf("main.js does not say that the page is drawn after the window was drawn, whatever the " +
 			"program answered")
@@ -251,8 +251,8 @@ func TestTheWindowHasTheWordsOfMac(t *testing.T) {
 	for _, one := range []string{
 		"cli('sudo tuntap service start')",
 		"cli('sudo tuntap install')",
-		"tuntap needs the rights of root",
-		"tuntap has them when it is started with sudo, from a terminal",
+		"CX TUNTAP needs the rights of root",
+		"CX TUNTAP has them when it is started with sudo, from a terminal",
 		"cli('net start tuntap')",
 	} {
 		if !strings.Contains(text, one) {
@@ -424,10 +424,10 @@ func TestTheNotesUnderTheProgramsSayTheAccountOfAProgram(t *testing.T) {
 	}
 	rights := part("const cxRights = () =>")
 	for _, want := range []string{
-		"A program does not have the rights of the tuntap service",
+		"A program does not have the rights of the CX TUNTAP service",
 		"runs as LOCAL SERVICE with low rights", "can write only in its own folder",
 		// Where the service starts the process as itself, the note says that.
-		"Programs run with the rights of the tuntap service",
+		"Programs run with the rights of the CX TUNTAP service",
 	} {
 		if !strings.Contains(rights, want) {
 			t.Errorf("cxRights does not say %q:\n%s", want, rights)
@@ -448,7 +448,7 @@ func TestTheNotesUnderTheProgramsSayTheAccountOfAProgram(t *testing.T) {
 	if n := strings.Count(pane, "${cxRights()}"); n != 2 {
 		t.Errorf("the tab Programs says what a program may do in %d of its notes, want in both", n)
 	}
-	if strings.Contains(pane, "rights of the tuntap service") {
+	if strings.Contains(pane, "rights of the CX TUNTAP service") {
 		t.Errorf("the tab Programs says the rights of a program in words of its own:\n%s", pane)
 	}
 }
@@ -571,7 +571,7 @@ func TestTheNotesUnderAProgramSayWhatItMayAsk(t *testing.T) {
 	for _, want := range []string{
 		"...cxStanding(i),",
 		"const control = i.control || [], events = i.events || [];",
-		"if (control.length) notes.push(`May ask tuntap to ${control.map((w) => controlSays[w] || w).join(', ')}`);",
+		"if (control.length) notes.push(`May ask CX TUNTAP to ${control.map((w) => controlSays[w] || w).join(', ')}`);",
 		"if (events.length) notes.push(`Is told these events: ${events.join(', ')}`);",
 		// Every note is written into the page as text, never as HTML.
 		"<p class=\"log-meta\">${meta.map(esc).join('. ')}.</p>",
@@ -581,7 +581,7 @@ func TestTheNotesUnderAProgramSayWhatItMayAsk(t *testing.T) {
 		// of the program that decides ended with two full stops (seen on
 		// 2026-12-16, when the pictures of the window were taken).
 		"if (i.decides) notes.push('Decides of the connections the lists do not name');",
-		"if ((i.ports || []).length) notes.push(`Has open ports at the address of tuntap: ${i.ports.join(', ')}`);",
+		"if ((i.ports || []).length) notes.push(`Has open ports at the address of CX TUNTAP: ${i.ports.join(', ')}`);",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("app.js has no %q", want)

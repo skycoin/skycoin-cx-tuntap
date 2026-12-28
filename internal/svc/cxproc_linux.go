@@ -48,7 +48,7 @@ func (CXProcesses) Start(run cxmgr.Run) (cxmgr.Tree, error) {
 	// The kernel forgets the signal when a process changes its account: Go
 	// asks for it after that.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL, Credential: cred}
-	if err := cmd.Start(); err != nil {
+	if err := startCX(cmd); err != nil {
 		return nil, errors.Join(err, output.abandon())
 	}
 	output.given()

@@ -1,6 +1,8 @@
 # Continuous integration: the check of tools/check (rule C6) and the
 # build of tools/build, for every pull request and every push to main.
-# docs/BUILD.md says what each of them does.
+# docs/BUILD.md says what each of them does. The installers and the
+# release are made by release.yml, for a tag of a version alone, which
+# runs the check of this file first.
 #
 # The jobs run on Linux runners of GitHub, and the check also on Windows
 # and on macOS. actions/setup-go puts the Go of go.mod on them.
@@ -12,6 +14,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 # The workflow only reads the repository.
 permissions:
@@ -63,6 +66,8 @@ jobs:
   # built on any system, because the build uses no cgo.
   build:
     name: Build ${{ matrix.os }}/${{ matrix.arch }}
+    # For a release, release.yml builds them all.
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     strategy:
       # A target that fails does not stop the others.

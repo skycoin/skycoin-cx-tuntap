@@ -101,6 +101,47 @@ func TestTheFlowsOfAnOpenPortEndWithIt(t *testing.T) {
 	waitFor(t, "the flow of the ended process to end", func() bool { return openFlows(te, 8082) == 0 })
 }
 
+// TestADatagramToAClosedPortIsNotSaidToPass: the entry that the open port made
+// says "deny" once a datagram of the same source finds the port closed, and
+// "allow" again when it is open again (R-Fixing-34). A source that comes to the
+// closed port alone has no entry.
+func TestADatagramToAClosedPortIsNotSaidToPass(t *testing.T) {
+	own, _, from, done := startEchoUDP(t, "udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}, "one:")
+	defer done()
+	te := portsRig(t)
+	if err := te.e.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	verdict := func(srcPort uint16) string {
+		for _, c := range te.e.Conns() {
+			if c.SrcPort == srcPort {
+				return c.Verdict + " by " + c.By
+			}
+		}
+		return "none"
+	}
+	open := fmt.Sprintf("port open udp 8081 %d", own)
+	asks(t, te, "one", open)
+	exchange(t, te.adapter(), 45001, 8081, "one:", from)
+	if got := verdict(45001); got != "allow by one" {
+		t.Errorf("while the port is open its entry says %q; want that one allowed it", got)
+	}
+	asks(t, te, "one", "port close udp 8081")
+	waitFor(t, "the flow of the closed port to end", func() bool { return openFlows(te, 8081) == 0 })
+	for _, srcPort := range []uint16{45009, 45001} {
+		te.adapter().Outbound <- udpTo(tuntapAddress, me, srcPort, 8081, []byte("hi"))
+	}
+	waitFor(t, "the entry to say that nothing passes", func() bool { return verdict(45001) == "deny by one" })
+	if got := verdict(45009); got != "none" {
+		t.Errorf("who came to the closed port alone has the entry %q; want none", got)
+	}
+	asks(t, te, "one", open)
+	exchange(t, te.adapter(), 45001, 8081, "one:", from)
+	if got := verdict(45001); got != "allow by one" {
+		t.Errorf("after the port was opened again its entry says %q; want that one allowed it", got)
+	}
+}
+
 // betweenStack is the stack, with a moment of the test between the closing
 // of a port in the engine and the end of its flows.
 type betweenStack struct {

@@ -333,14 +333,19 @@ func (e *Engine) applyProgramAnswer(q forward.Question, flt *filter.Device,
 	}
 }
 
+// connKeyOf is the connection that is asked of, as the filter names it.
+func connKeyOf(q forward.Question) connKey {
+	return connKey{
+		Proto: q.Proto, Src: q.Src.Unmap(), Dst: q.Dst.Unmap(),
+		SrcPort: q.SrcPort, DstPort: q.DstPort,
+	}
+}
+
 // took notes what was decided: the filter keeps one entry for the
 // connection, and the engine keeps it until it ends, with the closing of
 // it, for the lists to close it (section 4.1).
 func (e *Engine) took(q forward.Question, answer forward.Answer) {
-	key := connKey{
-		Proto: q.Proto, Src: q.Src.Unmap(), Dst: q.Dst.Unmap(),
-		SrcPort: q.SrcPort, DstPort: q.DstPort,
-	}
+	key := connKeyOf(q)
 	to := ""
 	var fwdDst netip.Addr
 	var fwdPort uint16

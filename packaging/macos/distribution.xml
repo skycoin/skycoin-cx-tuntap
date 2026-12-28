@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The package of macOS. tools/package fills in what is between two @. -->
+<installer-gui-script minSpecVersion="2">
+    <title>CX TUNTAP @VERSION@</title>
+    <options customize="never" require-scripts="false" rootVolumeOnly="true" hostArchitectures="@ARCH@"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <!-- Go 1.27 makes programs for macOS 13 and newer. -->
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="13.0"/>
+        </allowed-os-versions>
+    </volume-check>
+    <conclusion file="conclusion.txt" mime-type="text/plain"/>
+    <choices-outline>
+        <line choice="tuntap"/>
+    </choices-outline>
+    <choice id="tuntap" title="CX TUNTAP">
+        <pkg-ref id="com.skycoin.tuntap"/>
+    </choice>
+    <pkg-ref id="com.skycoin.tuntap" version="@VERSION@">tuntap.pkg</pkg-ref>
+</installer-gui-script>

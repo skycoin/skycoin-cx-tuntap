@@ -68,11 +68,19 @@ func (t *cxProcess) limit(every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	var pids []uint32
+	said := false
 	for look := 0; ; look++ {
 		select {
 		case <-t.waited:
 			return
 		case <-ticker.C:
+			// What left the group is not counted: it is ended.
+			if look%listGroupEvery == 0 {
+				if err := endCXStrays(); err != nil && !said {
+					said = true
+					t.note("%v", err)
+				}
+			}
 			var used uint64
 			err := error(syscall.ESRCH)
 			if look%listGroupEvery != 0 {

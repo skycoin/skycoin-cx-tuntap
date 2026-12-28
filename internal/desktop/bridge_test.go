@@ -923,7 +923,7 @@ func TestWhenTheServiceIsNotThere(t *testing.T) {
 		title string
 	}{
 		{ipc.ErrNotRunning, 503, "is not running", "The service is not running"},
-		{ipc.ErrDenied, 403, "administrator", "tuntap needs administrator rights"},
+		{ipc.ErrDenied, 403, "administrator", "CX TUNTAP needs administrator rights"},
 		{errors.New("the pipe is being closed"), 500, "the pipe is being closed",
 			"The service did not answer"},
 	} {

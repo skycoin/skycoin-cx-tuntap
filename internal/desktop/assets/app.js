@@ -387,10 +387,10 @@
     // (cxproc_other.go), the note says that.
     const cxRights = () =>
       linux()
-        ? 'A program does not have the rights of the tuntap service: it runs as the account tuntap-cx, and can write only in its own folder.'
+        ? 'A program does not have the rights of the CX TUNTAP service: it runs as the account tuntap-cx, and can write only in its own folder.'
         : app.ui.platform === 'mac'
-        ? 'Programs run with the rights of the tuntap service.'
-        : 'A program does not have the rights of the tuntap service: it runs as LOCAL SERVICE with low rights, and can write only in its own folder.';
+        ? 'Programs run with the rights of the CX TUNTAP service.'
+        : 'A program does not have the rights of the CX TUNTAP service: it runs as LOCAL SERVICE with low rights, and can write only in its own folder.';
     const keyOf = (k) => (k ? String(k) : '');
 
     // ----- World changes -----
@@ -528,7 +528,7 @@
 
     function goUp() {
       app.ui.going = 'up';
-      return change(['up'], phone() ? 'tuntap is on.' : 'The adapter is up.');
+      return change(['up'], phone() ? 'CX TUNTAP is on.' : 'The adapter is up.');
     }
 
     function goDown() {
@@ -572,8 +572,8 @@
     // before tuntap goes off.
     const offText = () =>
       st() && st().kill_switch
-        ? 'tuntap is off. Android lets nothing leave until it is on again.'
-        : 'tuntap is off. The phone uses the internet as before.';
+        ? 'CX TUNTAP is off. Android lets nothing leave until it is on again.'
+        : 'CX TUNTAP is off. The phone uses the internet as before.';
 
     // What the programs of the app do, by their names.
     const PROGRAMS = {
@@ -758,7 +758,7 @@
         ui.pal ? 'data-pal' : '',
       ].join(' ');
       const blocked = w.fail || w.badconfig;
-      return `<div class="tt" ${attrs} role="region" aria-label="tuntap">
+      return `<div class="tt" ${attrs} role="region" aria-label="CX TUNTAP">
         ${ui.pinned ? titlebar() : ''}
         ${plate()}
         ${notices()}
@@ -778,9 +778,9 @@
         // own here, for it is without a frame. The green one is drawn off:
         // zooming is for a window that fills a screen, and this one is as
         // narrow as the flyout.
-        return `<div class="titlebar"><span class="mac-lights"><button data-act="pin" aria-label="Close" title="Close"></button><button data-act="minimize" aria-label="Minimize" title="Minimize" tabindex="-1"></button><i class="off" aria-hidden="true"></i></span><span class="titlebar-name">tuntap</span></div>`;
+        return `<div class="titlebar"><span class="mac-lights"><button data-act="pin" aria-label="Close" title="Close"></button><button data-act="minimize" aria-label="Minimize" title="Minimize" tabindex="-1"></button><i class="off" aria-hidden="true"></i></span><span class="titlebar-name">CX TUNTAP</span></div>`;
       }
-      return `<div class="titlebar"><span class="titlebar-name">tuntap</span>
+      return `<div class="titlebar"><span class="titlebar-name">CX TUNTAP</span>
         <button class="tb-btn" data-act="pin" aria-label="Back to the tray" title="Back to the tray">${icon('pin', 14)}</button>
         <button class="tb-btn" data-act="minimize" aria-label="Minimize" tabindex="-1">${icon('min', 14)}</button>
         <button class="tb-btn tb-close" data-act="pin" aria-label="Close" tabindex="-1">${icon('close', 14)}</button></div>`;
@@ -816,7 +816,7 @@
         tone = 'down';
         m = mark('off-plate', 26);
         title = 'Service not running';
-        body = `<p class="p-text">The adapter is down, and nothing can be changed until the tuntap service runs again.</p>`;
+        body = `<p class="p-text">The adapter is down, and nothing can be changed until the CX TUNTAP service runs again.</p>`;
         acts = `<button class="pbtn solid" data-act="startService" data-fk="plate-act">Start the service</button>`;
       } else if (w.fail) {
         tone = 'info';
@@ -824,10 +824,10 @@
         title =
           w.fail.code === 403
             ? unix()
-              ? 'tuntap needs the rights of root'
-              : 'tuntap needs administrator rights'
+              ? 'CX TUNTAP needs the rights of root'
+              : 'CX TUNTAP needs administrator rights'
             : phone()
-              ? 'tuntap did not answer'
+              ? 'CX TUNTAP did not answer'
               : 'The service did not answer';
         body = `<p class="p-text p-err">${esc(w.fail.text)}</p>`;
         acts = `<button class="pbtn solid" data-act="${w.fail.code === 403 ? 'elevate' : 'retry'}" data-fk="plate-act">${w.fail.code === 403 && linux() ? 'Give the password' : 'Try again'}</button>`;
@@ -850,7 +850,7 @@
       } else if (s.state === 'down' && s.error) {
         tone = 'failed';
         m = mark('failed', 24);
-        title = phone() ? 'tuntap could not turn on' : 'The adapter could not come up';
+        title = phone() ? 'CX TUNTAP could not turn on' : 'The adapter could not come up';
         body = `<p class="p-text p-err">${esc(s.error)}</p>`;
         acts = `<button class="pbtn solid" data-act="retry" data-fk="plate-act">Try again</button><button class="pbtn" data-act="copy" data-arg="${esc(s.error)}" data-id="the error">Copy the error</button>`;
       } else if (s.state === 'down') {
@@ -1002,7 +1002,7 @@
         ? `<div class="find"><input class="field" type="search" data-in="find" data-fk="find" placeholder="${phone() ? 'App, address, port or protocol' : 'Address, port or protocol'}" spellcheck="false" value="${esc(tf.find)}" aria-label="Find"></div>`
         : '';
       if (s.state !== 'up' && !all.length) {
-        return bar + empty(mark('off', 30), 'Nothing goes through', phone() ? 'tuntap is off, so there is no traffic to show. Turn it on at the top.' : 'The adapter is down, so there is no traffic to show. Bring it up from the sign at the top.', '');
+        return bar + empty(mark('off', 30), 'Nothing goes through', phone() ? 'CX TUNTAP is off, so there is no traffic to show. Turn it on at the top.' : 'The adapter is down, so there is no traffic to show. Bring it up from the sign at the top.', '');
       }
       const q = tf.find.trim().toLowerCase();
       const list = all
@@ -1070,7 +1070,7 @@
         return empty(
           mark('info', 30),
           'No CX programs yet',
-          'A program is a .cx file in the folder of the CX programs, next to tuntap. Add it to keep it, or run it once to try it.',
+          'A program is a .cx file in the folder of the CX programs, next to CX TUNTAP. Add it to keep it, or run it once to try it.',
           `<button class="btn primary" data-act="sheet" data-arg="addProgram" data-fk="empty-act">${icon('plus', 14)} Add program</button><button class="btn" data-act="sheet" data-arg="run">Run once</button>`,
         ) + `<p class="foot">Programs run outside the path of the packets, each in a process of its own. ${cxRights()}</p>`;
       }
@@ -1105,13 +1105,13 @@
       const step = (n, title, text) => `<li><span class="step-n">${n}</span><span><b>${title}</b>${text ? `<small>${text}</small>` : ''}</span></li>`;
       return `<main class="pane kill" data-pane="kill">
         <button class="linkbtn back" data-act="close" data-fk="kill-back">‹ Back</button>
-        <h3>Nothing leaves without tuntap</h3>
-        ${st().kill_switch ? `<p class="kill-on">${mark('up', 18)}<span><b>This is on.</b> Android stops all traffic while tuntap is off.</span></p>` : ''}
-        <p>Android can stop all traffic while tuntap is off. Only you can turn this on:</p>
+        <h3>Nothing leaves without CX TUNTAP</h3>
+        ${st().kill_switch ? `<p class="kill-on">${mark('up', 18)}<span><b>This is on.</b> Android stops all traffic while CX TUNTAP is off.</span></p>` : ''}
+        <p>Android can stop all traffic while CX TUNTAP is off. Only you can turn this on:</p>
         <ol class="steps">
           ${step(1, 'Open the VPN settings', 'The button below opens them.')}
-          ${step(2, 'Tap the wheel next to tuntap')}
-          ${step(3, 'Turn on “Always-on VPN”', 'tuntap then starts with the phone.')}
+          ${step(2, 'Tap the wheel next to CX TUNTAP')}
+          ${step(3, 'Turn on “Always-on VPN”', 'CX TUNTAP then starts with the phone.')}
           ${step(4, 'Turn on “Block connections without VPN”')}
         </ol>
         <button class="btn primary wide" data-act="vpnSettings" data-fk="kill-open">Open the VPN settings</button>
@@ -1141,8 +1141,8 @@
       if (phone()) {
         // Nobody can open config.json on a phone, and only the app writes it.
         return w.badconfig
-          ? `<div class="whole"><h3>What to do</h3><p>tuntap cannot read its settings, and stays off. Clear the storage of the app in the settings of Android: it then starts as new, with empty lists.</p></div>`
-          : `<div class="whole"><h3>Why this happens</h3><p>The part of tuntap that the traffic ends in does not run. The app starts it again by itself, and this page follows.</p><p>While tuntap is on, the traffic waits, and does not go around it.</p></div>`;
+          ? `<div class="whole"><h3>What to do</h3><p>CX TUNTAP cannot read its settings, and stays off. Clear the storage of the app in the settings of Android: it then starts as new, with empty lists.</p></div>`
+          : `<div class="whole"><h3>Why this happens</h3><p>The part of CX TUNTAP that the traffic ends in does not run. The app starts it again by itself, and this page follows.</p><p>While CX TUNTAP is on, the traffic waits, and does not go around it.</p></div>`;
       }
       if (w.badconfig) {
         return `<div class="whole"><h3>What to do</h3>
@@ -1156,23 +1156,23 @@
           <p>The service was stopped, or it is not installed on this ${linux() ? 'machine' : 'Mac'}. Nothing can change until it runs again.</p>
           <p>Start the service does what this does from a terminal with the rights of root:</p>${cli('sudo tuntap service start')}
           <p>${cli('sudo tuntap install')} installs it, when it is not installed.</p>
-          <p>tuntap checks every second, and shows the adapter as soon as the service answers.</p></div>`;
+          <p>CX TUNTAP checks every second, and shows the adapter as soon as the service answers.</p></div>`;
         }
         return `<div class="whole"><h3>Why this happens</h3>
           <p>The service was stopped, or it did not start with Windows. Nothing can change until it runs again.</p>
           <p>Start the service does what this does from a command prompt that runs as administrator:</p>${cli('net start tuntap')}
-          <p>tuntap checks every second, and shows the adapter as soon as the service answers.</p></div>`;
+          <p>CX TUNTAP checks every second, and shows the adapter as soon as the service answers.</p></div>`;
       }
       if (w.fail.code === 403 && linux()) {
         return `<div class="whole"><h3>Why this happens</h3>
-          <p>The service answers only root, and this window runs as you. When it opens, the desktop asks for the password of an administrator: with it, a small part of tuntap runs as root and passes on what the window asks, until the window is closed.</p>
+          <p>The service answers only root, and this window runs as you. When it opens, the desktop asks for the password of an administrator: with it, a small part of CX TUNTAP runs as root and passes on what the window asks, until the window is closed.</p>
           <p>Give the password asks again. The adapter and the programs go on without this window.</p></div>`;
       }
       if (w.fail.code === 403) {
         const who =
           app.ui.platform === 'mac'
-            ? 'The service answers only programs that have the rights of root. tuntap has them when it is started with sudo, from a terminal.'
-            : 'The service answers only programs that run as administrator. tuntap runs as administrator: Windows asks for it when the program starts.';
+            ? 'The service answers only programs that have the rights of root. CX TUNTAP has them when it is started with sudo, from a terminal.'
+            : 'The service answers only programs that run as administrator. CX TUNTAP runs as administrator: Windows asks for it when the program starts.';
         return `<div class="whole"><h3>Why this happens</h3>
           <p>${who} So this is not expected to happen.</p>
           <p>Choose Try again. If it stays, the log of the service says why: tuntap.log, in the state folder.</p></div>`;
@@ -1246,8 +1246,8 @@
         case 'confirm':
           return dialogConfirm(sh.id);
         case 'about':
-          if (phone()) return dialogWrap(`<h2 id="sh-${uid}">tuntap ${esc(app.w.version)}</h2><p>tuntap captures the traffic of this phone. The lists and a CX program say what passes. Nothing is sent to another machine for it.</p><p>It goes on when this screen is closed. The notification says so, and turns it off.</p><div class="sh-btns"><button class="btn primary" data-act="close" data-fk="dlg-ok">Close</button></div>`);
-          return dialogWrap(`<h2 id="sh-${uid}">tuntap ${esc(app.w.version)}</h2><p>The window of tuntap. It shows the adapter and the capture that the tuntap service runs, and changes them as the CLI does.</p><p>The service and the adapter keep running when this window closes.</p><div class="sh-btns"><button class="btn primary" data-act="close" data-fk="dlg-ok">Close</button></div>`);
+          if (phone()) return dialogWrap(`<h2 id="sh-${uid}">CX TUNTAP ${esc(app.w.version)}</h2><p>CX TUNTAP captures the traffic of this phone. The lists and a CX program say what passes. Nothing is sent to another machine for it.</p><p>It goes on when this screen is closed. The notification says so, and turns it off.</p><div class="sh-btns"><button class="btn primary" data-act="close" data-fk="dlg-ok">Close</button></div>`);
+          return dialogWrap(`<h2 id="sh-${uid}">CX TUNTAP ${esc(app.w.version)}</h2><p>The window of CX TUNTAP. It shows the adapter and the capture that the CX TUNTAP service runs, and changes them as the CLI does.</p><p>The service and the adapter keep running when this window closes.</p><div class="sh-btns"><button class="btn primary" data-act="close" data-fk="dlg-ok">Close</button></div>`);
         default:
           return '';
       }
@@ -1330,11 +1330,11 @@
 
     function sheetPhone() {
       const s = st();
-      return sheetWrap(`${sheetHead('This phone', 'What tuntap has on it.')}
+      return sheetWrap(`${sheetHead('This phone', 'What CX TUNTAP has on it.')}
         <div class="sh-body"><dl class="facts">
           <dt>Address</dt><dd class="sign">${esc(both(s) || '—')}</dd>
-          <dt>Captured</dt><dd>${s.state === 'up' ? 'All traffic, but that of tuntap itself' : 'Nothing: tuntap is off'}</dd>
-          <dt>Kill switch</dt><dd class="with-btn"><span>${s.kill_switch ? 'on' : s.state === 'up' ? 'off' : 'known while tuntap is on'}</span><button class="btn small" data-act="killPage">Show the way</button></dd>
+          <dt>Captured</dt><dd>${s.state === 'up' ? 'All traffic, but that of CX TUNTAP itself' : 'Nothing: CX TUNTAP is off'}</dd>
+          <dt>Kill switch</dt><dd class="with-btn"><span>${s.kill_switch ? 'on' : s.state === 'up' ? 'off' : 'known while CX TUNTAP is on'}</span><button class="btn small" data-act="killPage">Show the way</button></dd>
           <dt>Version</dt><dd>${esc(s.version)}</dd>
         </dl></div>
         <div class="sh-foot"><div class="sh-btns"><button class="btn primary" data-act="close" data-fk="dlg-ok">Done</button></div></div>`);
@@ -1374,14 +1374,14 @@
       decide: 'decide of the connections the lists do not name',
       forward: 'forward a connection to another place',
       process: 'be the end of a connection',
-      ports: 'open ports at the address of tuntap',
+      ports: 'open ports at the address of CX TUNTAP',
     };
     function cxStanding(i) {
       const notes = [];
       const control = i.control || [], events = i.events || [];
       if (i.decides) notes.push('Decides of the connections the lists do not name');
-      if ((i.ports || []).length) notes.push(`Has open ports at the address of tuntap: ${i.ports.join(', ')}`);
-      if (control.length) notes.push(`May ask tuntap to ${control.map((w) => controlSays[w] || w).join(', ')}`);
+      if ((i.ports || []).length) notes.push(`Has open ports at the address of CX TUNTAP: ${i.ports.join(', ')}`);
+      if (control.length) notes.push(`May ask CX TUNTAP to ${control.map((w) => controlSays[w] || w).join(', ')}`);
       if (events.length) notes.push(`Is told these events: ${events.join(', ')}`);
       return notes;
     }
@@ -1398,7 +1398,7 @@
         i.run ? 'Run once, not saved' : restart,
         `At most ${memText(i.memory).replace(/(\d)([MG])/, '$1 $2')}`,
         i.enable.length ? `May use the ${i.enable.join(' and ')} ${i.enable.length > 1 ? 'libraries' : 'library'}` : 'No system library',
-        i.autostart ? (phone() ? 'Starts with tuntap' : 'Starts with the service') : 'Started by hand',
+        i.autostart ? (phone() ? 'Starts with CX TUNTAP' : 'Starts with the service') : 'Started by hand',
         ...cxStanding(i),
       ];
       const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -1518,7 +1518,7 @@
               item('Kill switch…', 'killPage', '', '', { off: !ok }),
               item('Copy my address', 'copy', s ? both(s) : '', 'your address', { off: !ok }),
               sep,
-              item('About tuntap', 'sheet', 'about'),
+              item('About CX TUNTAP', 'sheet', 'about'),
             ];
           }
           return [
@@ -1531,8 +1531,8 @@
             ...(linux() ? [] : [item('Keep open as a window', 'pin', '', '', { check: app.ui.pinned })]),
             item('Start at sign-in', 'signIn', '', '', { check: app.ui.signIn }),
             sep,
-            item('About tuntap', 'sheet', 'about'),
-            item('Quit tuntap', 'quit', '', '', { small: 'The service and the adapter keep running', key: `${mod()} Q` }),
+            item('About CX TUNTAP', 'sheet', 'about'),
+            item('Quit CX TUNTAP', 'quit', '', '', { small: 'The service and the adapter keep running', key: `${mod()} Q` }),
           ];
         }
         case 'rule': {
@@ -1623,7 +1623,7 @@
         : '';
       return `<div class="pal${app.ui.fresh.pal ? ' enter' : ''}" role="dialog" aria-label="Commands">${out}
         <div class="pal-list" role="listbox" aria-label="Commands of the CLI">
-          <p class="pal-h">${list.length ? 'The commands of tuntap. Tab fills one in, Enter runs it.' : 'No command starts so. Enter runs it anyway and shows the answer.'}</p>
+          <p class="pal-h">${list.length ? 'The commands of CX TUNTAP. Tab fills one in, Enter runs it.' : 'No command starts so. Enter runs it anyway and shows the answer.'}</p>
           ${list
             .map(
               ([name, args, text], i) =>
@@ -1833,7 +1833,7 @@
           doing(ask('setSignIn', { on }).then((r) => {
             if (r && !r.error) {
               app.ui.signIn = on;
-              toast(on ? 'tuntap opens in the tray at sign-in.' : 'tuntap no longer opens at sign-in.');
+              toast(on ? 'CX TUNTAP opens in the tray at sign-in.' : 'CX TUNTAP no longer opens at sign-in.');
               live.refresh();
             }
           }));

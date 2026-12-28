@@ -59,8 +59,8 @@ func signInFile() (string, error) {
 func signInText(program string) string {
 	return `[Desktop Entry]
 Type=Application
-Name=tuntap
-Comment=Start tuntap in the tray
+Name=CX TUNTAP
+Comment=Start CX TUNTAP in the tray
 Exec=` + desktopWord(program) + ` hidden
 TryExec=` + program + `
 Icon=` + DesktopID + `

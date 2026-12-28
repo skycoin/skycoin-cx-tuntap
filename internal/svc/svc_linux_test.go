@@ -121,6 +121,9 @@ func TestTheUnitsAreWhatSystemdReads(t *testing.T) {
 			t.Errorf("the unit of the lock has no %q", want)
 		}
 	}
+	if strings.Contains(lockText, "NoNewPrivileges=") {
+		t.Error("the unit of the lock has NoNewPrivileges, with which SELinux lets nft not start")
+	}
 	tool, err := exec.LookPath("systemd-analyze")
 	if err != nil {
 		t.Skip("there is no systemd-analyze here to read the units with")

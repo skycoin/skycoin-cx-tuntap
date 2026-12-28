@@ -90,6 +90,8 @@ func TestWhatIsPermittedIsAskedAtBothPlaces(t *testing.T) {
 						t.Errorf("stay %v: %q stands where a packet is forwarded and is no block of everything", stay, name)
 					}
 					continue
+				case "discard":
+					continue // TestWhatIsThrownAwayIsNotAnswered
 				}
 				// Where the packets go by, each rule has its twin at
 				// the connection, with the same conditions but for the
@@ -448,7 +450,7 @@ func TestTheRulesAreThereAtTheStartOfWindows(t *testing.T) {
 		// The blocks come first among the twins too, at both places.
 		seen := map[string]bool{}
 		for _, r := range boot {
-			if !seen[key(r)] {
+			if !seen[key(r)] && placeOf(r.Layer) != "discard" {
 				if r.Action != wf.ActionBlock {
 					t.Errorf("tunnel %d: the first rule for the start of Windows at %s is %q; want the block", tunnel, key(r), r.Name)
 				}
@@ -482,6 +484,63 @@ func TestTheRulesAreThereAtTheStartOfWindows(t *testing.T) {
 			t.Errorf("stay %v: the sublayer stays %v and the provider %v; want %v for both", stay, sl.Persistent, p.Persistent, stay)
 		}
 		f.mu.Unlock()
+	}
+}
+
+// TestWhatIsThrownAwayIsNotAnswered: Windows answers a packet of TCP that a
+// block threw away with a reset, unless a rule at that place silences it.
+// The firewall of Windows has one while its service runs, which is later
+// than the lock at a start of Windows, and never when somebody turned it
+// off. A set has its own, for both families, with a twin for the start of
+// Windows with the kill switch on. Loopback is left alone, and so is the
+// tunnel.
+func TestWhatIsThrownAwayIsNotAnswered(t *testing.T) {
+	for _, tunnel := range []uint64{0, 7} {
+		for _, stay := range []bool{false, true} {
+			rules, err := makeRules(Options{Tunnel: tunnel, Stay: stay})
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := map[string]int{}
+			for _, r := range rules {
+				if placeOf(r.Layer) != "discard" {
+					if r.Action == wf.ActionCalloutTerminating || r.Callout != (wf.CalloutID{}) {
+						t.Errorf("tunnel %d, stay %v: %q silences at %v", tunnel, stay, r.Name, r.Layer)
+					}
+					continue
+				}
+				found[fmt.Sprintf("%v at the start %v", r.Layer, r.BootTime)]++
+				want := silentDropV4
+				if r.Layer == wf.LayerInboundTransportV6Discard {
+					want = silentDropV6
+				}
+				if r.Action != wf.ActionCalloutTerminating || r.Callout != want || r.PermitIfMissing {
+					t.Errorf("tunnel %d, stay %v: %q is action %#x by %v; want the silent drop of its family",
+						tunnel, stay, r.Name, r.Action, r.Callout)
+				}
+				conditions := []*wf.Match{{Field: wf.FieldFlags, Op: wf.MatchTypeFlagsNoneSet,
+					Value: wf.ConditionFlagIsLoopback}}
+				if tunnel != 0 && !r.BootTime {
+					conditions = append(conditions, &wf.Match{Field: wf.FieldIPLocalInterface,
+						Op: wf.MatchTypeNotEqual, Value: tunnel})
+				}
+				if !sameConditions(r.Conditions, conditions) {
+					t.Errorf("tunnel %d, stay %v: %q (at the start %v) has the conditions %v; want %v",
+						tunnel, stay, r.Name, r.BootTime, r.Conditions, conditions)
+				}
+			}
+			want := 2
+			if stay {
+				want = 4
+			}
+			if len(found) != want {
+				t.Errorf("tunnel %d, stay %v: what silences is %v; want %d, one of each", tunnel, stay, found, want)
+			}
+		}
+	}
+	if s := silentDropV4.String() + " " + silentDropV6.String(); s !=
+		"CALLOUT_WFP_TRANSPORT_LAYER_V4_SILENT_DROP CALLOUT_WFP_TRANSPORT_LAYER_V6_SILENT_DROP" {
+		t.Errorf("the parts of Windows that silence are %s", s)
 	}
 }
 

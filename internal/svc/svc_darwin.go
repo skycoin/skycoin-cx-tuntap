@@ -499,9 +499,10 @@ func uninstall() (err error) {
 	// And the anchor of the lock goes out of pf with them (package lock).
 	step("the network lock could not be taken out of pf", uninstallLock())
 	step("the DNS servers of the adapter could not be taken off", takeDNSAway())
-	// The account of the CX processes goes, after its processes, and the
-	// group of the service.
+	// The account of the CX processes goes, after its processes and its
+	// folders, and the group of the service.
 	step("the CX processes that a service before left could not be ended", endCXLeft())
+	step("the folders of the CX instances could not be given back to root", takeCXFoldersBack())
 	step("the account of the CX processes could not be taken away", deleteTheAccount())
 	step("the group of the service could not be taken away", deleteTheGroup())
 	// With the service gone the adapter is gone too: a utun ends with the

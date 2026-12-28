@@ -319,7 +319,7 @@ func (e *Engine) openPort(q forward.Question) forward.Answer {
 	entry, found := e.ports[key]
 	e.portsMu.Unlock()
 	if !found {
-		return forward.Answer{Action: forward.ActionBlock}
+		return e.closedPort(q)
 	}
 	flt := e.filter()
 	if flt != nil {
@@ -336,7 +336,7 @@ func (e *Engine) openPort(q forward.Question) forward.Answer {
 			e.limitedAskLog("ports", "could not verify open port "+protoName+" "+
 				strconv.Itoa(int(q.DstPort))+": "+err.Error())
 		}
-		return forward.Answer{Action: forward.ActionBlock}
+		return e.closedPort(q)
 	}
 	instName, pid, ownPort := entry.instance, entry.procID, entry.ownPort
 	own := ownerKey{instance: instName, procID: pid, proto: protoName, port: ownPort}
@@ -366,6 +366,17 @@ func (e *Engine) openPort(q forward.Question) forward.Answer {
 		}
 	}
 	return ans
+}
+
+// closedPort refuses what comes to a port that nobody has open. It has no entry
+// in the table, unless it came to the port before, when it was open: datagrams
+// of one source are one connection, and its entry would go on saying "allow"
+// (R-Fixing-34).
+func (e *Engine) closedPort(q forward.Question) forward.Answer {
+	if flt := e.filter(); flt != nil {
+		flt.Refused(connKeyOf(q))
+	}
+	return forward.Answer{Action: forward.ActionBlock}
 }
 
 // parseForwardArgs parses "<address> <port>" of a forward answer.

@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -295,7 +294,7 @@ func TestTheKillSwitchHoldsAsRoot(t *testing.T) {
 	if got, err := roottest.AskTCP(roottest.Far, roottest.Plain); err != nil || got != roottest.CardAddress {
 		t.Fatalf("under capture with the kill switch: from %v, %v", got, err)
 	}
-	if _, err := os.Stat(filepath.Join(state.DefaultDir(), "lock.nft")); err != nil {
+	if _, err := os.Stat(lock.BootFile()); err != nil {
 		t.Errorf("the rules for the start of the machine: %v", err)
 	}
 	// The server stops: the adapter goes, and the lock stays.

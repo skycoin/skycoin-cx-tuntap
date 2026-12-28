@@ -3,8 +3,9 @@
 skycoin-cx-tuntap is tuntap for
 [CX](https://github.com/skycoin/skycoin-cx): an adapter whose traffic
 CX programs decide about. The project and its repository have this
-name. Its program is named `tuntap`, and so are its command, its
-service and its adapter; the documents say "tuntap" for the program.
+name. On a screen the app is called **CX TUNTAP**. Its
+program is named `tuntap`, and so are its command, its service and its
+adapter; the documents say "tuntap" for the program.
 
 tuntap captures the traffic of a machine: what its programs send comes
 into an adapter (TUN), and it ends in the program behind the adapter,
@@ -21,12 +22,13 @@ in the tray (on Linux the window is a second file next to it). It is written in 
 the repository as a ZIP file and install Go 1.27.5. Nothing else is
 needed, and from then on no internet connection.
 
-> **State: before the first release (version 0.0.0).** Windows 10 and
+> **State: before the first release, which is 0.1.0.** Windows 10 and
 > macOS on Apple Silicon work today: the adapter, the service, every
 > command and the window. So does Linux, on Ubuntu 26.04. Android works
 > too, as an app.
-> There is no installer and no signed download yet: you build the
-> program and install it with one command.
+> There is no download yet: you build the program and install it with
+> one command. The installers of the release are made by GitHub Actions
+> ([`docs/BUILD.md`](docs/BUILD.md#making-a-release)).
 
 - [What it does](#what-it-does)
 - [Three ways to use it](#three-ways-to-use-it)
@@ -136,7 +138,7 @@ commands of the terminal are described, with what to do in each, in
 | System | State |
 |--------|-------|
 | Windows 10, 64-bit | Works. Everything in this file was run there. |
-| Windows 11, 64-bit | Not run with the program as it is now, and no run was made with Memory Integrity on. Both come before the release (M10). |
+| Windows 11, 64-bit | Works, also with Memory Integrity on. Run on Windows 11 Pro 23H2 on 28 and 29 December 2026: the setup program, the adapter, the lists, a CX program, the window, the capture, the kill switch, and a restart of Windows with both on. |
 | Windows on ARM64, and 32-bit Windows | The program is built for them and was not run. The 32-bit build has the commands only: no window and no CX. |
 | macOS on Apple Silicon and on Intel | Works on Apple Silicon since M7: the `utun` adapter, a service of launchd, routes and DNS, a network lock with pf, and CX under an account of low rights. Its tests pass on a Mac, and the build without the network is proven for both processors. The tests that need root pass there, and the "done when" lists were run by hand as root on a Mac with Apple Silicon on 22 and 23 December 2026: see [`docs/steps.txt`](docs/steps.txt), M7. The tests of the Intel build pass there under Rosetta; it was not tried on a Mac with an Intel processor. |
 | Android 10 or newer, on ARM64 | Works since M8. The app is built from this repository ([`docs/BUILD.md`](docs/BUILD.md)) and was run on a phone with Android 16 and on an emulator with Android 17: the capture of the traffic, the lists, the screens, and a CX program that decides. It was not run on Android 10. |
@@ -470,20 +472,18 @@ for a decision; none is on the list of work below.
 
 This is work that is planned, most of it for the release (M10).
 
-- **An installer.** Today the folder is copied by hand and `tuntap
-  install` does the rest.
-- **Signed programs.** `tuntap.exe` and `cx.exe` are not signed yet;
-  `wintun.dll` is the official one, signed by WireGuard LLC.
+- **Signed programs.** `tuntap.exe`, `cx.exe` and the setup program are
+  not signed, and 0.1.0 comes out so; `wintun.dll` is the official one,
+  signed by WireGuard LLC.
 - **An upgrade test:** install the build before, upgrade, and the state
   is kept. A `config.json` of every older version is read today.
 - **Pictures of the window as it is now** (each tab, the forms, the
   menus), taken on a machine with a desktop. The one form that did not
   change is in this file.
-- **Runs that were not made:** Windows 11 with Memory Integrity on,
-  ARM64, and the internet over IPv6.
+- **Runs that were not made:** ARM64, and the internet over IPv6.
 - **A user guide, an admin guide, `SECURITY.md`,** and one file with all
   licence notices.
-- **The licence, a version number and a tagged release.**
+- **The first tagged release,** with a setup program and a ZIP.
 
 ## Roadmap
 
@@ -564,9 +564,14 @@ operating-system code only in the platform packages.
 
 ## Licence
 
-The licence of the project is not decided yet (playbook, section 10).
-Code of others is taken over only under MIT or BSD-3, which allow it
-whatever that licence will be, and with its notices. Three packages in
+tuntap is licensed under the [GNU Affero General Public License v3.0](LICENSE)
+(AGPL-3.0-only). A commercial licence is also available, for uses that
+cannot comply with the AGPL: see
+[`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md).
+
+Code and programs from others keep their own licences.
+Code of others is taken over only under MIT or BSD-3, and with its
+notices. Three packages in
 `internal/` are such code: the library of the adapter and the addresses
 and routes of Windows (WireGuard LLC, MIT), and the named pipe (the Go
 authors and Microsoft, BSD-3). None of it has the WireGuard protocol in

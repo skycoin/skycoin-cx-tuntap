@@ -38,6 +38,10 @@ func key(r *wf.Rule) string {
 		family, way = "IPv6", "inbound"
 	case wf.LayerIPForwardV6:
 		family, way = "IPv6", "forwarded"
+	case wf.LayerInboundTransportV4Discard:
+		way = "inbound"
+	case wf.LayerInboundTransportV6Discard:
+		family, way = "IPv6", "inbound"
 	}
 	return family + " " + way + " at " + placeOf(r.Layer)
 }
@@ -50,6 +54,8 @@ func placeOf(layer wf.LayerID) string {
 		return "connect"
 	case wf.LayerIPForwardV4, wf.LayerIPForwardV6:
 		return "forwarding"
+	case wf.LayerInboundTransportV4Discard, wf.LayerInboundTransportV6Discard:
+		return "discard"
 	}
 	return "packets"
 }
@@ -77,6 +83,9 @@ func TestTheRulesAreMadeBlockFirst(t *testing.T) {
 			seen[k]++
 			if r.ID.IsZero() {
 				t.Errorf("rule %d (%s) has no identifier", i, r.Name)
+			}
+			if placeOf(r.Layer) == "discard" {
+				continue // TestWhatIsThrownAwayIsNotAnswered
 			}
 			// The first of a family and way is the block of everything,
 			// and all that come after it permit.
@@ -115,7 +124,7 @@ func TestTheFirstRuleOfEachWayBlocksEverything(t *testing.T) {
 	}
 	first := make(map[string]*wf.Rule)
 	for _, r := range rules {
-		if _, there := first[key(r)]; !there {
+		if _, there := first[key(r)]; !there && placeOf(r.Layer) != "discard" {
 			first[key(r)] = r
 		}
 	}
@@ -1161,22 +1170,25 @@ func (f *fakeFirewall) neverOpen(t *testing.T, what string) {
 }
 
 // The rules of a set, with a tunnel: where the connection is made (4
-// blocks and 29 permits), where the packets go by (the same), and where a
-// packet is forwarded (2 blocks and no permit). With the kill switch on
+// blocks and 29 permits), where the packets go by (the same), where a
+// packet is forwarded (2 blocks and no permit), and where one is thrown
+// away (2 that silence). With the kill switch on
 // come the twins for the start of Windows (S6-14): the blocks where the
-// packets go by (4) and where one is forwarded (2), and the permits that
+// packets go by (4) and where one is forwarded (2), the two that silence,
+// and the permits that
 // need no tunnel where the packets go by (15: loopback, DHCP, DHCPv6 and
 // the neighbour discovery of IPv6).
 const (
 	connects = 33
 	packets  = 33
 	forwards = 2
-	twins    = 21
+	silences = 2
+	twins    = 23
 )
 
 // size is how many rules a set has.
 func size(stay, tunnel bool) int {
-	n := connects + packets + forwards
+	n := connects + packets + forwards + silences
 	if !tunnel {
 		n -= 8 // the tunnel: 4 where the connection is made, 4 where the packets go by
 	}
