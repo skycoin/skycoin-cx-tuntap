@@ -369,7 +369,11 @@ func namesOfCX(list []api.CXStatus) []string {
 }
 
 // runServer runs the engine as the server does, and returns how to stop
-// it and get its answer.
+// it and get its answer. The API answers when it returns: before that the
+// server has not given the CX manager the instances of config.json, and
+// one that a test adds is lost when it does. A test that fails before it
+// stops the server has it stopped at its end: what is left of an engine is
+// waited for then, and that would never end.
 func runServer(t testing.TB, te *testEngine) (stop func() error) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -378,7 +382,26 @@ func runServer(t testing.TB, te *testEngine) (stop func() error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- te.e.Run(ctx, ln) }()
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		done <- te.e.Run(ctx, ln)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-ended:
+		case <-time.After(30 * time.Second):
+			t.Error("Run did not return at the end of the test")
+		}
+	})
+	client := http.Client{Timeout: 30 * time.Second,
+		Transport: &http.Transport{DisableKeepAlives: true}}
+	answer, err := client.Get("http://" + ln.Addr().String() + "/")
+	if err != nil {
+		t.Fatalf("the API of the server does not answer: %v", err)
+	}
+	_ = answer.Body.Close()
 	return func() error {
 		t.Helper()
 		cancel()

@@ -1,0 +1,24 @@
+CX TUNTAP takes in the connections of all apps on the phone and decides which of them go on to the internet. You see each connection, the app that made it, and who decided about it.
+
+Two lists decide first. A rule on the deny list drops a connection, and a rule on the allow list lets it pass. A rule names an address or a network, and a protocol and a port if you want. The deny list always wins.
+
+A program decides about the rest. It is written in CX, the programming language of Skycoin, and it is asked once about each new connection that neither list names. These programs come with the app:
+
+* decide: lets pings, names (port 53), web pages (80 and 443) and the push messages of Google (5228) pass, and blocks everything else. It is chosen at the first start.
+* forward: sends the connections to an address that you give.
+* events: writes down what happens.
+* hello: prints one line, to see that CX runs.
+
+So an app that uses another port gets no connection until you allow it. The list of the connections shows which one it was, and you can make a rule from there.
+
+What to know before you install it:
+
+* It is not a VPN service. Nothing is sent through another server, and your address on the internet stays the same. Android calls the app a VPN because it uses the part of Android that is made for one. Another VPN app cannot run at the same time.
+* It has no account, no ads and no trackers, and it sends nothing about you to anyone. What it shows of your connections stays on the phone.
+* It does not look into the connections. It sees where they go, not what is in them.
+* "Always-on VPN" and "Block connections without VPN" of Android keep everything in while the app is off. The app shows where to turn them on.
+* You cannot add CX programs of your own yet.
+
+It needs Android 10 or newer and a 64-bit ARM processor.
+
+CX TUNTAP runs on Windows, macOS and Linux too. The source code is at https://github.com/skycoin/skycoin-cx-tuntap

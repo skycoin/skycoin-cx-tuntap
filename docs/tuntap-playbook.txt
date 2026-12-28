@@ -134,10 +134,13 @@ Code rules
                         service, and the window (Wails v3, Windows)
     mobile/             what the Go program needs on Android (M8)
     android/            the Android app, in Java (M8)
+      fdroid/           the recipe with which F-Droid builds it (M10)
+    fastlane/           the texts and pictures that F-Droid shows (M10)
     tools/
       build/            build script, written in Go
       check/            check script, written in Go
       package/          the archives and the installers of a release (M10)
+      fdroid/           runs the recipe as F-Droid does, in its image (M10)
     packaging/          the texts of the installers, and the scripts that
                         try them (M10)
     third_party/
@@ -193,6 +196,10 @@ Notes:
 
 Checks that are not part of the offline build:
 
+  go run ./tools/fdroid
+      Builds the Android app as F-Droid does, in the image of its build
+      server. It needs Docker and the internet, and downloads much
+      (rule B4 is for the builds). Run it before a release.
   go test -race ./...
       The race detector needs cgo, and a C compiler except on macOS.
       Run it as a test only. The shipped programs stay cgo-free.
@@ -1320,6 +1327,11 @@ Work:
   - The app is called CX TUNTAP wherever a person reads its name (the
     owner, 2026-12-29). What is typed, or what a system knows the
     program by, stays "tuntap".
+  - F-Droid, its main repository (the owner, 2026-12-29). It builds the
+    app from the source and gives out our APK, with our signature, when
+    the two are the same. So the APK has the same bytes from every
+    build, a release is built with JDK 25, and the version stands in
+    internal/version alone. BUILD.md, "F-Droid".
   - Upgrade test: install the previous build, upgrade, and the state
     is kept.
   - Documents: user guide, admin guide, SECURITY.md, and one file

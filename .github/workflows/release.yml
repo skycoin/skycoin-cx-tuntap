@@ -86,6 +86,8 @@ jobs:
   # The APK. It has the key of the release, from the secrets of the repository, and
   # is refused with another one: Android updates an app only with the key it came
   # with. A trial without the secrets has a key for tests, and says so in its name.
+  # It is built and signed in two steps, as docs/BUILD.md has them: F-Droid builds
+  # the first again, and gives out the second when the two fit ("F-Droid").
   android:
     name: Package android
     runs-on: ubuntu-latest
@@ -111,7 +113,8 @@ jobs:
           key=$RUNNER_TEMP/release.keystore
           trap 'rm -f "$key"' EXIT
           (umask 077; printf %s "$KEYSTORE" | base64 -d > "$key")
-          build -key "$key"
+          build -unsigned
+          build -sign out/android_arm64/tuntap-unsigned.apk -key "$key"
           "$JAVA_HOME_25_X64/bin/java" -jar "$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar" \
             verify --print-certs out/android_arm64/tuntap.apk | tee certificate.txt
           grep -q "SHA-256 digest: $CERTIFICATE" certificate.txt
@@ -208,6 +211,6 @@ jobs:
           ls -l
           [ "$(ls | wc -l)" -eq 17 ]
           sha256sum -- * > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "tuntap $version" --notes-file ../notes.md -- *
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "CX TUNTAP $version" --notes-file ../notes.md -- *
         env:
           GH_TOKEN: ${{ github.token }}

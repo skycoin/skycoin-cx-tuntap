@@ -5,7 +5,7 @@
 //	go run ./tools/build -os android -sdk <folder> -jdk <folder>
 //	go run ./tools/build -resources
 //
-// The second makes the APK of Android (android.go). Without flags it builds for the machine it runs on. The build
+// The second makes the APK of Android (android.go), or signs one. Without flags it builds for the machine it runs on. The build
 //
 //   - stops with a clear error if the installed Go is not the version
 //     that go.mod fixes (rule B1);
@@ -115,6 +115,10 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	out := filepath.Join(root, "out", t.osName+"_"+t.arch)
+	if sdk.sign != "" {
+		return sdk.signOnly(root, out)
+	}
 	goBin, err := gobuild.Go()
 	if err != nil {
 		return err
@@ -133,10 +137,14 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := checkManifest(root, entries); err != nil {
+	check := checkManifest
+	if t.osName == "android" {
+		check = sdk.checkFiles
+	}
+	if err := check(root, entries); err != nil {
 		return fmt.Errorf("%s does not match the files in %s/:\n%w", manifestPath, thirdPartyDir, err)
 	}
-	fmt.Printf("%s: %d files match\n", manifestPath, len(entries))
+	fmt.Printf("%s: the files match\n", manifestPath)
 	if t.window && t.osName == "windows" {
 		// The resources (the manifest, the icon) are of the program of
 		// windows.
@@ -146,7 +154,6 @@ func run(args []string) error {
 		fmt.Println("the resource files of tuntap are as tools/build makes them")
 	}
 
-	out := filepath.Join(root, "out", t.osName+"_"+t.arch)
 	fmt.Println("building", t.osName+"/"+t.arch)
 	if t.osName == "android" {
 		return buildAPK(goBin, root, out, sdk, entries)
@@ -193,6 +200,9 @@ func parseArgs(args []string) (target, androidSDK, error) {
 	}
 	if flags.NArg() > 0 {
 		return target{}, *sdk, fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	if err := sdk.valid(*osName); err != nil {
+		return target{}, *sdk, err
 	}
 	if *osName == "android" && (*arch == "" || *arch == "arm64") {
 		return target{osName: "android", arch: "arm64"}, *sdk, nil
@@ -393,6 +403,13 @@ func copyExamples(root, where, out string) error {
 // the name, with the rights, and checks the copy against its SHA-256 in
 // MANIFEST.txt.
 func copyManifestFile(root, out, rel, name string, mode fs.FileMode, entries []manifestEntry) error {
+	return copyChecked(filepath.Join(root, filepath.FromSlash(rel)), filepath.Join(out, name), rel, mode, entries)
+}
+
+// copyChecked copies the file src to dst with the rights, and checks the copy
+// against the SHA-256 that MANIFEST.txt has for the file rel. src may lie outside
+// the repository.
+func copyChecked(src, dst, rel string, mode fs.FileMode, entries []manifestEntry) error {
 	var want string
 	for _, entry := range entries {
 		if entry.Path == rel {
@@ -403,12 +420,10 @@ func copyManifestFile(root, out, rel, name string, mode fs.FileMode, entries []m
 	if want == "" {
 		return fmt.Errorf("%s is not in MANIFEST.txt", rel)
 	}
-	src := filepath.Join(root, filepath.FromSlash(rel))
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return err
 	}
-	dst := filepath.Join(out, name)
 	if err := os.WriteFile(dst, data, mode); err != nil {
 		return err
 	}
@@ -417,7 +432,7 @@ func copyManifestFile(root, out, rel, name string, mode fs.FileMode, entries []m
 		return err
 	}
 	if sum != want {
-		return fmt.Errorf("%s: its SHA-256 is %s, MANIFEST.txt says %s", relPath(root, dst), sum, want)
+		return fmt.Errorf("%s: its SHA-256 is %s, MANIFEST.txt says %s for %s", src, sum, want, rel)
 	}
 	return nil
 }
