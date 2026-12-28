@@ -41,11 +41,12 @@ func places(t *testing.T) (units, link, program string) {
 			t.Fatal(err)
 		}
 	}
-	oldU, oldL, oldP, oldR, oldN := unitFolder, programLink, programFolder, systemdRuns, networkManager
+	oldU, oldL, oldP, oldR, oldN, oldS := unitFolder, programLink, programFolder, systemdRuns, networkManager, sharedFiles
 	unitFolder, programLink, programFolder, systemdRuns = units, link, program, runs
 	networkManager = filepath.Join(root, "NetworkManager") // not there
+	sharedFiles = filepath.Join(root, "share")
 	t.Cleanup(func() {
-		unitFolder, programLink, programFolder, systemdRuns, networkManager = oldU, oldL, oldP, oldR, oldN
+		unitFolder, programLink, programFolder, systemdRuns, networkManager, sharedFiles = oldU, oldL, oldP, oldR, oldN, oldS
 	})
 	return units, link, program
 }
@@ -177,6 +178,9 @@ func TestInstallAndUninstall(t *testing.T) {
 	}
 	lockTool = func() (string, error) { return "/usr/sbin/nft", nil }
 
+	if err := os.WriteFile(filepath.Join(program, WindowProgram), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	want := []string{"daemon-reload", "enable tuntap.service tuntap-lock.service", "restart tuntap.service"}
 	for _, when := range []string{"the first time", "again"} {
 		*asked, *did, *secured = nil, nil, nil
@@ -189,6 +193,9 @@ func TestInstallAndUninstall(t *testing.T) {
 		if to, err := os.Readlink(link); err != nil || to != exe {
 			t.Errorf("install %s: the link in the PATH is to %q, %v; want %s", when, to, err, exe)
 		}
+	}
+	if !isFile(launcherFile()) || !isFile(iconFile()) {
+		t.Error("tuntap is not among the programs of the desktop")
 	}
 	if unit, err := os.ReadFile(filepath.Join(units, serviceUnit)); err != nil || string(unit) != serviceUnitText(exe) {
 		t.Errorf("the unit of the service: %v\n%s", err, unit)
@@ -225,6 +232,9 @@ func TestInstallAndUninstall(t *testing.T) {
 	}
 	if _, err := os.Lstat(link); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the link is still there: %v", err)
+	}
+	if isFile(launcherFile()) || isFile(iconFile()) {
+		t.Error("tuntap is still among the programs of the desktop")
 	}
 
 	// Again: it is not installed, and no error; and what fails does not keep

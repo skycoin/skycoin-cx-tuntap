@@ -279,8 +279,12 @@ func gone(tun.Device) error {
 }
 
 // TunnelID is the index of the adapter of dev, as the network lock names it.
-// 0 when it cannot be read.
+// 0 when it cannot be read, and when dev is no adapter of the kernel: one of a test
+// can have the name of one that is there.
 func TunnelID(dev tun.Device) uint64 {
+	if _, ok := dev.(*tun.NativeTun); !ok {
+		return 0
+	}
 	a, err := adapterOf(dev)
 	if err != nil {
 		return 0

@@ -54,9 +54,7 @@ func TestTheStartAtSignInIsAFileOfTheUser(t *testing.T) {
 }
 
 func TestTuntapIsAmongTheProgramsOfTheDesktop(t *testing.T) {
-	old := sharedFiles
-	sharedFiles = t.TempDir()
-	t.Cleanup(func() { sharedFiles = old })
+	places(t)
 	folder := t.TempDir()
 	exe := filepath.Join(folder, "tuntap")
 	there := func(want bool) {
