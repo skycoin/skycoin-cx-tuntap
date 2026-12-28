@@ -107,13 +107,14 @@ func TestTheUnitsAreWhatSystemdReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	service, lockText := serviceUnitText(exe), lockUnitText(exe, filepath.Join(dir, "lock.nft"))
-	for _, want := range []string{"\nType=notify\n", "\nRestart=on-failure\n", "\nKillMode=mixed\n",
+	for _, want := range []string{"\nExecStart=" + exe + " " + ServiceCommand + "\n", "\nExecStopPost=" + exe + " " + GuardCommand + "\n",
+		"\nType=notify\n", "\nRestart=on-failure\n", "\nKillMode=mixed\n",
 		"\nTimeoutStopSec=35\n", "\nWantedBy=multi-user.target\n", "\nStartLimitIntervalSec=0\n"} {
 		if !strings.Contains(service, want) {
 			t.Errorf("the unit of the service has no %q", want)
 		}
 	}
-	for _, want := range []string{"\nBefore=network-pre.target ", "\nAfter=nftables.service\n", "\nWantedBy=sysinit.target\n",
+	for _, want := range []string{"\nExecStart=" + exe + " -f " + dir + "/lock.nft\n", "\nRemainAfterExit=yes\n", "\nBefore=network-pre.target ", "\nAfter=nftables.service\n", "\nWantedBy=sysinit.target\n",
 		"\nConditionPathExists=" + dir + "/lock.nft\n"} {
 		if !strings.Contains(lockText, want) {
 			t.Errorf("the unit of the lock has no %q", want)
@@ -247,6 +248,65 @@ func TestInstallAndUninstall(t *testing.T) {
 	disableLock = func() (bool, error) { return true, errors.New("nft is stuck") }
 	if err := uninstall(); err == nil || !strings.Contains(err.Error(), "nft is stuck") || !slices.Equal(*did, gone[1:]) {
 		t.Errorf("uninstall with a step that fails: %v, did %q; want it said, and the rest done", err, *did)
+	}
+}
+
+// TestUninstallGoesOnWithoutSystemd: when systemd turns a unit off with an error, the
+// rest goes all the same, and the error is said. A server that goes on keeps
+// everything.
+func TestUninstallGoesOnWithoutSystemd(t *testing.T) {
+	units, link, program := places(t)
+	exe := programFiles(t, program)
+	_, _, did := systemStandingIn(t)
+	asked, fail := systemdStandingIn(t)
+	runs := true
+	theServerAnswers(t, func() bool { return runs })
+	asRoot(t)
+	if err := os.WriteFile(filepath.Join(program, WindowProgram), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := install(InstallOptions{ExePath: exe}); err != nil {
+		t.Fatal(err)
+	}
+	// What "systemctl enable" makes, and what an install that was killed left.
+	left := []string{filepath.Join(units, "multi-user.target.wants", serviceUnit),
+		filepath.Join(units, "sysinit.target.wants", lockUnit),
+		filepath.Join(filepath.Dir(launcherFile()), "."+filepath.Base(launcherFile())+"-12"),
+		filepath.Join(filepath.Dir(iconFile()), "."+filepath.Base(iconFile())+"-34"),
+		filepath.Join(units, "."+serviceUnit+"-56")}
+	for _, file := range left {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, nil, 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := append(left, unitFile(serviceUnit), unitFile(lockUnit), link, launcherFile(), iconFile())
+	fail["disable"] = errors.New("no answer from systemd")
+
+	*asked, *did = nil, nil
+	if err := uninstall(); err == nil || !strings.Contains(err.Error(), "did not stop") || len(*asked) != 1 || len(*did) != 0 {
+		t.Errorf("uninstall of a service that goes on: %v, asked %q, did %q; want it said, and nothing done", err, *asked, *did)
+	}
+	for _, file := range files {
+		if !isFile(file) {
+			t.Errorf("%s is gone while the service runs", file)
+		}
+	}
+
+	runs, *asked = false, nil
+	err := uninstall()
+	for _, unit := range []string{serviceUnit, lockUnit} {
+		if err == nil || !strings.Contains(err.Error(), "turning "+unit+" off: no answer from systemd") {
+			t.Errorf("uninstall: %v; want what systemd said of %s", err, unit)
+		}
+	}
+	want := []string{"lock", "DNS gone", "CX ended", "folders back", "account gone", "adapter " + device.Name}
+	if !slices.Equal(*did, want) || !slices.Contains(*asked, "daemon-reload") {
+		t.Errorf("uninstall did %q, and asked systemd %q; want all of it", *did, *asked)
+	}
+	for _, file := range files {
+		if isFile(file) {
+			t.Errorf("%s is left", file)
+		}
 	}
 }
 

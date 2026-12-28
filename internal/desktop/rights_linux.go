@@ -61,6 +61,9 @@ func (r *rights) ask() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.stop = nil
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = errNoAnswer
+		}
 		if err != nil {
 			r.why = err
 			return
@@ -105,6 +108,7 @@ func (e noRights) Why() string {
 var (
 	errAsking   = errors.New("the desktop asks for the password of an administrator")
 	errNotAsked = errors.New("the password of an administrator was not asked for yet")
+	errNoAnswer = errors.New("nobody answered the box that asked for the password")
 )
 
 // close lets the helper go, and ends the box when it is up.

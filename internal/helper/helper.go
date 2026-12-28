@@ -140,7 +140,8 @@ type Helper struct {
 }
 
 // Start starts program with args as root, and waits until it answers: until the
-// user gave the password.
+// user gave the password. When ctx ends first, the box of the desktop is gone, and
+// the process with it, when Start returns.
 func Start(ctx context.Context, program string, args ...string) (*Helper, error) {
 	if _, err := os.Stat(pkexec); err != nil {
 		return nil, ErrNoPkexec
@@ -173,6 +174,12 @@ func Start(ctx context.Context, program string, args ...string) (*Helper, error)
 	if n, err := h.conn.Read(first); err != nil || n == 0 || first[0] != saysYes {
 		_ = h.conn.Close()
 		if ctx.Err() != nil {
+			// The box goes with pkexec, which reads nothing while it is up, and so
+			// does not see that the socket is closed. After the password pkexec is
+			// root, and this user may not end it: then the helper starts, finds the
+			// socket closed, and ends.
+			_ = cmd.Process.Kill()
+			<-h.gone
 			return nil, ctx.Err()
 		}
 		<-h.gone

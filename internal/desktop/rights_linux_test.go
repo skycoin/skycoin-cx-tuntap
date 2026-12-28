@@ -31,19 +31,21 @@ func TestThePasswordIsAskedForOnceAtATime(t *testing.T) {
 	if _, err := r.there(); !errors.Is(err, ipc.ErrDenied) || len(boxes) != 0 {
 		t.Errorf("before it was asked: %v, %d boxes; want ErrDenied and no box", err, len(boxes))
 	}
-	r.ask()
-	<-boxes
-	r.ask()
-	answer <- helper.ErrRefused
-	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
-		if _, err := r.there(); errors.Is(err, helper.ErrRefused) && errors.Is(err, ipc.ErrDenied) {
-			break
-		} else if time.Now().After(end) {
-			t.Fatalf("after a no: %v; want why", err)
+	for says, want := range map[error]error{helper.ErrRefused: helper.ErrRefused, context.DeadlineExceeded: errNoAnswer} {
+		r.ask()
+		<-boxes
+		r.ask()
+		answer <- says
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			if _, err := r.there(); errors.Is(err, want) && errors.Is(err, ipc.ErrDenied) {
+				break
+			} else if time.Now().After(end) {
+				t.Fatalf("after %v: %v; want %v", says, err, want)
+			}
 		}
-	}
-	if len(boxes) != 0 {
-		t.Error("two boxes were up at once")
+		if len(boxes) != 0 {
+			t.Error("two boxes were up at once")
+		}
 	}
 	r.ask()
 	box := <-boxes

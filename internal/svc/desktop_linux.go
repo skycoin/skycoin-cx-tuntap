@@ -98,14 +98,20 @@ func setSignIn(on bool) error {
 		}
 		return nil
 	}
+	// What starts at every sign-in is the tuntap that is installed, whichever of
+	// its programs was asked, and not one of a folder that anybody can change.
 	exe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("finding tuntap: %w", err)
 	}
+	if dir := filepath.Dir(exe); dir != programFolder {
+		return fmt.Errorf("%w: this tuntap is in %s, and what starts at sign-in must be in %s",
+			ErrNotInProgramFolder, dir, programFolder)
+	}
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return fmt.Errorf("setting the start at sign-in: %w", err)
 	}
-	if err := os.WriteFile(file, []byte(signInText(exe)), 0o644); err != nil {
+	if err := os.WriteFile(file, []byte(signInText(filepath.Join(programFolder, Name))), 0o644); err != nil {
 		return fmt.Errorf("setting the start at sign-in: %w", err)
 	}
 	return nil

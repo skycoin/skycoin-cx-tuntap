@@ -149,6 +149,12 @@ func install(opts InstallOptions) error {
 	return nil
 }
 
+// The targets of systemd that start the two units with the machine.
+const (
+	serviceTarget = "multi-user.target"
+	lockTarget    = "sysinit.target"
+)
+
 // serviceUnitText is what systemd reads about the service.
 //
 // The program tells when it is ready (Type=notify). It is asked to stop alone,
@@ -199,7 +205,7 @@ LockPersonality=yes
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID CAP_KILL CAP_CHOWN CAP_FOWNER CAP_FSETID CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_SYS_PTRACE CAP_SYS_NICE CAP_AUDIT_WRITE
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=` + serviceTarget + `
 `
 }
 
@@ -226,7 +232,7 @@ RemainAfterExit=yes
 ExecStart=` + nft + ` -f ` + file + `
 
 [Install]
-WantedBy=sysinit.target
+WantedBy=` + lockTarget + `
 `
 }
 
@@ -360,27 +366,34 @@ func uninstall() error {
 	if err := requireAdmin(); err != nil {
 		return err
 	}
-	installed := false
-	for _, name := range []string{serviceUnit, lockUnit} {
-		if _, err := os.Lstat(unitFile(name)); err == nil {
-			installed = true
-			// Stopped, and "tuntap guard" ran after it.
-			if _, err := systemctl("disable", "--now", name); err != nil {
-				return fmt.Errorf("the service did not stop: %w", err)
-			}
-		}
-	}
-	// The service does not run any more. From here on each step is made
-	// although another failed: what can go goes, and what stays is said.
+	// Each step is made although another failed: what can go goes, and what
+	// stays is said. Only a server that goes on keeps everything: it uses it.
 	var errs []error
 	step := func(what string, err error) {
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", what, err))
 		}
 	}
+	installed := false
 	for _, name := range []string{serviceUnit, lockUnit} {
-		if err := os.Remove(unitFile(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			step("removing the unit of the service", err)
+		if _, err := os.Lstat(unitFile(name)); err != nil {
+			continue
+		}
+		installed = true
+		// Stopped, and "tuntap guard" ran after it.
+		_, err := systemctl("disable", "--now", name)
+		if err != nil && name == serviceUnit && serverAnswers() {
+			return fmt.Errorf("the service did not stop: %w", err)
+		}
+		step("turning "+name+" off", err)
+	}
+	// The unit, and the link by which it starts with the machine: that one is
+	// there still when systemd could not turn it off.
+	for name, target := range map[string]string{serviceUnit: serviceTarget, lockUnit: lockTarget} {
+		for _, file := range []string{unitFile(name), filepath.Join(unitFolder, target+".wants", name)} {
+			if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				step("removing the unit of the service", err)
+			}
 		}
 	}
 	if installed {
@@ -410,10 +423,11 @@ func uninstall() error {
 // cleanFiles takes away the files of a moment that a process which was killed
 // left (package tempfile).
 var cleanFiles = func() error {
-	return errors.Join(cleanLock(),
-		tempfile.Clean(unitFolder, "."+serviceUnit+"-", ""),
-		tempfile.Clean(unitFolder, "."+lockUnit+"-", ""),
-		tempfile.Clean(filepath.Dir(networkManagerFile()), "."+filepath.Base(networkManagerFile())+"-", ""))
+	errs := []error{cleanLock()}
+	for _, file := range []string{unitFile(serviceUnit), unitFile(lockUnit), networkManagerFile(), launcherFile(), iconFile()} {
+		errs = append(errs, tempfile.Clean(filepath.Dir(file), "."+filepath.Base(file)+"-", "")) // writeSystemFile
+	}
+	return errors.Join(errs...)
 }
 
 // startTheService starts the service, as "systemctl start" does, and returns

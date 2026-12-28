@@ -3,6 +3,7 @@
 package netcfg
 
 import (
+	"encoding/binary"
 	"errors"
 	"net/netip"
 	"slices"
@@ -145,6 +146,94 @@ func TestWhatIsGoneIsNoError(t *testing.T) {
 		}
 		if err := deleteKernelRoute(7, to); (err != nil) != c.route || (err != nil && !errors.Is(err, c.says)) {
 			t.Errorf("the route, with %v: %v", c.says, err)
+		}
+	}
+}
+
+// TestAKernelWithoutIPv6: an adapter of IPv4 alone comes up and goes down there;
+// a route of IPv6 is refused, and so is what another error hides.
+func TestAKernelWithoutIPv6(t *testing.T) {
+	var says error
+	kernelStandsIn(t, func(asked) ([]syscall.NetlinkMessage, error) { return nil, says })
+	a := &onLinux{name: "tuntap", index: 7}
+	for _, says = range []error{unix.EAFNOSUPPORT, unix.EOPNOTSUPP} {
+		if err := a.SetRoutes(false, nil); err != nil {
+			t.Errorf("no routes of IPv6, with %v: %v", says, err)
+		}
+		if err := a.SetRoutes(false, []netip.Prefix{netip.MustParsePrefix("2001:db8::/32")}); !errors.Is(err, says) {
+			t.Errorf("a route of IPv6, with %v: %v", says, err)
+		}
+	}
+	says = unix.EPERM
+	if err := a.SetRoutes(false, nil); !errors.Is(err, says) {
+		t.Errorf("with %v: %v", says, err)
+	}
+}
+
+// TestATableThatChangesIsReadAgain: the kernel says in its answer that the table
+// changed meanwhile, in any message of it.
+func TestATableThatChangesIsReadAgain(t *testing.T) {
+	const sequence = 1
+	route := routeMessage(7, netip.MustParsePrefix("10.10.0.0/24"))
+	read := func(flags uint16, messages ...syscall.NetlinkMessage) ([]syscall.NetlinkMessage, error) {
+		pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = errors.Join(unix.Close(pair[0]), unix.Close(pair[1])) }()
+		for _, m := range messages {
+			b := binary.NativeEndian.AppendUint32(nil, uint32(unix.SizeofNlMsghdr+len(m.Data)))
+			b = binary.NativeEndian.AppendUint16(b, m.Header.Type)
+			b = binary.NativeEndian.AppendUint16(b, m.Header.Flags)
+			b = binary.NativeEndian.AppendUint32(b, sequence)
+			if _, err := unix.Write(pair[1], append(append(b, 0, 0, 0, 0), m.Data...)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return readAnswer(pair[0], flags, sequence)
+	}
+	whole, cut := fromKernel(unix.RTM_NEWROUTE, route), fromKernel(unix.RTM_NEWROUTE, route)
+	cut.Header.Flags = unix.NLM_F_MULTI | unix.NLM_F_DUMP_INTR
+	done, cutDone := fromKernel(unix.NLMSG_DONE, make([]byte, 4)), fromKernel(unix.NLMSG_DONE, make([]byte, 4))
+	cutDone.Header.Flags = unix.NLM_F_DUMP_INTR
+	if answer, err := read(unix.NLM_F_DUMP, whole, whole, done); err != nil || len(answer) != 2 {
+		t.Errorf("a whole table: %d entries, %v", len(answer), err)
+	}
+	for what, messages := range map[string][]syscall.NetlinkMessage{
+		"an entry": {cut, whole, done}, "the end": {whole, cutDone}} {
+		if answer, err := read(unix.NLM_F_DUMP, messages...); !errors.Is(err, errChanged) || answer != nil {
+			t.Errorf("%s says that the table changed: %d entries, %v", what, len(answer), err)
+		}
+	}
+	if answer, err := read(0, cut); err != nil || len(answer) != 1 {
+		t.Errorf("the answer about one entry: %d, %v", len(answer), err)
+	}
+
+	reads, changes := 0, 2
+	table := func() ([]syscall.NetlinkMessage, error) {
+		if reads++; reads <= changes {
+			return nil, errChanged
+		}
+		return []syscall.NetlinkMessage{whole}, nil
+	}
+	if answer, err := untilWhole(table); err != nil || len(answer) != 1 || reads != 3 {
+		t.Errorf("a table that changed twice: %d entries, %v, after %d reads", len(answer), err, reads)
+	}
+	reads, changes = 0, 1000
+	if _, err := untilWhole(table); !errors.Is(err, errChanged) || reads != 10 {
+		t.Errorf("a table that changes always: %v, after %d reads", err, reads)
+	}
+}
+
+// TestARouteThatDoesNotSayWhereto is none, and not one to everything.
+func TestARouteThatDoesNotSayWhereto(t *testing.T) {
+	for _, bits := range []uint8{0, 24} {
+		head := unix.RtMsg{Family: unix.AF_INET, Dst_len: bits, Type: unix.RTN_UNICAST}
+		for what, body := range map[string][]byte{"none": message(bytesOf(&head)),
+			"half of one": message(bytesOf(&head), attribute{unix.RTA_DST, []byte{10, 10}})} {
+			if r, ok := routeIn(fromKernel(unix.RTM_NEWROUTE, body), true); ok != (bits == 0) {
+				t.Errorf("%d bits and %s: %+v, %v", bits, what, r, ok)
+			}
 		}
 	}
 }

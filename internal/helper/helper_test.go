@@ -10,8 +10,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/ipc"
 )
@@ -125,11 +129,26 @@ func TestTheUserSaysNo(t *testing.T) {
 	if _, err := Start(t.Context(), "/bin/true"); err == nil || errors.Is(err, ErrRefused) {
 		t.Errorf("another error: %v", err)
 	}
-	standIn(t, "exec /bin/sleep 60\n") // nobody answers the dialog
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	// Nobody answers the dialog: it does not stay when it is not waited for any more.
+	number := filepath.Join(t.TempDir(), "pid")
+	standIn(t, "echo $$ >'"+number+"'\nexec /bin/sleep 60\n")
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if _, err := Start(ctx, "/bin/true"); !errors.Is(err, context.DeadlineExceeded) {
+	var pid int
+	go func() { // ends with the dialog, or with the test
+		for ctx.Err() == nil {
+			if text, err := os.ReadFile(number); err == nil && strings.HasSuffix(string(text), "\n") {
+				pid, _ = strconv.Atoi(strings.TrimSpace(string(text)))
+				cancel()
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	if _, err := Start(ctx, "/bin/true"); !errors.Is(err, context.Canceled) {
 		t.Errorf("no answer: %v", err)
+	}
+	if err := unix.Kill(pid, 0); pid == 0 || !errors.Is(err, unix.ESRCH) {
+		t.Errorf("the dialog, process %d, is still up: %v", pid, err)
 	}
 	pkexec = filepath.Join(t.TempDir(), "none")
 	if _, err := Start(t.Context(), "/bin/true"); !errors.Is(err, ErrNoPkexec) {

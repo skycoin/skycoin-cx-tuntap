@@ -288,7 +288,8 @@ The commands and the window are the same. What is different:
   the window ends it; the service goes on.
 - **`tuntap sign-in on` is typed without `sudo`:** it is a setting of yours.
   At a sign-in tuntap starts in the tray, and asks for the password when you
-  open the window.
+  open the window. It is the tuntap of `/opt/tuntap` that starts: one that you
+  run from another folder refuses to set it.
 - **Every other command is typed with `sudo`**, as `sudo tuntap status`.
 - **Install is three lines** (see [Install on
   Linux](BUILD.md#install-on-linux) in the manual): the program files go in

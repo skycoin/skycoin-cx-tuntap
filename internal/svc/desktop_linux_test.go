@@ -26,6 +26,16 @@ func TestTheStartAtSignInIsAFileOfTheUser(t *testing.T) {
 		}
 	}
 	is(false)
+	places(t)
+	if err := SetSignIn(true); !errors.Is(err, ErrNotInProgramFolder) {
+		t.Errorf("from another folder: %v; want ErrNotInProgramFolder", err)
+	}
+	is(false)
+	this, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	programFolder = filepath.Dir(this) // places puts it back
 	for range 2 {
 		if err := SetSignIn(true); err != nil {
 			t.Fatal(err)
@@ -36,8 +46,9 @@ func TestTheStartAtSignInIsAFileOfTheUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exe, _ := os.Executable()
-	for _, line := range []string{"[Desktop Entry]\n", "\nType=Application\n", "\nTryExec=" + exe + "\n", " hidden\n"} {
+	exe := filepath.Join(programFolder, "tuntap")
+	for _, line := range []string{"[Desktop Entry]\n", "\nType=Application\n", "\nTryExec=" + exe + "\n",
+		"\nExec=\"" + exe + "\" hidden\n"} {
 		if !strings.Contains(string(text), line) {
 			t.Errorf("the file has no line %q:\n%s", line, text)
 		}

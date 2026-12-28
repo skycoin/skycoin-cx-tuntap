@@ -154,6 +154,9 @@ func (a *onLinux) prepare(cfg Config) error {
 // when the family has none.
 func (a *onLinux) SetRoutes(ipv4 bool, routes []netip.Prefix) error {
 	have, err := routesOfOurs(a.index, ipv4)
+	if noFamily(err) && len(routes) == 0 {
+		return nil // there is nothing of it to take off
+	}
 	if err != nil {
 		return err
 	}
@@ -296,7 +299,7 @@ func TunnelID(dev tun.Device) uint64 {
 // tuntap, and those to a network. A machine without IPv6 has none.
 func routes6() ([]route6, error) {
 	all, err := readKernelRoutes(false)
-	if errors.Is(err, unix.EAFNOSUPPORT) || errors.Is(err, unix.EOPNOTSUPP) {
+	if noFamily(err) {
 		return nil, nil
 	}
 	if err != nil {

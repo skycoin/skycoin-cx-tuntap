@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/netip"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -64,7 +65,33 @@ func bytesOf[T unix.RtMsg | unix.IfAddrmsg | unix.IfInfomsg](v *T) []byte {
 // A test stands in for it.
 var ask = askKernel
 
-func askKernel(kind, flags uint16, body []byte) (answer []syscall.NetlinkMessage, err error) {
+func askKernel(kind, flags uint16, body []byte) ([]syscall.NetlinkMessage, error) {
+	return untilWhole(func() ([]syscall.NetlinkMessage, error) { return askOnce(kind, flags, body) })
+}
+
+// errChanged says that a table changed while the kernel wrote it out: entries may
+// be missing in the answer.
+var errChanged = errors.New("the table of the kernel changed while it was read")
+
+// untilWhole reads a table again when it changed meanwhile. One that changes each
+// time is an error: what is missing in it is not known.
+func untilWhole(read func() ([]syscall.NetlinkMessage, error)) (answer []syscall.NetlinkMessage, err error) {
+	for i := range 10 {
+		time.Sleep(time.Duration(i) * 5 * time.Millisecond)
+		if answer, err = read(); !errors.Is(err, errChanged) {
+			break
+		}
+	}
+	return answer, err
+}
+
+// noFamily says that err is the answer of a kernel that has not the family: a
+// machine can be started without IPv6.
+func noFamily(err error) bool {
+	return errors.Is(err, unix.EAFNOSUPPORT) || errors.Is(err, unix.EOPNOTSUPP)
+}
+
+func askOnce(kind, flags uint16, body []byte) (answer []syscall.NetlinkMessage, err error) {
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)
 	if err != nil {
 		return nil, fmt.Errorf("opening a socket of netlink: %w", err)
@@ -83,6 +110,12 @@ func askKernel(kind, flags uint16, body []byte) (answer []syscall.NetlinkMessage
 	if err := unix.Sendto(fd, append(msg, body...), 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
 		return nil, err
 	}
+	return readAnswer(fd, flags, sequence)
+}
+
+// readAnswer reads the answer to the question with that number and those flags.
+func readAnswer(fd int, flags uint16, sequence uint32) (answer []syscall.NetlinkMessage, err error) {
+	dump, changed := flags&unix.NLM_F_DUMP == unix.NLM_F_DUMP, false
 	buf := make([]byte, 1<<16)
 	for {
 		n, _, err := unix.Recvfrom(fd, buf, 0)
@@ -101,8 +134,12 @@ func askKernel(kind, flags uint16, body []byte) (answer []syscall.NetlinkMessage
 			if m.Header.Seq != sequence {
 				continue
 			}
+			changed = changed || dump && m.Header.Flags&unix.NLM_F_DUMP_INTR != 0
 			switch m.Header.Type {
 			case unix.NLMSG_DONE:
+				if changed {
+					return nil, errChanged
+				}
 				return answer, nil
 			case unix.NLMSG_ERROR:
 				if len(m.Data) < 4 {
@@ -194,7 +231,7 @@ func readKernelRoutes(ipv4 bool) ([]kernelRoute, error) {
 }
 
 // routeIn reads one route as the kernel writes it. false for what is none of
-// the family.
+// the family, and for one to a network that is not said.
 func routeIn(m syscall.NetlinkMessage, ipv4 bool) (kernelRoute, bool) {
 	if m.Header.Type != unix.RTM_NEWROUTE || len(m.Data) < unix.SizeofRtMsg ||
 		m.Data[0] != familyOf(ipv4) {
@@ -211,6 +248,8 @@ func routeIn(m syscall.NetlinkMessage, ipv4 bool) (kernelRoute, bool) {
 	}
 	if a, ok := addressIn(attributes[unix.RTA_DST], ipv4); ok {
 		to = a
+	} else if bits > 0 {
+		return kernelRoute{}, false // it would be read as one to everything
 	}
 	prefix := netip.PrefixFrom(to, bits)
 	return kernelRoute{to: prefix, table: table, kind: kind,
@@ -362,8 +401,7 @@ func addRule(ipv4 bool) error {
 // error, and neither is a kernel without the family.
 func deleteRule(ipv4 bool) error {
 	err := change(unix.RTM_DELRULE, 0, ruleMessage(ipv4))
-	if err != nil && !errors.Is(err, unix.ENOENT) && !errors.Is(err, unix.EAFNOSUPPORT) &&
-		!errors.Is(err, unix.EOPNOTSUPP) {
+	if err != nil && !errors.Is(err, unix.ENOENT) && !noFamily(err) {
 		return fmt.Errorf("taking the rule of the routes of the adapter away: %w", err)
 	}
 	return nil
