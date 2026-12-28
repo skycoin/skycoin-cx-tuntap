@@ -266,7 +266,12 @@ func failureOf(err error) *Failure {
 	case errors.Is(err, ipc.ErrNotRunning):
 		return &Failure{Code: 503, Text: "The tuntap service is not running."}
 	case errors.Is(err, ipc.ErrDenied):
-		// Only when tuntap does not run as administrator.
+		// Only when tuntap does not run as administrator. The window of Linux
+		// knows more of it (internal/desktop, rights_linux.go).
+		var known interface{ Why() string }
+		if errors.As(err, &known) {
+			return &Failure{Code: 403, Text: known.Why()}
+		}
 		return &Failure{Code: 403, Text: "The service answers only programs that run as administrator."}
 	}
 	return &Failure{Code: 500, Text: "The service did not answer: " + err.Error()}

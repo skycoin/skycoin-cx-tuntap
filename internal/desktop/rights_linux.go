@@ -4,10 +4,12 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -78,11 +80,32 @@ func (r *rights) there() (*helper.Helper, error) {
 	switch {
 	case r.helper != nil && r.helper.Alive():
 		return r.helper, nil
+	case r.stop != nil:
+		return nil, noRights{errAsking}
 	case r.why != nil:
-		return nil, fmt.Errorf("%w: %w", ipc.ErrDenied, r.why)
+		return nil, noRights{r.why}
 	}
-	return nil, ipc.ErrDenied
+	return nil, noRights{errNotAsked}
 }
+
+// noRights is ipc.ErrDenied, with why.
+type noRights struct{ why error }
+
+func (e noRights) Error() string { return ipc.ErrDenied.Error() + ": " + e.why.Error() }
+
+func (e noRights) Unwrap() []error { return []error{ipc.ErrDenied, e.why} }
+
+// Why is what the window says of it (package pagedata).
+func (e noRights) Why() string {
+	text := e.why.Error()
+	return strings.ToUpper(text[:1]) + text[1:] + "."
+}
+
+// Why there are no rights, besides what package helper says.
+var (
+	errAsking   = errors.New("the desktop asks for the password of an administrator")
+	errNotAsked = errors.New("the password of an administrator was not asked for yet")
+)
 
 // close lets the helper go, and ends the box when it is up.
 func (r *rights) close() {

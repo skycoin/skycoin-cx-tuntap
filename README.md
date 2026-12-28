@@ -17,14 +17,14 @@ or is the end of it itself. Next to the lists, tuntap runs CX
 programs.
 
 It is one program, `tuntap`: the service, the command line and a window
-in the tray. It is written in Go without cgo. To build it you download
+in the tray (on Linux the window is a second file next to it). It is written in Go without cgo. To build it you download
 the repository as a ZIP file and install Go 1.27.5. Nothing else is
 needed, and from then on no internet connection.
 
 > **State: before the first release (version 0.0.0).** Windows 10 and
 > macOS on Apple Silicon work today: the adapter, the service, every
-> command and the window. Android works too, as an app. On Linux the
-> adapter, the service and every command work; the window is not there yet.
+> command and the window. So does Linux, on Ubuntu 26.04. Android works
+> too, as an app.
 > There is no installer and no signed download yet: you build the
 > program and install it with one command.
 
@@ -140,7 +140,7 @@ commands of the terminal are described, with what to do in each, in
 | Windows on ARM64, and 32-bit Windows | The program is built for them and was not run. The 32-bit build has the commands only: no window and no CX. |
 | macOS on Apple Silicon and on Intel | Works on Apple Silicon since M7: the `utun` adapter, a service of launchd, routes and DNS, a network lock with pf, and CX under an account of low rights. Its tests pass on a Mac, and the build without the network is proven for both processors. The tests that need root pass there, and the "done when" lists were run by hand as root on a Mac with Apple Silicon on 22 and 23 December 2026: see [`docs/steps.txt`](docs/steps.txt), M7. The tests of the Intel build pass there under Rosetta; it was not tried on a Mac with an Intel processor. |
 | Android 10 or newer, on ARM64 | Works since M8. The app is built from this repository ([`docs/BUILD.md`](docs/BUILD.md)) and was run on a phone with Android 16 and on an emulator with Android 17: the capture of the traffic, the lists, the screens, and a CX program that decides. It was not run on Android 10. |
-| Linux with systemd, 64-bit | The service and every command work, on Intel and AMD: the adapter, a service of systemd, routes and DNS, a network lock with nftables, and CX under an account of low rights. Run by hand as root on Ubuntu 26.04. The window is not there yet (M9). The program for ARM64 is built and was not run. |
+| Linux with systemd, 64-bit | Works on Intel and AMD since M9: the adapter, a service of systemd, routes and DNS, a network lock with nftables, and CX under an account of low rights. Run by hand as root on Ubuntu 26.04, with the window on its desktop, GNOME on Wayland. The window needs GTK 4 and WebKitGTK 6.0. The program for ARM64 is built and was not run. |
 
 ## Quick start on Windows
 
@@ -292,7 +292,10 @@ root, at every boot. It makes the account `tuntap-cx` that CX programs
 run under. `tuntap` can be typed from any folder.
 
 **3., 4. and 5.** The same as on Windows, with `sudo` before each
-command. When you work on the machine over SSH, read this first: with the
+command, and without it for the window: `tuntap`, or tuntap among the
+programs of the desktop. It asks for the password itself. It needs GTK 4
+and WebKitGTK 6.0 (`libgtk-4-1` and `libwebkitgtk-6.0-4` on Ubuntu), and
+says so when they are not there. When you work on the machine over SSH, read this first: with the
 capture on nothing comes in from outside, and your session ends there.
 
 Take everything away with `sudo tuntap uninstall`: the service, the rules
@@ -300,9 +303,10 @@ of the lock, the routes, and the account of the CX processes.
 
 ## Using it
 
-`tuntap` without a word opens the window, on Windows and on macOS. On
-macOS it is started as `sudo tuntap`, from a terminal: the window needs
-the rights of root, and nothing asks for them in the middle of a start.
+`tuntap` without a word opens the window. On macOS it is started as
+`sudo tuntap`, from a terminal: the window needs the rights of root, and
+nothing asks for them in the middle of a start. On Linux it is started
+without `sudo`, and the desktop asks for the password.
 With a word it is a command. Every command needs the rights of an
 administrator.
 
@@ -446,9 +450,12 @@ for a decision; none is on the list of work below.
 
 ## What does not work on Linux today
 
-- **There is no window yet.** Every command works in the terminal.
-- **Everything needs `sudo`.** The command line opens a socket that only
-  root can open.
+- **Every command needs `sudo`.** The command line opens a socket that only
+  root can open. The window asks for the password when it opens.
+- **The window is not at the icon of the tray.** On Wayland no program can
+  say where its window goes. It is a window as every other, and closing it
+  brings it to the tray. A desktop without a tray has no icon, and closing
+  the window ends it there; the service goes on.
 - **Containers and virtual machines behind the machine have no network
   while the capture is on.** The lock stops what passes through.
 - **All CX programs run under the one account, `tuntap-cx`,** as on
@@ -489,7 +496,7 @@ Android.
 
 | Milestone | What comes with it |
 |-----------|--------------------|
-| M9, Linux | Everything of Windows on Linux. The service and the commands are there; the window is still to come. |
+| M9, Linux | Everything of Windows on Linux: the service, the commands and the window. |
 | M10, hardening and release | What is still open from the milestones before, installers for every system, signing, the upgrade test, the guides, and the first tagged release. |
 
 The plan is in

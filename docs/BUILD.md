@@ -375,7 +375,7 @@ protocol and a port (parts 1 and 2). See "The capture, and the kill
 switch", `docs/design/M6-one-program.md`,
 `docs/design/M6-all-traffic.md` and `docs/design/M-Fixing.md`.
 macOS runs since M7, with the window ("Running on macOS", below), and
-Linux with M9, without a window so far ("Running on Linux", below).
+Linux since M9, with the window too ("Running on Linux", below).
 
 ### Install
 
@@ -1821,13 +1821,13 @@ the run: it is root's, empty, and does no harm.
 
 ## Running on Linux
 
-The service and every command of the terminal are there, as on macOS. The
-window is not there yet. What was decided and why is in
-`docs/design/M9-linux.md`.
+The service, every command of the terminal and the window are there, as on
+macOS. What was decided and why is in `docs/design/M9-linux.md`.
 
 It needs a 64-bit system with systemd, a kernel of 5.4 or later, and
-nftables: `install` says so where systemd or `nft` is not there. It was run
-on Ubuntu 26.04.
+nftables: `install` says so where systemd or `nft` is not there. The window
+needs a desktop besides, with GTK 4, WebKitGTK 6.0 and `pkexec`. It was run on
+Ubuntu 26.04.
 
 What differs from macOS:
 
@@ -1847,8 +1847,9 @@ What differs from macOS:
 ### Install on Linux
 
 1. Build for Linux (see "Build"). The folder `out/linux_amd64/`, or
-   `out/linux_arm64/`, holds `tuntap`, `cx`, `LICENSE-cx.txt` and the
-   folder `cx-files/examples`.
+   `out/linux_arm64/`, holds `tuntap`, `tuntap-window`, `cx`,
+   `LICENSE-cx.txt` and the folder `cx-files/examples`. A machine without a
+   desktop can do without `tuntap-window`.
 2. In a terminal:
 
        sudo mkdir -p /opt/tuntap
@@ -1882,7 +1883,7 @@ debugging; stop the service first.
 
 ### What is where on Linux
 
-    /opt/tuntap/                                   the programs, tuntap and cx
+    /opt/tuntap/                                   the programs, tuntap, tuntap-window and cx
     /opt/tuntap/cx-files/                          the .cx programs (only root can change the folder), and examples/ in it
     /usr/local/bin/tuntap                          a link to the program
     /etc/systemd/system/tuntap.service             the service
@@ -1895,12 +1896,37 @@ debugging; stop the service first.
     /var/lib/tuntap/cx/<name>.log                  the log of a CX instance: two files of 1 MiB at most
     /var/lib/tuntap/cx/<name>/                     the folder of a CX instance: the account's, with the rights 0700
     the account tuntap-cx, and its group           getent passwd tuntap-cx
+    /usr/local/share/applications/skycoin.tuntap.desktop    tuntap among the programs of the desktop, with its icon in
+                                                   /usr/local/share/icons/hicolor/128x128/apps/
+    ~/.local/state/tuntap-gui/tuntap-gui.log       the log of the window, in the folder of the user
+    ~/.config/autostart/tuntap.desktop             the start at sign-in, of the user, when it is on
 
 What systemd says of the service is in the journal: `journalctl -u tuntap`.
 
 `tuntap uninstall` takes away all of it but the programs and the state
 folder: delete `/opt/tuntap` and `/var/lib/tuntap` to remove everything. The
-folders of the CX instances belong to root after it.
+folders of the CX instances belong to root after it. What is in the folder of a
+user stays too; a desktop passes over the start at sign-in of a program that is
+gone.
+
+### The window on Linux
+
+`tuntap` without a word starts `tuntap-window`, the program of the window, which
+is in the same folder. It is a file of its own because a program with the window
+in it loads GTK and WebKit when it starts, whatever it was started for: the
+service, which runs as root, has neither, and is one file that needs no library.
+
+The window runs as the user, and so do the processes of WebKit that show its
+page. Only root can open the socket of the service. So when the window opens the
+first time, it starts `tuntap window-helper` with `pkexec`, and the desktop asks
+for the password. That process opens connections to the service and hands them to
+the window, starts the service when the window asks for it, and does nothing
+else. It speaks to the window over a pair of sockets that no other process has,
+and ends with it.
+
+With the password given, the window can do what an administrator can, until it is
+closed. Another program of the same user could ask through it: every change is
+asked about in a box, as on Windows.
 
 ### The network lock on Linux
 

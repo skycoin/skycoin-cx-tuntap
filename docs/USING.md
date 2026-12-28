@@ -15,8 +15,8 @@ that it runs, so the window also teaches the commands.
 
 On macOS the window is there too, started from a terminal as
 `sudo tuntap`; every command is typed with `sudo`
-([On macOS](#on-macos), below). On Linux there is no window yet, and every
-command is there ([On Linux](#on-linux), below).
+([On macOS](#on-macos), below). On Linux the window is started without
+`sudo` and asks for the password itself ([On Linux](#on-linux), below).
 
 The pictures were taken on 2026-12-16 on Windows 10. The adapter is up,
 and the traffic of the machine is not captured: the connections in the
@@ -276,10 +276,20 @@ The commands are the same. What is different:
 
 ### On Linux
 
-The commands are the same. What is different:
+The commands and the window are the same. What is different:
 
-- **There is no window yet,** and `tuntap sign-in` says so.
-- **Every command is typed with `sudo`**, as `sudo tuntap status`.
+- **The window is started without `sudo`**, as `tuntap`, or from the list of
+  the programs of the desktop. When it opens, the desktop asks for the
+  password of an administrator. Without it the window stays, and **Give the
+  password** asks again.
+- **The window is one that stays,** not one at the icon of the tray. Closing
+  it brings it to the tray: a click on the icon opens a menu, and **Open
+  tuntap** opens the window. A desktop without a tray has no icon, and closing
+  the window ends it; the service goes on.
+- **`tuntap sign-in on` is typed without `sudo`:** it is a setting of yours.
+  At a sign-in tuntap starts in the tray, and asks for the password when you
+  open the window.
+- **Every other command is typed with `sudo`**, as `sudo tuntap status`.
 - **Install is three lines** (see [Install on
   Linux](BUILD.md#install-on-linux) in the manual): the program files go in
   `/opt/tuntap`.

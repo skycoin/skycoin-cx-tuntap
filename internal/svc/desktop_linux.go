@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
 
 // The window of tuntap on Linux runs as the user (internal/desktop, app_linux.go),
@@ -34,10 +36,17 @@ func openConfig() error {
 		"save it: edit it in a terminal, as \"sudo nano '%s'\"", file, file)
 }
 
+// ErrSignInOfRoot says that the start at sign-in is a setting of a user.
+var ErrSignInOfRoot = errors.New(`the start at sign-in is a setting of yours, and not of root: ` +
+	`type "tuntap sign-in" without "sudo"`)
+
 // signInFile is the file that starts tuntap when the user signs in: one of the
 // folder of the user that every desktop reads for this (the Desktop Application
 // Autostart Specification of freedesktop.org).
 func signInFile() (string, error) {
+	if state.IsAdmin() {
+		return "", ErrSignInOfRoot
+	}
 	folder, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("finding the settings of the user: %w", err)
@@ -54,7 +63,7 @@ Name=tuntap
 Comment=Start tuntap in the tray
 Exec=` + desktopWord(program) + ` hidden
 TryExec=` + program + `
-Icon=network-wired
+Icon=` + DesktopID + `
 Terminal=false
 `
 }

@@ -11,10 +11,12 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/ebitengine/purego"
 	"github.com/godbus/dbus/v5"
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/sign"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/svc"
 )
 
 // The program of the tray on Linux (app.go says what it does), with GTK 4 and
@@ -41,6 +43,9 @@ func begin() (string, error) {
 		return "", errors.New("there is no desktop here to open the window on. " +
 			"The commands of the terminal need none: see tuntap help")
 	}
+	if err := libraries("libgtk-4.so.1", "libwebkitgtk-6.0.so.4"); err != nil {
+		return "", err
+	}
 	base := os.Getenv("XDG_STATE_HOME")
 	if !filepath.IsAbs(base) {
 		home, err := os.UserHomeDir()
@@ -56,13 +61,26 @@ func begin() (string, error) {
 	return folder, nil
 }
 
-// appOptions is what Wails is given of Linux. The name is that of the file that
-// describes the program to the desktop, tuntap.desktop.
+// libraries says which of the libraries of the system is not there. Wails ends the
+// program with the trace of a panic when one is missing.
+func libraries(names ...string) error {
+	for _, name := range names {
+		if _, err := purego.Dlopen(name, purego.RTLD_NOW|purego.RTLD_GLOBAL); err != nil {
+			return fmt.Errorf("the window of tuntap needs GTK 4 and WebKitGTK 6.0 of the system: %w. "+
+				"On Ubuntu and Debian they are in the packages libgtk-4-1 and libwebkitgtk-6.0-4", err)
+		}
+	}
+	return nil // they stay loaded: Wails uses them
+}
+
+// appOptions is what Wails is given of Linux. The id is the name of the file that
+// describes the program to the desktop; the name is the title of the window, for a
+// window without a frame is given none by Wails.
 func appOptions(o application.Options) (application.Options, error) {
 	o.Linux = application.LinuxOptions{
 		DisableQuitOnLastWindowClosed: true,
-		ProgramName:                   "tuntap",
-		ApplicationID:                 "skycoin.tuntap",
+		ProgramName:                   windowTitle,
+		ApplicationID:                 svc.DesktopID,
 	}
 	return o, nil
 }

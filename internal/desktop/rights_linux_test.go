@@ -5,6 +5,8 @@ package desktop
 import (
 	"context"
 	"errors"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,5 +56,23 @@ func TestThePasswordIsAskedForOnceAtATime(t *testing.T) {
 	r.ask()
 	if len(boxes) != 0 {
 		t.Error("a program that ends asks for the password")
+	}
+}
+
+// TestTheWindowSaysWhatItNeeds: as root, without a desktop and without a library of
+// the system it says so, before Wails starts.
+func TestTheWindowSaysWhatItNeeds(t *testing.T) {
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	want := "there is no desktop here"
+	if os.Geteuid() == 0 {
+		want = "without sudo"
+	}
+	if _, err := begin(); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("%v; want that it says %q", err, want)
+	}
+	if err := libraries("libtuntap-has-no-such.so.1"); err == nil ||
+		!strings.Contains(err.Error(), "libtuntap-has-no-such.so.1") || !strings.Contains(err.Error(), "WebKitGTK 6.0") {
+		t.Errorf("a library that is missing: %v", err)
 	}
 }

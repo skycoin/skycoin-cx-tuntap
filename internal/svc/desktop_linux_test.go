@@ -3,6 +3,7 @@
 package svc
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,12 @@ import (
 )
 
 func TestTheStartAtSignInIsAFileOfTheUser(t *testing.T) {
+	if os.Getuid() == 0 {
+		if err := SetSignIn(true); !errors.Is(err, ErrSignInOfRoot) {
+			t.Errorf("as root: %v; want ErrSignInOfRoot", err)
+		}
+		return
+	}
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
 	is := func(want bool) {
@@ -43,5 +50,36 @@ func TestTheStartAtSignInIsAFileOfTheUser(t *testing.T) {
 	}
 	if got, want := desktopWord(`/a b/100%$x`), `"/a b/100%%\\$x"`; got != want {
 		t.Errorf("the word is %s, want %s", got, want)
+	}
+}
+
+func TestTuntapIsAmongTheProgramsOfTheDesktop(t *testing.T) {
+	old := sharedFiles
+	sharedFiles = t.TempDir()
+	t.Cleanup(func() { sharedFiles = old })
+	folder := t.TempDir()
+	exe := filepath.Join(folder, "tuntap")
+	there := func(want bool) {
+		t.Helper()
+		if isFile(launcherFile()) != want || isFile(iconFile()) != want {
+			t.Errorf("the launcher and the icon: %v, %v; want %v", isFile(launcherFile()), isFile(iconFile()), want)
+		}
+	}
+	if err := addLauncher(exe); err != nil {
+		t.Error(err)
+	}
+	there(false) // the window did not come with this tuntap
+	if err := os.WriteFile(filepath.Join(folder, WindowProgram), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := addLauncher(exe); err != nil {
+		t.Error(err)
+	}
+	there(true)
+	for range 2 {
+		if err := removeLauncher(); err != nil {
+			t.Error(err)
+		}
+		there(false)
 	}
 }

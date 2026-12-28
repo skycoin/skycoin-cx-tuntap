@@ -143,6 +143,9 @@ func install(opts InstallOptions) error {
 	if err := linkProgram(exe); err != nil {
 		return fmt.Errorf("the service is installed, but %s could not be made: %w", programLink, err)
 	}
+	if err := addLauncher(exe); err != nil {
+		return fmt.Errorf("the service is installed, but: %w", err)
+	}
 	return nil
 }
 
@@ -395,6 +398,7 @@ func uninstall() error {
 	step("the adapter", removeTheDevice(device.Name))
 	step(programLink+" could not be taken away", unlinkProgram())
 	step("the settings of NetworkManager", forgetNetworkManager())
+	step("tuntap among the programs of the desktop", removeLauncher())
 	step("the files that a process which was killed left", cleanFiles())
 	if len(errs) > 0 {
 		return fmt.Errorf("the service is gone, but not all of it. \"tuntap uninstall\" may be "+

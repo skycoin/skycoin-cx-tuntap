@@ -1,9 +1,8 @@
 # M9 — Linux: design note
 
 - Date: 2026-12-28. Author: the M9 maintainer.
-- Status: sections 1 to 3 are built, and section 5 says what the runs found.
-  **Section 4, the window, is a proposal: it is built after the owner has said
-  yes to it.**
+- Status: built. The owner said yes to section 4, the window, on 2026-12-28.
+  Section 5 says what the runs found.
 - The text of M9 in the playbook is from before M-Fixing. It has a hub with
   forwarding and NAT. There is no tunnel between machines any more, so there
   is no hub, as for M7 and M8. What counts are the "done when" lists of M1 to
@@ -85,25 +84,34 @@ Whose a port of the machine is ("process" and "port open") is read from `/proc`.
 Linux shares a port only between sockets of one account, so the socket with
 which tuntap asks whether a port is shared is given to `tuntap-cx`.
 
-## 4. The window: a proposal
+## 4. The window
 
 The window is that of Windows and macOS, with GTK 4 and WebKitGTK 6.0 of the
-system, loaded without cgo. The part to decide is how it gets the rights:
+system, loaded without cgo. The part to decide was how it gets the rights:
 only root may talk to the service.
 
-- **Proposed: the window runs as the user.** The first time it needs the
-  service, it asks for the password in the dialog of the desktop (polkit,
-  `pkexec`). That starts a small second process of tuntap as root. It hands
-  the questions of the window to the service, and ends with the window. The
-  page and the processes of WebKit never have the rights of root.
-- **Not proposed: the window as root**, with `sudo tuntap`, as on macOS. A
+- **The window runs as the user.** When it opens the first time, it asks for
+  the password in the dialog of the desktop (polkit, `pkexec`). That starts a
+  small second process of tuntap as root (package `helper`). It opens the
+  connections to the service and hands them to the window, starts the service,
+  and ends with the window. The page and the processes of WebKit never have the
+  rights of root.
+- **Not taken: the window as root**, with `sudo tuntap`, as on macOS. A
   desktop of Wayland is not made for it, the icon in the tray needs the
   session of the user, and WebKit would run as root.
 
-With the proposal, "Start at sign-in" is possible too: the window starts
-without rights, and asks when it is used. GNOME shows an icon in the tray only
-with an extension, which Ubuntu has on. Where there is none, the program opens
-its window directly.
+"Start at sign-in" is there too: the window starts without rights, and asks when
+it is opened. GNOME shows an icon in the tray only with an extension, which
+Ubuntu has on. Where there is none, closing the window ends the program.
+
+Two things came out while it was built:
+
+- **The window is a program of its own, `tuntap-window`,** and not in `tuntap`
+  as on Windows and macOS. Wails loads GTK and WebKit when a program that has it
+  starts, so the service would have had them, as root. `tuntap` starts it, and
+  stays one file that needs no library of the system.
+- **It is never a flyout.** On Wayland no program can put its window at the icon
+  of the tray. It is the window that is kept open, from the start.
 
 ## 5. What the runs found
 
@@ -111,8 +119,7 @@ On 2026-12-28, on one machine with Ubuntu 26.04 (kernel 7.0, systemd 259, an
 Intel i3-10100 with 4 cores and 8 threads), on its real network by Wi-Fi.
 
 The "done when" lists of M1, M3, M4, M6 and M-Fixing were run by hand as root,
-with the program installed. Not run yet: a reboot, with the kill switch on and
-without; the list of M5, for there is no window; and the program for ARM64.
+with the program installed. Not run: the program for ARM64.
 What a packet capture on the card of the machine showed:
 
 - With the capture on and nothing allowed, 8 seconds of tries left one packet
@@ -123,6 +130,26 @@ What a packet capture on the card of the machine showed:
   back within half a second. After an uninstall, with the capture and the kill
   switch on, it had it at once, and its rules, routes, tables, accounts and DNS
   servers were those of before.
+
+Three starts of the machine, with a packet capture that began before the network:
+
+- With the kill switch and the capture on, the rules were in the kernel 2.5
+  seconds after the start, 1.2 seconds before the network was allowed to come
+  up. Until the server ran, only DHCP, ARP and the neighbour discovery of IPv6
+  left the card. The server came up by itself with both on.
+- systemd ran `tuntap-lock.service` three times during the first of them. All
+  three were before the server, so nothing was lost. It counts as running after
+  the first time now, and ran once in the next.
+- With both off, the service and the adapter came up by themselves, and no rule
+  was loaded.
+
+The window was run on the desktop of that Ubuntu (GNOME 50 on Wayland), without a
+screen, with a pointer and a keyboard made by the desktop: the box for the
+password, a no to it, the helper, up, a rule with a yes, the menu, the tabs, the
+close button, a second start, the menu of the tray, the start at sign-in, a
+helper that is killed, a service that is stopped and started from the window, and
+the end of all of it with "Quit". The helper was let through by a rule of polkit
+made for the run: nobody typed the password into the box.
 
 The throughput, with a server in a network namespace behind the lock, in Mbit/s:
 

@@ -53,7 +53,7 @@ var pkexec = "/usr/bin/pkexec"
 // The errors of the start.
 var (
 	// ErrRefused: the user did not give the password, or may not.
-	ErrRefused = errors.New("tuntap did not get the rights of root")
+	ErrRefused = errors.New("the password was not given")
 	// ErrNoPkexec: the machine has no pkexec.
 	ErrNoPkexec = errors.New("the program pkexec is not on this machine, and the window needs it to " +
 		"ask for the rights of root: install the package pkexec (polkit)")
@@ -176,9 +176,10 @@ func Start(ctx context.Context, program string, args ...string) (*Helper, error)
 			return nil, ctx.Err()
 		}
 		<-h.gone
-		// 126: the dialog was dismissed. 127: not allowed, or another error.
+		// 126: the dialog was dismissed. 127: not allowed, or nothing of the
+		// desktop could ask; pkexec says which.
 		var exit *exec.ExitError
-		if errors.As(ended, &exit) && (exit.ExitCode() == 126 || exit.ExitCode() == 127) {
+		if errors.As(ended, &exit) && exit.ExitCode() == 126 {
 			return nil, ErrRefused
 		}
 		return nil, fmt.Errorf("the helper of the window did not start: %v: %s", ended, strings.TrimSpace(said.String()))

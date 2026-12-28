@@ -184,4 +184,6 @@ The short list of all steps is in [`docs/steps.txt`](steps.txt).
 - On Linux the service and every command run since 2026-12-28 (M9): the
   adapter by `/dev/net/tun`, a service of systemd, the routes with netlink
   in a table of their own, the network lock with nftables, and CX under the
-  account `tuntap-cx`. The window is not there yet.
+  account `tuntap-cx`. The window came on the same day, with GTK 4 and
+  WebKitGTK 6.0 and without cgo: it runs as the user, and a small helper with
+  the rights of root opens the socket of the service for it.
