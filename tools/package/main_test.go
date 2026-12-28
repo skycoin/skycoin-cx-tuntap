@@ -31,7 +31,8 @@ func aBuild(t *testing.T, names ...string) string {
 	return folder
 }
 
-var linuxBuild = []string{"tuntap", "tuntap-window", "cx", "LICENSE.txt", "LICENSE-cx.txt", "cx-files/examples/hello.cx"}
+var linuxBuild = []string{"tuntap", "tuntap-window", "cx", "LICENSE.txt", "LICENSE-cx.txt",
+	"LICENSES-OTHERS.txt", "cx-files/examples/hello.cx"}
 
 func TestAReleaseHasTheFilesOfTheTargetAndNoOther(t *testing.T) {
 	j := job{osName: "linux", arch: "amd64", from: aBuild(t, linuxBuild...)}
@@ -50,7 +51,7 @@ func TestAReleaseHasTheFilesOfTheTargetAndNoOther(t *testing.T) {
 	}
 	for name, j := range map[string]job{
 		"a program that is missing":   {osName: "linux", arch: "amd64", from: aBuild(t, linuxBuild[1:]...)},
-		"no example":                  {osName: "linux", arch: "amd64", from: aBuild(t, linuxBuild[:5]...)},
+		"no example":                  {osName: "linux", arch: "amd64", from: aBuild(t, linuxBuild[:6]...)},
 		"a file of somebody":          {osName: "linux", arch: "amd64", from: aBuild(t, append([]string{"release.keystore"}, linuxBuild...)...)},
 		"a file between the examples": {osName: "linux", arch: "amd64", from: aBuild(t, append([]string{"cx-files/examples/notes.txt"}, linuxBuild...)...)},
 		"no build":                    {osName: "linux", arch: "amd64", from: filepath.Join(t.TempDir(), "none")},
@@ -60,15 +61,16 @@ func TestAReleaseHasTheFilesOfTheTargetAndNoOther(t *testing.T) {
 		}
 	}
 	// CX is not built for 32-bit Windows, and Windows has no rights in a file.
-	j = job{osName: "windows", arch: "386", from: aBuild(t, "tuntap.exe", "wintun.dll", "LICENSE-wintun.txt", "LICENSE.txt")}
-	if files, err := j.files(); err != nil || len(files) != 4 {
+	j = job{osName: "windows", arch: "386", from: aBuild(t, "tuntap.exe", "wintun.dll", "LICENSE-wintun.txt", "LICENSE.txt",
+		"LICENSES-OTHERS.txt")}
+	if files, err := j.files(); err != nil || len(files) != 5 {
 		t.Errorf("the files of windows/386 are %v, %v", files, err)
 	}
 }
 
 func TestTheZIPHasOneFolderAndTheRightsOfThePrograms(t *testing.T) {
 	j := job{osName: "darwin", arch: "arm64", version: "1.2.3", out: t.TempDir(),
-		from: aBuild(t, "tuntap", "cx", "LICENSE.txt", "LICENSE-cx.txt", "cx-files/examples/hello.cx")}
+		from: aBuild(t, "tuntap", "cx", "LICENSE.txt", "LICENSE-cx.txt", "LICENSES-OTHERS.txt", "cx-files/examples/hello.cx")}
 	files, err := j.files()
 	if err != nil {
 		t.Fatal(err)

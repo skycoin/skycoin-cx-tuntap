@@ -189,22 +189,26 @@ func TestCopyWintun(t *testing.T) {
 	}
 }
 
-// TestCopyLicence: the licence of tuntap comes next to the programs, and a
-// repository without one is not built from.
-func TestCopyLicence(t *testing.T) {
+// TestCopyLicences: the licence of tuntap and the ones of others come next to the
+// programs, and a repository without one of the files is not built from.
+func TestCopyLicences(t *testing.T) {
 	root := t.TempDir()
 	out := filepath.Join(root, "out", "linux_amd64")
-	if err := copyLicence(root, out); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("without a licence: %v; want that it is not there", err)
+	for _, name := range []string{"LICENSE", licencesOfOthers} {
+		if err := copyLicences(root, out); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("without %s: %v; want that it is not there", name, err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), []byte("the text of "+name), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(filepath.Join(root, "LICENSE"), []byte("the licence of tuntap"), 0o644); err != nil {
+	if err := copyLicences(root, out); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyLicence(root, out); err != nil {
-		t.Fatal(err)
-	}
-	if text, err := os.ReadFile(filepath.Join(out, "LICENSE.txt")); err != nil || string(text) != "the licence of tuntap" {
-		t.Errorf("next to the programs is %q, %v", text, err)
+	for name, want := range map[string]string{"LICENSE.txt": "LICENSE", licencesOfOthers: licencesOfOthers} {
+		if text, err := os.ReadFile(filepath.Join(out, name)); err != nil || string(text) != "the text of "+want {
+			t.Errorf("next to the programs is %s: %q, %v", name, text, err)
+		}
 	}
 }
 

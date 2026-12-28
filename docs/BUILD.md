@@ -51,7 +51,10 @@ For another target:
 `386` is what Go calls x86. Any target can be built on any of the
 three systems because the build uses no cgo. Without target flags,
 the default follows the installed Go toolchain's OS and architecture.
-The licence of tuntap is copied next to the programs as `LICENSE.txt`.
+The licence of tuntap is copied next to the programs as `LICENSE.txt`, and
+`LICENSES-OTHERS.txt` with it: the licences of all code from others that is in the
+programs and in cx. That file is written by hand. When something new comes into
+the programs, or a new cx, a test says what is missing in it.
 For Windows the programs end with `.exe`, and `wintun.dll` and its
 `LICENSE-wintun.txt` are copied next to them. For Windows `amd64` and `arm64`,
 and for macOS `amd64` and `arm64`, the cx program (`cx.exe` on Windows,

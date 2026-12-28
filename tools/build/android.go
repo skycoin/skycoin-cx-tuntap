@@ -290,6 +290,7 @@ func buildAPK(goBin, root, out string, a androidSDK, entries []manifestEntry) er
 		{"lib/arm64-v8a/libcx.so", filepath.Join(work, "cx")},
 		{"assets/LICENSE.txt", filepath.Join(root, "LICENSE")},
 		{"assets/LICENSE-cx.txt", filepath.Join(work, "LICENSE-cx.txt")},
+		{"assets/" + licencesOfOthers, filepath.Join(root, licencesOfOthers)},
 	}
 	for _, file := range pageFiles {
 		files = append(files, apkFile{"assets/page/" + path.Base(file),

@@ -189,10 +189,10 @@ func (j job) files() ([]file, error) {
 	if examples == "" {
 		examples = "cx-files/examples/"
 	}
-	want := append(slices.Clone(programs), "LICENSE.txt", "LICENSE-cx.txt")
+	want := append(slices.Clone(programs), "LICENSE.txt", "LICENSE-cx.txt", "LICENSES-OTHERS.txt")
 	hasCX := j.osName != "windows" || j.arch != "386" // CX is not built for that one
 	if !hasCX {
-		want = []string{"tuntap.exe", "wintun.dll", "LICENSE-wintun.txt", "LICENSE.txt"}
+		want = []string{"tuntap.exe", "wintun.dll", "LICENSE-wintun.txt", "LICENSE.txt", "LICENSES-OTHERS.txt"}
 	}
 	var have []file
 	number := 0

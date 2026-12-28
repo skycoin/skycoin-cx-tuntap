@@ -161,7 +161,7 @@ func run(args []string) error {
 	if err := build(goBin, root, t, out); err != nil {
 		return err
 	}
-	if err := copyLicence(root, out); err != nil {
+	if err := copyLicences(root, out); err != nil {
 		return err
 	}
 	if t.osName == "windows" {
@@ -268,17 +268,26 @@ func windowArgs(out string) []string {
 	return []string{"build", "-trimpath", "-tags", "production,purego", "-o", out, "./cmd/tuntap-window"}
 }
 
-// copyLicence puts the licence of tuntap next to the programs: whoever gets them
-// gets its text with them.
-func copyLicence(root, out string) error {
-	text, err := os.ReadFile(filepath.Join(root, "LICENSE"))
-	if err != nil {
-		return err
-	}
+// licencesOfOthers is the file with the licences of all code of others that is in
+// the programs and in cx. It is written by hand, and a test looks for each of them.
+const licencesOfOthers = "LICENSES-OTHERS.txt"
+
+// copyLicences puts the licence of tuntap and the ones of others next to the
+// programs: whoever gets them gets the texts with them.
+func copyLicences(root, out string) error {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(out, "LICENSE.txt"), text, 0o644)
+	for from, to := range map[string]string{"LICENSE": "LICENSE.txt", licencesOfOthers: licencesOfOthers} {
+		text, err := os.ReadFile(filepath.Join(root, from))
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(out, to), text, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // copyWintun puts the Wintun DLL for arch and its licence next to the

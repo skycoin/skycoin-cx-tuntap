@@ -233,7 +233,7 @@ public final class MainActivity extends Activity implements Program.Owner {
         if (result == RESULT_OK) {
             turnOnNow(all);
         } else {
-            tell(all, Program.error("Android did not allow it. tuntap needs its yes to capture "
+            tell(all, Program.error("Android did not allow it. CX TUNTAP needs its yes to capture "
                     + "the traffic. If another app is the \"Always-on VPN\", turn that off first."));
         }
     }
