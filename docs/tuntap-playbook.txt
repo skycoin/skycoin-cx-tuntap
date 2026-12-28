@@ -1269,6 +1269,19 @@ Gates: R9, then S9 (light).
 Read first: Tailscale wgengine/router/osrouter/router_linux.go and
 util/linuxfw. Eddie src/Lib.Platform.Linux/NetworkLockNftables.cs.
 
+Closed: 2026-12-28 (the branch m9-linux). R9 and S9 passed. What was
+decided and what the runs found is in docs/design/M9-linux.md.
+
+  Void: the hub with forwarding and NAT, the list of M2, and the point
+  of "Done when" on a hub that serves clients. M-Fixing took the tunnel
+  between machines out, and there is no hub (part 1).
+
+  Beyond the list: the window, as a program of its own (tuntap-window)
+  that runs as the user, with the backend of Wails that needs no cgo.
+
+  The owner accepted on 2026-12-28 that all CX instances run under one
+  account (S9-03, medium), as on macOS.
+
 ----------------------------------------------------------------------
 M10. Hardening and release
 ----------------------------------------------------------------------
@@ -1291,6 +1304,21 @@ Work:
     is kept.
   - Documents: user guide, admin guide, SECURITY.md, and one file
     with all licence notices of the code and files from others.
+  - Left from M9, all low (S9-07). On Linux, unless it says more:
+      - A program that a CX program started in a session of its own
+        (setsid) goes on after "cx stop", and the limit of the memory
+        does not count it. It ends with the service. As on macOS.
+      - Another program of the user can take the name on the bus of
+        the desktop by which the window is started only once: then
+        the window does not open.
+      - The cx programs in third_party were built with Go 1.27.4.
+      - The rule of the lock for DHCP is for every account of the
+        system, and so for tuntap-cx too. It can open no port below
+        1024, which DHCP needs.
+      - Run it on a system with SELinux, as Fedora.
+  - On macOS an uninstall leaves the folders of the CX instances to
+    the number of the account that it took away. On Linux they go back
+    to root (takeCXFoldersBack).
   - Tag the release.
 
 Done when:

@@ -140,7 +140,7 @@ commands of the terminal are described, with what to do in each, in
 | Windows on ARM64, and 32-bit Windows | The program is built for them and was not run. The 32-bit build has the commands only: no window and no CX. |
 | macOS on Apple Silicon and on Intel | Works on Apple Silicon since M7: the `utun` adapter, a service of launchd, routes and DNS, a network lock with pf, and CX under an account of low rights. Its tests pass on a Mac, and the build without the network is proven for both processors. The tests that need root pass there, and the "done when" lists were run by hand as root on a Mac with Apple Silicon on 22 and 23 December 2026: see [`docs/steps.txt`](docs/steps.txt), M7. The tests of the Intel build pass there under Rosetta; it was not tried on a Mac with an Intel processor. |
 | Android 10 or newer, on ARM64 | Works since M8. The app is built from this repository ([`docs/BUILD.md`](docs/BUILD.md)) and was run on a phone with Android 16 and on an emulator with Android 17: the capture of the traffic, the lists, the screens, and a CX program that decides. It was not run on Android 10. |
-| Linux with systemd, 64-bit | Works on Intel and AMD since M9: the adapter, a service of systemd, routes and DNS, a network lock with nftables, and CX under an account of low rights. Run by hand as root on Ubuntu 26.04, with the window on its desktop, GNOME on Wayland. The window needs GTK 4 and WebKitGTK 6.0. The program for ARM64 is built and was not run. |
+| Linux with systemd, 64-bit | Works since M9, on Intel and AMD and on ARM64: the adapter, a service of systemd, routes and DNS, a network lock with nftables, and CX under an account of low rights. Run by hand as root on Ubuntu 26.04, on a PC with an Intel processor and, for ARM64, in a virtual machine, with the window on its desktop, GNOME on Wayland. The window needs GTK 4 and WebKitGTK 6.0. |
 
 ## Quick start on Windows
 
@@ -488,15 +488,14 @@ This is work that is planned, most of it for the release (M10).
 ## Roadmap
 
 Work goes in milestones, and each has a "done when" list in the
-playbook. M0 to M8 and M-Fixing are closed: the repository and its
+playbook. M0 to M9 and M-Fixing are closed: the repository and its
 offline build, Windows with the adapter and the service, the lists, the
 CX manager, the window, the one program and all traffic, the adapter
-that ends in the program, with a CX program that decides, macOS, and
-Android.
+that ends in the program, with a CX program that decides, macOS,
+Android, and Linux.
 
 | Milestone | What comes with it |
 |-----------|--------------------|
-| M9, Linux | Everything of Windows on Linux: the service, the commands and the window. |
 | M10, hardening and release | What is still open from the milestones before, installers for every system, signing, the upgrade test, the guides, and the first tagged release. |
 
 The plan is in

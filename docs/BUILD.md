@@ -1981,10 +1981,11 @@ Every CX process runs as `tuntap-cx`: an account of the system with no
 password, no shell and no home, which `tuntap install` makes. No process is
 started when the account cannot be had. What the section on macOS says of the
 account holds here too: it is one account for all instances, so an instance can
-read the folder of another and end its processes, and the server keeps the limit
-of the memory. Instances that must not see each other belong on two machines. One
-thing is better: systemd ends every CX
-process with the service, also when the server was killed.
+read and change the files of another and end its processes, and the server keeps
+the limit of the memory. The owner accepted that for Linux on 2026-12-28, as for
+macOS; an account for each instance would close it. Instances that must not reach
+each other belong on two machines until then. One thing is better: systemd ends
+every CX process with the service, also when the server was killed.
 
 ### Tests that need root on Linux
 
@@ -2131,6 +2132,13 @@ a ZIP of the code of `5727e18`. Each built `tuntap` and `tuntap-window`, the Mac
 made the same four programs byte for byte, and the module cache held no file.
 `go run ./tools/check` ended with "all checks passed" on both machines, from the
 working tree.
+
+2026-12-28, at the end of M9: the same two targets, from the ZIP of `e0874a5`, on
+a Mac and on Ubuntu 26.04 for ARM64 in a virtual machine, there in a network
+namespace without a network. Both made the same four programs byte for byte, and
+the module cache held no file. The program for ARM64 was installed there and ran.
+`go run ./tools/check` ended with "all checks passed" on both, from the working
+tree.
 
 Not run: a build on Windows itself from the ZIP. The CI runs
 `tools/check` on Windows from a clone, and its builds on Ubuntu.
