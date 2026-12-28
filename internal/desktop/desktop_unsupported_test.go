@@ -1,4 +1,4 @@
-//go:build !((windows && (amd64 || arm64)) || (darwin && purego))
+//go:build !((windows && (amd64 || arm64)) || (darwin && purego) || (linux && !android))
 
 package desktop
 

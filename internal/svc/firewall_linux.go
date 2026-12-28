@@ -2,13 +2,15 @@
 
 package svc
 
-// The service and what it needs of a firewall come with M9.
+// No rule of a firewall is needed: tuntap listens on no port of the machine, and
+// what the stack sends on is answered. The rules of the network lock are in
+// package lock.
 
 // RemoveRule does nothing: there is no rule to take away (see Firewall).
 func (Firewall) RemoveRule() error { return nil }
 
 // AllowTunnel does nothing: there is no firewall rule to make on this
-// system yet (see Firewall).
+// system (see Firewall).
 func (Firewall) AllowTunnel(string) error { return nil }
 
 // RemoveTunnelRule does nothing: there is no rule to take away.

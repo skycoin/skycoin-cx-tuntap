@@ -115,13 +115,13 @@ func setFamilies(on onAdapter, cfg Config) error {
 
 // routesFirst (netcfg_*.go) says whether the routes are set before the
 // address of their family, or after it: before, on Windows, as WireGuard
-// for Windows does it; after, on macOS, where a route is made through an
+// for Windows does it; after, on macOS and Linux, where a route takes an
 // address of the interface.
 
-// ErrUnsupported says that this system sets no addresses and routes yet:
-// they come with M9 for Linux. macOS has them (netcfg_darwin.go).
+// ErrUnsupported says that this program sets no addresses and routes on this
+// system: on Android the app does (package mobile).
 var ErrUnsupported = errors.New(
-	"addresses and routes are not supported on this system yet")
+	"addresses and routes are not set by this program on this system")
 
 // Configurer applies and resets the network configuration of the adapter
 // (playbook, section 5.3). The zero value is ready.
@@ -173,6 +173,6 @@ func (Configurer) Reset(dev tun.Device, cfg Config) error {
 
 // Gone takes away what an adapter leaves in the system when it goes, or
 // went, without Reset: on macOS the DNS servers, which are of the machine
-// and not of the adapter. dev is the adapter that is gone, or nil for one
+// and not of the adapter, and on Linux the rule of its routes too. dev is the adapter that is gone, or nil for one
 // of a server before this one. On Windows everything goes with the adapter.
 func (Configurer) Gone(dev tun.Device) error { return gone(dev) }

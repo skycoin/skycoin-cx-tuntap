@@ -14,14 +14,13 @@ import (
 const Name = "tuntap"
 
 // ServiceCommand is the argument that the system gives tuntap when it
-// starts the service: the service control manager of Windows, and launchd
-// on macOS. The service is installed with it.
+// starts the service: the service control manager of Windows, launchd on
+// macOS, and systemd on Linux. The service is installed with it.
 const ServiceCommand = "service"
 
-// ErrUnsupported says that this system has no service yet: it comes with
-// M9 for Linux.
+// ErrUnsupported says that this system has no service: Android.
 var ErrUnsupported = errors.New(
-	"the service is not supported on this system yet")
+	"the service is not supported on this system")
 
 // RunFunc is the server. It runs until ctx ends, stops everything it
 // started, and only then returns.
@@ -68,9 +67,9 @@ func exitCode(err error) uint32 {
 }
 
 // serviceStates is what a service manager is told about its service. The
-// service control manager of Windows stands behind it in the service, and
-// launchd on macOS, which has no states to be told; a fake stands behind
-// it in the tests.
+// service control manager of Windows stands behind it in the service,
+// systemd on Linux, and launchd on macOS, which has no states to be told; a
+// fake stands behind it in the tests.
 type serviceStates interface {
 	// starting says that the service starts, and how long that takes at
 	// most. The service can be stopped from then on.
@@ -149,7 +148,7 @@ func serviceLoop(run RunFunc, stop <-chan struct{}, states serviceStates,
 // InstallOptions says what Install uses.
 type InstallOptions struct {
 	// ExePath is the program that the system starts: tuntap.exe on Windows,
-	// tuntap on macOS. "" is the program that runs now.
+	// tuntap on macOS and Linux. "" is the program that runs now.
 	ExePath string
 }
 
@@ -164,7 +163,8 @@ func Install(opts InstallOptions) error { return install(opts) }
 func Uninstall() error { return uninstall() }
 
 // RunService runs the server as the service of the system: the service of
-// Windows, or the daemon of launchd on macOS. The system must have
+// Windows, the daemon of launchd on macOS, or the service of systemd on
+// Linux. The system must have
 // started the program for that; it returns when the system stops it.
 func RunService(run RunFunc) error { return runService(run) }
 

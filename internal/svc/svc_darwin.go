@@ -6,20 +6,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/device"
-	"github.com/skycoin/skycoin-cx-tuntap/internal/ipc"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/lock"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 )
@@ -53,15 +49,6 @@ import (
 // section 8.2).
 const ProgramFolder = "/Library/PrivilegedHelperTools/tuntap"
 
-// ErrNotInProgramFolder says that the program files are not in the folder
-// that only root can change.
-var ErrNotInProgramFolder = errors.New(
-	"the program files are not in the folder where only root can change them")
-
-// requiredFiles must be in the program folder: tuntap, which the service
-// runs, and cx, which the CX manager starts.
-var requiredFiles = []string{"tuntap", "cx"}
-
 // Label is how launchd names the service, and how its plist is named in
 // /Library/LaunchDaemons.
 const Label = "com.skycoin.tuntap"
@@ -75,22 +62,15 @@ const launchctlTool = "/bin/launchctl"
 // the PATH of a new terminal.
 const pathsFile = "tuntap"
 
-// How long install, uninstall and "service start" wait for launchd and
-// for the server. How long the service gives the server to stop is
-// stopGrace, in svc.go.
-const (
-	startTimeout = 30 * time.Second
-	// launchctlTimeout is longer than launchd waits for a service to go
-	// at a bootout (ExitTimeOut in the plist).
-	launchctlTimeout = 2 * time.Minute
-)
+// launchctlTimeout is how long launchctl may take: longer than launchd waits
+// for a service to go at a bootout (ExitTimeOut in the plist).
+const launchctlTimeout = 2 * time.Minute
 
 // Where the service keeps its files. A test points them at a folder of its
 // own.
 var (
 	launchDaemonsFolder = "/Library/LaunchDaemons"
 	pathsFolder         = "/etc/paths.d"
-	programFolder       = ProgramFolder
 )
 
 // plistFile is the plist of the service.
@@ -110,81 +90,33 @@ func serviceOutput() string {
 // folder of the machine. A test points it at a folder of its own.
 var serviceOutputFolder = state.DefaultDir
 
-func requireAdmin() error {
-	if !admin() {
-		return state.ErrNotAdmin
-	}
-	return nil
-}
-
-// stateStore is what install needs of the state folder (package state).
-type stateStore interface {
-	Dir() string
-	Save(state.Config) error
-	Load() (state.Config, error)
-}
-
-// What install, uninstall and "service start" ask of the system. Tests
-// stand in for them, so that nothing is installed and nothing is asked of
-// launchd in a test that is not run by root (svc_darwin_root_test.go).
+// What install, uninstall and "service start" ask of macOS alone (what they
+// ask of every system is in svc_unix.go). Tests stand in for them, so that
+// nothing is installed and nothing is asked of launchd in a test that is not
+// run by root (svc_darwin_root_test.go).
 var (
-	admin           = state.IsAdmin
-	openState       = func(dir string) (stateStore, error) { return state.Open(dir) }
-	secureProgram   = state.SecureProgramTree
-	installLock     = func() error { return (lock.Locker{}).Install() }
-	disableLock     = func() (bool, error) { return (lock.Locker{}).Disable() }
-	uninstallLock   = func() error { return (lock.Locker{}).Uninstall() }
-	launchctl       = runLaunchctl
-	serverAnswers   = serverAnswersOnSocket
-	addToPath       = addFolderToPath
-	removeFromPath  = removeFolderFromPath
-	removeTheDevice = device.Remove
-	// makeTheAccount makes the account the CX processes run as, and
-	// deleteTheAccount takes it away (cxaccount_darwin.go).
-	makeTheAccount   = func() error { _, err := ensureCXUser(); return err }
-	deleteTheAccount = deleteCXUser
+	installLock    = func() error { return (lock.Locker{}).Install() }
+	uninstallLock  = func() error { return (lock.Locker{}).Uninstall() }
+	launchctl      = runLaunchctl
+	addToPath      = addFolderToPath
+	removeFromPath = removeFolderFromPath
 	// makeTheGroup and deleteTheGroup do so with the group of the service.
 	makeTheGroup   = func() error { _, err := ensureOwnGroup(); return err }
 	deleteTheGroup = deleteOwnGroup
 )
 
-func install(opts InstallOptions) (err error) {
+func install(opts InstallOptions) error {
 	if err := requireAdmin(); err != nil {
 		return err
 	}
-	exe := opts.ExePath
-	if exe == "" {
-		if exe, err = os.Executable(); err != nil {
-			return fmt.Errorf("finding the path of this program: %w", err)
-		}
-	}
-	// The path as it is on the disk, with no link in it: launchd is given
-	// that one, and it is what is compared with the folder of the programs.
-	if real, rerr := filepath.EvalSymlinks(exe); rerr == nil {
-		exe = real
+	exe, err := programToInstall(opts)
+	if err != nil {
+		return err
 	}
 	if err := protectProgramFolder(exe); err != nil {
 		return err
 	}
-
-	// The state folder and config.json are made now, so that the
-	// administrator finds them, and nothing has to be made when the
-	// service starts.
-	store, err := openState(state.DefaultDir())
-	if err != nil {
-		return err
-	}
-	configFile := filepath.Join(store.Dir(), state.ConfigFile)
-	if _, err := os.Stat(configFile); errors.Is(err, fs.ErrNotExist) {
-		if err := store.Save(state.DefaultConfig()); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	}
-	// What is there must be usable, or the service starts with the
-	// adapter down. Say it now.
-	if _, err := store.Load(); err != nil {
+	if err := makeState(); err != nil {
 		return err
 	}
 
@@ -231,33 +163,6 @@ func install(opts InstallOptions) (err error) {
 	if err := addToPath(programFolder); err != nil {
 		return fmt.Errorf("the service is installed, but the PATH of the "+
 			"machine could not be changed to hold %s: %w", programFolder, err)
-	}
-	return nil
-}
-
-// protectProgramFolder checks that the program files are where only root
-// can change them, and gives the folder its rights.
-func protectProgramFolder(exe string) error {
-	dir := filepath.Dir(exe)
-	if dir != programFolder {
-		return fmt.Errorf("%w: they are in %s, and must be in %s, where "+
-			"only root can change them. Copy them there and run install "+
-			"from there with sudo", ErrNotInProgramFolder, dir, programFolder)
-	}
-	for _, name := range requiredFiles {
-		if _, err := os.Stat(filepath.Join(programFolder, name)); err != nil {
-			return fmt.Errorf("%s is not in %s: %w", name, programFolder, err)
-		}
-	}
-	// The folder of the .cx files is made now, so that an administrator
-	// finds it (playbook, M4). It gets the rights of the folder around it:
-	// only root can change what is in it.
-	cx := filepath.Join(programFolder, cxPrograms)
-	if err := os.MkdirAll(cx, 0o755); err != nil {
-		return fmt.Errorf("making the folder %s of the CX programs: %w", cx, err)
-	}
-	if err := secureProgram(programFolder); err != nil {
-		return fmt.Errorf("giving %s its rights: %w", programFolder, err)
 	}
 	return nil
 }
@@ -315,49 +220,9 @@ func writePlist(exe string) (err error) {
 	return nil
 }
 
-// writeSystemFile writes data to name as a file of the system: made by
-// root, with the rights 0644, whole at once (a new file takes the place
-// of the old one) or not at all.
-func writeSystemFile(name string, data []byte) (err error) {
-	tmp, err := os.CreateTemp(filepath.Dir(name), "."+filepath.Base(name)+"-*")
-	if err != nil {
-		return err
-	}
-	from := tmp.Name()
-	if err := tmp.Close(); err != nil {
-		return errors.Join(err, os.Remove(from))
-	}
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, os.Remove(from))
-		}
-	}()
-	// CreateTemp made the file for us alone; the system reads it.
-	if err := os.WriteFile(from, data, 0o644); err != nil {
-		return fmt.Errorf("writing %s: %w", from, err)
-	}
-	if err := os.Chmod(from, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(from, name); err != nil {
-		return fmt.Errorf("putting %s in the place of the old one: %w", name, err)
-	}
-	return nil
-}
-
 // noService is the code launchctl ends with when there is no such service
 // ("Could not find service").
 const noService = 113
-
-// exitCodeOf is the code a program ended with when it failed, or -1 when
-// it did not end with a code.
-func exitCodeOf(err error) int {
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		return exitErr.ExitCode()
-	}
-	return -1
-}
 
 // runLaunchctl runs launchctl with args and returns what it printed.
 func runLaunchctl(args ...string) (string, error) {
@@ -543,18 +408,6 @@ func waitReady(timeout time.Duration) error {
 	}
 }
 
-// serverAnswersOnSocket is serverAnswers: it opens the socket of the
-// server and closes it again.
-func serverAnswersOnSocket() bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	conn, err := ipc.DialContext(ctx)
-	if err != nil {
-		return false
-	}
-	return conn.Close() == nil
-}
-
 // addFolderToPath puts folder in the PATH of the machine with a file in
 // /etc/paths.d (pathsFile): every line of it is a folder that path_helper
 // puts in the PATH of a new terminal.
@@ -701,26 +554,7 @@ func runService(run RunFunc) error {
 			`this program was not started by launchd as a service. ` +
 				`To run the server in a console, use "tuntap run"`)
 	}
-	// launchd asks the service to stop with SIGTERM. Ctrl+C ends it too.
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)
-	defer signal.Stop(signals)
-	stop, done := make(chan struct{}), make(chan struct{})
-	defer close(done)
-	go func() {
-		// Ends when the service ended (done), or asks for the stop.
-		select {
-		case <-signals:
-			close(stop)
-		case <-done:
-		}
-	}()
-	code := serviceLoop(guarded(run), stop, launchd{}, stopGrace, serviceLog)
-	if code != 0 {
-		return fmt.Errorf("the service ended with exit code %d; the logs in "+
-			"%s say why", code, state.DefaultDir())
-	}
-	return nil
+	return serveUntilAsked(run, launchd{})
 }
 
 // launchd is serviceStates for launchd: it is told nothing, as it has no
@@ -732,28 +566,12 @@ func (launchd) starting(time.Duration) {}
 func (launchd) running()               {}
 func (launchd) stopping(time.Duration) {}
 
-// serviceLog gets the messages that go to the event log on Windows: why the
-// service ended. They go to the standard error, which launchd keeps in
-// output.log: the server closed its log file when it ended, and what the
-// standard logger writes after that is lost.
-func serviceLog(_ uint16, _ uint32, msg string) {
-	fmt.Fprintf(serviceErrors, "%s tuntap: %s\n", time.Now().UTC().Format("2006/01/02 15:04:05"), msg)
-}
-
-// serviceErrors is where serviceLog writes. A test stands in for it.
-var serviceErrors io.Writer = os.Stderr
-
-func runConsole(to io.Writer, run RunFunc) error {
-	if to == nil {
-		to = os.Stderr
+// exitCodeOf is the code a program ended with when it failed, or -1 when
+// it did not end with a code.
+func exitCodeOf(err error) int {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode()
 	}
-	ctx, stop := signal.NotifyContext(context.Background(),
-		os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	fmt.Fprintln(to,
-		"the service of tuntap runs in this console until Ctrl+C is pressed.")
-	return guarded(run)(ctx, func() {
-		fmt.Fprintln(to,
-			"the service of tuntap is ready: commands can connect now.")
-	})
+	return -1
 }

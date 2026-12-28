@@ -15,7 +15,8 @@
 //	tuntap uninstall          stop and remove the service
 //	tuntap <command>          a command of the terminal (package cli)
 //
-// "tuntap guard" is there too, for the service alone (svc.RunGuard).
+// "tuntap guard" is there too, for the service alone (svc.RunGuard), and on
+// Linux "tuntap window-helper", for the window alone (package helper).
 //
 // On Windows tuntap is a program without a console, so that a double-click
 // opens no black window. A command then writes to what it was given at the
@@ -94,6 +95,9 @@ func Run(opts Options) int {
 	// after it ("service start") it is a command of the terminal.
 	if args[0] == "service" && len(args) == 1 {
 		return service(args, out.Out, out.Err)
+	}
+	if code, mine := windowHelper(args, out.Err); mine {
+		return code
 	}
 	switch args[0] {
 	case "run", "install", "uninstall", svc.GuardCommand:

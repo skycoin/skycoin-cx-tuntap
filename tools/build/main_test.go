@@ -109,11 +109,12 @@ func TestParseTargetNamesEveryTargetOnce(t *testing.T) {
 		if tg.osName != "windows" && tg.wintun != "" {
 			t.Errorf("the target %s/%s is not Windows but names the Wintun folder %q", tg.osName, tg.arch, tg.wintun)
 		}
-		if (tg.osName != "windows" && tg.osName != "darwin") && tg.cx != "" {
-			t.Errorf("the target %s/%s is neither Windows nor macOS but names the CX folder %q", tg.osName, tg.arch, tg.cx)
+		if want := tg.arch != "386"; (tg.cx != "") != want {
+			t.Errorf("the target %s/%s names the CX folder %q; CX is there for every system of 64 bits, and for no other",
+				tg.osName, tg.arch, tg.cx)
 		}
-		if tg.window != (tg.arch != "386" && (tg.osName == "windows" || tg.osName == "darwin")) {
-			t.Errorf("the target %s/%s has window = %v; the window runs on 64-bit Windows and on macOS",
+		if tg.window != (tg.arch != "386") {
+			t.Errorf("the target %s/%s has window = %v; the window runs on every system of 64 bits",
 				tg.osName, tg.arch, tg.window)
 		}
 	}
@@ -303,10 +304,10 @@ func TestCopyExamples(t *testing.T) {
 	}
 	// On macOS the same, in the other folder.
 	mac := filepath.Join(root, "out", "darwin_arm64")
-	if err := copyExamples(root, examplesDarwin, mac); err != nil {
+	if err := copyExamples(root, examplesUnix, mac); err != nil {
 		t.Fatalf("copyExamples for macOS: %v", err)
 	}
-	if data, err := os.ReadFile(filepath.Join(mac, filepath.FromSlash(examplesDarwin), "hello.cx")); err != nil || string(data) != "package main" {
+	if data, err := os.ReadFile(filepath.Join(mac, filepath.FromSlash(examplesUnix), "hello.cx")); err != nil || string(data) != "package main" {
 		t.Errorf("on macOS the copy of hello.cx holds %q, %v", data, err)
 	}
 	if _, err := os.Stat(filepath.Join(mac, "cx")); !errors.Is(err, os.ErrNotExist) {
@@ -326,8 +327,9 @@ func TestCopyExamples(t *testing.T) {
 // TestBuildArgsGivesEachTargetWhatItNeeds: where the window runs, tuntap is
 // built as a production build, with the tag purego on macOS, where Wails
 // makes its window without cgo; on Windows it is besides a program of
-// windows, without a console. Anywhere else it is built like a program of
-// the console, with no tag and no flag. Each target gets the one program.
+// windows, without a console. On Linux the window is a program of its own, with
+// the tags of macOS, and tuntap has none of it. Anywhere else tuntap is built like
+// a program of the console, with no tag and no flag.
 func TestBuildArgsGivesEachTargetWhatItNeeds(t *testing.T) {
 	const out = "out/program"
 	for _, tt := range targets {
@@ -337,7 +339,13 @@ func TestBuildArgsGivesEachTargetWhatItNeeds(t *testing.T) {
 			t.Errorf("%s/%s: tuntap is built with %q", tt.osName, tt.arch, args)
 		}
 		tag, flags := indexOf(args, "-tags"), indexOf(args, "-ldflags")
-		if tt.window {
+		if tt.osName == "linux" {
+			want := []string{"build", "-trimpath", "-tags", "production,purego", "-o", out, "./cmd/tuntap-window"}
+			if got := windowArgs(out); !slices.Equal(got, want) {
+				t.Errorf("the window is built with %q, want %q", got, want)
+			}
+		}
+		if tt.window && tt.osName != "linux" {
 			want := "production"
 			if tt.osName == "darwin" {
 				want = "production,purego"

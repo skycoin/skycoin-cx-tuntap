@@ -2193,11 +2193,29 @@ Android
 
 Linux
 
-  [ ] M9   /dev/net/tun adapter, systemd service, Unix socket,
+  [x] M9   /dev/net/tun adapter, systemd service, Unix socket,
            netlink, nftables lock, hub with forwarding and NAT, CX
            under a low-privilege user.
-  [ ] R9   Tech and code review of M9.
-  [ ] S9   Security review of M9 (light).
+           2026-12-28: coded, on the branch m9-linux: 0559931 (the
+           service, the commands and the lock), 667f27a and 5727e18
+           (the window, a program of its own, tuntap-window), 220f2ef
+           and e0874a5 (what the runs and the gates found). The hub
+           with forwarding fell away with the tunnel between machines
+           (M-Fixing).
+           The "done when" lists of M1, M3 to M6 and M-Fixing were run
+           by hand as root on Ubuntu 26.04, on a PC on its real
+           network, with a packet capture on its card and with starts
+           of the machine. The window was run on GNOME. The program
+           for ARM64 was run in a virtual machine. The offline build
+           is proven for linux/amd64 and linux/arm64. The numbers are
+           in docs/design/M9-linux.md, section 5.
+           Not run: a system with SELinux.
+           2026-12-28: one account for all CX instances (S9-03,
+           medium) is accepted by the owner for Linux, as for macOS.
+           The low ones that are left (S9-07) are for M10, in the
+           playbook.
+  [x] R9   Tech and code review of M9.
+  [x] S9   Security review of M9 (light).
            Areas: service and files, local API, network lock, CX
            manager, build and supply chain, logs, all on Linux.
 

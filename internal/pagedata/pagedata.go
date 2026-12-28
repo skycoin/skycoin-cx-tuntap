@@ -94,7 +94,7 @@ type World struct {
 	// sign-in.
 	SignInErr string `json:"sign_in_error,omitempty"`
 	Pinned    bool   `json:"pinned"`
-	// Platform is the system the page is on, "win", "mac" or "android": the
+	// Platform is the system the page is on, "win", "mac", "linux" or "android": the
 	// page has words of its own for each.
 	Platform string `json:"platform"`
 	// What could not be read, when a part of the service did not answer.
@@ -266,7 +266,12 @@ func failureOf(err error) *Failure {
 	case errors.Is(err, ipc.ErrNotRunning):
 		return &Failure{Code: 503, Text: "The tuntap service is not running."}
 	case errors.Is(err, ipc.ErrDenied):
-		// Only when tuntap does not run as administrator.
+		// Only when tuntap does not run as administrator. The window of Linux
+		// knows more of it (internal/desktop, rights_linux.go).
+		var known interface{ Why() string }
+		if errors.As(err, &known) {
+			return &Failure{Code: 403, Text: known.Why()}
+		}
 		return &Failure{Code: 403, Text: "The service answers only programs that run as administrator."}
 	}
 	return &Failure{Code: 500, Text: "The service did not answer: " + err.Error()}

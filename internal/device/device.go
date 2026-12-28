@@ -10,10 +10,10 @@ import (
 // always uses this one name, so that there is never a second adapter.
 const Name = "tuntap"
 
-// ErrUnsupported says that this system has no adapter yet: it comes
-// with M9 for Linux. macOS has it (device_darwin.go).
+// ErrUnsupported says that this system has no adapter that a program makes:
+// on Android the system makes it, and gives it to the app.
 var ErrUnsupported = errors.New(
-	"the adapter is not supported on this system yet")
+	"the adapter is not supported on this system")
 
 // Open makes the adapter name with mtu, or uses it again when it exists.
 // The adapter goes away when the device is closed.

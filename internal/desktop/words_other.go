@@ -1,4 +1,4 @@
-//go:build !windows && !darwin
+//go:build !windows && !darwin && !(linux && !android)
 
 package desktop
 
@@ -16,3 +16,16 @@ const pagePlatform = ""
 // openConfigChange is what would be said yes to before config.json is
 // opened from the page, where the page ran.
 const openConfigChange = "open config.json in an editor, with the rights of an administrator"
+
+// flyout says whether the window can be one at the icon of the tray.
+const flyout = true
+
+// trayAsks says whether a change that the menu of the tray asks for waits for the
+// yes too.
+const trayAsks = false
+
+// signInChange is what is said yes to before "Start at sign-in" is turned on.
+const signInChange = "open tuntap at sign-in, with the rights of an administrator"
+
+// whoAsks is what the box says of a change that nobody asked for.
+const whoAsks = "If you did not ask for it in the window, answer No."

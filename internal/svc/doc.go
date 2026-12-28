@@ -6,6 +6,7 @@
 // The code is different on each operating system and is only in files
 // named *_windows.go, *_darwin.go, *_linux.go and *_android.go (rule C1),
 // and in *_other.go for the part that every system but Windows has alike.
-// Windows has an implementation of the service since M1 and macOS since
-// M7 (launchd); Linux comes with M9.
+// What macOS and Linux have alike is in *_unix.go. The service is one of the
+// service control manager on Windows, a daemon of launchd on macOS, and a
+// service of systemd on Linux.
 package svc

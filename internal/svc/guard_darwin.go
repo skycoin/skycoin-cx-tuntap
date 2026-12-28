@@ -21,7 +21,6 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/lock"
-	"github.com/skycoin/skycoin-cx-tuntap/internal/netcfg"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/state"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/tempfile"
 )
@@ -77,10 +76,6 @@ var (
 	}
 	// afterServer is what the guard does when the server is gone.
 	afterServer = cleanAfterServer
-	// restLock, takeDNSAway and endCXLeft are parts of it, and of uninstall.
-	restLock    = func() error { return lock.Locker{}.Rest() }
-	takeDNSAway = func() error { return netcfg.Configurer{}.Gone(nil) }
-	endCXLeft   = endLeftCX
 )
 
 func runGuard(in io.Reader, out io.Writer) error {
@@ -131,42 +126,6 @@ func takeCharge(ctx context.Context) (release func(), err error) {
 		}
 	}
 }
-
-// cleanAfterServer takes away what a server that is gone left. Each part
-// goes although another cannot.
-func cleanAfterServer() error {
-	var errs []error
-	if !lockStays() {
-		if _, err := disableLock(); err != nil {
-			errs = append(errs, fmt.Errorf("taking the network lock off: %w", err))
-		}
-	} else if err := restLock(); err != nil {
-		errs = append(errs, fmt.Errorf("leaving the network lock with the rules that need no server: %w", err))
-	}
-	return errors.Join(append(errs, takeDNSAway(), endCXLeft())...)
-}
-
-// lockStays says whether the rules of the lock are to stay without a
-// server: the kill switch is on in config.json, or the rules that are on
-// are its rules. When neither can be read they stay, for nobody can say
-// that they were to go.
-func lockStays() bool {
-	what, lockErr := readLock()
-	if lockErr == nil && what.Stays {
-		return true
-	}
-	store, err := openState(state.DefaultDir())
-	if err == nil {
-		var cfg state.Config
-		if cfg, err = store.Load(); err == nil {
-			return cfg.KillSwitch
-		}
-	}
-	return lockErr != nil
-}
-
-// readLock is what pf has of the lock. A test stands in for it.
-var readLock = func() (lock.State, error) { return lock.Locker{}.State() }
 
 // guardProcess is a guard that was started.
 type guardProcess struct {

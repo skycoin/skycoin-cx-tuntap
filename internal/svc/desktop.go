@@ -96,6 +96,9 @@ func SignInInstalled() (bool, error) { return signInInstalled() }
 // asking. So it is made only when tuntap is in the folder of the
 // programs, which only administrators can change: the error is
 // ErrNotInProgramFolder anywhere else.
+//
+// On Linux it is a setting of the user, and is refused to root. What it
+// starts is the tuntap of the folder of the programs there too.
 func SetSignIn(on bool) error { return setSignIn(on) }
 
 // GUIFolder is the folder where tuntap keeps what is its own, next to

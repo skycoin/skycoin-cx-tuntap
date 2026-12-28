@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"encoding/json"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -87,7 +88,7 @@ var theChanges = []struct {
 	{"cli", `{"line":"deny add 0.0.0.0/0 tcp 80"}`, "tuntap deny add 0.0.0.0/0 tcp 80"},
 	{"startService", `{}`, "start the service of tuntap"},
 	{"openConfig", `{}`, openConfigChange},
-	{"setSignIn", `{"on":true}`, "open tuntap at sign-in, with the rights of an administrator"},
+	{"setSignIn", `{"on":true}`, signInChange},
 	{"setSignIn", `{"on":false}`, "do not open tuntap at sign-in any more"},
 }
 
@@ -200,12 +201,49 @@ func TestWhatOnlyReadsIsNotAsked(t *testing.T) {
 	}
 }
 
-// TestTheMenuOfTheTrayIsNotAsked: the menu of the tray is of the program
-// itself, and no program below the administrator can choose in it. What
+// TestTheMenuOfTheTrayIsAskedOnLinux: there every program of the user can choose in
+// the menu of the tray. What it asks is asked about as what the page asks, and
+// after a no nothing is changed.
+func TestTheMenuOfTheTrayIsAskedOnLinux(t *testing.T) {
+	if b, _ := startBridge(t, newService()); b.trayAsks != (runtime.GOOS == "linux") {
+		t.Errorf("the menu of the tray is asked about: %v on %s", b.trayAsks, runtime.GOOS)
+	}
+	for _, c := range []struct{ name, args string }{
+		{"cli", argvOf("down")},
+		{"cli", argvOf("cx", "stop", "relay")},
+		{"cli", argvOf("cx", "start", "relay")},
+		{"startService", `{}`},
+		{"setSignIn", `{"on":true}`},
+	} {
+		service := newService()
+		b, hooks := startBridge(t, service)
+		b.trayAsks = true
+		hooks.answers = []bool{false}
+		if _, err := b.Tray(c.name, c.args); err != nil {
+			t.Fatalf("the menu of the tray asked %s %s: %v", c.name, c.args, err)
+		}
+		if boxes := hooks.asked(); len(boxes) != 1 {
+			t.Errorf("%s %s of the menu showed %d boxes; want one", c.name, c.args, len(boxes))
+		}
+		if what := changed(service, hooks); len(what) != 0 {
+			t.Errorf("after a no, %s %s of the menu did %v", c.name, c.args, what)
+		}
+	}
+	// What changes nothing is not asked about there either.
+	b, hooks := startBridge(t, newService())
+	b.trayAsks = true
+	if _, err := b.Tray("copy", `{"text":"10.10.0.1"}`); err != nil || len(hooks.asked()) != 0 {
+		t.Errorf("copying the address from the menu: %v, %d boxes; want none", err, len(hooks.asked()))
+	}
+}
+
+// TestTheMenuOfTheTrayIsNotAsked: elsewhere the menu of the tray is of the
+// program itself, and no program below the administrator can choose in it. What
 // it asks is made without a box.
 func TestTheMenuOfTheTrayIsNotAsked(t *testing.T) {
 	service := newService()
 	b, hooks := startBridge(t, service)
+	b.trayAsks = false
 	hooks.answers = []bool{false}
 	for _, c := range []struct{ name, args string }{
 		{"cli", argvOf("up")},

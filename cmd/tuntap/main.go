@@ -11,9 +11,9 @@
 // black window; a command finds the console of the program that started it
 // (internal/program/output_windows.go). The manifest makes Windows ask for
 // the rights of an administrator, because only administrators can open the
-// local socket of the service. The window exists for 64-bit Windows only
-// (internal/desktop); everywhere else the program has the commands and says
-// that the window does not run there yet.
+// local socket of the service. On 64-bit Windows and on macOS the window is
+// in this program (internal/desktop). On Linux it is in one of its own,
+// cmd/tuntap-window, which this one starts.
 package main
 
 import (

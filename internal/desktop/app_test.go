@@ -1,4 +1,4 @@
-//go:build (windows && (amd64 || arm64)) || (darwin && purego)
+//go:build (windows && (amd64 || arm64)) || (darwin && purego) || (linux && !android && purego)
 
 package desktop
 
@@ -306,6 +306,24 @@ func TestABoxThatIsUpKeepsTheWindow(t *testing.T) {
 	}
 	if !strings.Contains(said.String(), "it was not shown") {
 		t.Errorf("the log says %q, want why the box was not shown", said.String())
+	}
+}
+
+// TestTheCheckOfTheMenuGoesBackAfterANo: the click has turned the check of "Start
+// at sign-in" over before the box is answered. After a no the menu is made again,
+// from what the setting is.
+func TestTheCheckOfTheMenuGoesBackAfterANo(t *testing.T) {
+	b, hooks := startBridge(t, newService())
+	b.trayAsks = true
+	b.AskSignIn()
+	hooks.answers = []bool{false}
+	g := &gui{log: log.New(io.Discard, "", 0), bridge: b, menuFor: "the menu that was clicked"}
+	g.askSignIn(true)
+	if g.menuFor != "" || len(hooks.pushes) != 1 {
+		t.Fatalf("the menu is the one for %q after %d pushes; want it made again, once", g.menuFor, len(hooks.pushes))
+	}
+	if on := hooks.pushes[0].SignIn; on == nil || *on || len(hooks.sets) != 0 {
+		t.Errorf("after a no the menu is made with the setting %v, and it was set %d times", on, len(hooks.sets))
 	}
 }
 

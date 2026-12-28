@@ -19,14 +19,15 @@
 //     Windows a program of windows, with no console, and for macOS a
 //     program of the console with the tag purego, through which Wails
 //     makes its window there without cgo (rule B3). For every other
-//     target it is a program of the console that has every command, and
-//     says that the window does not run there yet;
+//     target it is a program of the console that has every command and no
+//     window in it. For 64-bit Linux the window is a program of its own,
+//     tuntap-window, built next to it with the same tags as for macOS;
 //   - copies wintun.dll and its licence next to them for Windows;
 //   - copies the cx program and its licence next to them for a target
 //     that CX is built for (playbook, M4): cx.exe on Windows, and cx on
-//     macOS with the rights of a program; and the example programs of
-//     examples/cx into the folder that the .cx files come from there,
-//     cx/examples on Windows and cx-files/examples on macOS.
+//     macOS and on Linux with the rights of a program; and the example
+//     programs of examples/cx into the folder that the .cx files come from
+//     there, cx/examples on Windows and cx-files/examples elsewhere.
 //
 // "-resources" makes the resource files of tuntap (resources.go) and stops.
 // It downloads nothing.
@@ -47,9 +48,10 @@ import (
 // target is one operating system and architecture that we build for.
 // wintun is the folder of the Wintun DLL for it: empty when the target
 // is not Windows. cx is the folder of the cx program: empty for a target
-// that CX is not built for. window says that the window runs there, and
-// so that tuntap is a production build: on 64-bit Windows, where it is a
-// program of windows without a console, and on macOS with the tag purego.
+// that CX is not built for. window says that the window runs there: in
+// tuntap, which is a production build then, on 64-bit Windows, where it is
+// a program of windows without a console, and on macOS with the tag purego;
+// and in tuntap-window on Linux (windowArgs).
 type target struct {
 	osName string
 	arch   string
@@ -61,17 +63,19 @@ type target struct {
 // targets are the targets of the playbook: Windows first, then macOS
 // and Linux. "386" is what Go calls x86. Android is
 // built another way (android.go).
-// CX publishes no cx for windows/386, and none for Linux.
-// The last field says where the window runs, and so where tuntap is a
-// production build.
+// CX publishes no cx for windows/386. The folders amd64 and arm64 of
+// third_party/cx hold the programs of Windows and of macOS, which have
+// different names; the program of Linux has the name of that of macOS, and
+// so folders of its own.
+// The last field says where the window runs.
 var targets = []target{
 	{"windows", "amd64", "amd64", "amd64", true},
 	{"windows", "arm64", "arm64", "arm64", true},
 	{"windows", "386", "x86", "", false},
 	{"darwin", "amd64", "", "amd64", true},
 	{"darwin", "arm64", "", "arm64", true},
-	{"linux", "amd64", "", "", false},
-	{"linux", "arm64", "", "", false},
+	{"linux", "amd64", "", "linux-amd64", true},
+	{"linux", "arm64", "", "linux-arm64", true},
 }
 
 // The versions of the files from others in third_party/. A new version
@@ -208,24 +212,30 @@ func build(goBin, root string, t target, out string) error {
 		return err
 	}
 	env := []string{"GOOS=" + t.osName, "GOARCH=" + t.arch}
-	return gobuild.Run(goBin, root, buildArgs(t, out), env...)
+	if err := gobuild.Run(goBin, root, buildArgs(t, out), env...); err != nil {
+		return err
+	}
+	if t.osName != "linux" {
+		return nil
+	}
+	return gobuild.Run(goBin, root, windowArgs(out), env...)
 }
 
 // buildArgs is what go build is given for the target. out is the file of
 // the program.
 //
-// Where the window runs (target.window), tuntap is a production build, in
-// which the web engine has neither its developer tools nor its context
-// menu (internal/desktop). On macOS the tag purego goes with production:
+// Where tuntap has the window in it, it is a production build, in which the
+// web engine has neither its developer tools nor its context menu
+// (internal/desktop). On macOS the tag purego goes with production:
 // through it Wails makes its window there without cgo (rule B3). On 64-bit
 // Windows tuntap is a program of windows besides: it has no console, so
 // that a double-click opens no black window, and the resource files in the
 // folder of the program are linked into it by their names. Anywhere else
-// it is a program of the console, which must keep its console: it says
-// there that the window does not run.
+// it is a program of the console without a window in it, which must keep
+// its console.
 func buildArgs(t target, out string) []string {
 	args := []string{"build", "-trimpath"}
-	if t.window {
+	if t.window && t.osName != "linux" {
 		tags := "production"
 		if t.osName == "darwin" {
 			tags += ",purego"
@@ -236,6 +246,13 @@ func buildArgs(t target, out string) []string {
 		args = append(args, "-ldflags", "-H=windowsgui")
 	}
 	return append(args, "-o", out, "./cmd/tuntap")
+}
+
+// windowArgs is what go build is given for the window on Linux, which is a program
+// of its own there (cmd/tuntap-window says why): with the tags that tuntap has on
+// macOS.
+func windowArgs(out string) []string {
+	return []string{"build", "-trimpath", "-tags", "production,purego", "-o", out, "./cmd/tuntap-window"}
 }
 
 // copyWintun puts the Wintun DLL for arch and its licence next to the
@@ -272,8 +289,8 @@ func cxName(osName string) string {
 }
 
 // copyCX puts the cx program for arch and its licence next to the
-// programs, as copyWintun does. On macOS the program keeps the rights of
-// a program (0755), as the file in third_party/ has them. A target that
+// programs, as copyWintun does. On macOS and on Linux the program keeps the
+// rights of a program (0755), as the file in third_party/ has them. A target that
 // CX is not built for gets none: the CX manager says then that cx is not
 // there.
 func copyCX(root string, entries []manifestEntry, arch, osName, out string) error {
@@ -305,14 +322,14 @@ const (
 	// examplesDir is the folder of the example programs of CX, which are
 	// ours.
 	examplesDir = "examples/cx"
-	// examplesWindows and examplesDarwin are where the examples go under
+	// examplesWindows and examplesUnix are where the examples go under
 	// the folder of the build: into the folder that the .cx files of an
 	// instance come from (svc.CXFiles). On Windows that is "cx", and on
-	// macOS "cx-files", where the program itself is named cx. So "tuntap
+	// macOS and Linux "cx-files", where the program itself is named cx. So "tuntap
 	// cx run examples/hello.cx" finds one after the folder of the build
 	// was copied to its place.
 	examplesWindows = "cx/examples"
-	examplesDarwin  = "cx-files/examples"
+	examplesUnix    = "cx-files/examples"
 )
 
 // examplesOutFor is where the example programs go under the folder of the
@@ -321,7 +338,7 @@ func examplesOutFor(osName string) string {
 	if osName == "windows" {
 		return examplesWindows
 	}
-	return examplesDarwin
+	return examplesUnix
 }
 
 // copyExamples puts the example programs of CX under the folder of the

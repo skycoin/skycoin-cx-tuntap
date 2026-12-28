@@ -37,9 +37,23 @@ func TestTheMemoryOfAProcessIsRead(t *testing.T) {
 	}
 }
 
+// systemTool is a program of the system by its full path. The tests run with
+// the folder of Go alone in the PATH too (docs/BUILD.md, "Proof of the offline
+// build"). Android has its programs in /system/bin.
+func systemTool(t *testing.T, name string) string {
+	t.Helper()
+	for _, folder := range []string{"/bin/", "/system/bin/"} {
+		if _, err := os.Stat(folder + name); err == nil {
+			return folder + name
+		}
+	}
+	t.Fatalf("the system has no %s", name)
+	return ""
+}
+
 // TestTheMemoryOfAGroupIsAddedUp: what a process starts counts too.
 func TestTheMemoryOfAGroupIsAddedUp(t *testing.T) {
-	child := exec.Command("sh", "-c", "sleep 60 & wait")
+	child := exec.Command(systemTool(t, "sh"), "-c", systemTool(t, "sleep")+" 60 & wait")
 	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := child.Start(); err != nil {
 		t.Fatal(err)

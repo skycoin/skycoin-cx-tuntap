@@ -5,8 +5,9 @@
 //
 //	gofmt -l     on our Go files; it must print nothing
 //	go list -deps ./cmd/tuntap, for every target, and of
-//	             ./cmd/tuntap-android: it names no package of WireGuard
-//	             and none of SSH
+//	             ./cmd/tuntap-window and ./cmd/tuntap-android: it names
+//	             no package of WireGuard and none of SSH, and tuntap on
+//	             Linux none of Wails
 //	go vet ./...
 //	go tool staticcheck ./...
 //	go test ./...
@@ -18,9 +19,9 @@
 // C1). vet also runs with the tag "production" on the package of the
 // GUI, as tools/build builds it for Windows: the file that says what a
 // production build is has that tag, and nothing else compiles it. For
-// macOS the GUI is built with the tags "production,purego" (Wails makes
-// its window there without cgo through purego), so vet and staticcheck
-// run with those too. On windows/386 the program has no window, and so
+// macOS and for Linux the GUI is built with the tags "production,purego"
+// (Wails makes its window there without cgo through purego), so vet and
+// staticcheck run with those too. On windows/386 the program has no window, and so
 // other files of the package are compiled: vet runs there too. The tests
 // run only on this system, once without a
 // tag and once with the tags tools/build gives: on macOS the tests of
@@ -99,7 +100,7 @@ func run() error {
 	}
 	steps := []step{
 		{"gofmt -l", func() error { return gofmt(goBin, root) }},
-		{"go list -deps ./cmd/tuntap for every target, and ./cmd/tuntap-android: nothing of WireGuard, nothing of SSH",
+		{"go list -deps ./cmd/tuntap for every target, ./cmd/tuntap-window and ./cmd/tuntap-android: nothing of WireGuard, nothing of SSH",
 			func() error { return dependencies(goBin, root) }},
 		{"go vet ./...", func() error { return vet(goBin, root, []string{"./..."}) }},
 		{"go vet ./... with GOOS set for " + named,
@@ -115,6 +116,12 @@ func run() error {
 				return vet(goBin, root,
 					[]string{"-tags", "production,purego", "./internal/desktop/", "./cmd/tuntap/"},
 					"GOOS=darwin", "GOARCH=amd64")
+			}},
+		{"go vet with the tags production,purego for linux/amd64, as tools/build builds tuntap-window",
+			func() error {
+				return vet(goBin, root,
+					[]string{"-tags", "production,purego", "./internal/desktop/", "./cmd/tuntap-window/"},
+					"GOOS=linux", "GOARCH=amd64")
 			}},
 		{"go vet for windows/386, where tuntap is built without the window",
 			func() error {
@@ -132,7 +139,11 @@ func run() error {
 			func() error { return staticcheckAndroid(goBin, root) }},
 		{"staticcheck with GOOS set for darwin and the tags production,purego",
 			func() error {
-				return staticcheckTagged(goBin, root, "production,purego")
+				return staticcheckTagged(goBin, root, "darwin", "production,purego")
+			}},
+		{"staticcheck with GOOS set for linux and the tags production,purego",
+			func() error {
+				return staticcheckTagged(goBin, root, "linux", "production,purego")
 			}},
 		{"go test ./...", func() error { return gobuild.Run(goBin, root, []string{"test", "./..."}) }},
 	}
@@ -149,6 +160,12 @@ func run() error {
 				func() error {
 					return gobuild.Run(goBin, root, []string{"test", "-tags", "purego", "./internal/desktop/"})
 				}})
+	}
+	if runtime.GOOS == "linux" {
+		steps = append(steps, step{"go test ./internal/desktop/ with the tags production,purego, as tools/build builds tuntap-window",
+			func() error {
+				return gobuild.Run(goBin, root, []string{"test", "-tags", "production,purego", "./internal/desktop/"})
+			}})
 	}
 	for _, step := range steps {
 		fmt.Println("tuntap check:", step.name)
@@ -233,16 +250,16 @@ func staticcheckAndroid(goBin, root string) error {
 // staticcheckTagged runs staticcheck with GOOS set for macOS and with the
 // tags tools/build gives tuntap there: the code of the window that is
 // compiled only with them is looked at too.
-func staticcheckTagged(goBin, root, tags string) error {
+func staticcheckTagged(goBin, root, osName, tags string) error {
 	bin, cleanup, err := buildStaticcheck(goBin, root)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	fmt.Println("tuntap check: staticcheck -tags " + tags + " ./... with GOOS=darwin")
+	fmt.Println("tuntap check: staticcheck -tags " + tags + " ./... with GOOS=" + osName)
 	if err := runStaticcheck(exec.Command(bin, "-tags", tags, "./..."), root,
-		"GOOS=darwin", "GOARCH="+gobuild.CrossArch); err != nil {
-		return fmt.Errorf("with GOOS=darwin and the tags %s: %w", tags, err)
+		"GOOS="+osName, "GOARCH="+gobuild.CrossArch); err != nil {
+		return fmt.Errorf("with GOOS=%s and the tags %s: %w", osName, tags, err)
 	}
 	return nil
 }
