@@ -152,9 +152,10 @@ the end of all of it with "Quit". A CX program was added, started, stopped and
 taken away through it, and one was run once. The window and its web engine had no
 socket of the internet. In a network namespace with nothing in it the window
 showed the state and took a rule away. Without a tray, without WebKitGTK, without
-a desktop and as root it does what this note says, or says what is missing. The
-helper was let through by a rule of polkit made for the run: nobody typed the
-password into the box.
+a desktop and as root it does what this note says, or says what is missing. Most
+of it ran with the helper let through by a rule of polkit made for the run. The
+password was typed into the box once, without that rule: the helper started as
+root, and the window showed the state.
 
 The throughput, with a server in a network namespace behind the lock, in Mbit/s:
 
