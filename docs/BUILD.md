@@ -470,6 +470,10 @@ is for Intel and AMD. In `out/fdroid/` it leaves `tuntap-unsigned.apk` and the
 recipe in the form in which F-Droid wants it. With `-signed <apk>` it also puts the
 signature of that APK onto the one it built, as F-Droid does with a release.
 
+Without such a computer, GitHub runs it: the workflow "F-Droid", which is started
+by hand alone, on the page "Actions" or with `gh workflow run fdroid.yml`. With
+`-f release=v0.1.0` it takes the APK of that release for `-signed`.
+
 ### The first time
 
 1. Make a release as above. The APK in it is what F-Droid compares with.

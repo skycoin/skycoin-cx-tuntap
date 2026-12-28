@@ -1,0 +1,63 @@
+# The recipe of F-Droid (android/fdroid), run as F-Droid runs it: tools/fdroid, in
+# the image of its build server. It is started by hand alone, on the page
+# "Actions" of the repository or with
+#
+#   gh workflow run fdroid.yml [-f release=v0.1.0]
+#
+# With the tag of a release it also does with the APK of that release what F-Droid
+# does with it: the signature must be good on the APK that was just built, and the
+# recipe must name its certificate.
+#
+# This is no part of the build, and downloads much (docs/BUILD.md, "F-Droid").
+name: F-Droid
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: The tag of a release whose APK is compared (empty for none)
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  recipe:
+    name: Recipe in the image of F-Droid
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      # The whole history: the recipe is run on a clone of this one.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run the recipe
+        run: |
+          df -h /
+          set --
+          if [ -n "$RELEASE" ]; then
+            gh release download "$RELEASE" --pattern "tuntap-*-android-arm64.apk" --output "$RUNNER_TEMP/release.apk"
+            set -- -signed "$RUNNER_TEMP/release.apk"
+          fi
+          go run ./tools/fdroid "$@"
+          df -h /
+        env:
+          GOFLAGS: -mod=vendor
+          GOPROXY: "off"
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+          GOWORK: "off"
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fdroid
+          path: |
+            out/fdroid/tuntap-unsigned.apk
+            out/fdroid/com.skycoin.tuntap.yml
+          if-no-files-found: error
