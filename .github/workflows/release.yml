@@ -208,6 +208,6 @@ jobs:
           ls -l
           [ "$(ls | wc -l)" -eq 17 ]
           sha256sum -- * > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "tuntap $version" --notes-file ../notes.md -- *
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "CX TUNTAP $version" --notes-file ../notes.md -- *
         env:
           GH_TOKEN: ${{ github.token }}
