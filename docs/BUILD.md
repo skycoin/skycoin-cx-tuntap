@@ -2100,6 +2100,12 @@ byte for byte. `go run ./tools/check` ended there with "all checks passed": 24
 packages with tests, and no file in the module cache. The program for ARM64 was
 not run.
 
+2026-12-28, with the window of Linux: the same two targets, in the same way, from
+a ZIP of the code of `5727e18`. Each built `tuntap` and `tuntap-window`, the Mac
+made the same four programs byte for byte, and the module cache held no file.
+`go run ./tools/check` ended with "all checks passed" on both machines, from the
+working tree.
+
 Not run: a build on Windows itself from the ZIP. The CI runs
 `tools/check` on Windows from a clone, and its builds on Ubuntu.
 

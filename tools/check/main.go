@@ -99,7 +99,7 @@ func run() error {
 	}
 	steps := []step{
 		{"gofmt -l", func() error { return gofmt(goBin, root) }},
-		{"go list -deps ./cmd/tuntap for every target, and ./cmd/tuntap-android: nothing of WireGuard, nothing of SSH",
+		{"go list -deps ./cmd/tuntap for every target, ./cmd/tuntap-window and ./cmd/tuntap-android: nothing of WireGuard, nothing of SSH",
 			func() error { return dependencies(goBin, root) }},
 		{"go vet ./...", func() error { return vet(goBin, root, []string{"./..."}) }},
 		{"go vet ./... with GOOS set for " + named,

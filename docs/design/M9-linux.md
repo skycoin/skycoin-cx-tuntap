@@ -118,8 +118,8 @@ Two things came out while it was built:
 On 2026-12-28, on one machine with Ubuntu 26.04 (kernel 7.0, systemd 259, an
 Intel i3-10100 with 4 cores and 8 threads), on its real network by Wi-Fi.
 
-The "done when" lists of M1, M3, M4, M6 and M-Fixing were run by hand as root,
-with the program installed. Not run: the program for ARM64.
+The "done when" lists of M1, M3 to M6 and M-Fixing were run by hand, with the
+program installed. Not run: the program for ARM64.
 What a packet capture on the card of the machine showed:
 
 - With the capture on and nothing allowed, 8 seconds of tries left one packet
@@ -148,8 +148,13 @@ screen, with a pointer and a keyboard made by the desktop: the box for the
 password, a no to it, the helper, up, a rule with a yes, the menu, the tabs, the
 close button, a second start, the menu of the tray, the start at sign-in, a
 helper that is killed, a service that is stopped and started from the window, and
-the end of all of it with "Quit". The helper was let through by a rule of polkit
-made for the run: nobody typed the password into the box.
+the end of all of it with "Quit". A CX program was added, started, stopped and
+taken away through it, and one was run once. The window and its web engine had no
+socket of the internet. In a network namespace with nothing in it the window
+showed the state and took a rule away. Without a tray, without WebKitGTK, without
+a desktop and as root it does what this note says, or says what is missing. The
+helper was let through by a rule of polkit made for the run: nobody typed the
+password into the box.
 
 The throughput, with a server in a network namespace behind the lock, in Mbit/s:
 

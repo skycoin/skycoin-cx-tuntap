@@ -88,20 +88,31 @@ func passOver(output string) (left string, passed int) {
 // nothing to do with WireGuard and with SSH.
 var notOurs = []string{"wireguard", "crypto/ssh"}
 
+// windowEngine is what no package of tuntap has in its path on Linux: a program with
+// Wails in it loads GTK and WebKit when it starts, and there tuntap is the service
+// and not the window (cmd/tuntap-window).
+const windowEngine = "wailsapp"
+
 // dependencies checks for every target, and for the program in the app of
 // Android, that the program is made of no package that notOurs names.
 func dependencies(goBin, root string) error {
 	type program struct {
 		gobuild.Target
-		command string
+		command, tags string
+		not           []string
 	}
-	programs := []program{{gobuild.Target{OS: "android", Arch: "arm64"}, "./cmd/tuntap-android"}}
+	programs := []program{{gobuild.Target{OS: "android", Arch: "arm64"}, "./cmd/tuntap-android", "", notOurs}}
 	for _, t := range gobuild.Targets {
-		programs = append(programs, program{t, "./cmd/tuntap"})
+		if t.OS != "linux" {
+			programs = append(programs, program{t, "./cmd/tuntap", "", notOurs})
+			continue
+		}
+		programs = append(programs, program{t, "./cmd/tuntap", "", append([]string{windowEngine}, notOurs...)},
+			program{t, "./cmd/tuntap-window", "production,purego", notOurs})
 	}
 	var errs []error
 	for _, t := range programs {
-		out, err := gobuild.OutputFor(goBin, root, []string{"list", "-deps", t.command},
+		out, err := gobuild.OutputFor(goBin, root, []string{"list", "-tags", t.tags, "-deps", t.command},
 			"GOOS="+t.OS, "GOARCH="+t.Arch)
 		if err != nil {
 			return fmt.Errorf("for %s/%s: %w", t.OS, t.Arch, err)
@@ -110,9 +121,9 @@ func dependencies(goBin, root string) error {
 		if len(packages) == 0 {
 			return fmt.Errorf("for %s/%s: go list named no package", t.OS, t.Arch)
 		}
-		if found := named(packages, notOurs); len(found) != 0 {
-			errs = append(errs, fmt.Errorf("the program for %s/%s is made with %s",
-				t.OS, t.Arch, strings.Join(found, ", ")))
+		if found := named(packages, t.not); len(found) != 0 {
+			errs = append(errs, fmt.Errorf("%s for %s/%s is made with %s",
+				t.command, t.OS, t.Arch, strings.Join(found, ", ")))
 		}
 	}
 	return errors.Join(errs...)
