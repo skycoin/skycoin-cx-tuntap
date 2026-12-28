@@ -15,7 +15,7 @@
 #
 # go run ./tools/fdroid runs this file as F-Droid does.
 #
-# TWO VALUES ARE PLACEHOLDERS, the letter f all along, until they are known:
+# Two values are not from this repository alone:
 #
 #   commit                  the full hash of the commit that has the tag, never the
 #                           name of a tag or of a branch
@@ -42,7 +42,7 @@ Binaries: https://github.com/skycoin/skycoin-cx-tuntap/releases/download/v%v/tun
 Builds:
   - versionName: 0.1.0
     versionCode: 100
-    commit: ffffffffffffffffffffffffffffffffffffffff
+    commit: 2e37a4d9382f9b754282102f905243ab22d86d45
     sudo:
       - apt-get update
       - apt-get install -y openjdk-25-jdk-headless
@@ -73,7 +73,7 @@ Builds:
       - go run ./tools/build -os android -unsigned -cx $$skycoin-cx$$/../cx-android -sdk $$SDK$$
         -jdk /usr/lib/jvm/java-25-openjdk-amd64
 
-AllowedAPKSigningKeys: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+AllowedAPKSigningKeys: 0f1c226f2b6072cb15fcc60b5d0d594d47b8f61fe78352c286d93bee06c36887
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$

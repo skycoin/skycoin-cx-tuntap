@@ -20,7 +20,7 @@
 // out/fdroid has what came out: tuntap-unsigned.apk, and com.skycoin.tuntap.yml,
 // the recipe in the form in which F-Droid wants it handed in.
 //
-// This is no part of the build. It needs Docker, some 15 GB of disk and the
+// This is no part of the build. It needs Docker, some GB of disk and the
 // internet: the image, the tools of F-Droid, Go and cx are downloaded, as F-Droid
 // does it. The image is for Intel, and slow on another processor.
 package main
