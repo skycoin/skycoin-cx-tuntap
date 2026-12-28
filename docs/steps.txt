@@ -2193,7 +2193,7 @@ Android
 
 Linux
 
-  [ ] M9   /dev/net/tun adapter, systemd service, Unix socket,
+  [x] M9   /dev/net/tun adapter, systemd service, Unix socket,
            netlink, nftables lock, hub with forwarding and NAT, CX
            under a low-privilege user.
            2026-12-28: coded, on the branch m9-linux: 0559931 (the
@@ -2214,8 +2214,8 @@ Linux
            medium) is accepted by the owner for Linux, as for macOS.
            The low ones that are left (S9-07) are for M10, in the
            playbook.
-  [ ] R9   Tech and code review of M9.
-  [ ] S9   Security review of M9 (light).
+  [x] R9   Tech and code review of M9.
+  [x] S9   Security review of M9 (light).
            Areas: service and files, local API, network lock, CX
            manager, build and supply chain, logs, all on Linux.
 
