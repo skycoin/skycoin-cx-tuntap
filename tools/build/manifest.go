@@ -126,12 +126,25 @@ func checkManifestPath(p string) error {
 // have its SHA-256. Nothing else may be in third_party/, except
 // MANIFEST.txt itself. It returns all the problems at once.
 func checkManifest(root string, entries []manifestEntry) error {
+	_, err := checkManifestFor(root, entries, func(string) bool { return true })
+	return err
+}
+
+// checkManifestFor is checkManifest for a tree from which files were taken
+// away that the build does not need: a listed file for which needed says no
+// may be missing. That is all it lets pass. A file that is there must have its
+// SHA-256, whichever it is, and nothing else may be in third_party/. It returns
+// how many of the listed files are there.
+func checkManifestFor(root string, entries []manifestEntry, needed func(path string) bool) (int, error) {
 	var problems []string
+	there := 0
 	listed := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		listed[entry.Path] = true
 		sum, err := sha256File(filepath.Join(root, filepath.FromSlash(entry.Path)))
 		switch {
+		case errors.Is(err, fs.ErrNotExist) && !needed(entry.Path):
+			continue
 		case errors.Is(err, fs.ErrNotExist):
 			problems = append(problems, fmt.Sprintf("%s is listed in MANIFEST.txt, but does not exist", entry.Path))
 		case err != nil:
@@ -139,6 +152,7 @@ func checkManifest(root string, entries []manifestEntry) error {
 		case sum != entry.SHA256:
 			problems = append(problems, fmt.Sprintf("%s does not match MANIFEST.txt: its SHA-256 is %s, the manifest says %s", entry.Path, sum, entry.SHA256))
 		}
+		there++
 	}
 
 	third := filepath.Join(root, thirdPartyDir)
@@ -165,12 +179,12 @@ func checkManifest(root string, entries []manifestEntry) error {
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("%s/: %w", thirdPartyDir, err)
+		return there, fmt.Errorf("%s/: %w", thirdPartyDir, err)
 	}
 	if len(problems) > 0 {
-		return errors.New(strings.Join(problems, "\n"))
+		return there, errors.New(strings.Join(problems, "\n"))
 	}
-	return nil
+	return there, nil
 }
 
 // sha256File returns the SHA-256 of a file, in lower-case hex.

@@ -12,6 +12,9 @@ package main
 //
 //	go run ./tools/build -resources
 //
+// The version in the manifest is 0.0.0.0 there, and the one of internal/version
+// in the object files.
+//
 // It runs on every system. A build checks that the files are what this
 // tool makes, so that a change to the manifest or to the sign never goes
 // out half.
@@ -23,6 +26,7 @@ import (
 	"path/filepath"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/sign"
+	"github.com/skycoin/skycoin-cx-tuntap/internal/version"
 	"github.com/skycoin/skycoin-cx-tuntap/tools/internal/winres"
 )
 
@@ -66,11 +70,27 @@ func resourceName(arch string) string {
 	return "rsrc_windows_" + arch + ".syso"
 }
 
+// noVersion is what tuntap.manifest has in the place of the version.
+const noVersion = `name="skycoin.tuntap.tuntap" version="0.0.0.0"`
+
+// withVersion is the manifest with the version of internal/version in it.
+func withVersion(manifest []byte) ([]byte, error) {
+	if n := bytes.Count(manifest, []byte(noVersion)); n != 1 {
+		return nil, fmt.Errorf("tuntap.manifest has %s %d times, want it once: "+
+			"the version comes from internal/version", noVersion, n)
+	}
+	return bytes.Replace(manifest, []byte(noVersion),
+		[]byte(`name="skycoin.tuntap.tuntap" version="`+version.Version+`.0"`), 1), nil
+}
+
 // resourceFiles makes the object files of the resources, by
 // architecture.
 func resourceFiles(root string) (map[string][]byte, error) {
 	manifest, err := os.ReadFile(filepath.Join(root, guiDir, "tuntap.manifest"))
 	if err != nil {
+		return nil, err
+	}
+	if manifest, err = withVersion(manifest); err != nil {
 		return nil, err
 	}
 	var icons []sign.Image

@@ -120,3 +120,145 @@ func TestThePageHasItsFiles(t *testing.T) {
 		t.Error("index.html runs main.js before android.js")
 	}
 }
+
+// TestTheFlagsOfAndroidGoTogether: a flag that would do nothing is refused, above
+// all where a signature is expected.
+func TestTheFlagsOfAndroidGoTogether(t *testing.T) {
+	for args, want := range map[string]string{
+		"-os android -unsigned":                        "",
+		"-os android -unsigned -cx x":                  "",
+		"-os android -cx x -key k":                     "",
+		"-os android -sign a -key k":                   "",
+		"-os android -unsigned -key k":                 "-unsigned signs nothing",
+		"-os android -unsigned -sign a":                "-unsigned signs nothing",
+		"-os android -sign a":                          "needs the keystore",
+		"-os android -sign a -key k -cx x":             "-sign builds nothing",
+		"-os android -sign a -key k -debug":            "-sign builds nothing",
+		"-os linux -arch amd64 -unsigned":              "are for -os android",
+		"-os windows -arch amd64 -cx x":                "are for -os android",
+		"-os darwin -arch arm64 -sign a -key k -sdk s": "are for -os android",
+	} {
+		_, _, err := parseArgs(strings.Fields(args))
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: %v, want %q", args, err, want)
+		}
+	}
+}
+
+// TestACXFromOutside: the build takes it only with the SHA-256 of MANIFEST.txt, and
+// third_party/ may be without the programs then, but not without the licence that
+// goes into the APK, and with no file that is changed or not listed.
+func TestACXFromOutside(t *testing.T) {
+	other := thirdPartyDir + "/wintun/1/amd64/wintun.dll"
+	repo := func() (string, []manifestEntry) {
+		root := makeRepo(t, map[string]string{androidProgram: "cx", androidLicence: "its licence", other: "a driver"})
+		entries, err := readManifest(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return root, entries
+	}
+	remove := func(root, rel string) {
+		t.Helper()
+		if err := os.Remove(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outside := androidSDK{cx: "a cx from outside"}
+
+	root, entries := repo()
+	remove(root, androidProgram)
+	remove(root, other)
+	if err := outside.checkFiles(root, entries); err != nil {
+		t.Errorf("without the programs: %v", err)
+	}
+	if err := (androidSDK{}).checkFiles(root, entries); err == nil {
+		t.Error("the check of the other builds passes without the programs")
+	}
+	writeFile(t, root, other, "another driver")
+	if err := outside.checkFiles(root, entries); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Errorf("with a file that was changed: %v", err)
+	}
+	remove(root, other)
+	writeFile(t, root, thirdPartyDir+"/extra", "x")
+	if err := outside.checkFiles(root, entries); err == nil || !strings.Contains(err.Error(), "not in MANIFEST.txt") {
+		t.Errorf("with a file that is not listed: %v", err)
+	}
+	remove(root, thirdPartyDir+"/extra")
+	remove(root, androidLicence)
+	if err := outside.checkFiles(root, entries); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Errorf("without the licence of cx: %v", err)
+	}
+
+	_, entries = repo()
+	dir := t.TempDir()
+	for name, good := range map[string]bool{"cx": true, "another cx": false} {
+		writeFile(t, dir, "from", name)
+		err := copyChecked(filepath.Join(dir, "from"), filepath.Join(dir, "to"), androidProgram, 0o755, entries)
+		if good != (err == nil) {
+			t.Errorf("a file with %q in it: %v", name, err)
+		}
+	}
+}
+
+// TestTheRecipeOfFDroid: it builds with the tools that the build wants, takes every
+// program of others out of the tree and no licence, and builds the cx of
+// MANIFEST.txt.
+func TestTheRecipeOfFDroid(t *testing.T) {
+	root := filepath.Join("..", "..")
+	data, err := os.ReadFile(filepath.Join(root, "android", "fdroid", "com.skycoin.tuntap.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipe := string(data)
+	for _, want := range []string{
+		`"platforms;` + androidPlatform + `"`, `"build-tools;` + androidTools + `"`,
+		"openjdk-" + androidJDK + "-jdk-headless", "/usr/lib/jvm/java-" + androidJDK + "-openjdk-amd64",
+		"output: out/android_arm64/" + unsignedAPK,
+	} {
+		if !strings.Contains(recipe, want) {
+			t.Errorf("the recipe has no %s", want)
+		}
+	}
+
+	_, list, _ := strings.Cut(recipe, "\n    rm:\n")
+	list, _, _ = strings.Cut(list, "\n    build:")
+	gone := map[string]bool{}
+	for line := range strings.Lines(list) {
+		pattern := strings.TrimPrefix(strings.TrimSpace(line), "- ")
+		found, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(pattern)))
+		if err != nil || len(found) == 0 {
+			t.Errorf("F-Droid stops at the pattern %s, which finds nothing (%v)", pattern, err)
+		}
+		for _, name := range found {
+			rel, err := filepath.Rel(root, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gone[filepath.ToSlash(rel)] = true
+		}
+	}
+	entries, err := readManifest(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if licence := path.Base(entry.Path) == "LICENSE.txt"; gone[entry.Path] == licence {
+			t.Errorf("%s: taken away is %v", entry.Path, gone[entry.Path])
+		}
+	}
+	for _, arch := range guiArches {
+		if name := guiDir + "/" + resourceName(arch); !gone[name] {
+			t.Errorf("%s is not taken away", name)
+		}
+	}
+
+	manifest, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(manifestPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := regexp.MustCompile(`skycoin-cx@([0-9a-f]{40})\n`).FindStringSubmatch(recipe)
+	if commit == nil || !strings.Contains(string(manifest), commit[1]) {
+		t.Errorf("the recipe takes skycoin-cx at %q, which MANIFEST.txt does not name", commit)
+	}
+}

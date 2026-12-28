@@ -1,0 +1,82 @@
+# The recipe with which F-Droid builds the app of Android. It is handed in once,
+# as metadata/com.skycoin.tuntap.yml in a merge request to
+# https://gitlab.com/fdroid/fdroiddata, together with srclibs/skycoin-cx.yml
+# (srclibs/go.yml is a copy of the one that is there). After that F-Droid finds
+# each new version by its tag, and copies the last entry of "Builds" for it.
+#
+# So an entry says the version in its first three lines and nowhere else: Go comes
+# in the version that go.mod names, and the paths have no version in them. One
+# thing is changed by hand, here and in F-Droid's copy: the commit of skycoin-cx,
+# when third_party/cx gets a new version. The build stops when it is forgotten,
+# for the cx that comes out must have the SHA-256 of third_party/MANIFEST.txt.
+#
+# F-Droid gives out our APK with our signature, after it has built the same bytes
+# itself ("Binaries"). docs/BUILD.md, "F-Droid", has the steps of a release.
+#
+# go run ./tools/fdroid runs this file as F-Droid does.
+#
+# TWO VALUES ARE PLACEHOLDERS, the letter f all along, until they are known:
+#
+#   commit                  the full hash of the commit that has the tag, never the
+#                           name of a tag or of a branch
+#   AllowedAPKSigningKeys   the SHA-256 of the certificate of the release key
+#                           (go run ./tools/build -os android -sign says it)
+
+Categories:
+  - Connectivity
+  - Firewall
+  - Network Analyzer
+License: AGPL-3.0-only
+AuthorName: Skycoin
+WebSite: https://www.skycoin.com
+SourceCode: https://github.com/skycoin/skycoin-cx-tuntap
+IssueTracker: https://github.com/skycoin/skycoin-cx-tuntap/issues
+Changelog: https://github.com/skycoin/skycoin-cx-tuntap/releases
+
+AutoName: CX TUNTAP
+
+RepoType: git
+Repo: https://github.com/skycoin/skycoin-cx-tuntap.git
+Binaries: https://github.com/skycoin/skycoin-cx-tuntap/releases/download/v%v/tuntap-%v-android-arm64.apk
+
+Builds:
+  - versionName: 0.1.0
+    versionCode: 100
+    commit: ffffffffffffffffffffffffffffffffffffffff
+    sudo:
+      - apt-get update
+      - apt-get install -y openjdk-25-jdk-headless
+      - apt-get install -y -t trixie-backports golang-go
+    output: out/android_arm64/tuntap-unsigned.apk
+    srclibs:
+      - go@go1.27.5
+      - skycoin-cx@020a6bf21557474977290dbf4029217b41eb8ce6
+    rm:
+      - cmd/tuntap/*.syso
+      - third_party/cx/*/*/cx
+      - third_party/cx/*/*/cx.exe
+      - third_party/wintun/*/*/wintun.dll
+    build:
+      - git -C $$go$$ checkout -q -f "$(sed -n 's/^toolchain //p' go.mod)"
+      - pushd $$go$$/src
+      - ./make.bash
+      - popd
+      - export PATH="$$go$$/bin:$PATH" GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=vendor
+        CGO_ENABLED=0
+      - go version
+      - pushd $$skycoin-cx$$
+      - GOOS=android GOARCH=arm64 go build -trimpath -ldflags="-s -X main.VERSION=$(git
+        describe --tags --exact-match | sed 's/^v//')" -tags="netgo osusergo" -o ../cx-android
+        ./t11-cx-command-cx
+      - popd
+      - sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - go run ./tools/build -os android -unsigned -cx $$skycoin-cx$$/../cx-android -sdk $$SDK$$
+        -jdk /usr/lib/jvm/java-25-openjdk-amd64
+
+AllowedAPKSigningKeys: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
+UpdateCheckData: internal/version/version.go|(?m)^\s+Code\s+=\s+(\d+)$|internal/version/version.go|(?m)^\s+Version\s+=\s+"([^"]+)"$
+CurrentVersion: 0.1.0
+CurrentVersionCode: 100

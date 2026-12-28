@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The app of Android (docs/design/M8-android.md). tools/build makes the
-     APK of it, without Gradle. -->
+     APK of it, without Gradle, and gives it the version, which stands in
+     internal/version alone. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.skycoin.tuntap"
-    android:versionCode="100"
-    android:versionName="0.1.0">
+    package="com.skycoin.tuntap">
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
 
