@@ -1030,8 +1030,12 @@ What happens then:
   machine send and take, at three places: where a connection is made,
   where the packets of a connection go by, and where Windows forwards
   a packet of another machine. So a connection that a program made
-  before the lock went on is cut when the lock goes on. **WSL, Docker
-  and virtual machines are not supported yet under the capture.**
+  before the lock went on is cut when the lock goes on. What comes in
+  and is stopped gets no answer: Windows would send a reset for a
+  packet of TCP, and the Windows Firewall keeps that back only while
+  it is on and its service runs, so the lock has rules of its own for
+  it. **WSL, Docker and virtual machines are not supported yet under
+  the capture.**
   While the lock is on, Windows forwards nothing for a virtual machine
   or a WSL behind this machine (the Default Switch of Hyper-V, WSL in
   NAT mode, Docker, the sharing of a connection), and one that is
