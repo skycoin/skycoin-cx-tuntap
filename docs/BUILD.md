@@ -1073,6 +1073,11 @@ moved there keeps the protection it had, and the program may not be
 able to read it. A program cannot read a file anywhere else that only
 administrators or one user can read.
 
+What a program prints is read at 1 MiB a second at most, after 4 MiB at
+once: one that prints more waits in its print. Nothing limits how much a
+program writes into its folder: a program that is not trusted with the
+disk is not to be run.
+
 On macOS a CX process runs as the account `_tuntap-cx`, which
 `tuntap install` makes ("The account of the CX processes on macOS").
 On Linux it is the account `tuntap-cx`. The design note is in
@@ -1329,6 +1334,10 @@ and "Quit".
 
 What to know:
 
+- The window is started only once: a second start brings the first one to
+  the front. In the same way another program of your session can bring it
+  to the front, or keep it from opening, and nothing more. The commands of
+  the terminal work then too.
 - `tuntap` runs as administrator, with everything in it. The page
   is in the program and loads nothing from anywhere else (a content
   security policy that names no other origin), and the program listens
@@ -1536,6 +1545,11 @@ service:
   `sudo launchctl stop com.skycoin.tuntap`. A program that was not
   started by launchd does not say it is the service.
 
+`sudo` takes the first `tuntap` of your PATH, as it does with every
+program. Where a program that you do not trust can write into a folder of
+your PATH, give the whole path:
+`sudo /Library/PrivilegedHelperTools/tuntap/tuntap`.
+
 ### The window on macOS
 
     sudo tuntap
@@ -1624,8 +1638,8 @@ of the service and the file of the PATH. When one of these cannot be
 done, it does the others and says what is left; run it again then. The
 adapter needs no taking away. The folder of the
 programs and the state folder stay, with `config.json`, the logs and
-the folders of the CX instances: delete the two folders to remove
-everything.
+the folders of the CX instances, which belong to root after it: delete the
+two folders to remove everything.
 
 ### The network lock on macOS
 
@@ -1683,6 +1697,11 @@ through, or an anchor of another program, comes before it, the lock counts
 as off: the service loads `/etc/pf.conf` again, and when the rule is in that
 file, `tuntap status` says that the lock is not on and the log names the
 rule. An anchor of Apple's is not counted.
+
+An answer of UDP that comes in fragments, larger than the network card
+takes in one packet, does not arrive under the lock: pf cannot tell whose
+the later fragments are, and drops them. DNS has no such answer in
+practice.
 
 One thing is less than was meant. The rules ask pf to answer a blocked connection of TCP with a reset, and pf
 does so only for a packet whose checksum it could check. A machine that
@@ -1767,9 +1786,13 @@ Less than Windows gives:
   that for M7 on 2026-12-23; an account for each instance would close it.
   CX programs that must not see each other belong on Windows until then.
 - macOS has no job object. A stop ends a process with all it started,
-  by a signal to its process group. What a server that died left running
-  is ended by the guard of the service, or by the next server before it
-  starts an instance.
+  by a signal to its process group. A CX program cannot start a process
+  that stays: one that leaves the group (`setsid`) is ended with the next
+  look at the memory, within a second (on Linux within ten), and at every
+  stop. So is every
+  other process of the account `_tuntap-cx`, whoever started it. What a
+  server that died left running is ended by the guard of the service, or
+  by the next server before it starts an instance.
 - macOS keeps no limit on the memory of a process. The server reads the
   memory of each CX process, with what it started, every second, and ends
   them when they use more than they may: they can use more than their
@@ -1835,7 +1858,7 @@ macOS. What was decided and why is in `docs/design/M9-linux.md`.
 It needs a 64-bit system with systemd, a kernel of 5.4 or later, and
 nftables: `install` says so where systemd or `nft` is not there. The window
 needs a desktop besides, with GTK 4, WebKitGTK 6.0 and `pkexec`. It was run on
-Ubuntu 26.04.
+Ubuntu 26.04, and without the window on Fedora 45 with SELinux on.
 
 What differs from macOS:
 
@@ -1900,7 +1923,7 @@ debugging; stop the service first.
     /var/lib/tuntap/config.json                    the configuration, with the lists and the CX instances
     /var/lib/tuntap/tuntap.log                     the log: two files of 1 MiB at most
     /var/lib/tuntap/tuntap.sock                    the local socket, with the rights 0600
-    /var/lib/tuntap/lock.nft                       the rules for a boot, while the kill switch is on
+    /etc/tuntap/lock.nft                           the rules for a boot, while the kill switch is on
     /var/lib/tuntap/cx/<name>.log                  the log of a CX instance: two files of 1 MiB at most
     /var/lib/tuntap/cx/<name>/                     the folder of a CX instance: the account's, with the rights 0700
     the account tuntap-cx, and its group           getent passwd tuntap-cx
@@ -1956,8 +1979,8 @@ lock stops. It lets through:
 - what tuntap sends on, by its mark, and the answers to it. Only a program
   with `CAP_NET_ADMIN` can set a mark, and such a program can take the lock
   off anyway;
-- DHCP, of the accounts of the system alone, and the neighbour discovery of
-  IPv6.
+- DHCP, of the accounts of the system alone and not of the CX processes, and
+  the neighbour discovery of IPv6.
 
 Everything else is stopped, of IPv4 and IPv6, going out and coming in: a
 connection of TCP is refused at once, and a datagram of UDP gets an error at

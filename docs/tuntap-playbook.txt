@@ -1307,21 +1307,36 @@ Work:
     is kept.
   - Documents: user guide, admin guide, SECURITY.md, and one file
     with all licence notices of the code and files from others.
-  - Left from M9, all low (S9-07). On Linux, unless it says more:
-      - A program that a CX program started in a session of its own
-        (setsid) goes on after "cx stop", and the limit of the memory
-        does not count it. It ends with the service. As on macOS.
-      - Another program of the user can take the name on the bus of
-        the desktop by which the window is started only once: then
-        the window does not open.
-      - The cx programs in third_party were built with Go 1.27.4.
-      - The rule of the lock for DHCP is for every account of the
-        system, and so for tuntap-cx too. It can open no port below
-        1024, which DHCP needs.
-      - Run it on a system with SELinux, as Fedora.
-  - On macOS an uninstall leaves the folders of the CX instances to
-    the number of the account that it took away. On Linux they go back
-    to root (takeCXFoldersBack).
+  - The small points that the gates left, all low. Done on 2026-12-28:
+      - What a CX program starts outside its process group (setsid) is
+        ended: at a stop, and with the look at the memory (S4-13,
+        S7-14, S9-07; macOS and Linux).
+      - The rule of the lock for DHCP is not for the CX processes
+        (S9-07, Linux).
+      - An uninstall on macOS gives the folders of the CX instances to
+        root, as on Linux (S7-11).
+      - The output of a CX program is read at a rate (S4-14).
+      - "conns" says "deny" of what comes to a UDP port that was
+        closed (R-Fixing-34), and has no entry for the broadcast of a
+        network smaller than a /24 (R-Fixing-35).
+      - Run on Fedora 45 with SELinux on. The kill switch did not stand
+        at a boot there, until the service ran: SELinux did not let nft
+        start, nor read the state folder. The rules are in
+        /etc/tuntap/lock.nft now.
+  - What stays of them, with the reason:
+      - Another program of the user can keep the window from opening
+        (S5-13, S7-05, S9-07). The library of the window does it so,
+        and such a program can end the window as well.
+      - Nothing limits what a CX program writes to the disk (S4-14).
+        The systems have no such limit for a folder, and a program can
+        write elsewhere too.
+      - The cx programs in third_party were built with Go 1.27.4
+        (S7-13). CX has no later release.
+      - The web engine has no filter for navigation (S5-11), and the
+        editor of config.json has the rights of the window on Windows
+        (S5-15).
+      - The reading of the Wails packages that ship (R5-D05): for R10
+        and S10.
   - Tag the release.
 
 Done when:
