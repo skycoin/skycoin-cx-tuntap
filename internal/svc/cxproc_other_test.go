@@ -4,12 +4,11 @@ package svc
 
 import (
 	"errors"
-	"fmt"
 	"os"
-	"runtime"
-	"strings"
+	"os/exec"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // What a process is on macOS and Linux, for the tests of the processes.
@@ -32,21 +31,37 @@ func processAlive(pid int) bool {
 }
 
 // processGone says whether no process has the pid any more. A process
-// that ended and waits for the one that started it to take note of it is
-// gone: it can do nothing more. On Linux that one is found in /proc; on
-// macOS launchd takes note of every process whose starter ended, at once.
+// that ended and that its parent has not collected yet (a zombie) is gone
+// too: it runs nothing, and the parent may never collect it.
 func processGone(pid int) bool {
-	err := syscall.Kill(pid, 0)
-	if errors.Is(err, syscall.ESRCH) {
-		return true
+	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) || isZombie(pid)
+}
+
+// TestAProcessThatNobodyCollectedIsGone: the tests of what a CX program leaves
+// behind go by processGone, and such a program collects nothing.
+func TestAProcessThatNobodyCollectedIsGone(t *testing.T) {
+	cmd := exec.Command(systemTool(t, "sleep"), "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
 	}
-	if runtime.GOOS == "linux" {
-		status, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		if err == nil && strings.Contains(string(status), ") Z ") {
-			return true
+	pid := cmd.Process.Pid
+	if processGone(pid) {
+		t.Error("a process that runs is said to be gone")
+	}
+	killFromOutside(t, pid)
+	for deadline := time.Now().Add(10 * time.Second); !processGone(pid); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Error("a process that ended, and was not collected, is said to run")
+			break
 		}
 	}
-	return false
+	if !processAlive(pid) {
+		t.Error("the process was collected: the test shows nothing")
+	}
+	_ = cmd.Wait() // it was killed
+	if !processGone(pid) {
+		t.Error("a process that was collected is said to run")
+	}
 }
 
 // standInProgram is the test binary. A CX process has the account of the

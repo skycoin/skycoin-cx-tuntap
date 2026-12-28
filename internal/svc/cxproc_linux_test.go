@@ -64,3 +64,9 @@ func TestAProcessEndsWithAServerThatDies(t *testing.T) {
 		}
 	}
 }
+
+// isZombie says whether the process ended and was not collected yet.
+func isZombie(pid int) bool {
+	status, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	return err == nil && strings.Contains(string(status), ") Z ")
+}
