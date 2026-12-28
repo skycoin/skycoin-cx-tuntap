@@ -1,4 +1,4 @@
-tuntap is installed, and its service runs.
+CX TUNTAP is installed, and its service runs.
 
 Open a new terminal, and type:
 

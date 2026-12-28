@@ -171,8 +171,8 @@ func install(opts InstallOptions) (err error) {
 		ServiceType:  windows.SERVICE_WIN32_OWN_PROCESS,
 		StartType:    mgr.StartAutomatic, // the service runs again after a reboot
 		ErrorControl: mgr.ErrorNormal,
-		DisplayName:  Name,
-		Description:  "tuntap: the virtual network adapter and its control API",
+		DisplayName:  "CX TUNTAP", // in the list of the services; its name stays Name
+		Description:  "CX TUNTAP: the virtual network adapter and its control API",
 	}
 	var wasRunning bool
 	s, err := m.OpenService(Name)

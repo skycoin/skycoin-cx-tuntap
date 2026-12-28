@@ -9,7 +9,7 @@
 Name: tuntap
 Version: @VERSION@
 Release: 1
-Summary: Virtual network adapter with lists and CX programs
+Summary: CX TUNTAP, a virtual network adapter with lists and CX programs
 License: AGPL-3.0-only AND BSD-3-Clause
 URL: https://github.com/skycoin/skycoin-cx-tuntap
 Requires: systemd, nftables
@@ -17,7 +17,7 @@ Recommends: gtk4, webkitgtk6.0, polkit
 AutoReqProv: no
 
 %description
-tuntap makes a network adapter whose traffic ends in a program: lists of
+CX TUNTAP makes a network adapter whose traffic ends in a program: lists of
 addresses say what may pass, and programs of CX can decide of the rest, answer it
 or send it on.
 

@@ -1396,7 +1396,7 @@ administrator, and the sign of the adapter is in the tray. A click on
 the sign opens the window; a click on it again, Esc, or the focus that
 goes to another program closes it. Right-click gives the menu of the
 tray, with what the adapter is and the one thing to do from there;
-"Quit tuntap" ends the program. The service and the adapter go on when
+"Quit CX TUNTAP" ends the program. The service and the adapter go on when
 it ends.
 
 The window shows the sign of the adapter, with what is to do ("Bring
@@ -1421,7 +1421,7 @@ What to know:
   on no port: there is no address to open and nothing to reach from
   another program.
 - Before the window changes anything, tuntap asks in a box of its own,
-  "tuntap asks before a change", with the command that would run: Yes
+  "CX TUNTAP asks before a change", with the command that would run: Yes
   makes the change, No does not. For `cx start` and `cx restart` the box
   also says what the instance may do while it runs, without being asked
   again: what its program may ask tuntap to do, and which events it is
@@ -2004,7 +2004,7 @@ debugging; stop the service first.
     /var/lib/tuntap/cx/<name>.log                  the log of a CX instance: two files of 1 MiB at most
     /var/lib/tuntap/cx/<name>/                     the folder of a CX instance: the account's, with the rights 0700
     the account tuntap-cx, and its group           getent passwd tuntap-cx
-    /usr/local/share/applications/skycoin.tuntap.desktop    tuntap among the programs of the desktop, with its icon in
+    /usr/local/share/applications/skycoin.tuntap.desktop    CX TUNTAP among the programs of the desktop, with its icon in
                                                    /usr/local/share/icons/hicolor/128x128/apps/
     ~/.local/state/tuntap-gui/tuntap-gui.log       the log of the window, in the folder of the user
     ~/.config/autostart/tuntap.desktop             the start at sign-in, of the user, when it is on

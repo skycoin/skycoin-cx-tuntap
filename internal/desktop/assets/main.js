@@ -122,7 +122,7 @@ if (first && !first.error) {
     },
   });
 } else {
-  document.getElementById('window').textContent = 'tuntap cannot open its window: the program did not answer.';
+  document.getElementById('window').textContent = 'CX TUNTAP cannot open its window: the program did not answer.';
 }
 window.tuntapApp = app; // for a test that drives the page
 // The window is drawn, and the program lets it be seen now, and not before:

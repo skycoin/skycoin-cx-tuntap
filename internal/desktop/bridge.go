@@ -305,7 +305,7 @@ func (b *Bridge) call(name, args string, asks bool) (string, error) {
 		if err := decode(args, &nothing); err != nil {
 			return "", err
 		}
-		if why, no := refused("start the service of tuntap"); no {
+		if why, no := refused("start the service of CX TUNTAP"); no {
 			return b.answer(failed{Error: why})
 		}
 		if err := b.hooks.StartService(); err != nil {
@@ -346,7 +346,7 @@ func (b *Bridge) call(name, args string, asks bool) (string, error) {
 		if err := decode(args, &on); err != nil {
 			return "", err
 		}
-		change := "do not open tuntap at sign-in any more"
+		change := "do not open CX TUNTAP at sign-in any more"
 		if on.On {
 			change = signInChange
 		}

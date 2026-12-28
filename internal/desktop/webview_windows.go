@@ -47,7 +47,7 @@ var webview2Root = registry.LOCAL_MACHINE
 // ErrNoWebView2 says that the web engine of the window is not installed for
 // the whole machine.
 var ErrNoWebView2 = errors.New(
-	"this machine has no WebView2 Runtime for all users, and tuntap " +
+	"this machine has no WebView2 Runtime for all users, and CX TUNTAP " +
 		"needs it for its window. A copy that one user installed cannot be " +
 		"used by a program that runs as an administrator: install the " +
 		"WebView2 Runtime of Microsoft Edge for all users, and start " +

@@ -7,8 +7,8 @@ Section: net
 Priority: optional
 Depends: systemd, nftables
 Recommends: libgtk-4-1, libwebkitgtk-6.0-4, pkexec
-Description: virtual network adapter with lists and CX programs
- tuntap makes a network adapter whose traffic ends in a program: lists of
+Description: CX TUNTAP, a virtual network adapter with lists and CX programs
+ CX TUNTAP makes a network adapter whose traffic ends in a program: lists of
  addresses say what may pass, and programs of CX can decide of the rest,
  answer it or send it on.
  .

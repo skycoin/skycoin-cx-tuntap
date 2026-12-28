@@ -21,25 +21,25 @@ func trayTexts(w *world) (title, sub, main string, mainArg []string) {
 		title = "The service is not running"
 		main, mainArg = "Start the service", nil
 	case w.Fail != nil && w.Fail.Code == 403:
-		title = "tuntap needs administrator rights"
+		title = "CX TUNTAP needs administrator rights"
 		sub = w.Fail.Text
 	case w.Fail != nil:
 		title = "The service did not answer"
 		sub = w.Fail.Text
 	case w.Status == nil:
-		title = "tuntap"
+		title = "CX TUNTAP"
 	case w.Status.Busy:
-		title, sub = "tuntap is busy", "bringing the adapter up or taking it down"
+		title, sub = "CX TUNTAP is busy", "bringing the adapter up or taking it down"
 	case w.Badconfig:
 		title = "config.json has an error"
 	case w.Status.State == api.StateDown && w.Status.Error != "":
 		title = "The adapter could not come up"
 		main, mainArg = "Try again", []string{"up"}
 	case w.Status.State == api.StateUp:
-		title, sub = "tuntap is up", w.Status.Address
+		title, sub = "CX TUNTAP is up", w.Status.Address
 		main, mainArg = "Take down", []string{"down"}
 	default:
-		title, sub = "tuntap is down", w.Status.Address
+		title, sub = "CX TUNTAP is down", w.Status.Address
 		main, mainArg = "Bring up", []string{"up"}
 	}
 	return title, sub, main, mainArg

@@ -86,10 +86,10 @@ var theChanges = []struct {
 	{"cli", `{"line":"deny add  10.10.0.9"}`, "tuntap deny add 10.10.0.9"},
 	{"cli", argvOf("deny", "add", "0.0.0.0/0", "tcp", "80"), "tuntap deny add 0.0.0.0/0 tcp 80"},
 	{"cli", `{"line":"deny add 0.0.0.0/0 tcp 80"}`, "tuntap deny add 0.0.0.0/0 tcp 80"},
-	{"startService", `{}`, "start the service of tuntap"},
+	{"startService", `{}`, "start the service of CX TUNTAP"},
 	{"openConfig", `{}`, openConfigChange},
 	{"setSignIn", `{"on":true}`, signInChange},
-	{"setSignIn", `{"on":false}`, "do not open tuntap at sign-in any more"},
+	{"setSignIn", `{"on":false}`, "do not open CX TUNTAP at sign-in any more"},
 }
 
 // TestAChangeFromThePageWaitsForTheAdministrator: the word of the run is
@@ -624,13 +624,13 @@ func TestThePageIsToldWhatAnInstanceMayAsk(t *testing.T) {
 	}{
 		{[]string{"cx", "start", "guard"}, []string{
 			"\n\n    tuntap cx start guard\n\nWhile this instance runs:\n\n",
-			"    its program may ask tuntap to: read the status, change the allow and deny lists, " +
+			"    its program may ask CX TUNTAP to: read the status, change the allow and deny lists, " +
 				"take the adapter up and down\n",
 			"    its program is told these events: tunnel, conns\n\nMake it?",
 		}},
 		{[]string{"cx", "restart", "relay"}, []string{
 			"\n\n    tuntap cx restart relay\n\nWhile this instance runs:\n\n",
-			"    its program may ask tuntap to: change the allow and deny lists\n\nMake it?",
+			"    its program may ask CX TUNTAP to: change the allow and deny lists\n\nMake it?",
 		}},
 	} {
 		hooks.mu.Lock()
@@ -680,7 +680,7 @@ func TestTheBoxOfAStartSaysWhenTheServiceDoesNotAnswer(t *testing.T) {
 	call(t, b, "cli", argvOf("cx", "start", "worker"))
 	boxes := hooks.asked()
 	if len(boxes) != 1 || !strings.Contains(boxes[0], "\n\n    tuntap cx start worker\n\n"+
-		"The service did not say what the program of this instance may ask of tuntap.\n\nMake it?") {
+		"The service did not say what the program of this instance may ask of CX TUNTAP.\n\nMake it?") {
 		t.Errorf("the box is %q", boxes)
 	}
 

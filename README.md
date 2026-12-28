@@ -3,8 +3,9 @@
 skycoin-cx-tuntap is tuntap for
 [CX](https://github.com/skycoin/skycoin-cx): an adapter whose traffic
 CX programs decide about. The project and its repository have this
-name. Its program is named `tuntap`, and so are its command, its
-service and its adapter; the documents say "tuntap" for the program.
+name. On a screen the app is called **CX TUNTAP**. Its
+program is named `tuntap`, and so are its command, its service and its
+adapter; the documents say "tuntap" for the program.
 
 tuntap captures the traffic of a machine: what its programs send comes
 into an adapter (TUN), and it ends in the program behind the adapter,

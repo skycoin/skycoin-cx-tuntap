@@ -229,7 +229,7 @@ func putAtTheIcon(tries int, wait time.Duration, place func() (int, error), away
 // defined here and in consent_windows.go, for every Windows, and not once
 // for both: app.go, where both could have it, is built only where the
 // window runs.
-const confirmCaption = "tuntap asks before a change"
+const confirmCaption = "CX TUNTAP asks before a change"
 
 // askBoxOfSystem is askBox on macOS: an alert of macOS, as a sheet over the
 // window when it is on the screen. No is the button that a key pressed by

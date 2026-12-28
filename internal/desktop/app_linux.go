@@ -165,7 +165,7 @@ func (g *gui) setAlpha(float64) error { return nil }
 func (g *gui) atTrayIcon() error { return nil }
 
 // confirmCaption is the title of the box that asks for a yes.
-const confirmCaption = "tuntap asks before a change"
+const confirmCaption = "CX TUNTAP asks before a change"
 
 // askBoxOfSystem is askBox on Linux: a box of GTK over the window. No is the button
 // that a key pressed by mistake reaches, and what Esc answers.

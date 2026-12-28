@@ -30,7 +30,7 @@ const openConfigChange = ""
 const trayAsks = true
 
 // signInChange is what is said yes to before "Start at sign-in" is turned on.
-const signInChange = "open tuntap at sign-in, in the tray"
+const signInChange = "open CX TUNTAP at sign-in, in the tray"
 
 // whoAsks is what the box says of a change that nobody asked for.
 const whoAsks = "If you did not ask for it, in the window or in the menu of the tray, " +

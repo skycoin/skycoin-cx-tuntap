@@ -194,9 +194,9 @@ final class Program {
         String refused;
         synchronized (this) {
             if (!starting && link == null) {
-                refused = "tuntap is being started again.";
+                refused = "CX TUNTAP is being started again.";
             } else if (asked.size() >= MOST_ASKED) {
-                refused = "tuntap is busy. Try it again.";
+                refused = "CX TUNTAP is busy. Try it again.";
             } else {
                 lastAsked++;
                 asked.put(lastAsked, answer);
@@ -279,7 +279,7 @@ final class Program {
             asked.clear();
         }
         for (Consumer<String> answer : left) {
-            answer.accept(error("tuntap ended, and is started again."));
+            answer.accept(error("CX TUNTAP ended, and is started again."));
         }
     }
 
@@ -344,7 +344,7 @@ final class Program {
         LocalSocket s = new LocalSocket();
         synchronized (this) {
             if (closed) {
-                throw new IOException("tuntap was turned off");
+                throw new IOException("CX TUNTAP was turned off");
             }
             s.connect(new LocalSocketAddress(new File(folder, "app.sock").getPath(),
                     LocalSocketAddress.Namespace.FILESYSTEM));

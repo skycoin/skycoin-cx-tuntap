@@ -10,9 +10,9 @@
 ; What Windows knows the program by: it never changes, or an update would be
 ; another program.
 AppId={{6E0B6E2C-4B0D-4C1E-9A55-7D1F2B9C3A48}
-AppName=tuntap
+AppName=CX TUNTAP
 AppVersion={#Version}
-AppVerName=tuntap {#Version}
+AppVerName=CX TUNTAP {#Version}
 AppPublisher=Skycoin
 AppPublisherURL=https://github.com/skycoin/skycoin-cx-tuntap
 VersionInfoVersion={#Version}
@@ -54,7 +54,7 @@ Source: "{#From}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 #if Arch != "386"
 ; The program for 32 bit has no window.
 [Icons]
-Name: "{autoprograms}\tuntap"; Filename: "{app}\tuntap.exe"
+Name: "{autoprograms}\CX TUNTAP"; Filename: "{app}\tuntap.exe"
 #endif
 
 [Code]

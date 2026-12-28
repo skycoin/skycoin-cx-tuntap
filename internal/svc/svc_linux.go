@@ -174,7 +174,7 @@ func serviceUnitText(exe string) string {
 	seconds := func(d time.Duration) string { return strconv.Itoa(int(d / time.Second)) }
 	return `# tuntap install writes this file. Do not edit it: use "systemctl edit tuntap".
 [Unit]
-Description=tuntap
+Description=CX TUNTAP
 Wants=network.target
 After=network.target systemd-resolved.service dbus.socket ` + lockUnit + `
 StartLimitIntervalSec=0
@@ -233,7 +233,7 @@ WantedBy=` + serviceTarget + `
 func lockUnitText(nft, file string) string {
 	return `# tuntap install writes this file. Do not edit it.
 [Unit]
-Description=tuntap: the kill switch, until the service runs
+Description=CX TUNTAP: the kill switch, until the service runs
 DefaultDependencies=no
 RequiresMountsFor=` + filepath.Dir(file) + `
 ConditionPathExists=` + file + `

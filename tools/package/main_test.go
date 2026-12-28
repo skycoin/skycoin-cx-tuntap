@@ -185,6 +185,28 @@ func TestTheTextsOfTheInstallersNameWhatTheProgramDoes(t *testing.T) {
 			}
 		}
 	}
+	// The name that a person sees is one on every system.
+	name := regexp.MustCompile(`const windowTitle = "(.+)"`).FindStringSubmatch(read("internal/desktop/app.go"))
+	if name == nil {
+		t.Fatal("internal/desktop/app.go names no window")
+	}
+	for file, want := range map[string]string{
+		"packaging/windows/tuntap.iss":       "\nAppName=" + name[1] + "\n",
+		"packaging/macos/distribution.xml":   "<title>" + name[1] + " @VERSION@</title>",
+		"packaging/linux/control":            "\nDescription: " + name[1] + ", ",
+		"packaging/linux/tuntap.spec":        "\nSummary: " + name[1] + ", ",
+		"internal/svc/launcher_linux.go":     "\nName=" + name[1] + "\n",
+		"internal/svc/desktop_linux.go":      "\nName=" + name[1] + "\n",
+		"internal/svc/svc_windows.go":        "\"" + name[1] + "\", // in the list of the services",
+		"internal/desktop/assets/index.html": "<title>" + name[1] + "</title>",
+		"android/page/index.html":            "<title>" + name[1] + "</title>",
+		"android/res/values/strings.xml":     `<string name="app">` + name[1] + "</string>",
+		"internal/desktop/assets/app.js":     `<span class="titlebar-name">` + name[1] + "</span>",
+	} {
+		if !strings.Contains(read(file), want) {
+			t.Errorf("%s does not say %q", file, want)
+		}
+	}
 	// The setup knows a version before by its number, and so does its test.
 	id := regexp.MustCompile(`AppId=\{(\{[0-9A-F-]+\})`).FindStringSubmatch(read("packaging/windows/tuntap.iss"))
 	if id == nil || !strings.Contains(read("packaging/try/windows.ps1"), id[1]+"_is1") {

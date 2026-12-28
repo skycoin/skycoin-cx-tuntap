@@ -43,7 +43,7 @@ import (
 
 // windowTitle is the name of the window of tuntap, as Wails gives it to
 // the window of the system.
-const windowTitle = "tuntap"
+const windowTitle = "CX TUNTAP"
 
 // instanceID names the one instance of the program for Wails: started
 // again, the second one only tells the first to show its window.
@@ -117,12 +117,12 @@ func start(opts Options) error {
 	// that is its own. Until then there is no log, so none is pointed at.
 	folder, err := begin()
 	if err != nil {
-		return shown(err, "tuntap does not start.")
+		return shown(err, "CX TUNTAP does not start.")
 	}
 	// Without its log the program does not start: see openLog.
 	logFile, logger, err := openLog(folder)
 	if err != nil {
-		return shown(err, "Without its log tuntap does not start.")
+		return shown(err, "Without its log CX TUNTAP does not start.")
 	}
 	client := api.NewClient(dialService)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -154,8 +154,8 @@ func start(opts Options) error {
 	// system alone is added by appOptions: on Windows the web engine and
 	// where it keeps its files, and without the engine there is no window.
 	options, err := appOptions(application.Options{
-		Name:        "tuntap",
-		Description: "The window of tuntap, in the tray",
+		Name:        windowTitle,
+		Description: "The window of CX TUNTAP, in the tray",
 		Services:    []application.Service{application.NewService(&pageBridge{bridge})},
 		Assets: application.AssetOptions{
 			Handler:        page(&assets, bridge.Token()),
@@ -200,7 +200,7 @@ func start(opts Options) error {
 	g.tray = app.SystemTray.New()
 	g.tray.SetIcon(g.icons.light[sign.Off]).
 		SetDarkModeIcon(g.icons.dark[sign.Off]).
-		SetTooltip("tuntap")
+		SetTooltip(windowTitle)
 	g.tray.OnClick(g.trayClick)
 	g.tray.OnRightClick(g.tray.ShowMenu)
 	g.menuFor = ""
@@ -454,7 +454,7 @@ func (g *gui) trayState(state sign.State) {
 		return
 	}
 	g.tray.SetIcon(light).SetDarkModeIcon(dark).
-		SetTooltip("tuntap: " + trayTitle(state, nil))
+		SetTooltip(windowTitle + ": " + trayTitle(state, nil))
 }
 
 // push gives the page what the service says, and brings the menu of the
@@ -510,7 +510,7 @@ func (g *gui) menu(w *world) {
 	default:
 		menu.Add(main).OnClick(func(*application.Context) { g.worker(func() { g.command(mainArg) }) })
 	}
-	menu.Add("Open tuntap").OnClick(func(*application.Context) { g.show() })
+	menu.Add("Open CX TUNTAP").OnClick(func(*application.Context) { g.show() })
 	if w.Status != nil && w.Status.Address != "" {
 		address := w.Status.Address
 		menu.Add("Copy my address").OnClick(func(*application.Context) {
@@ -551,7 +551,7 @@ func (g *gui) menu(w *world) {
 			})
 	}
 	menu.AddSeparator()
-	menu.Add("Quit tuntap").OnClick(func(*application.Context) { g.quit() })
+	menu.Add("Quit CX TUNTAP").OnClick(func(*application.Context) { g.quit() })
 	g.tray.SetMenu(menu)
 }
 
@@ -840,7 +840,7 @@ func (g *gui) watchFocus(ctx context.Context) {
 // said shows the error that ends the program, says where more may be, and
 // returns the error.
 func said(err error) error {
-	return shown(err, "The log of tuntap may say more, in its folder next to the state folder.")
+	return shown(err, "The log of CX TUNTAP may say more, in its folder next to the state folder.")
 }
 
 // openLog is the log of the program: a file in its folder. On Windows the
