@@ -72,7 +72,8 @@ Nothing is downloaded: everything the build takes is in the folder
     wintun.dll        the driver of the adapter, from WireGuard LLC
     cx.exe            the program that runs CX programs
     cx\examples\      nine example programs of CX
-    LICENSE.txt, LICENSE-cx.txt
+    LICENSE.txt       the licence of tuntap, and two of the files from others:
+                      LICENSE-wintun.txt and LICENSE-cx.txt
 
 Manual: [Build](BUILD.md#build).
 

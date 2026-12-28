@@ -51,8 +51,9 @@ For another target:
 `386` is what Go calls x86. Any target can be built on any of the
 three systems because the build uses no cgo. Without target flags,
 the default follows the installed Go toolchain's OS and architecture.
-For Windows the programs end with `.exe`, `wintun.dll` and its
-`LICENSE.txt` are copied next to them. For Windows `amd64` and `arm64`,
+The licence of tuntap is copied next to the programs as `LICENSE.txt`.
+For Windows the programs end with `.exe`, and `wintun.dll` and its
+`LICENSE-wintun.txt` are copied next to them. For Windows `amd64` and `arm64`,
 and for macOS `amd64` and `arm64`, the cx program (`cx.exe` on Windows,
 `cx` on macOS) and its `LICENSE-cx.txt` are copied next to them too,
 and the example programs of CX from `examples/cx` go into `cx/examples`
@@ -387,9 +388,9 @@ Linux since M9, with the window too ("Running on Linux", below).
 ### Install
 
 1. Build for Windows (see "Build"). The folder `out/windows_amd64/`
-   holds `tuntap.exe`, `wintun.dll`, `LICENSE.txt`, `cx.exe` and
-   `LICENSE-cx.txt`, and the folder `cx\examples` with a few programs of
-   CX to try. The machine needs the WebView2 Runtime of Microsoft
+   holds `tuntap.exe`, `wintun.dll`, `cx.exe`, their licences
+   (`LICENSE.txt` is the one of tuntap), and the folder `cx\examples` with a
+   few programs of CX to try. The machine needs the WebView2 Runtime of Microsoft
    Edge for the window, installed for all users; Windows 10 and Windows 11
    have it. A copy that one user installed is refused: the program runs
    as administrator, and it must not load the runtime from a folder that
@@ -1449,7 +1450,7 @@ Mac with Apple Silicon, under Rosetta.
 ### Install on macOS
 
 1. Build for macOS (see "Build"). The folder `out/darwin_arm64/`, or
-   `out/darwin_amd64/` for Intel, holds `tuntap`, `cx`, `LICENSE-cx.txt`
+   `out/darwin_amd64/` for Intel, holds `tuntap`, `cx`, their licences
    and the folder `cx-files/examples` with a few programs of CX to try.
 2. Copy that folder, with what is in it, to
    `/Library/PrivilegedHelperTools/tuntap`. It must be this one folder:
@@ -1855,7 +1856,7 @@ What differs from macOS:
 
 1. Build for Linux (see "Build"). The folder `out/linux_amd64/`, or
    `out/linux_arm64/`, holds `tuntap`, `tuntap-window`, `cx`,
-   `LICENSE-cx.txt` and the folder `cx-files/examples`. A machine without a
+   their licences and the folder `cx-files/examples`. A machine without a
    desktop can do without `tuntap-window`.
 2. In a terminal:
 

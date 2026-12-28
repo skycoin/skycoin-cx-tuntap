@@ -154,6 +154,9 @@ func run(args []string) error {
 	if err := build(goBin, root, t, out); err != nil {
 		return err
 	}
+	if err := copyLicence(root, out); err != nil {
+		return err
+	}
 	if t.osName == "windows" {
 		if err := copyWintun(root, entries, t.wintun, out); err != nil {
 			return err
@@ -255,6 +258,19 @@ func windowArgs(out string) []string {
 	return []string{"build", "-trimpath", "-tags", "production,purego", "-o", out, "./cmd/tuntap-window"}
 }
 
+// copyLicence puts the licence of tuntap next to the programs: whoever gets them
+// gets its text with them.
+func copyLicence(root, out string) error {
+	text, err := os.ReadFile(filepath.Join(root, "LICENSE"))
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(out, "LICENSE.txt"), text, 0o644)
+}
+
 // copyWintun puts the Wintun DLL for arch and its licence next to the
 // programs and checks the copies against MANIFEST.txt.
 func copyWintun(root string, entries []manifestEntry, arch, out string) error {
@@ -263,7 +279,7 @@ func copyWintun(root string, entries []manifestEntry, arch, out string) error {
 	}
 	base := thirdPartyDir + "/wintun/" + wintunVersion + "/"
 	for _, f := range []copy{{base + arch + "/wintun.dll", "wintun.dll", 0o644},
-		{base + "LICENSE.txt", "LICENSE.txt", 0o644}} {
+		{base + "LICENSE.txt", "LICENSE-wintun.txt", 0o644}} {
 		if err := copyManifestFile(root, out, f.from, f.name, f.mode, entries); err != nil {
 			return err
 		}
@@ -304,7 +320,7 @@ func copyCX(root string, entries []manifestEntry, arch, osName, out string) erro
 	}
 	base := thirdPartyDir + "/cx/" + cxVersion + "/"
 	// The licence gets a name of its own: LICENSE.txt next to the
-	// programs is the one of Wintun.
+	// programs is the one of tuntap.
 	mode := fs.FileMode(0o644)
 	if osName != "windows" {
 		mode = 0o755

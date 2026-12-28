@@ -80,6 +80,9 @@ Dependency rules
       wireguard-go, whose two files are under BSD-3, of the Go
       Authors and of Microsoft. And code under MIT or BSD-3 may be
       taken over before the project has a licence of its own.)
+      (2026-12-28: the licence is the AGPL v3, and a commercial one
+      is given too. The rule stays: code under the GPL could not go
+      into a program under the commercial licence.)
   D5. wintun.dll: only the official file from wintun.net, unchanged,
       with its licence text next to it, and used only through its
       API. Its licence allows shipping it under these conditions.
@@ -1664,6 +1667,8 @@ Open with the boss (proposal, section 14):
     2026-12-15, the owner: the packages that the program needs of the
     WireGuard project were taken over without it, for MIT and BSD-3
     allow that under any licence. The licence stays open.
+    2026-12-28, the owner: the licences of Skywire, the AGPL v3
+    (LICENSE) and a commercial one (COMMERCIAL-LICENSE.md). Closed.
   - cgo for the GUI on macOS and Linux (added with M5). Wails v3 needs
     cgo for its window there, and B3 forbids it; its backend without
     cgo is called experimental by Wails itself. Needed before M7 and

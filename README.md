@@ -483,7 +483,7 @@ This is work that is planned, most of it for the release (M10).
   ARM64, and the internet over IPv6.
 - **A user guide, an admin guide, `SECURITY.md`,** and one file with all
   licence notices.
-- **The licence, a version number and a tagged release.**
+- **A version number and a tagged release.**
 
 ## Roadmap
 
@@ -564,9 +564,14 @@ operating-system code only in the platform packages.
 
 ## Licence
 
-The licence of the project is not decided yet (playbook, section 10).
-Code of others is taken over only under MIT or BSD-3, which allow it
-whatever that licence will be, and with its notices. Three packages in
+tuntap is licensed under the [GNU Affero General Public License v3.0](LICENSE)
+(AGPL-3.0-only). A commercial licence is also available, for uses that
+cannot comply with the AGPL: see
+[`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md).
+
+Code and programs from others keep their own licences.
+Code of others is taken over only under MIT or BSD-3, and with its
+notices. Three packages in
 `internal/` are such code: the library of the adapter and the addresses
 and routes of Windows (WireGuard LLC, MIT), and the named pipe (the Go
 authors and Microsoft, BSD-3). None of it has the WireGuard protocol in

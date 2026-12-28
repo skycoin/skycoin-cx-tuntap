@@ -173,7 +173,7 @@ func TestCopyWintun(t *testing.T) {
 	if err := copyWintun(root, entries, "x86", out); err != nil {
 		t.Fatalf("copyWintun: %v", err)
 	}
-	for name, want := range map[string]string{"wintun.dll": "a 386 driver", "LICENSE.txt": "the Wintun licence"} {
+	for name, want := range map[string]string{"wintun.dll": "a 386 driver", "LICENSE-wintun.txt": "the Wintun licence"} {
 		data, err := os.ReadFile(filepath.Join(out, name))
 		if err != nil {
 			t.Fatal(err)
@@ -189,9 +189,28 @@ func TestCopyWintun(t *testing.T) {
 	}
 }
 
+// TestCopyLicence: the licence of tuntap comes next to the programs, and a
+// repository without one is not built from.
+func TestCopyLicence(t *testing.T) {
+	root := t.TempDir()
+	out := filepath.Join(root, "out", "linux_amd64")
+	if err := copyLicence(root, out); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("without a licence: %v; want that it is not there", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "LICENSE"), []byte("the licence of tuntap"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyLicence(root, out); err != nil {
+		t.Fatal(err)
+	}
+	if text, err := os.ReadFile(filepath.Join(out, "LICENSE.txt")); err != nil || string(text) != "the licence of tuntap" {
+		t.Errorf("next to the programs is %q, %v", text, err)
+	}
+}
+
 // TestCopyCX: the cx program comes next to the programs with its
 // licence, under a name of its own since LICENSE.txt there is the one of
-// Wintun. On Windows it is cx.exe; on macOS it is cx, with the rights of
+// tuntap. On Windows it is cx.exe; on macOS it is cx, with the rights of
 // a program. A target that CX is not built for gets none, and that is no
 // error.
 func TestCopyCX(t *testing.T) {

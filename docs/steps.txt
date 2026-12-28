@@ -2226,6 +2226,9 @@ Hardening and release
            documents, release tag.
            Before the release: the program on Windows 11, also with
            Memory Integrity on (the owner, 2026-12-23).
+           2026-12-28, on the branch m10-release: the project has its
+           licence, the AGPL v3 and a commercial one, as Skywire (the
+           owner). The build puts it next to the programs.
            2026-12-12, ahead of M10 and at the owner's request: the
            README.md is the front page of the project now (what it
            does, where it runs, a quick start, what does not work on
