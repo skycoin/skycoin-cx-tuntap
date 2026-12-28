@@ -1315,8 +1315,11 @@ Work:
     The Android app is signed with the key of the release, which the
     owner keeps. Keys stay outside the repo.
   - Windows 11: run the program there before the release, also with
-    Memory Integrity on (the owner, 2026-12-23). The owner gives a
-    machine for it before the release.
+    Memory Integrity on (the owner, 2026-12-23). Done on 2026-12-29,
+    on a machine of the owner in the cloud (steps.txt, M10).
+  - The app is called CX TUNTAP wherever a person reads its name (the
+    owner, 2026-12-29). What is typed, or what a system knows the
+    program by, stays "tuntap".
   - Upgrade test: install the previous build, upgrade, and the state
     is kept.
   - Documents: user guide, admin guide, SECURITY.md, and one file
@@ -1337,6 +1340,10 @@ Work:
         at a boot there, until the service ran: SELinux did not let nft
         start, nor read the state folder. The rules are in
         /etc/tuntap/lock.nft now.
+      - Run on Windows 11. Under the kill switch Windows answered who
+        knocked with a reset of TCP, in the seconds before its own
+        firewall ran, or when that was turned off. The lock silences
+        it.
   - What stays of them, with the reason:
       - Another program of the user can keep the window from opening
         (S5-13, S7-05, S9-07). The library of the window does it so,

@@ -2237,6 +2237,19 @@ Hardening and release
            makes the release. The .deb
            was installed, updated and taken away on Ubuntu 26.04, and
            the .rpm on Fedora 45.
+           2026-12-29: the app is called CX TUNTAP wherever a person
+           reads its name (the owner); the command, the service, the
+           folders and the adapter stay "tuntap". Run on Windows 11
+           Pro 23H2, on a machine in the cloud, without and with
+           Memory Integrity: the setup program (install, update,
+           uninstall, and each way it can fail), the Windows-only
+           tests, the lists, a CX program, the window, the capture,
+           the kill switch with the service killed and stopped, and
+           restarts with both on. Found there and fixed: at a start
+           of Windows with the kill switch on, Windows answered who
+           knocked with a reset of TCP for 1 to 6 seconds, until the
+           service of its own firewall ran; the lock silences that
+           itself now (docs/design/M6-all-traffic.md, section 5).
            2026-12-12, ahead of M10 and at the owner's request: the
            README.md is the front page of the project now (what it
            does, where it runs, a quick start, what does not work on

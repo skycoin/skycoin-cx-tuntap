@@ -138,7 +138,7 @@ commands of the terminal are described, with what to do in each, in
 | System | State |
 |--------|-------|
 | Windows 10, 64-bit | Works. Everything in this file was run there. |
-| Windows 11, 64-bit | Not run with the program as it is now, and no run was made with Memory Integrity on. Both come before the release (M10). |
+| Windows 11, 64-bit | Works, also with Memory Integrity on. Run on Windows 11 Pro 23H2 on 28 and 29 December 2026: the setup program, the adapter, the lists, a CX program, the window, the capture, the kill switch, and a restart of Windows with both on. |
 | Windows on ARM64, and 32-bit Windows | The program is built for them and was not run. The 32-bit build has the commands only: no window and no CX. |
 | macOS on Apple Silicon and on Intel | Works on Apple Silicon since M7: the `utun` adapter, a service of launchd, routes and DNS, a network lock with pf, and CX under an account of low rights. Its tests pass on a Mac, and the build without the network is proven for both processors. The tests that need root pass there, and the "done when" lists were run by hand as root on a Mac with Apple Silicon on 22 and 23 December 2026: see [`docs/steps.txt`](docs/steps.txt), M7. The tests of the Intel build pass there under Rosetta; it was not tried on a Mac with an Intel processor. |
 | Android 10 or newer, on ARM64 | Works since M8. The app is built from this repository ([`docs/BUILD.md`](docs/BUILD.md)) and was run on a phone with Android 16 and on an emulator with Android 17: the capture of the traffic, the lists, the screens, and a CX program that decides. It was not run on Android 10. |
@@ -480,8 +480,7 @@ This is work that is planned, most of it for the release (M10).
 - **Pictures of the window as it is now** (each tab, the forms, the
   menus), taken on a machine with a desktop. The one form that did not
   change is in this file.
-- **Runs that were not made:** Windows 11 with Memory Integrity on,
-  ARM64, and the internet over IPv6.
+- **Runs that were not made:** ARM64, and the internet over IPv6.
 - **A user guide, an admin guide, `SECURITY.md`,** and one file with all
   licence notices.
 - **The first tagged release,** with a setup program and a ZIP.
