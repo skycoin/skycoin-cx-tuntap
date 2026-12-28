@@ -2250,6 +2250,22 @@ Hardening and release
            knocked with a reset of TCP for 1 to 6 seconds, until the
            service of its own firewall ran; the lock silences that
            itself now (docs/design/M6-all-traffic.md, section 5).
+           2026-12-29, later: a trial of the release, v0.1.0-rc1, ran
+           on GitHub: the 17 files are made, and the six installers
+           that GitHub can try pass. A test of the engine that could
+           hang for ten minutes is fixed.
+           The same day, for F-Droid's main repository (the owner):
+           the recipe, the listing, a build without prebuilt files
+           that takes cx from its source, an unsigned APK with the
+           same bytes from every build, and a signature that fits it
+           (BUILD.md, "F-Droid"). The signature of rc1 did not:
+           F-Droid would have refused it. Ran on a Mac with the
+           programs of F-Droid: lint, checkupdates, the scanner and
+           the build, with Go from its source; and the APK of the
+           normal build came out. Not run: the same in the image of
+           their server (go run ./tools/fdroid). Open: photos of the
+           screen, and the two values of the recipe that the first
+           release gives.
            2026-12-12, ahead of M10 and at the owner's request: the
            README.md is the front page of the project now (what it
            does, where it runs, a quick start, what does not work on

@@ -1,0 +1,5 @@
+The first release.
+
+* Allow and deny lists, by address, protocol and port
+* A list of the connections, with the app that made each one
+* Four CX programs, of which one decides about what the lists do not name

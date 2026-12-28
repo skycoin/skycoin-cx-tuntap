@@ -550,9 +550,14 @@ the checks, and how to add a dependency or a file from others are in
     internal/       engine, device, filter, forward, netcfg, lock, api, ipc,
                     cxmgr, state, svc, cli, desktop, program
                     (roottest: for the tests that need root on macOS)
+    mobile/         what the program needs on Android
+    android/        the app of Android, and the recipe for F-Droid
+    fastlane/       the texts and the pictures that F-Droid shows
     examples/cx/    example programs of CX; the build ships them
     new-app-ui/     the design of the window, with a page of samples
-    tools/          build and check, written in Go
+    packaging/      the texts of the installers, and the scripts that try them
+    tools/          build, check, the installers, and the run of F-Droid's recipe,
+                    written in Go
     third_party/    files from others (wintun.dll, cx.exe), with SHA-256 and licence,
                     and the list of the code from others in internal/
     vendor/         the Go dependencies

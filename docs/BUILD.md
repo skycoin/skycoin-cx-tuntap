@@ -131,9 +131,11 @@ are installed once, and the build itself downloads nothing:
 
 - **The Android SDK**, with the build-tools `36.0.0` and the platform
   `android-36`. Its folder can be in `ANDROID_HOME` instead of `-sdk`.
-- **A JDK**, 17 or newer; 25 is the one that was used. The one in Android
-  Studio will do (on macOS `Android Studio.app/Contents/jbr/Contents/Home`).
-  Its folder can be in `JAVA_HOME` instead of `-jdk`.
+- **A JDK**, 17 or newer, and **25 for a release**: another one numbers the
+  hidden methods of the classes in another way, so the APK has other bytes. The
+  one in Android Studio will do when it is a 25 (on macOS
+  `Android Studio.app/Contents/jbr/Contents/Home`). Its folder can be in
+  `JAVA_HOME` instead of `-jdk`.
 
 There is no Gradle, no NDK and no library from outside.
 
@@ -141,6 +143,14 @@ There is no Gradle, no NDK and no library from outside.
 |----------|----------------------------------------------------------------|
 | `-key`   | The keystore that signs the APK. Its password is taken from `TUNTAP_KEY_PASSWORD`. Without the flag, a key for tests is made in `out/android_arm64/`. |
 | `-debug` | An app that `adb shell run-as com.skycoin.tuntap` can look into. |
+| `-unsigned` | Makes `out/android_arm64/tuntap-unsigned.apk` and stops: the APK that is signed later. It wants JDK 25. |
+| `-sign`  | Signs that APK with the key of `-key`, into `out/android_arm64/tuntap.apk`, and builds nothing. |
+| `-cx`    | A `cx` that was built outside the repository. It must have the SHA-256 that `MANIFEST.txt` has for Android. The programs in `third_party/` may be missing then, for every system; the licence of CX may not, and what is there is checked as always. |
+
+One commit gives the same `tuntap-unsigned.apk` byte for byte, in any folder and on
+any system, with the same Go, JDK and build-tools. So the program of the app has
+no stamp of Git and no build ID in it. A signature adds one block to the APK, of
+the versions 2 and 3, and changes nothing else in it; the build checks that.
 
 Android updates an installed app only with one that has the same key. The
 key of a release stays out of the repository. Who has it builds with
@@ -385,9 +395,12 @@ commands. The texts of the installers are in `packaging/`.
 
 ## Making a release
 
-1. Set the version in `internal/version`, `cmd/tuntap/tuntap.manifest` and
-   `android/AndroidManifest.xml`, and run `go run ./tools/build -resources`. A
-   test compares the three. Bring that to `main`.
+1. Set the version and its number in `internal/version/version.go`, the one place
+   that has them, and run `go run ./tools/build -resources`, which puts it into
+   the resource files of Windows. Write what is new for a user of the app into
+   `fastlane/metadata/android/en-US/changelogs/`, in a file with the number as
+   its name, `100.txt` for 0.1.0. A test misses it otherwise. Bring all that to
+   `main`.
 2. Put the tag on that commit of `main`, "v" and the version, and push it:
 
        git tag v0.1.0
@@ -427,6 +440,68 @@ with a key for tests. The programs for Windows and macOS are not
 signed: `packaging/release-notes.md` says what a user sees, and is the text of the
 release.
 
+## F-Droid
+
+F-Droid builds the app itself, from the source of the tag. When its APK has the
+same bytes as ours, it gives out ours, with our signature. So who has the app from
+GitHub can update it from F-Droid, and the other way round.
+
+`android/fdroid/com.skycoin.tuntap.yml` is the recipe with which it builds. What it
+does that our build does not:
+
+- It takes the prebuilt files out of the tree first: `cx`, `wintun.dll` and the
+  resource files of Windows. A test compares that list with `MANIFEST.txt`.
+- It builds Go from its source, and `cx` for Android from the commit that
+  `MANIFEST.txt` names. `tools/build -cx` takes that `cx` only with the SHA-256 of
+  `MANIFEST.txt`. The clone of CX needs its tag: Go writes tag and commit into the
+  program, and without them it has another SHA-256.
+
+The texts, the icon and the photos of the screen that F-Droid shows are in
+`fastlane/metadata/android/en-US/`.
+
+### Checking it as F-Droid does
+
+    go run ./tools/fdroid
+
+runs `fdroid lint`, `fdroid checkupdates` and `fdroid build`, with the scanner, in
+the image of F-Droid's build server, for the commit that is checked out. It is no
+part of the build: it needs Docker, some 15 GB of disk and the internet. The image
+is for Intel and AMD. In `out/fdroid/` it leaves `tuntap-unsigned.apk` and the
+recipe in the form in which F-Droid wants it. With `-signed <apk>` it also puts the
+signature of that APK onto the one it built, as F-Droid does with a release.
+
+### The first time
+
+1. Make a release as above. The APK in it is what F-Droid compares with.
+2. Put two values into the recipe, in the place of the rows of `f`: the full hash
+   of the commit with the tag (`git rev-parse v0.1.0^{commit}`), and the SHA-256 of
+   the certificate of the key, which `-sign` prints. Commit that: the recipe is not
+   in the APK, so the bytes stay the ones of the tag.
+3. Run `go run ./tools/fdroid -signed <the APK of the release>`.
+4. Open a merge request at <https://gitlab.com/fdroid/fdroiddata>, with the template
+   "New app": `out/fdroid/com.skycoin.tuntap.yml` goes to `metadata/`, and
+   `android/fdroid/srclibs/skycoin-cx.yml` to `srclibs/`.
+
+After that F-Droid finds each new tag of a version by itself. A trial with `-rc` in
+its tag is passed over. One thing is changed by hand, here and in F-Droid's copy:
+the commit of `skycoin-cx`, when `third_party/cx` gets a new version.
+
+### Signing by hand
+
+GitHub signs the APK of a release with the key in its secrets. By hand, on the
+commit with the tag, it is the same two steps, with the folders of the SDK and of
+the JDK 25 in `ANDROID_HOME` and `JAVA_HOME`:
+
+    go run ./tools/build -os android -unsigned
+    TUNTAP_KEY_PASSWORD=$(cat tuntap-android-release.password) \
+      go run ./tools/build -os android -sign out/android_arm64/tuntap-unsigned.apk \
+      -key tuntap-android-release.keystore
+
+`apksigner` of the build-tools 36.0.0 would write some of the APK anew if it were
+not told to leave it alone, and F-Droid would refuse the result. The second
+command tells it so, compares the two files after it, and prints the SHA-256 of the
+certificate.
+
 ## What a built program says about itself
 
     go version -m out/windows_amd64/tuntap.exe
@@ -434,7 +509,8 @@ release.
 lists the build settings: `CGO_ENABLED=0`, `GOOS`, `GOARCH` and
 `-trimpath=true`. When the repository is a git clone, it also shows
 `vcs.revision` (the commit) and `vcs.modified` (`false` when the
-working tree was clean).
+working tree was clean). The program of the Android app says neither, on purpose
+("The app of Android").
 
 ## Running on Windows
 

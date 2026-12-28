@@ -1,49 +1,35 @@
 TUNTAP: WHERE WE ARE
-Last change: 2026-12-28, M9 is closed
+Last change: 2026-12-29, M10 is under way
 
-M0 to M9 and M-Fixing are closed. The next milestone is M10 (hardening and
-release). What was decided for Linux is in docs/design/M9-linux.md, and the
-list of all milestones in docs/steps.txt.
-
-
-THE STEPS OF M9
-
-  [x] 1  The service, the commands, the routes, the DNS servers and the
-         network lock.
-  [x] 2  CX programs under an account of low rights, tuntap-cx.
-  [x] 3  The window, a program of its own: tuntap-window.
-  [x] 4  The runs by hand, on a PC with Ubuntu 26.04 and in a virtual
-         machine for ARM64.
-  [x] R9 Tech and code review.
-  [x] S9 Security review (light).
+M0 to M9 and M-Fixing are closed. M10 (hardening and release) is under way: the
+first release is 0.1.0. The list of all milestones is in docs/steps.txt.
 
 
-THE "DONE WHEN" LIST OF M9
+THE STEPS OF M10
 
-  - The lists of M1, M3 to M6 and M-Fixing pass on Linux:  Ubuntu 26.04
-  - The offline build works for Intel and AMD and for
-    ARM64:                                                 both, from the ZIP
-  - A hub for other machines, and the list of M2:          void, for there is
-    no tunnel between machines any more (M-Fixing)
-
-
-WHAT WORKS
-
-  - With the capture on and nothing allowed, nothing of the programs leaves
-    the machine.
-  - The kill switch holds when tuntap is killed, over a start of the
-    machine, and when nftables is started again.
-  - After an uninstall the machine has its network, its rules and its DNS
-    servers as before.
-  - Through the adapter: 1,760 Mbit/s down and 3,070 up, measured inside that
-    PC, without a network card.
-  - The window asks for the password once, and asks before every change, also
-    before one from the menu of the tray.
+  [x] 1  The licence: the AGPL v3, and a commercial one.
+  [x] 2  The small points that the reviews left.
+  [x] 3  An archive and an installer for each system.
+  [x] 4  GitHub makes and tries them when a tag of a version is pushed. The
+         trial v0.1.0-rc1 passed.
+  [x] 5  The program on Windows 11, also with Memory Integrity on.
+  [ ] 6  F-Droid. The recipe, the listing and the build are ready. Open: the run
+         in the image of F-Droid's server, photos of the screen, and what comes
+         after the release (docs/BUILD.md, "F-Droid").
+  [ ] 7  The upgrade test, the guides for users and administrators, SECURITY.md,
+         and one file with all licence notices.
+  [ ] R10  Tech and code review.
+  [ ] S10  Security review of the whole project.
+  [ ] 8  The tag v0.1.0.
 
 
 DECIDED
 
-  - All CX programs run under one account, as on macOS: one can reach the
+  - 0.1.0 is not signed for Windows and macOS. The Android app is signed.
+  - The app is called CX TUNTAP wherever a person reads its name.
+  - F-Droid's main repository gives out our own APK, after it has built the same
+    one.
+  - All CX programs run under one account on macOS and Linux: one can reach the
     files of another. The owner accepted it on 2026-12-28.
 
 
@@ -55,10 +41,5 @@ KNOWN, ON ANDROID
 
 NOT TRIED
 
-  - A system with SELinux, as Fedora is.
-  - From M8: Android 10, and a long sleep of the phone off its cable.
-
-
-WHERE THE WORK IS
-
-  On main, from the branch m9-linux.
+  - Android 10, and a long sleep of the phone off its cable.
+  - A Mac with an Intel processor, and 32-bit Windows.
