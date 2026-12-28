@@ -68,8 +68,11 @@ For `darwin/amd64` and `darwin/arm64` it is the program of the tray too,
 as a console program, for it is started from a terminal with `sudo`
 (M7, "Running on macOS"): with the tags `production` and `purego`, the
 second for the backend of Wails that needs no cgo. For every other
-target it is a console program that has every command, and says that
-the window does not run there yet.
+target it is a console program that has every command and no window in
+it. On Linux, `amd64` and `arm64`, the window is a program of its own,
+`tuntap-window`, built with the same two tags, and `tuntap` starts it
+("The window on Linux"). For `windows/386` there is none, and `tuntap`
+says so.
 
 The build script does eight things, in this order:
 
@@ -82,8 +85,8 @@ The build script does eight things, in this order:
    of a file differs.
 4. For Windows, `amd64` and `arm64`, it checks that the two resource
    files of `tuntap` are the ones this tool makes (next subsection).
-5. It builds `tuntap` with `-trimpath`, so that no path of the build
-   machine is in it.
+5. It builds `tuntap`, and for Linux `tuntap-window` too, with
+   `-trimpath`, so that no path of the build machine is in them.
 6. For Windows it copies `wintun.dll` for the target's architecture
    and its licence next to the programs, and checks their SHA-256 hashes.
 7. For Windows, macOS and Linux, `amd64` and `arm64`, it copies the cx
@@ -211,19 +214,22 @@ runs these checks, in this order, and stops at the first that fails:
 1. `gofmt -l` on our Go files. It must print nothing. `vendor/`,
    `out/`, `testdata/` and `third_party/` are not ours and are not
    checked.
-2. `go list -deps ./cmd/tuntap` for each of the seven targets, and
-   `./cmd/tuntap-android` for `android/arm64`. It must name no package
-   with `wireguard` in its path, and none of `crypto/ssh`: tuntap has
-   nothing to do with either.
+2. `go list -deps ./cmd/tuntap` for each of the seven targets,
+   `./cmd/tuntap-window` for Linux, and `./cmd/tuntap-android` for
+   `android/arm64`. It must name no package with `wireguard` in its
+   path, and none of `crypto/ssh`: tuntap has nothing to do with either.
+   And `./cmd/tuntap` on Linux must name none of `wailsapp`: the service
+   runs as root, and has no window in it.
 3. `go vet ./...`
 4. `go vet ./...` again with `GOOS` set for every other target system
    (`GOOS=windows GOARCH=amd64`, and so on). Go compiles a file named
    `*_windows.go` only for Windows, so without this step nothing would
    check that code on macOS or Linux. Most of the code for a system is
    in such files (rule C1).
-5. `go vet` on the package of the GUI and on `cmd/tuntap`, as
-   `tools/build` builds them: for `windows/amd64` with the tag
-   `production`, and for `darwin/amd64` with `production,purego`. The
+5. `go vet` on the package of the GUI and on the program that has it,
+   as `tools/build` builds them: for `windows/amd64` with the tag
+   `production`, for `darwin/amd64` with `production,purego`, and for
+   `linux/amd64` with the same two, on `cmd/tuntap-window`. The
    file that says what a production build is has that tag, and nothing
    else compiles it. And once for `windows/386`, where `tuntap` is built
    without the window. And for `android/arm64`, on the packages of the
@@ -233,16 +239,17 @@ runs these checks, in this order, and stops at the first that fails:
 7. `staticcheck ./...` with `GOOS` set, as in step 4. `go tool` cannot
    be used for this: with `GOOS` set it builds staticcheck for that
    system, where it cannot run. `tools/check` builds it once for this
-   system instead, out of `vendor/`. Once more for macOS with the tags
-   `production,purego`, for the code of the window, and once for
-   Android, on the packages of step 5.
+   system instead, out of `vendor/`. Once more for macOS and for Linux
+   with the tags `production,purego`, for the code of the window, and
+   once for Android, on the packages of step 5.
 8. `go test ./...`. The tests of the system that runs the check: a
    Windows-only test runs only on Windows, and one of macOS only on
    macOS. The tests need no rights: what only root or an administrator
    can do is stood in for. The few that do it for real skip themselves
    (below).
-9. On macOS only: `go test ./...` with the tags `production,purego`, and
+9. On macOS: `go test ./...` with the tags `production,purego`, and
    the tests of the window with `purego` alone, as a developer builds it.
+   On Linux: the tests of the window with the tags `production,purego`.
 
 Some code was taken over from others and is kept as it was written
 ("Code from others in internal/", below). vet and staticcheck complain

@@ -5,8 +5,9 @@
 //
 //	gofmt -l     on our Go files; it must print nothing
 //	go list -deps ./cmd/tuntap, for every target, and of
-//	             ./cmd/tuntap-android: it names no package of WireGuard
-//	             and none of SSH
+//	             ./cmd/tuntap-window and ./cmd/tuntap-android: it names
+//	             no package of WireGuard and none of SSH, and tuntap on
+//	             Linux none of Wails
 //	go vet ./...
 //	go tool staticcheck ./...
 //	go test ./...
@@ -18,9 +19,9 @@
 // C1). vet also runs with the tag "production" on the package of the
 // GUI, as tools/build builds it for Windows: the file that says what a
 // production build is has that tag, and nothing else compiles it. For
-// macOS the GUI is built with the tags "production,purego" (Wails makes
-// its window there without cgo through purego), so vet and staticcheck
-// run with those too. On windows/386 the program has no window, and so
+// macOS and for Linux the GUI is built with the tags "production,purego"
+// (Wails makes its window there without cgo through purego), so vet and
+// staticcheck run with those too. On windows/386 the program has no window, and so
 // other files of the package are compiled: vet runs there too. The tests
 // run only on this system, once without a
 // tag and once with the tags tools/build gives: on macOS the tests of

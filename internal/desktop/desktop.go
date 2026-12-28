@@ -13,13 +13,14 @@
 // process itself (Wails v3), and nothing else is loaded: the page has a
 // content security policy that allows its own files only.
 //
-// The code of the window is in app.go, which is the same on Windows and
-// on macOS, and in a file for each: app_windows.go, for 64-bit Windows,
-// and app_darwin.go, for a build of macOS with the tag purego, as
+// The code of the window is in app.go, which is the same on every system,
+// and in a file for each: app_windows.go, for 64-bit Windows, and
+// app_darwin.go and app_linux.go, for a build with the tag purego, as
 // tools/build makes it (Wails v3 makes its window there without cgo
-// through that tag; rule B3; docs/design/M7-macos.md). On 32-bit
-// Windows, on a build of macOS without the tag and on Linux the program
-// says that it does not run there yet.
+// through that tag; rule B3; docs/design/M7-macos.md and M9-linux.md). On
+// 32-bit Windows and on a build of macOS without the tag the program says
+// that it does not run there. On Linux tuntap is built without the tag,
+// and starts the program that has the window (launch_linux.go).
 package desktop
 
 import (

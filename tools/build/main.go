@@ -19,8 +19,9 @@
 //     Windows a program of windows, with no console, and for macOS a
 //     program of the console with the tag purego, through which Wails
 //     makes its window there without cgo (rule B3). For every other
-//     target it is a program of the console that has every command, and
-//     says that the window does not run there yet;
+//     target it is a program of the console that has every command and no
+//     window in it. For 64-bit Linux the window is a program of its own,
+//     tuntap-window, built next to it with the same tags as for macOS;
 //   - copies wintun.dll and its licence next to them for Windows;
 //   - copies the cx program and its licence next to them for a target
 //     that CX is built for (playbook, M4): cx.exe on Windows, and cx on
@@ -47,9 +48,10 @@ import (
 // target is one operating system and architecture that we build for.
 // wintun is the folder of the Wintun DLL for it: empty when the target
 // is not Windows. cx is the folder of the cx program: empty for a target
-// that CX is not built for. window says that the window runs there, and
-// so that tuntap is a production build: on 64-bit Windows, where it is a
-// program of windows without a console, and on macOS with the tag purego.
+// that CX is not built for. window says that the window runs there: in
+// tuntap, which is a production build then, on 64-bit Windows, where it is
+// a program of windows without a console, and on macOS with the tag purego;
+// and in tuntap-window on Linux (windowArgs).
 type target struct {
 	osName string
 	arch   string
@@ -65,8 +67,7 @@ type target struct {
 // third_party/cx hold the programs of Windows and of macOS, which have
 // different names; the program of Linux has the name of that of macOS, and
 // so folders of its own.
-// The last field says where the window runs, and so where tuntap is a
-// production build.
+// The last field says where the window runs.
 var targets = []target{
 	{"windows", "amd64", "amd64", "amd64", true},
 	{"windows", "arm64", "arm64", "arm64", true},
@@ -223,15 +224,15 @@ func build(goBin, root string, t target, out string) error {
 // buildArgs is what go build is given for the target. out is the file of
 // the program.
 //
-// Where the window runs (target.window), tuntap is a production build, in
-// which the web engine has neither its developer tools nor its context
-// menu (internal/desktop). On macOS the tag purego goes with production:
+// Where tuntap has the window in it, it is a production build, in which the
+// web engine has neither its developer tools nor its context menu
+// (internal/desktop). On macOS the tag purego goes with production:
 // through it Wails makes its window there without cgo (rule B3). On 64-bit
 // Windows tuntap is a program of windows besides: it has no console, so
 // that a double-click opens no black window, and the resource files in the
 // folder of the program are linked into it by their names. Anywhere else
-// it is a program of the console, which must keep its console: it says
-// there that the window does not run.
+// it is a program of the console without a window in it, which must keep
+// its console.
 func buildArgs(t target, out string) []string {
 	args := []string{"build", "-trimpath"}
 	if t.window && t.osName != "linux" {
