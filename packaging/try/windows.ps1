@@ -38,6 +38,43 @@ function Up {
     throw "the adapter is not up: $(Tuntap status)"
 }
 
+# Settings gives tuntap one of each thing that an update has to keep. The kill switch
+# is on without the capture, which would cut the machine off from who runs this.
+$own = Join-Path $folder 'cx\own.cx'
+$example = Join-Path $folder 'cx\examples\decide.cx'
+function Settings {
+    Tuntap allow add 10.10.0.77 | Write-Host
+    Tuntap deny add 10.10.0.78 tcp 80 | Write-Host
+    Tuntap kill-switch on | Write-Host
+    Copy-Item $example $own
+    Tuntap cx add -autostart -restart on-failure -memory 128MiB -control decide own own.cx | Write-Host
+    Tuntap cx start own | Write-Host
+    Decides
+}
+
+# Decides waits until the CX program decides.
+function Decides {
+    foreach ($i in 1..30) {
+        if ((Tuntap status -json | ConvertFrom-Json).decider -eq 'own') { return }
+        Start-Sleep 1
+    }
+    throw "the CX program does not decide: $(Tuntap cx list)"
+}
+
+# Kept says whether the update kept them.
+function Kept {
+    $status = Tuntap status -json | ConvertFrom-Json
+    if ($status.filter.allow -notcontains '10.10.0.77/32') { throw 'the allow list was not kept' }
+    if ($status.filter.deny -notcontains '10.10.0.78/32 tcp 80') { throw 'the deny list was not kept' }
+    if (-not $status.kill_switch) { throw 'the kill switch was not kept' }
+    if ((Get-FileHash $own).Hash -ne (Get-FileHash $example).Hash) { throw 'the .cx file of the user was not kept' }
+    Decides
+    $cx = Tuntap cx list -json | ConvertFrom-Json | Where-Object name -eq 'own'
+    if (-not $cx.autostart -or $cx.restart -ne 'on-failure' -or $cx.memory -ne 128MB) {
+        throw 'the settings of the CX program were not kept'
+    }
+}
+
 function ServicePID { (Get-CimInstance Win32_Service -Filter "Name='tuntap'").ProcessId }
 
 Write-Host '--- the older version'
@@ -45,7 +82,7 @@ Run (Resolve-Path $Old)
 Tuntap version | Write-Host
 $before = (Get-ItemProperty $known).DisplayVersion
 Up
-Tuntap allow add 10.10.0.77 | Write-Host
+Settings
 $first = ServicePID
 
 Write-Host '--- the setup over it'
@@ -53,7 +90,7 @@ Run (Resolve-Path $New)
 if ((Get-ItemProperty $known).DisplayVersion -eq $before) { throw "the version is $before still" }
 Up
 if ((ServicePID) -eq $first) { throw 'the service was not started anew' }
-if ((Tuntap allow list) -notmatch '10\.10\.0\.77') { throw 'the lists were not kept' }
+Kept
 Tuntap cx run examples/hello.cx | Write-Host
 Tuntap status | Write-Host
 

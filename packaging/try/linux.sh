@@ -42,6 +42,39 @@ up() {
 }
 pid() { systemctl show -p MainPID --value tuntap; }
 
+# settings gives tuntap one of each thing that an update has to keep. The kill switch
+# is on without the capture, which would cut the machine off from who runs this.
+settings() {
+	$tuntap allow add 10.10.0.77
+	$tuntap deny add "10.10.0.78 tcp 80"
+	$tuntap kill-switch on
+	cp /opt/tuntap/cx-files/examples/decide.cx /opt/tuntap/cx-files/own.cx
+	$tuntap cx add -autostart -restart on-failure -memory 128MiB -control decide own own.cx
+	$tuntap cx start own
+	decides
+}
+
+# decides waits until the CX program decides.
+decides() {
+	for _ in $(seq 30); do
+		$tuntap status -json | grep '"decider": *"own"' >/dev/null && return
+		sleep 1
+	done
+	$tuntap cx list || true
+	fail "the CX program does not decide"
+}
+
+# kept says whether the update kept them.
+kept() {
+	$tuntap allow list | grep '^10.10.0.77/32$' >/dev/null || fail "the allow list was not kept"
+	$tuntap deny list | grep '^10.10.0.78/32 tcp 80$' >/dev/null || fail "the deny list was not kept"
+	$tuntap status -json | grep '"kill_switch": *true' >/dev/null || fail "the kill switch was not kept"
+	cmp /opt/tuntap/cx-files/examples/decide.cx /opt/tuntap/cx-files/own.cx || fail "the .cx file of the user was not kept"
+	decides
+	$tuntap cx list -json | tr -d ' \n' | grep '"autostart":true,"restart":"on-failure","memory":134217728' >/dev/null ||
+		fail "the settings of the CX program were not kept"
+}
+
 say "the older version"
 add "$old"
 [ "$(stat -c '%U %a' /opt/tuntap/tuntap)" = "root 755" ] || fail "the program is not root's"
@@ -49,7 +82,7 @@ $tuntap version
 before=$(installed)
 if [ $runs = yes ]; then
 	up
-	$tuntap allow add 10.10.0.77
+	settings
 	first=$(pid)
 fi
 
@@ -59,7 +92,7 @@ add "$new"
 if [ $runs = yes ]; then
 	up
 	[ "$(pid)" != "$first" ] || fail "the service was not started anew"
-	$tuntap allow list | grep 10.10.0.77 >/dev/null || fail "the lists were not kept"
+	kept
 	systemctl is-enabled tuntap tuntap-lock
 	[ "$(readlink /usr/local/bin/tuntap)" = $tuntap ] || fail "tuntap is not in the PATH"
 	$tuntap cx run examples/hello.cx

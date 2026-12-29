@@ -416,10 +416,12 @@ never else:
 - `Package`: the programs of every target, and of them the archives and the
   installers.
 - `Try`: each installer on a machine of GitHub that is thrown away after it.
-  It is installed, installed over a package of an older version, and taken
-  away, and each time the script looks at what is there: the service, the
-  adapter, the lists that were kept, and what is left. The scripts are in
-  `packaging/try`. The `.rpm` is tried in a container without systemd, where
+  The last release is installed and gets settings, the new installer goes over
+  it, and it is taken away. Each time the script looks at what is there: the
+  service, the adapter, what is left, and whether the update kept both lists, the
+  kill switch, a CX program that decides, and a `.cx` file of the user. The
+  scripts are in `packaging/try`. The capture is off there, for it would cut the
+  machine off from GitHub. The `.rpm` is tried in a container without systemd, where
   the files alone can be looked at. The packages for Intel Macs, for 32-bit
   Windows and the `.rpm` for ARM64 are made and not tried.
 - `Release`: the release, with the 17 files and their `SHA256SUMS`.

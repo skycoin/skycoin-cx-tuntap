@@ -4,8 +4,8 @@
 #   package   the programs (tools/build), and of them the archives and the
 #             installers (tools/package), for every target
 #   android   the APK
-#   try       each installer on a system of its own: installed, installed over an
-#             older version, and taken away (packaging/try)
+#   try       each installer on a system of its own: installed over the release
+#             before it, and taken away (packaging/try)
 #   release   the release on GitHub, with all these files. It is made when
 #             everything above went well, and by nothing else.
 #
@@ -54,14 +54,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      # out/try gets the same programs as a version before, for the job "try".
       - name: Build and package
         shell: bash
         run: |
           for arch in $ARCHES; do
             go run ./tools/build -os "$TARGET" -arch "$arch"
             go run ./tools/package -os "$TARGET" -arch "$arch" -tag "$GITHUB_REF_NAME"
-            go run ./tools/package -os "$TARGET" -arch "$arch" -as 0.0.1 -out out/try
           done
         env:
           GOFLAGS: -mod=vendor
@@ -76,12 +74,6 @@ jobs:
           name: release-${{ matrix.os }}
           path: out/release/*
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        with:
-          name: try-${{ matrix.os }}
-          path: out/try/*
-          if-no-files-found: error
-          retention-days: 1
 
   # The APK. It has the key of the release, from the secrets of the repository, and
   # is refused with another one: Android updates an app only with the key it came
@@ -135,7 +127,8 @@ jobs:
           path: out/release/*
           if-no-files-found: error
 
-  # Each installer on a system that is thrown away after it.
+  # Each installer on a system that is thrown away after it. The older version is the
+  # last release: the files that people have.
   try:
     name: Try ${{ matrix.file }} (${{ matrix.runner }})
     needs: package
@@ -160,10 +153,15 @@ jobs:
         with:
           name: release-${{ matrix.os }}
           path: new
-      - uses: actions/download-artifact@v8
-        with:
-          name: try-${{ matrix.os }}
-          path: old
+      - name: The last release
+        shell: bash
+        run: |
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern "*-$FILE" --pattern SHA256SUMS --dir old
+          cd old
+          grep -- "-$FILE\$" SHA256SUMS > sum
+          if command -v sha256sum >/dev/null; then sha256sum -c sum; else shasum -a 256 -c sum; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Windows
         if: matrix.os == 'windows'
         shell: pwsh
