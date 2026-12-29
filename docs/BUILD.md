@@ -446,9 +446,17 @@ this needs ([Signing](../README.md#signing)).
 
 ## F-Droid
 
-F-Droid builds the app itself, from the source of the tag. When its APK has the
+The app is not on F-Droid yet. F-Droid takes an app that was
+[developed in public for at least 6 months](https://f-droid.org/docs/Inclusion_Policy/),
+and closed our
+[first merge request](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/64720)
+on 2026-12-29 for that reason. This repository is public since 2026-12-04, so the
+app can be handed in again from 2027-06-04: [Handing it in](#handing-it-in). Until
+then the APK comes from the releases on GitHub.
+
+F-Droid builds an app itself, from the source of the tag. When its APK has the
 same bytes as ours, it gives out ours, with our signature. So who has the app from
-GitHub can update it from F-Droid, and the other way round.
+GitHub will be able to update it from F-Droid, and the other way round.
 
 `android/fdroid/com.skycoin.tuntap.yml` is the recipe with which it builds. What it
 does that our build does not:
@@ -478,21 +486,27 @@ Without such a computer, GitHub runs it: the workflow "F-Droid", which is starte
 by hand alone, on the page "Actions" or with `gh workflow run fdroid.yml`. With
 `-f release=v0.1.0` it takes the APK of that release for `-signed`.
 
-### The first time
+### Handing it in
 
-1. Make a release as above. The APK in it is what F-Droid compares with.
-2. Put two values into the recipe, in the place of the rows of `f`: the full hash
-   of the commit with the tag (`git rev-parse v0.1.0^{commit}`), and the SHA-256 of
-   the certificate of the key, which `-sign` prints. Commit that: the recipe is not
-   in the APK, so the bytes stay the ones of the tag.
+Not before 2027-06-04, and with the newest release:
+
+1. Take the newest release, or make one as above. The APK in it is what F-Droid
+   compares with.
+2. Bring the recipe to that version. It has one entry under `Builds`, for 0.1.0:
+   change its `versionName`, its `versionCode` and its `commit`, which is the full
+   hash of the commit with the tag (`git rev-parse v0.1.0^{commit}` for 0.1.0), and
+   `CurrentVersion` and `CurrentVersionCode` at the end. `AllowedAPKSigningKeys`
+   stays as long as the key does. Commit that: the recipe is not in the APK, so the
+   bytes stay the ones of the tag.
 3. Run `go run ./tools/fdroid -signed <the APK of the release>`.
 4. Open a merge request at <https://gitlab.com/fdroid/fdroiddata>, with the template
    "New app": `out/fdroid/com.skycoin.tuntap.yml` goes to `metadata/`, and
    `android/fdroid/srclibs/skycoin-cx.yml` to `srclibs/`.
 
-After that F-Droid finds each new tag of a version by itself. A trial with `-rc` in
-its tag is passed over. One thing is changed by hand, here and in F-Droid's copy:
-the commit of `skycoin-cx`, when `third_party/cx` gets a new version.
+Once it is accepted, F-Droid finds each new tag of a version by itself. A trial
+with `-rc` in its tag is passed over. One thing is changed by hand, here and in
+F-Droid's copy: the commit of `skycoin-cx`, when `third_party/cx` gets a new
+version.
 
 ### Signing by hand
 

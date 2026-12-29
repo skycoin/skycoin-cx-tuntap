@@ -1333,7 +1333,9 @@ Work:
     app from the source and gives out our APK, with our signature, when
     the two are the same. So the APK has the same bytes from every
     build, a release is built with JDK 25, and the version stands in
-    internal/version alone. BUILD.md, "F-Droid".
+    internal/version alone. BUILD.md, "F-Droid". They closed the merge
+    request on 2026-12-29: an app must be developed in public for 6
+    months first. It can be handed in again from 2027-06-04.
   - Upgrade test: install the previous build, upgrade, and the state
     is kept.
   - Documents: user guide, admin guide, SECURITY.md, and one file

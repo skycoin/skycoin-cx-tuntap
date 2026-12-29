@@ -44,6 +44,7 @@ needed, and from then on no internet connection.
 - [What does not work on macOS today](#what-does-not-work-on-macos-today)
 - [What does not work on Linux today](#what-does-not-work-on-linux-today)
 - [Still to come on Windows](#still-to-come-on-windows)
+- [F-Droid](#f-droid)
 - [Roadmap](#roadmap)
 - [Security](#security)
 - [Signing](#signing)
@@ -489,6 +490,24 @@ This is work that is planned, most of it for the rest of M10.
 - **A user guide, an admin guide, `SECURITY.md`,** and one file with all
   licence notices.
 - **The first tagged release,** with a setup program and a ZIP.
+
+## F-Droid
+
+**Open: the Android app is not on F-Droid yet.** F-Droid takes an app only
+after [6 months of development in public](https://f-droid.org/docs/Inclusion_Policy/),
+and closed
+[our merge request](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/64720)
+on 29 December 2026 for that reason. This repository is public since
+4 December 2026.
+
+- [ ] Hand the app in again, from 4 June 2027 on, with the newest release. The
+  recipe is ready, and the steps are in
+  [`docs/BUILD.md`](docs/BUILD.md#handing-it-in).
+
+Until then the APK is in the
+[releases on GitHub](https://github.com/skycoin/skycoin-cx-tuntap/releases). It has
+the signature that F-Droid is to give out too, so the app can be updated from
+there later without installing it anew.
 
 ## Roadmap
 

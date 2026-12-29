@@ -2270,7 +2270,10 @@ Hardening and release
            recipe gives the same APK, and the signature of the release
            is good on it. The merge request is at F-Droid,
            https://gitlab.com/fdroid/fdroiddata/-/merge_requests/64720,
-           and passed their pipeline. Open: their answer.
+           and passed their pipeline. They closed it the same day:
+           an app must be developed in public for 6 months first,
+           and this repository is public since 2026-12-04. It can be
+           handed in again from 2027-06-04 (BUILD.md, "F-Droid").
            The APK of the release ran on the owner's phone. After an
            update it was off, though it was on before; it turns itself
            on again now, from the next version on.

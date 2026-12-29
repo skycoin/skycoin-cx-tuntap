@@ -14,8 +14,10 @@ THE STEPS OF M10
          trial v0.1.0-rc1 passed.
   [x] 5  The program on Windows 11, also with Memory Integrity on.
   [ ] 6  F-Droid. The recipe ran in the image of their server and gives the APK
-         of the release. Open: their answer to the merge request
-         (docs/BUILD.md, "F-Droid").
+         of the release. They closed the merge request on 2026-12-29: an app
+         must be developed in public for 6 months first. This repository is
+         public since 2026-12-04, so it can be handed in again from 2027-06-04
+         (docs/BUILD.md, "F-Droid"). Until then the app is on GitHub alone.
   [x] 7  One file with all licence notices, LICENSES-OTHERS.txt.
   [x] 8  The tag v0.1.0, and the release. The owner decided to make it before the
          steps below.
@@ -31,8 +33,8 @@ DECIDED
     README, "Signing", has the secrets that GitHub needs. The Android app is
     signed.
   - The app is called CX TUNTAP wherever a person reads its name.
-  - F-Droid's main repository gives out our own APK, after it has built the same
-    one.
+  - F-Droid's main repository is to give out our own APK, after it has built the
+    same one. Not before June 2027: step 6.
   - All CX programs run under one account on macOS and Linux: one can reach the
     files of another. The owner accepted it on 2026-12-28.
 
