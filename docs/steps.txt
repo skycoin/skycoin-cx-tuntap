@@ -2292,8 +2292,14 @@ Hardening and release
            programs of this day, and besides it with the capture on:
            with the kill switch on no packet to a denied address was on
            the card in two updates, and without it 44 and 48, within
-           0.07 s. 0.1.0 put back over it reads the settings. Open:
-           Windows and macOS, which the next trial tag runs, and the
+           0.07 s. 0.1.0 put back over it reads the settings. On
+           Windows Server 2025 (x64) and Windows 11 (ARM64), on the
+           machines of GitHub, it passed from 0.1.0 too, three times on
+           each; the capture and the kill switch ran there as well,
+           with the service killed and stopped, and the removal left
+           nothing. The CX program of the test needs more than the
+           128 MiB it had: it commits about 146 MB on Windows. On
+           macOS it passed between two packages of this day. Open: the
            phone.
            2026-12-12, ahead of M10 and at the owner's request: the
            README.md is the front page of the project now (what it
