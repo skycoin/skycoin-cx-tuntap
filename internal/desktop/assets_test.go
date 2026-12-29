@@ -293,6 +293,25 @@ func TestTheKeysAreHeardWithoutAFocus(t *testing.T) {
 	}
 }
 
+// TestTheWebEngineShowsNoMenu: the page keeps the menu of the web engine
+// away from everything in it, on every system. The program can tell only
+// Windows so, and the runtime of Wails leaves the menu on a field and on
+// selected text.
+func TestTheWebEngineShowsNoMenu(t *testing.T) {
+	main, err := fs.ReadFile(&assets, "assets/main.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listens := strings.Index(string(main),
+		"\nwindow.addEventListener('contextmenu', (e) => e.preventDefault(), { capture: true });")
+	if listens < 0 {
+		t.Fatal("main.js does not keep the menu of the web engine away")
+	}
+	if first := strings.Index(string(main), "const first = await"); listens > first {
+		t.Error("main.js keeps the menu away only after the program answered")
+	}
+}
+
 // TestAHeldWorldIsNotTakenForShown: a world that comes while somebody
 // types or selects is held and not drawn. It must not be remembered as
 // drawn: the program gives the same world again, and taken for drawn it

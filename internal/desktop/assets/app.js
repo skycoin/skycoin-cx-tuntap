@@ -1947,12 +1947,8 @@
     });
 
     container.addEventListener('contextmenu', (e) => {
-      // Windows and macOS are told to have no menu of the web engine. On
-      // Linux nobody listens to that, and the page keeps it away itself.
-      if (linux()) e.preventDefault();
       const row = e.target.closest('.row[data-menu]');
       if (!row || !container.contains(row)) return;
-      e.preventDefault();
       app.ui.menu = null;
       openMenu(row.dataset.menu, row.dataset.id);
       render();

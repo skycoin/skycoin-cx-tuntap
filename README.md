@@ -214,7 +214,7 @@ is made or asked for.
     Allow:    (none)
     Deny:     (none)
     Capture:  off
-    Version:  0.0.0
+    Version:  0.1.0
 
 Nothing is passed on: the default of the lists is "deny", and both
 lists are empty.
