@@ -41,6 +41,7 @@ type fakeLock struct {
 	offSays   *bool // what Disable says of the rules when it fails; nil: as they are
 	behind    error // made, and a session of the rules of before would not end
 	rulesOn   bool
+	changed   bool // the rules are on, and not as they were made
 	stateErr  error
 	reads     int
 	tellOrder func(string)
@@ -59,7 +60,7 @@ func (l *fakeLock) Enable(o lock.Options) (bool, error) {
 	if refused != nil {
 		return l.rulesOn, refused
 	}
-	l.rulesOn = true
+	l.rulesOn, l.changed = true, false
 	if l.behind != nil {
 		return true, &lock.Behind{Err: l.behind}
 	}
@@ -95,10 +96,10 @@ func (l *fakeLock) State() (lock.State, error) {
 		return lock.State{}, l.stateErr
 	}
 	if !l.rulesOn || len(l.enabled) == 0 {
-		return lock.State{}, nil
+		return lock.State{AsMade: true}, nil // as the lock of a system says it
 	}
 	last := l.enabled[len(l.enabled)-1]
-	return lock.State{On: true, Stays: last.Stay}, nil
+	return lock.State{On: true, Stays: last.Stay, AsMade: !l.changed}, nil
 }
 
 func (l *fakeLock) on() []lock.Options {

@@ -83,6 +83,8 @@ func TestTheLockIsPutOnAgainWhenTheFirewallTookItOff(t *testing.T) {
 	te.e.askEvery = 10 * time.Millisecond
 	runEngine(t, te)
 	waitFor(t, "the adapter up", func() bool { return te.e.Status().State == api.StateUp })
+	// While the rules are on as they were made, the watcher leaves them.
+	time.Sleep(100 * time.Millisecond)
 	if on := l.on(); len(on) != 2 {
 		t.Fatalf("the lock was asked %v; want twice", on)
 	}
@@ -95,6 +97,28 @@ func TestTheLockIsPutOnAgainWhenTheFirewallTookItOff(t *testing.T) {
 	}
 	if st := te.e.Status(); !st.Lock || st.LockError != "" {
 		t.Errorf("the status says lock %v, %q; want on, nothing", st.Lock, st.LockError)
+	}
+}
+
+// TestTheLockIsPutOnAgainWhenItIsNotAsMade: the rules are on, and not as the
+// engine made them, as when macOS loaded them anew from their file. They are
+// put on again, once.
+func TestTheLockIsPutOnAgainWhenItIsNotAsMade(t *testing.T) {
+	cfg := fullTunnel(false)
+	cfg.Up = true
+	te := newTestEngine(t, cfg)
+	l := &fakeLock{}
+	wire(te, l)
+	te.e.askEvery = 10 * time.Millisecond
+	runEngine(t, te)
+	waitFor(t, "the adapter up", func() bool { return te.e.Status().State == api.StateUp })
+	l.mu.Lock()
+	l.changed = true
+	l.mu.Unlock()
+	waitFor(t, "the lock on again", func() bool { return len(l.on()) == 3 })
+	time.Sleep(100 * time.Millisecond)
+	if on := l.on(); len(on) != 3 {
+		t.Errorf("the lock was asked %v; want three times", on)
 	}
 }
 
