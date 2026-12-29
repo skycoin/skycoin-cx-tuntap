@@ -21,8 +21,10 @@ THE STEPS OF M10
   [x] 7  One file with all licence notices, LICENSES-OTHERS.txt.
   [x] 8  The tag v0.1.0, and the release. The owner decided to make it before the
          steps below.
-  [ ] 9  The upgrade test, the guides for users and administrators, and
-         SECURITY.md.
+  [x] 9  The guides for users and administrators, and SECURITY.md. Left: two
+         pictures with the old name, which need a desktop of Windows.
+  [ ] 10 The upgrade test from 0.1.0. Passed on Ubuntu. Windows and macOS run with
+         the next trial tag, and the phone by hand.
   [ ] R10  Tech and code review.
   [ ] S10  Security review of the whole project.
 
@@ -49,5 +51,5 @@ KNOWN, ON ANDROID
 
 NOT TRIED
 
-  - Android 10, and a long sleep of the phone off its cable.
-  - A Mac with an Intel processor, and 32-bit Windows.
+  - The list is in the README, "Not tested yet". A line goes there when it was
+    tested.

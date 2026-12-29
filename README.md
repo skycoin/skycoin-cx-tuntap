@@ -31,9 +31,14 @@ needed, and from then on no internet connection.
 > will be signed from the next version on ([Signing](#signing)).
 > The security review of the whole project comes after this release.
 
+**New here? Read the [user guide](docs/USER-GUIDE.md):** which file to download, how to
+install it, and the first five minutes. For the computers of others there is the
+[administrator guide](docs/ADMIN-GUIDE.md).
+
 - [What it does](#what-it-does)
 - [Three ways to use it](#three-ways-to-use-it)
 - [Where it runs](#where-it-runs)
+- [Not tested yet](#not-tested-yet)
 - [Quick start on Windows](#quick-start-on-windows)
 - [Quick start on macOS](#quick-start-on-macos)
 - [Quick start on Linux](#quick-start-on-linux)
@@ -43,7 +48,8 @@ needed, and from then on no internet connection.
 - [What does not work on Windows today](#what-does-not-work-on-windows-today)
 - [What does not work on macOS today](#what-does-not-work-on-macos-today)
 - [What does not work on Linux today](#what-does-not-work-on-linux-today)
-- [Still to come on Windows](#still-to-come-on-windows)
+- [Still to come](#still-to-come)
+- [Decided for now](#decided-for-now)
 - [F-Droid](#f-droid)
 - [Roadmap](#roadmap)
 - [Security](#security)
@@ -143,12 +149,30 @@ commands of the terminal are described, with what to do in each, in
 | Windows 10, 64-bit | Works. Everything in this file was run there. |
 | Windows 11, 64-bit | Works, also with Memory Integrity on. Run on Windows 11 Pro 23H2 on 28 and 29 December 2026: the setup program, the adapter, the lists, a CX program, the window, the capture, the kill switch, and a restart of Windows with both on. |
 | Windows on ARM64 | Its installer was run on Windows 11: the adapter, the service, an update and a CX program. The window was not looked at there. |
-| 32-bit Windows | The program is built for it and was not run. It has the commands only: no window and no CX. |
+| 32-bit Windows | **Not tested yet.** The program is built for it and was not run. It has the commands only: no window and no CX. |
 | macOS on Apple Silicon and on Intel | Works on Apple Silicon since M7: the `utun` adapter, a service of launchd, routes and DNS, a network lock with pf, and CX under an account of low rights. Its tests pass on a Mac, and the build without the network is proven for both processors. The tests that need root pass there, and the "done when" lists were run by hand as root on a Mac with Apple Silicon on 22 and 23 December 2026: see [`docs/steps.txt`](docs/steps.txt), M7. The tests of the Intel build pass there under Rosetta; it was not tried on a Mac with an Intel processor. |
 | Android 10 or newer, on ARM64 | Works since M8. The app is built from this repository ([`docs/BUILD.md`](docs/BUILD.md)) and was run on a phone with Android 16 and on an emulator with Android 17: the capture of the traffic, the lists, the screens, and a CX program that decides. It was not run on Android 10. |
-| Linux with systemd, 64-bit | Works since M9, on Intel and AMD and on ARM64: the adapter, a service of systemd, routes and DNS, a network lock with nftables, and CX under an account of low rights. Run by hand as root on Ubuntu 26.04, on a PC with an Intel processor and, for ARM64, in a virtual machine, with the window on its desktop, GNOME on Wayland. The window needs GTK 4 and WebKitGTK 6.0. |
+| Linux with systemd, 64-bit | Works since M9, on Intel and AMD and on ARM64: the adapter, a service of systemd, routes and DNS, a network lock with nftables, and CX under an account of low rights. Run by hand as root on Ubuntu 26.04, on a PC with an Intel processor and, for ARM64, in a virtual machine, with the window on its desktop, GNOME on Wayland. Fedora 45 with SELinux on was run in a virtual machine on ARM64, without the window. The window needs GTK 4 and WebKitGTK 6.0. |
+
+## Not tested yet
+
+These were not run by anybody of the project. The programs are built for them, and may
+work. A line goes when it was tested, and the table above then says what was seen.
+
+- [ ] Android 10. The oldest that was run is Android 16.
+- [ ] A phone that sleeps for hours without its cable.
+- [ ] 32-bit Windows.
+- [ ] The window on Windows on ARM64. The rest was run there.
+- [ ] The window on Fedora, and Debian as a whole.
+- [ ] The internet over IPv6 through the capture.
+
+Did you run one of them? Tell us in an
+[issue](https://github.com/skycoin/skycoin-cx-tuntap/issues), also when it works.
 
 ## Quick start on Windows
+
+This part, and the two after it, build the program from its source. To install a
+finished one, read the [user guide](docs/USER-GUIDE.md).
 
 You need one machine with Windows 10 or 11, 64-bit, and the rights of
 an administrator on it. To build you need [Go](https://go.dev/dl/)
@@ -375,6 +399,9 @@ switched on for one instance, by an administrator:
 
 | Document | What is in it |
 |----------|---------------|
+| [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) | For who uses it: the file to download, install, the first five minutes, rules, the phone, update, uninstall |
+| [`docs/ADMIN-GUIDE.md`](docs/ADMIN-GUIDE.md) | For who looks after machines: install without questions, settings, watching, saving, updates, and a machine that has no network |
+| [`SECURITY.md`](SECURITY.md) | How to report a problem of security, and what the program promises |
 | [`docs/TUTORIAL.md`](docs/TUTORIAL.md) | One Windows machine, step by step: build, install, the lists, capture, the window, the kill switch, CX programs |
 | [`docs/USING.md`](docs/USING.md) | The three ways to use tuntap: the window tab by tab, the command line of the window, and the main commands of the terminal |
 | [`docs/BUILD.md`](docs/BUILD.md) | The manual: build, install, every command, `config.json`, what is where on the machine, the capture, the lock and the kill switch, CX, the window, and what to do when something fails |
@@ -470,26 +497,29 @@ for a decision; none is on the list of work below.
 - **The limit of the memory of a CX process is kept by tuntap,** which
   reads it every second, as on macOS.
 - **It needs systemd and nftables.** `tuntap install` says so where one of
-  them is not there. It was not tried on a system with SELinux, as Fedora
-  is.
+  them is not there.
 
-## Still to come on Windows
+## Still to come
 
-This is work that is planned, most of it for the rest of M10.
-
-- **Signed programs.** `tuntap.exe`, `cx.exe` and the setup program are
-  not signed in 0.1.0, and will be in the next version
-  ([Signing](#signing)); `wintun.dll` is the official one, signed by
+- **Signed programs for Windows and macOS.** 0.1.0 is not signed there. It waits for the
+  accounts that sign ([Signing](#signing)). `wintun.dll` is the official one, signed by
   WireGuard LLC.
-- **An upgrade test:** install the build before, upgrade, and the state
-  is kept. A `config.json` of every older version is read today.
-- **Pictures of the window as it is now** (each tab, the forms, the
-  menus), taken on a machine with a desktop. The one form that did not
-  change is in this file.
-- **Runs that were not made:** the window on ARM64, and the internet over IPv6.
-- **A user guide, an admin guide, `SECURITY.md`,** and one file with all
-  licence notices.
-- **The first tagged release,** with a setup program and a ZIP.
+- **The two last reviews,** of the code and of the security of the whole project.
+- **Two pictures of the window** in [`docs/USING.md`](docs/USING.md), the menu and the box
+  before a change, still show the name that the app had before.
+- **The app on F-Droid** ([below](#f-droid)).
+
+## Decided for now
+
+These work as they are described here. They can be changed later, when somebody needs it.
+
+- **A CX program decides about a connection, and not about each packet.** It is asked once,
+  while the first packet waits, and it never sees a packet. That keeps the traffic fast.
+- **The adapter is a TUN, and not a TAP:** it takes packets of IP, and no frames of
+  Ethernet.
+- **What comes to the machine from outside is not decided by the lists or by a program.**
+  While the capture is on, nothing comes in. While it is off, the firewall of the system
+  decides, as without tuntap.
 
 ## F-Droid
 
@@ -547,7 +577,8 @@ every step in [`docs/steps.txt`](docs/steps.txt).
   tuntap's own: `/etc/pf.conf` names it and nothing else is changed in
   the rules of Apple, and `tuntap uninstall` takes the lines away.
 
-A `SECURITY.md` with how to report a problem comes with the release.
+How to report a problem, and what the program promises, is in
+[`SECURITY.md`](SECURITY.md).
 
 ## Signing
 

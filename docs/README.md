@@ -1,12 +1,15 @@
 # The documents of skycoin-cx-tuntap
 
 The program of this repository is named `tuntap`, and the documents
-call it so. Start with the tutorial. The manual has everything else.
+call it so. Start with the user guide. The manual has everything else.
 
 ## To use tuntap
 
 | Document | What is in it |
 |----------|---------------|
+| [`USER-GUIDE.md`](USER-GUIDE.md) | For who downloads it: install, the first five minutes, rules, the phone, update, uninstall |
+| [`ADMIN-GUIDE.md`](ADMIN-GUIDE.md) | For who looks after machines: install without questions, settings, watching, saving, updates, and a machine that has no network |
+| [`../SECURITY.md`](../SECURITY.md) | How to report a problem of security, and what the program promises |
 | [`TUTORIAL.md`](TUTORIAL.md) | One Windows machine, step by step, from the build to a CX program that changes the lists |
 | [`USING.md`](USING.md) | The three ways to use tuntap: the window tab by tab, the command line of the window (`Ctrl+K`), and the main commands of the terminal. On macOS the window is started from a terminal, with `sudo tuntap` |
 | [`BUILD.md`](BUILD.md) | The manual. It began as the build instructions and kept the name |

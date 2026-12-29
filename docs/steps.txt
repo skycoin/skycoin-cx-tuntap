@@ -2277,6 +2277,24 @@ Hardening and release
            The APK of the release ran on the owner's phone. After an
            update it was off, though it was on before; it turns itself
            on again now, from the next version on.
+           The same day: the user guide, the administrator guide and
+           SECURITY.md are written, and what was not tested is a list
+           in the README. The commands of the administrator guide for
+           Linux ran on Ubuntu 26.04 (ARM64, a virtual machine); those
+           for Windows and macOS that no script of packaging/try has
+           did not run. Two pictures of the window show the old name
+           still: they need a desktop of Windows.
+           The upgrade test: packaging/try gives the last release both
+           lists, the kill switch, a CX program that decides and a .cx
+           file, puts the new installer over it and looks for all of
+           them; the workflow takes the files of the last release for
+           it. On Ubuntu 26.04 (ARM64) it passed from 0.1.0 to the
+           programs of this day, and besides it with the capture on:
+           with the kill switch on no packet to a denied address was on
+           the card in two updates, and without it 44 and 48, within
+           0.07 s. 0.1.0 put back over it reads the settings. Open:
+           Windows and macOS, which the next trial tag runs, and the
+           phone.
            2026-12-12, ahead of M10 and at the owner's request: the
            README.md is the front page of the project now (what it
            does, where it runs, a quick start, what does not work on
