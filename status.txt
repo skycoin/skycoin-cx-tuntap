@@ -27,7 +27,9 @@ THE STEPS OF M10
 
 DECIDED
 
-  - 0.1.0 is not signed for Windows and macOS. The Android app is signed.
+  - 0.1.0 is not signed for Windows and macOS. The next version will be: the
+    README, "Signing", has the secrets that GitHub needs. The Android app is
+    signed.
   - The app is called CX TUNTAP wherever a person reads its name.
   - F-Droid's main repository gives out our own APK, after it has built the same
     one.
@@ -37,6 +39,8 @@ DECIDED
 
 KNOWN, ON ANDROID
 
+  - After an update, 0.1.0 is off, though it was on before. The next version turns
+    itself on again. The update from 0.1.0 to it is the last one that ends off.
   - decide.cx blocks ports 5222 and 5288, which apps on the phone asked for.
     What they are used for was not looked at.
 

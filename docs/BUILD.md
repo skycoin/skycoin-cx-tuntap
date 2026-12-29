@@ -441,7 +441,8 @@ Only the job that makes the APK reads them, and it refuses a key with another
 certificate than the one that the workflow names. A trial without them has an APK
 with a key for tests. The programs for Windows and macOS are not
 signed: `packaging/release-notes.md` says what a user sees, and is the text of the
-release.
+release. They will be from the next version on: the README has the secrets that
+this needs ([Signing](../README.md#signing)).
 
 ## F-Droid
 
