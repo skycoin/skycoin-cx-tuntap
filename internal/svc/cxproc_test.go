@@ -174,7 +174,12 @@ func standIn(args []string) int {
 	case "env.cx":
 		folder, err := os.Getwd()
 		fmt.Printf("folder %s (%v)\n", folder, err)
-		fmt.Printf("variables %d\n", len(os.Environ()))
+		// Windows on ARM puts PROCESSOR_ARCHITECTURE into the environment of
+		// every process, whatever it is given.
+		given := slices.DeleteFunc(os.Environ(), func(v string) bool {
+			return runtime.GOOS == "windows" && strings.HasPrefix(v, "PROCESSOR_ARCHITECTURE=")
+		})
+		fmt.Printf("variables %d\n", len(given))
 		fmt.Printf("secret %q\n", os.Getenv("TUNTAP_TEST_SECRET"))
 		return 0
 	case "writer.cx":

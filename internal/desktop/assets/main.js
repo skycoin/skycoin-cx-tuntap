@@ -102,6 +102,11 @@ function watchNow() {
 for (const kind of ['dragover', 'drop', 'dragleave']) {
   window.addEventListener(kind, (e) => e.preventDefault());
 }
+// The web engine shows no menu of its own, on any system and on anything in
+// the page. Only Windows can be told so by the program. The runtime of Wails
+// leaves the menu on a field and on selected text, and on macOS that menu
+// belongs to a program that runs as root. The menu of a row is the page's.
+window.addEventListener('contextmenu', (e) => e.preventDefault(), { capture: true });
 
 const first = await call('snapshot', {});
 if (first && !first.error) {

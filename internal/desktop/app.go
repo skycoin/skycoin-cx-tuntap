@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -179,7 +181,11 @@ func start(opts Options) error {
 		logger.Print(err)
 		return said(stop(err))
 	}
-	app := application.New(options)
+	app, err := makeApp(options)
+	if err != nil {
+		logger.Print(err)
+		return said(stop(err))
+	}
 	g.app = app
 	g.endApp = app.Quit
 
@@ -251,6 +257,41 @@ func start(opts Options) error {
 	}
 	if err := stop(runErr); err != nil {
 		return said(err)
+	}
+	return nil
+}
+
+// wailsVariables is how the names of the variables begin that Wails reads
+// for itself. This program uses none of them.
+const wailsVariables = "WAILS_"
+
+// makeApp makes the app of Wails, and is the only place that does. The
+// first thing application.New does is to look in the environment for the
+// orders of the updater of Wails, which this program does not use: with
+// WAILS_UPDATER_HELPER and two paths there it puts one file in the place of
+// the other, starts it, and ends. The window has the rights of the
+// administrator on Windows and of root on macOS, and the environment comes
+// from who started it, who may have neither. So the variables of Wails are
+// taken out first, and what this program starts does not get them either.
+func makeApp(options application.Options) (*application.App, error) {
+	if err := forgetWailsVariables(); err != nil {
+		return nil, err
+	}
+	return application.New(options), nil
+}
+
+// forgetWailsVariables takes every variable of Wails out of the environment
+// of this program. Windows does not tell large letters from small ones in
+// the name of a variable, so neither does this.
+func forgetWailsVariables() error {
+	for _, variable := range os.Environ() {
+		name, _, _ := strings.Cut(variable, "=")
+		if len(name) < len(wailsVariables) || !strings.EqualFold(name[:len(wailsVariables)], wailsVariables) {
+			continue
+		}
+		if err := os.Unsetenv(name); err != nil {
+			return fmt.Errorf("taking %s out of the environment: %w", name, err)
+		}
 	}
 	return nil
 }

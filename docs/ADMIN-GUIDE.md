@@ -188,8 +188,9 @@ into the folder of the CX programs, and say what it may do:
   program.
 - **One program decides at a time.** When it is slow or dead, the default holds after
   two seconds, so leave the default on "deny".
-- It has a limit of memory (256 MiB, `-memory`). **It has no limit on the disk:** it
-  can fill the disk with what it writes into its folder.
+- It has a limit of memory (256 MiB, `-memory`). On Windows a CX program needs
+  about 150 MB of it to start: with less it ends at once, with the code 2. **It has no
+  limit on the disk:** it can fill the disk with what it writes into its folder.
 - On macOS and Linux all CX programs run under one account, so one can read and change
   the files of another. Programs that must not see each other belong on two machines,
   or on Windows.
