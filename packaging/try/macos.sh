@@ -34,7 +34,7 @@ settings() {
 	$tuntap deny add "10.10.0.78 tcp 80"
 	$tuntap kill-switch on
 	cp $folder/cx-files/examples/decide.cx $folder/cx-files/own.cx
-	$tuntap cx add -autostart -restart on-failure -memory 128MiB -control decide own own.cx
+	$tuntap cx add -autostart -restart on-failure -memory 384MiB -control decide own own.cx
 	$tuntap cx start own
 	decides
 }
@@ -56,7 +56,7 @@ kept() {
 	$tuntap status -json | grep '"kill_switch": *true' >/dev/null || fail "the kill switch was not kept"
 	cmp $folder/cx-files/examples/decide.cx $folder/cx-files/own.cx || fail "the .cx file of the user was not kept"
 	decides
-	$tuntap cx list -json | tr -d ' \n' | grep '"autostart":true,"restart":"on-failure","memory":134217728' >/dev/null ||
+	$tuntap cx list -json | tr -d ' \n' | grep '"autostart":true,"restart":"on-failure","memory":402653184' >/dev/null ||
 		fail "the settings of the CX program were not kept"
 }
 

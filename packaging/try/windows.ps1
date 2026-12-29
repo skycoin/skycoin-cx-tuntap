@@ -47,7 +47,7 @@ function Settings {
     Tuntap deny add 10.10.0.78 tcp 80 | Write-Host
     Tuntap kill-switch on | Write-Host
     Copy-Item $example $own
-    Tuntap cx add -autostart -restart on-failure -memory 128MiB -control decide own own.cx | Write-Host
+    Tuntap cx add -autostart -restart on-failure -memory 384MiB -control decide own own.cx | Write-Host
     Tuntap cx start own | Write-Host
     Decides
 }
@@ -58,7 +58,7 @@ function Decides {
         if ((Tuntap status -json | ConvertFrom-Json).decider -eq 'own') { return }
         Start-Sleep 1
     }
-    throw "the CX program does not decide: $(Tuntap cx list)"
+    throw "the CX program does not decide: $(Tuntap cx list) $(Tuntap cx logs own)"
 }
 
 # Kept says whether the update kept them.
@@ -70,7 +70,7 @@ function Kept {
     if ((Get-FileHash $own).Hash -ne (Get-FileHash $example).Hash) { throw 'the .cx file of the user was not kept' }
     Decides
     $cx = Tuntap cx list -json | ConvertFrom-Json | Where-Object name -eq 'own'
-    if (-not $cx.autostart -or $cx.restart -ne 'on-failure' -or $cx.memory -ne 128MB) {
+    if (-not $cx.autostart -or $cx.restart -ne 'on-failure' -or $cx.memory -ne 384MB) {
         throw 'the settings of the CX program were not kept'
     }
 }
