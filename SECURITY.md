@@ -71,7 +71,7 @@ SHA-256:
     0f1c226f2b6072cb15fcc60b5d0d594d47b8f61fe78352c286d93bee06c36887
 
 `apksigner verify --print-certs <file>.apk` prints it. The programs for Windows and macOS
-are not signed in 0.1.0: see [Signing](README.md#signing).
+are not signed yet: see [Signing](README.md#signing).
 
 What the program takes from others is in the repository, and nothing is downloaded when it
 is built. `third_party/MANIFEST.txt` has the SHA-256 and the source of each finished file.

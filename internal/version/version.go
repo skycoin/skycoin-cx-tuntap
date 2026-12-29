@@ -14,6 +14,6 @@ package version
 // UpdateCheckData in android/fdroid/com.skycoin.tuntap.yml. They stay as they
 // are written: a name, "=" and the value.
 const (
-	Version = "0.1.0"
-	Code    = 100
+	Version = "0.1.1"
+	Code    = 101
 )

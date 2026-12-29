@@ -40,9 +40,9 @@ Repo: https://github.com/skycoin/skycoin-cx-tuntap.git
 Binaries: https://github.com/skycoin/skycoin-cx-tuntap/releases/download/v%v/tuntap-%v-android-arm64.apk
 
 Builds:
-  - versionName: 0.1.0
-    versionCode: 100
-    commit: 2e37a4d9382f9b754282102f905243ab22d86d45
+  - versionName: 0.1.1
+    versionCode: 101
+    commit: 0000000000000000000000000000000000000000
     sudo:
       - apt-get update
       - apt-get install -y openjdk-25-jdk-headless
@@ -78,5 +78,5 @@ AllowedAPKSigningKeys: 0f1c226f2b6072cb15fcc60b5d0d594d47b8f61fe78352c286d93bee0
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
 UpdateCheckData: internal/version/version.go|(?m)^\s+Code\s+=\s+(\d+)$|internal/version/version.go|(?m)^\s+Version\s+=\s+"([^"]+)"$
-CurrentVersion: 0.1.0
-CurrentVersionCode: 100
+CurrentVersion: 0.1.1
+CurrentVersionCode: 101

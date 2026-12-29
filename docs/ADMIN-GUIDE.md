@@ -75,12 +75,12 @@ Every file is listed in the manual: [Windows](BUILD.md#what-is-where),
 
 ## Install without questions
 
-Compare the file with `SHA256SUMS` of the release first. `0.1.0` stands for the
+Compare the file with `SHA256SUMS` of the release first. `0.1.1` stands for the
 version.
 
 **Windows,** in PowerShell as administrator:
 
-    $p = Start-Process .\tuntap-0.1.0-windows-amd64-setup.exe -Wait -PassThru -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=C:\Windows\Temp\tuntap-setup.log'
+    $p = Start-Process .\tuntap-0.1.1-windows-amd64-setup.exe -Wait -PassThru -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=C:\Windows\Temp\tuntap-setup.log'
     $p.ExitCode
 
 `0` is good. `100` says that the files are in place and the service could not be
@@ -88,17 +88,17 @@ installed: the log has the reason.
 
 **macOS:**
 
-    sudo installer -pkg tuntap-0.1.0-macos-arm64.pkg -target /
+    sudo installer -pkg tuntap-0.1.1-macos-arm64.pkg -target /
 
 **Ubuntu and Debian.** The second form leaves out what only the window needs:
 
-    sudo apt-get install -y ./tuntap-0.1.0-linux-amd64.deb
-    sudo apt-get install -y --no-install-recommends ./tuntap-0.1.0-linux-amd64.deb
+    sudo apt-get install -y ./tuntap-0.1.1-linux-amd64.deb
+    sudo apt-get install -y --no-install-recommends ./tuntap-0.1.1-linux-amd64.deb
 
 **Fedora.** The same two forms:
 
-    sudo dnf install -y ./tuntap-0.1.0-linux-amd64.rpm
-    sudo dnf install -y --setopt=install_weak_deps=False ./tuntap-0.1.0-linux-amd64.rpm
+    sudo dnf install -y ./tuntap-0.1.1-linux-amd64.rpm
+    sudo dnf install -y --setopt=install_weak_deps=False ./tuntap-0.1.1-linux-amd64.rpm
 
 Then look whether it is up:
 

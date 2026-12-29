@@ -38,18 +38,18 @@ On a computer the program is called `tuntap` in the terminal.
 ## Which file to download
 
 All files are on the page of the
-[releases](https://github.com/skycoin/skycoin-cx-tuntap/releases). `0.1.0` stands
+[releases](https://github.com/skycoin/skycoin-cx-tuntap/releases). `0.1.1` stands
 for the version here.
 
 | You have | Take |
 |----------|------|
-| Windows 10 or 11, 64-bit | `tuntap-0.1.0-windows-amd64-setup.exe` |
-| Windows 11 on ARM | `tuntap-0.1.0-windows-arm64-setup.exe` |
-| A Mac with Apple Silicon (M1 and later) | `tuntap-0.1.0-macos-arm64.pkg` |
-| A Mac with Intel | `tuntap-0.1.0-macos-amd64.pkg` |
-| Ubuntu or Debian | `tuntap-0.1.0-linux-amd64.deb`, or `-arm64.deb` on ARM |
-| Fedora | `tuntap-0.1.0-linux-amd64.rpm`, or `-arm64.rpm` on ARM |
-| Android 10 or newer | `tuntap-0.1.0-android-arm64.apk` |
+| Windows 10 or 11, 64-bit | `tuntap-0.1.1-windows-amd64-setup.exe` |
+| Windows 11 on ARM | `tuntap-0.1.1-windows-arm64-setup.exe` |
+| A Mac with Apple Silicon (M1 and later) | `tuntap-0.1.1-macos-arm64.pkg` |
+| A Mac with Intel | `tuntap-0.1.1-macos-amd64.pkg` |
+| Ubuntu or Debian | `tuntap-0.1.1-linux-amd64.deb`, or `-arm64.deb` on ARM |
+| Fedora | `tuntap-0.1.1-linux-amd64.rpm`, or `-arm64.rpm` on ARM |
+| Android 10 or newer | `tuntap-0.1.1-android-arm64.apk` |
 
 What was tried on which system is in the README, under
 [Where it runs](../README.md#where-it-runs) and
@@ -60,29 +60,29 @@ file. The number that your system prints must be the one in that line:
 
 | System | Command |
 |--------|---------|
-| Windows, in PowerShell | `Get-FileHash .\tuntap-0.1.0-windows-amd64-setup.exe` |
-| macOS | `shasum -a 256 tuntap-0.1.0-macos-arm64.pkg` |
-| Linux | `sha256sum tuntap-0.1.0-linux-amd64.deb` |
+| Windows, in PowerShell | `Get-FileHash .\tuntap-0.1.1-windows-amd64-setup.exe` |
+| macOS | `shasum -a 256 tuntap-0.1.1-macos-arm64.pkg` |
+| Linux | `sha256sum tuntap-0.1.1-linux-amd64.deb` |
 
 ## Install it
 
 You need the rights of an administrator on the computer.
 
 **Windows.** Open the setup file and follow it. Windows says "Windows protected
-your PC", because 0.1.0 is not signed: choose "More info", then "Run anyway". CX
+your PC", because 0.1.1 is not signed: choose "More info", then "Run anyway". CX
 TUNTAP is in the Start menu after it.
 
-**macOS.** Open the package. macOS says that it cannot check it, because 0.1.0 is
+**macOS.** Open the package. macOS says that it cannot check it, because 0.1.1 is
 not signed: close that, open System Settings, "Privacy & Security", choose "Open
 Anyway", and follow the installer. Then open a **new** terminal.
 
 **Ubuntu and Debian**, in the folder of the file:
 
-    sudo apt install ./tuntap-0.1.0-linux-amd64.deb
+    sudo apt install ./tuntap-0.1.1-linux-amd64.deb
 
 **Fedora:**
 
-    sudo dnf install ./tuntap-0.1.0-linux-amd64.rpm
+    sudo dnf install ./tuntap-0.1.1-linux-amd64.rpm
 
 **Android.** See [On a phone](#on-a-phone).
 
@@ -260,8 +260,8 @@ Install the newer file over the one you have, in the same way. Your rules, your 
 programs and your settings stay. The service starts anew, so the connections that
 are open end once.
 
-On a phone, version 0.1.0 is off after an update, though it was on before: open the
-app and tap "Turn on". From the next version on it turns itself on again.
+On a phone, the update from version 0.1.0 leaves it off, though it was on before: open
+the app and tap "Turn on". From 0.1.1 on it turns itself on again after an update.
 
 ## Take it away
 

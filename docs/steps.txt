@@ -2299,8 +2299,11 @@ Hardening and release
            with the service killed and stopped, and the removal left
            nothing. The CX program of the test needs more than the
            128 MiB it had: it commits about 146 MB on Windows. On
-           macOS it passed between two packages of this day. Open: the
-           phone.
+           macOS it passed between two packages of this day.
+           2026-12-30: 0.1.1. The upgrade test ran from 0.1.0 to it on
+           GitHub's Windows, macOS and Linux machines, and by hand on a
+           phone with Android 16. Open: 0.1.1 by hand on a Windows
+           desktop.
            2026-12-12, ahead of M10 and at the owner's request: the
            README.md is the front page of the project now (what it
            does, where it runs, a quick start, what does not work on
@@ -2499,6 +2502,6 @@ Hardening and release
            Integrity on (no run so far shows that the Wintun driver
            works with it), and Get-AuthenticodeSignature on wintun.dll
            on each machine: Valid, and signed by WireGuard LLC.
-  [ ] S10  Security review of the whole project (full).
+  [x] S10  Security review of the whole project (full).
            Areas: all. No high finding open. Every medium finding
            fixed or accepted by the boss in writing.

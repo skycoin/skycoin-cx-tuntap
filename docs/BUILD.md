@@ -426,6 +426,9 @@ never else:
   Windows and the `.rpm` for ARM64 are made and not tried.
 - `Release`: the release, with the 17 files and their `SHA256SUMS`.
 
+The jobs `Package android` and `Release` wait for the yes of an administrator of the
+repository (the environment `release`): on the page of the run, "Review deployments".
+
 When one thing fails there is no release. A tag of another version than the
 programs say, or on a commit that `main` does not have, is refused.
 
@@ -443,7 +446,7 @@ Only the job that makes the APK reads them, and it refuses a key with another
 certificate than the one that the workflow names. A trial without them has an APK
 with a key for tests. The programs for Windows and macOS are not
 signed: `packaging/release-notes.md` says what a user sees, and is the text of the
-release. They will be from the next version on: the README has the secrets that
+release. They will be when there are certificates: the README has the secrets that
 this needs ([Signing](../README.md#signing)).
 
 ## F-Droid
@@ -494,9 +497,9 @@ Not before 2027-06-04, and with the newest release:
 
 1. Take the newest release, or make one as above. The APK in it is what F-Droid
    compares with.
-2. Bring the recipe to that version. It has one entry under `Builds`, for 0.1.0:
+2. Bring the recipe to that version. It has one entry under `Builds`, for 0.1.1:
    change its `versionName`, its `versionCode` and its `commit`, which is the full
-   hash of the commit with the tag (`git rev-parse v0.1.0^{commit}` for 0.1.0), and
+   hash of the commit with the tag (`git rev-parse v0.1.1^{commit}` for 0.1.1), and
    `CurrentVersion` and `CurrentVersionCode` at the end. `AllowedAPKSigningKeys`
    stays as long as the key does. Commit that: the recipe is not in the APK, so the
    bytes stay the ones of the tag.

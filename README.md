@@ -22,14 +22,13 @@ in the tray (on Linux the window is a second file next to it). It is written in 
 the repository as a ZIP file and install Go 1.27.5. Nothing else is
 needed, and from then on no internet connection.
 
-> **State: the first release, 0.1.0, is out since 2026-12-29:**
-> [installers and archives](https://github.com/skycoin/skycoin-cx-tuntap/releases/tag/v0.1.0)
+> **State: 0.1.1 is out since 2026-12-30:**
+> [installers and archives](https://github.com/skycoin/skycoin-cx-tuntap/releases/tag/v0.1.1)
 > for Windows, macOS, Linux and Android. Windows 10 and 11, macOS on Apple
 > Silicon and Linux, on Ubuntu 26.04, work: the adapter, the service, every
 > command and the window. Android works too, as an app.
 > The programs for Windows and macOS are not signed, so both systems warn. They
-> will be signed from the next version on ([Signing](#signing)).
-> The security review of the whole project comes after this release.
+> will be signed when there are accounts for it ([Signing](#signing)).
 
 **New here? Read the [user guide](docs/USER-GUIDE.md):** which file to download, how to
 install it, and the first five minutes. For the computers of others there is the
@@ -159,6 +158,9 @@ commands of the terminal are described, with what to do in each, in
 These were not run by anybody of the project. The programs are built for them, and may
 work. A line goes when it was tested, and the table above then says what was seen.
 
+- [ ] 0.1.1 by hand on a Windows desktop: the window, the capture, the kill switch and a
+      restart. 0.1.0 was run so, and GitHub tries the installer of every release on
+      Windows, also as an update.
 - [ ] Android 10. The oldest that was run is Android 16.
 - [ ] A phone that sleeps for hours without its cable.
 - [ ] 32-bit Windows.
@@ -214,7 +216,7 @@ is made or asked for.
     Allow:    (none)
     Deny:     (none)
     Capture:  off
-    Version:  0.1.0
+    Version:  0.1.1
 
 Nothing is passed on: the default of the lists is "deny", and both
 lists are empty.
@@ -459,7 +461,7 @@ for a decision; none is on the list of work below.
   only root can open.
 - **No signed programs, and no notarized ones.** macOS says so the
   first time each runs; see [`docs/BUILD.md`](docs/BUILD.md#install-on-macos).
-  The next version will be signed ([Signing](#signing)).
+  They will be signed when there is an account for it ([Signing](#signing)).
 - **All CX programs run under the one account, `_tuntap-cx`.** On
   Windows each instance has a token of its own, so that one program
   cannot reach the folder of another; on macOS it can.
@@ -501,10 +503,10 @@ for a decision; none is on the list of work below.
 
 ## Still to come
 
-- **Signed programs for Windows and macOS.** 0.1.0 is not signed there. It waits for the
+- **Signed programs for Windows and macOS.** 0.1.1 is not signed there. It waits for the
   accounts that sign ([Signing](#signing)). `wintun.dll` is the official one, signed by
   WireGuard LLC.
-- **The two last reviews,** of the code and of the security of the whole project.
+- **A last run of 0.1.1 by hand on a Windows desktop** ([Not tested yet](#not-tested-yet)).
 - **Two pictures of the window** in [`docs/USING.md`](docs/USING.md), the menu and the box
   before a change, still show the name that the app had before.
 - **The app on F-Droid** ([below](#f-droid)).
@@ -550,7 +552,7 @@ Android, and Linux.
 
 | Milestone | What comes with it |
 |-----------|--------------------|
-| M10, hardening and release | What is still open from the milestones before, installers for every system, signing, the first tagged release (0.1.0, out since 2026-12-29), the upgrade test, the guides, and the two last reviews. |
+| M10, hardening and release | What is still open from the milestones before, installers for every system, signing, the tagged releases (0.1.0 on 2026-12-29, 0.1.1 on 2026-12-30), the upgrade test, and the guides. Open: signing, F-Droid, and a last run of 0.1.1 by hand on Windows. |
 
 The plan is in
 [`docs/tuntap-playbook.txt`](docs/tuntap-playbook.txt), and the state of
@@ -582,7 +584,7 @@ How to report a problem, and what the program promises, is in
 
 ## Signing
 
-| System | 0.1.0 | The next version |
+| System | 0.1.1 | When there are certificates |
 |--------|-------|------------------|
 | Windows | not signed: "Windows protected your PC" | signed: the programs and the setup program |
 | macOS | not signed: macOS cannot check the package | signed, and notarized by Apple |
@@ -627,7 +629,7 @@ another service they have other names.
 | `TUNTAP_WINDOWS_PROFILE` | the name of the certificate profile |
 
 **The secrets alone do not sign yet.** `.github/workflows/release.yml` reads the two
-of Android today. The steps for macOS and Windows are added for the next version,
+of Android today. The steps for macOS and Windows are added
 when there are certificates to try them with. Until then a release for these two
 systems comes out unsigned, also with the secrets set. A secret is never in the
 repository, in a log or in an issue.

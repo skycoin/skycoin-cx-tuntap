@@ -1319,7 +1319,7 @@ Work:
   - Signing: there is no certificate for Windows and no Apple
     Developer account yet, so 0.1.0 goes out unsigned on both (the
     owner, 2026-12-28), and the documents say what the user sees.
-    The next version is signed on both (the owner, 2026-12-29). The
+    Both are signed when there are accounts for it (the owner). The
     README, "Signing", has the secrets that GitHub needs for it.
     The Android app is signed with the key of the release, which the
     owner keeps. Keys stay outside the repo.
@@ -1380,7 +1380,7 @@ Work:
       - The reading of the Wails packages that ship (R5-D05): for R10
         and S10.
   - Tag the release. 0.1.0 is out since 2026-12-29, before the gates
-    below (the owner). What they find comes into a later version.
+    below (the owner), and 0.1.1 since 2026-12-30, after them.
 
 Done when:
   - Every "done when" list from M1 to M9 passes again on the release

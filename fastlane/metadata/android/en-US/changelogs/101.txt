@@ -1,0 +1,3 @@
+* After an update the app is on again when it was on until then
+* It stays off after an update when the phone was restarted, or the app was stopped, since
+* A deny rule for an IPv4 address also covers it behind NAT64 and 6to4

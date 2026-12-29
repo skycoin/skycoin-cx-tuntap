@@ -1,8 +1,9 @@
 TUNTAP: WHERE WE ARE
-Last change: 2026-12-29, M10 is under way
+Last change: 2026-12-30, 0.1.1
 
-M0 to M9 and M-Fixing are closed. M10 (hardening and release) is under way. The
-first release, 0.1.0, is out since 2026-12-29. The list of all milestones is in docs/steps.txt.
+M0 to M9 and M-Fixing are closed. Of M10 (hardening and release) three things are
+open: a last run by hand on Windows, signing, and F-Droid. 0.1.1 is out since
+2026-12-30. The list of all milestones is in docs/steps.txt.
 
 
 THE STEPS OF M10
@@ -23,16 +24,18 @@ THE STEPS OF M10
          steps below.
   [x] 9  The guides for users and administrators, and SECURITY.md. Left: two
          pictures with the old name, which need a desktop of Windows.
-  [ ] 10 The upgrade test from 0.1.0. Passed on Ubuntu. Windows and macOS run with
-         the next trial tag, and the phone by hand.
-  [ ] R10  Tech and code review.
-  [ ] S10  Security review of the whole project.
+  [x] 10 The upgrade test from 0.1.0: GitHub ran it for 0.1.1 on Windows, macOS and
+         Linux, and it was done by hand on a phone.
+  [x] R10  Tech and code review.
+  [x] S10  Security review of the whole project.
+  [ ] 11 0.1.1 by hand on a Windows desktop.
+  [ ] 12 Signing for Windows and macOS. It waits for the accounts.
 
 
 DECIDED
 
-  - 0.1.0 is not signed for Windows and macOS. The next version will be: the
-    README, "Signing", has the secrets that GitHub needs. The Android app is
+  - 0.1.1 is not signed for Windows and macOS. It will be when there are accounts:
+    the README, "Signing", has the secrets that GitHub needs. The Android app is
     signed.
   - The app is called CX TUNTAP wherever a person reads its name.
   - F-Droid's main repository is to give out our own APK, after it has built the
@@ -43,8 +46,8 @@ DECIDED
 
 KNOWN, ON ANDROID
 
-  - After an update, 0.1.0 is off, though it was on before. The next version turns
-    itself on again. The update from 0.1.0 to it is the last one that ends off.
+  - The update from 0.1.0 leaves the app off, though it was on before. From 0.1.1 on
+    it turns itself on again.
   - decide.cx blocks ports 5222 and 5288, which apps on the phone asked for.
     What they are used for was not looked at.
 
