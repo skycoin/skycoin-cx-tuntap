@@ -42,7 +42,7 @@ Binaries: https://github.com/skycoin/skycoin-cx-tuntap/releases/download/v%v/tun
 Builds:
   - versionName: 0.1.1
     versionCode: 101
-    commit: 0000000000000000000000000000000000000000
+    commit: 3c2bc6f306e459e322ed3e40dfcd5862c400610e
     sudo:
       - apt-get update
       - apt-get install -y openjdk-25-jdk-headless
