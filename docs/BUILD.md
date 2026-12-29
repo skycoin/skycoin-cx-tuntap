@@ -468,7 +468,7 @@ The texts, the icon and the photos of the screen that F-Droid shows are in
 
 runs `fdroid lint`, `fdroid checkupdates` and `fdroid build`, with the scanner, in
 the image of F-Droid's build server, for the commit that is checked out. It is no
-part of the build: it needs Docker, some 15 GB of disk and the internet. The image
+part of the build: it needs Docker, some GB of disk and the internet. The image
 is for Intel and AMD. In `out/fdroid/` it leaves `tuntap-unsigned.apk` and the
 recipe in the form in which F-Droid wants it. With `-signed <apk>` it also puts the
 signature of that APK onto the one it built, as F-Droid does with a release.

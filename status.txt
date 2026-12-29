@@ -1,8 +1,8 @@
 TUNTAP: WHERE WE ARE
 Last change: 2026-12-29, M10 is under way
 
-M0 to M9 and M-Fixing are closed. M10 (hardening and release) is under way: the
-first release is 0.1.0. The list of all milestones is in docs/steps.txt.
+M0 to M9 and M-Fixing are closed. M10 (hardening and release) is under way. The
+first release, 0.1.0, is out since 2026-12-29. The list of all milestones is in docs/steps.txt.
 
 
 THE STEPS OF M10
@@ -13,15 +13,16 @@ THE STEPS OF M10
   [x] 4  GitHub makes and tries them when a tag of a version is pushed. The
          trial v0.1.0-rc1 passed.
   [x] 5  The program on Windows 11, also with Memory Integrity on.
-  [ ] 6  F-Droid. The recipe, the listing and the build are ready. Open: the run
-         in the image of F-Droid's server, and what comes after the release
+  [ ] 6  F-Droid. The recipe ran in the image of their server and gives the APK
+         of the release. Open: their answer to the merge request
          (docs/BUILD.md, "F-Droid").
   [x] 7  One file with all licence notices, LICENSES-OTHERS.txt.
-  [ ] 8  The upgrade test, the guides for users and administrators, and
+  [x] 8  The tag v0.1.0, and the release. The owner decided to make it before the
+         steps below.
+  [ ] 9  The upgrade test, the guides for users and administrators, and
          SECURITY.md.
   [ ] R10  Tech and code review.
   [ ] S10  Security review of the whole project.
-  [ ] 9  The tag v0.1.0.
 
 
 DECIDED

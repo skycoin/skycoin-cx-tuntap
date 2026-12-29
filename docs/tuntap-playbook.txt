@@ -1372,7 +1372,8 @@ Work:
         (S5-15).
       - The reading of the Wails packages that ship (R5-D05): for R10
         and S10.
-  - Tag the release.
+  - Tag the release. 0.1.0 is out since 2026-12-29, before the gates
+    below (the owner). What they find comes into a later version.
 
 Done when:
   - Every "done when" list from M1 to M9 passes again on the release

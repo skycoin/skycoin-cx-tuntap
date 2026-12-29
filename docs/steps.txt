@@ -2262,12 +2262,13 @@ Hardening and release
            F-Droid would have refused it. Ran on a Mac with the
            programs of F-Droid: lint, checkupdates, the scanner and
            the build, with Go from its source; and the APK of the
-           normal build came out. Not run: the same in the image of
-           their server (go run ./tools/fdroid). The photos of the
-           screen are from the owner's phone. Open: the two values of
-           the recipe that the first release gives.
-           LICENSES-OTHERS.txt has the licences of all code from
-           others, and comes with every build.
+           normal build came out. The photos of the screen are from
+           the owner's phone. LICENSES-OTHERS.txt has the licences of
+           all code from others, and comes with every build.
+           The release 0.1.0 is out, with 17 files, before R10 and
+           S10 (the owner). In the image of F-Droid's server the
+           recipe gives the same APK, and the signature of the release
+           is good on it. Open: F-Droid's answer.
            2026-12-12, ahead of M10 and at the owner's request: the
            README.md is the front page of the project now (what it
            does, where it runs, a quick start, what does not work on

@@ -22,13 +22,13 @@ in the tray (on Linux the window is a second file next to it). It is written in 
 the repository as a ZIP file and install Go 1.27.5. Nothing else is
 needed, and from then on no internet connection.
 
-> **State: before the first release, which is 0.1.0.** Windows 10 and
-> macOS on Apple Silicon work today: the adapter, the service, every
-> command and the window. So does Linux, on Ubuntu 26.04. Android works
-> too, as an app.
-> There is no download yet: you build the program and install it with
-> one command. The installers of the release are made by GitHub Actions
-> ([`docs/BUILD.md`](docs/BUILD.md#making-a-release)).
+> **State: the first release, 0.1.0, is out since 2026-12-29:**
+> [installers and archives](https://github.com/skycoin/skycoin-cx-tuntap/releases/tag/v0.1.0)
+> for Windows, macOS, Linux and Android. Windows 10 and 11, macOS on Apple
+> Silicon and Linux, on Ubuntu 26.04, work: the adapter, the service, every
+> command and the window. Android works too, as an app.
+> The programs for Windows and macOS are not signed, so both systems warn.
+> The security review of the whole project comes after this release.
 
 - [What it does](#what-it-does)
 - [Three ways to use it](#three-ways-to-use-it)
@@ -139,7 +139,8 @@ commands of the terminal are described, with what to do in each, in
 |--------|-------|
 | Windows 10, 64-bit | Works. Everything in this file was run there. |
 | Windows 11, 64-bit | Works, also with Memory Integrity on. Run on Windows 11 Pro 23H2 on 28 and 29 December 2026: the setup program, the adapter, the lists, a CX program, the window, the capture, the kill switch, and a restart of Windows with both on. |
-| Windows on ARM64, and 32-bit Windows | The program is built for them and was not run. The 32-bit build has the commands only: no window and no CX. |
+| Windows on ARM64 | Its installer was run on Windows 11: the adapter, the service, an update and a CX program. The window was not looked at there. |
+| 32-bit Windows | The program is built for it and was not run. It has the commands only: no window and no CX. |
 | macOS on Apple Silicon and on Intel | Works on Apple Silicon since M7: the `utun` adapter, a service of launchd, routes and DNS, a network lock with pf, and CX under an account of low rights. Its tests pass on a Mac, and the build without the network is proven for both processors. The tests that need root pass there, and the "done when" lists were run by hand as root on a Mac with Apple Silicon on 22 and 23 December 2026: see [`docs/steps.txt`](docs/steps.txt), M7. The tests of the Intel build pass there under Rosetta; it was not tried on a Mac with an Intel processor. |
 | Android 10 or newer, on ARM64 | Works since M8. The app is built from this repository ([`docs/BUILD.md`](docs/BUILD.md)) and was run on a phone with Android 16 and on an emulator with Android 17: the capture of the traffic, the lists, the screens, and a CX program that decides. It was not run on Android 10. |
 | Linux with systemd, 64-bit | Works since M9, on Intel and AMD and on ARM64: the adapter, a service of systemd, routes and DNS, a network lock with nftables, and CX under an account of low rights. Run by hand as root on Ubuntu 26.04, on a PC with an Intel processor and, for ARM64, in a virtual machine, with the window on its desktop, GNOME on Wayland. The window needs GTK 4 and WebKitGTK 6.0. |
@@ -470,7 +471,7 @@ for a decision; none is on the list of work below.
 
 ## Still to come on Windows
 
-This is work that is planned, most of it for the release (M10).
+This is work that is planned, most of it for the rest of M10.
 
 - **Signed programs.** `tuntap.exe`, `cx.exe` and the setup program are
   not signed, and 0.1.0 comes out so; `wintun.dll` is the official one,
@@ -480,7 +481,7 @@ This is work that is planned, most of it for the release (M10).
 - **Pictures of the window as it is now** (each tab, the forms, the
   menus), taken on a machine with a desktop. The one form that did not
   change is in this file.
-- **Runs that were not made:** ARM64, and the internet over IPv6.
+- **Runs that were not made:** the window on ARM64, and the internet over IPv6.
 - **A user guide, an admin guide, `SECURITY.md`,** and one file with all
   licence notices.
 - **The first tagged release,** with a setup program and a ZIP.
@@ -496,7 +497,7 @@ Android, and Linux.
 
 | Milestone | What comes with it |
 |-----------|--------------------|
-| M10, hardening and release | What is still open from the milestones before, installers for every system, signing, the upgrade test, the guides, and the first tagged release. |
+| M10, hardening and release | What is still open from the milestones before, installers for every system, signing, the first tagged release (0.1.0, out since 2026-12-29), the upgrade test, the guides, and the two last reviews. |
 
 The plan is in
 [`docs/tuntap-playbook.txt`](docs/tuntap-playbook.txt), and the state of
