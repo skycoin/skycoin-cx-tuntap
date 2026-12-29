@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
@@ -38,6 +39,8 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
     private static final String TAG = "tuntap";
     private static final String CHANNEL = "on";
     private static final int NOTIFICATION = 1;
+    /** Whether tuntap is on, as a setting that outlives the app. */
+    private static final String WAS_ON = "on";
 
     /**
      * Where Android keeps "Block connections without VPN". An app may not read
@@ -76,6 +79,15 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
         return on;
     }
 
+    /** Whether tuntap was on when Android ended the app, as it does for an update. */
+    static boolean wasOn(Context context) {
+        return context.getSharedPreferences(TAG, MODE_PRIVATE).getBoolean(WAS_ON, false);
+    }
+
+    private void keepOn(boolean now) {
+        getSharedPreferences(TAG, MODE_PRIVATE).edit().putBoolean(WAS_ON, now).apply();
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -101,6 +113,7 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
         }
         if (program == null) {
             on = true;
+            keepOn(true);
             notifyAs(R.string.starting);
             networks = new Networks(this, this);
             program = Program.take(this, this);
@@ -137,6 +150,7 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
      * start that is on its way already stands: Android then keeps the service.
      */
     private synchronized void turnOff() {
+        keepOn(false);
         end();
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf(start);

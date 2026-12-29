@@ -27,7 +27,8 @@ needed, and from then on no internet connection.
 > for Windows, macOS, Linux and Android. Windows 10 and 11, macOS on Apple
 > Silicon and Linux, on Ubuntu 26.04, work: the adapter, the service, every
 > command and the window. Android works too, as an app.
-> The programs for Windows and macOS are not signed, so both systems warn.
+> The programs for Windows and macOS are not signed, so both systems warn. They
+> will be signed from the next version on ([Signing](#signing)).
 > The security review of the whole project comes after this release.
 
 - [What it does](#what-it-does)
@@ -45,6 +46,7 @@ needed, and from then on no internet connection.
 - [Still to come on Windows](#still-to-come-on-windows)
 - [Roadmap](#roadmap)
 - [Security](#security)
+- [Signing](#signing)
 - [Build and check](#build-and-check)
 - [Repository layout](#repository-layout)
 - [Licence](#licence)
@@ -429,6 +431,7 @@ for a decision; none is on the list of work below.
   only root can open.
 - **No signed programs, and no notarized ones.** macOS says so the
   first time each runs; see [`docs/BUILD.md`](docs/BUILD.md#install-on-macos).
+  The next version will be signed ([Signing](#signing)).
 - **All CX programs run under the one account, `_tuntap-cx`.** On
   Windows each instance has a token of its own, so that one program
   cannot reach the folder of another; on macOS it can.
@@ -474,8 +477,9 @@ for a decision; none is on the list of work below.
 This is work that is planned, most of it for the rest of M10.
 
 - **Signed programs.** `tuntap.exe`, `cx.exe` and the setup program are
-  not signed, and 0.1.0 comes out so; `wintun.dll` is the official one,
-  signed by WireGuard LLC.
+  not signed in 0.1.0, and will be in the next version
+  ([Signing](#signing)); `wintun.dll` is the official one, signed by
+  WireGuard LLC.
 - **An upgrade test:** install the build before, upgrade, and the state
   is kept. A `config.json` of every older version is read today.
 - **Pictures of the window as it is now** (each tab, the forms, the
@@ -525,6 +529,58 @@ every step in [`docs/steps.txt`](docs/steps.txt).
   the rules of Apple, and `tuntap uninstall` takes the lines away.
 
 A `SECURITY.md` with how to report a problem comes with the release.
+
+## Signing
+
+| System | 0.1.0 | The next version |
+|--------|-------|------------------|
+| Windows | not signed: "Windows protected your PC" | signed: the programs and the setup program |
+| macOS | not signed: macOS cannot check the package | signed, and notarized by Apple |
+| Android | signed with the key of the release | the same key |
+| Linux | not signed; compare the file with `SHA256SUMS` | the same |
+
+GitHub makes a release, so it signs there too, with what is in the secrets of the
+repository (on GitHub: "Settings", "Secrets and variables", "Actions", "New
+repository secret"). These are needed:
+
+**Android.** Both are set already.
+
+| Secret | What it is |
+|--------|------------|
+| `TUNTAP_ANDROID_KEYSTORE` | the keystore with the key of the release, in Base64 |
+| `TUNTAP_ANDROID_PASSWORD` | its password |
+
+**macOS.** They need a membership in the Apple Developer Program.
+
+| Secret | What it is |
+|--------|------------|
+| `TUNTAP_MACOS_CERTIFICATES` | one `.p12` file, in Base64, with two certificates and their keys: "Developer ID Application" for the programs, "Developer ID Installer" for the package |
+| `TUNTAP_MACOS_PASSWORD` | the password of that file |
+| `TUNTAP_MACOS_API_KEY` | the text of a `.p8` key of the App Store Connect API, with which Apple is asked to notarize |
+| `TUNTAP_MACOS_API_KEY_ID` | the ID of that key |
+| `TUNTAP_MACOS_API_ISSUER` | the issuer ID that stands above the keys there |
+
+**Windows.** Since June 2023 a new certificate for programs has its key in a device
+or in a service, and never in a file. So GitHub needs a service that signs. These
+are the secrets for
+[Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/quickstart),
+which checks who the company is, and takes companies of some countries only. With
+another service they have other names.
+
+| Secret | What it is |
+|--------|------------|
+| `TUNTAP_WINDOWS_TENANT_ID` | the ID of the tenant in Microsoft Entra |
+| `TUNTAP_WINDOWS_CLIENT_ID` | the ID of the app registration that may sign (role "Artifact Signing Certificate Profile Signer") |
+| `TUNTAP_WINDOWS_CLIENT_SECRET` | a client secret of that app registration |
+| `TUNTAP_WINDOWS_ENDPOINT` | the address of the service in the region of the account, as `https://eus.codesigning.azure.net/` |
+| `TUNTAP_WINDOWS_ACCOUNT` | the name of the signing account |
+| `TUNTAP_WINDOWS_PROFILE` | the name of the certificate profile |
+
+**The secrets alone do not sign yet.** `.github/workflows/release.yml` reads the two
+of Android today. The steps for macOS and Windows are added for the next version,
+when there are certificates to try them with. Until then a release for these two
+systems comes out unsigned, also with the secrets set. A secret is never in the
+repository, in a log or in an issue.
 
 ## Build and check
 

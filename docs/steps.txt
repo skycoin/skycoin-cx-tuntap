@@ -2268,7 +2268,12 @@ Hardening and release
            The release 0.1.0 is out, with 17 files, before R10 and
            S10 (the owner). In the image of F-Droid's server the
            recipe gives the same APK, and the signature of the release
-           is good on it. Open: F-Droid's answer.
+           is good on it. The merge request is at F-Droid,
+           https://gitlab.com/fdroid/fdroiddata/-/merge_requests/64720,
+           and passed their pipeline. Open: their answer.
+           The APK of the release ran on the owner's phone. After an
+           update it was off, though it was on before; it turns itself
+           on again now, from the next version on.
            2026-12-12, ahead of M10 and at the owner's request: the
            README.md is the front page of the project now (what it
            does, where it runs, a quick start, what does not work on
