@@ -26,8 +26,9 @@ import (
 // A program is not an administrator, and two things are held back from it
 // (the security review of 2026-12-13, CXT-06 and CXT-08):
 //
-//   - Its "down" does not take the adapter down for good. While the kill
-//     switch holds the network lock, the lock stays (Engine.down).
+//   - Its "down" does not take the network lock off. While the kill switch
+//     holds the lock, it stays, and the adapter is to come up again; with the
+//     kill switch off, "down" is what it is for everybody (Engine.down).
 
 // controlTimeout is how long a command of a program may take. The server
 // that stops ends it sooner.

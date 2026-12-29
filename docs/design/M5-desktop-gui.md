@@ -224,7 +224,8 @@ bridge, which asks for the word of the run.
   `production`. `tools/build` builds `tuntap-gui` for 64-bit Windows
   with `-tags production` only: the tool has no way to build it without
   the tag. `tools/check` vets that build too. A development build (by
-  hand, with `go build`) writes in its log that it is one.
+  hand, with `go build`) writes in its log that it is one, and does not run
+  with the rights of an administrator unless `TUNTAP_GUI_DEV` is set.
 - **No way in from outside.** No port, no cookie, no address: nothing
   from another machine or from a browser reaches the page. A program of
   the same user can reach the processes of the engine, and read the word

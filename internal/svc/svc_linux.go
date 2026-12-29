@@ -13,7 +13,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/skycoin/skycoin-cx-tuntap/internal/device"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/lock"
@@ -476,6 +479,18 @@ func startTheService() error {
 		return ErrNotInstalled
 	}
 	return start("start")
+}
+
+// noNewPrivileges gives the server in a console what the unit gives the
+// service (NoNewPrivileges): no program that it starts, a CX program above all,
+// gets more rights by a file that has the bit of setuid. It is a setting of
+// each thread, and those that come later have it from the one that made them.
+func noNewPrivileges() error {
+	if _, _, errno := syscall.AllThreadsSyscall6(unix.SYS_PRCTL,
+		unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0, 0); errno != 0 {
+		return fmt.Errorf("no_new_privs: %w", errno)
+	}
+	return nil
 }
 
 // runService runs the server as the service of systemd. systemd must have

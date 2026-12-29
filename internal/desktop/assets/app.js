@@ -151,10 +151,26 @@
     return ip.n >> shift === r.n >> shift;
   }
 
+  // inside is the addresses of IPv4 that one of IPv6 may stand for, as the
+  // service has them (filter.Inside): NAT64 and 6to4.
+  function inside(ipText) {
+    const ip = parseIP(ipText);
+    if (!ip || ip.v !== 6) return [];
+    const v4 = (...from) => fmtIP(4, from.reduce((a, i) => (a << 8n) | ((ip.n >> BigInt(120 - 8 * i)) & 255n), 0n));
+    if (contains('64:ff9b::/96', ipText)) return [v4(12, 13, 14, 15)];
+    if (contains('2002::/16', ipText)) return [v4(2, 3, 4, 5)];
+    if (contains('64:ff9b:1::/48', ipText)) return [v4(6, 7, 9, 10), v4(7, 9, 10, 11), v4(9, 10, 11, 12), v4(12, 13, 14, 15)];
+    return [];
+  }
+
+  // stops says whether a rule of the deny list names an address, or one that
+  // it stands for.
+  const stops = (rule, addr) => contains(rule, addr) || inside(addr).some((a) => contains(rule, a));
+
   // judge says what the filter does with an address: deny is checked
   // first, then allow, then the default.
   function judge(filter, addr) {
-    const d = filter.deny.find((r) => contains(r, addr));
+    const d = filter.deny.find((r) => stops(r, addr));
     if (d) return { pass: false, list: 'deny', rule: d };
     const a = filter.allow.find((r) => contains(r, addr));
     if (a) return { pass: true, list: 'allow', rule: a };
@@ -168,7 +184,7 @@
   function denies(filter, addr, protocol, port) {
     return filter.deny.find((rule) => {
       const [, proto, ports] = String(rule).trim().split(/\s+/);
-      if (!contains(rule, addr)) return false;
+      if (!stops(rule, addr)) return false;
       if (proto && proto !== (protocol === 'icmpv6' ? 'icmp' : protocol)) return false;
       const [first, last = first] = (ports || '').split('-').map(Number);
       return !ports || (first <= port && port <= last);
@@ -1275,7 +1291,7 @@
       const other = v.list === 'allow' ? 'deny' : 'allow';
       if (f[v.list].includes(p.rule)) return Object.assign(p, { ok: false, err: `It is in the ${v.list} list already.` });
       const ip = fmtIP(p.v, p.n);
-      const within = f[other].find((r) => contains(r, ip));
+      const within = f[other].find((r) => (other === 'deny' ? stops(r, ip) : contains(r, ip)));
       if (within && v.list === 'allow') p.note = `deny ${within} covers it, and deny wins: it will still be dropped.`;
       if (within && v.list === 'deny') p.note = `It is inside allow ${within}. Deny wins, so it will be dropped.`;
       if (f[other].includes(p.rule)) p.note = `It is in the ${other} list. Adding it here ${v.list === 'deny' ? 'drops it' : 'changes nothing: deny wins'}.`;

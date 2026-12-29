@@ -309,7 +309,7 @@ func buildAPK(goBin, root, out string, a androidSDK, entries []manifestEntry) er
 		if err := os.Rename(aligned, apk); err != nil {
 			return err
 		}
-	} else if err := a.signAPK(root, out, aligned, apk); err != nil {
+	} else if _, err := a.signAPK(root, out, aligned, apk); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(work); err != nil {
@@ -331,14 +331,40 @@ func (a androidSDK) signOnly(root, out string) error {
 		return err
 	}
 	apk := filepath.Join(out, signedAPK)
-	if err := a.signAPK(root, out, a.sign, apk); err != nil {
-		return err
+	certificate, err := a.signAPK(root, out, a.sign, apk)
+	if err == nil {
+		err = ofRelease(certificate)
+	}
+	if err != nil {
+		return errors.Join(err, removed(apk))
 	}
 	fmt.Println("done:", relPath(root, apk))
 	return nil
 }
 
-// signAPK signs the APK from into to, so that the signature fits the APK that
+// releaseCertificate is the SHA-256 of the certificate of the release key, as
+// SECURITY.md has it. Android takes an update from no other.
+const releaseCertificate = "0f1c226f2b6072cb15fcc60b5d0d594d47b8f61fe78352c286d93bee06c36887"
+
+// ofRelease refuses an APK that was signed with another key than a release is.
+func ofRelease(certificate string) error {
+	if certificate != releaseCertificate {
+		return fmt.Errorf("the certificate of this key is %s, and the one of a release is %s: "+
+			"nobody could update to this APK", certificate, releaseCertificate)
+	}
+	return nil
+}
+
+// removed takes away a file that must not be used, if it is there.
+func removed(file string) error {
+	if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// signAPK signs the APK from into to, and returns the SHA-256 of the certificate.
+// It does so in a way that the signature fits the APK that
 // F-Droid builds: apksigner leaves every byte of from as it is and puts a block
 // with the signatures v2 and v3 into it. Without --alignment-preserved it would
 // write some entries anew, and the signature v1 is files of its own in the APK,
@@ -346,7 +372,7 @@ func (a androidSDK) signOnly(root, out string) error {
 //
 // The password of a real key is given to apksigner in the environment, where no
 // list of the processes shows it.
-func (a androidSDK) signAPK(root, out, from, to string) error {
+func (a androidSDK) signAPK(root, out, from, to string) (certificate string, err error) {
 	key := a.key
 	if key == "" {
 		key = filepath.Join(out, "test.keystore")
@@ -357,10 +383,10 @@ func (a androidSDK) signAPK(root, out, from, to string) error {
 				"-validity", "3650", "-dname", "CN=tuntap test")
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
 		if err := os.Setenv("TUNTAP_KEY_PASSWORD", testPassword); err != nil {
-			return err
+			return "", err
 		}
 		fmt.Println("signed with the key for tests,", relPath(root, key))
 	}
@@ -369,17 +395,17 @@ func (a androidSDK) signAPK(root, out, from, to string) error {
 		"--v1-signing-enabled", "false", "--v2-signing-enabled", "true",
 		"--v3-signing-enabled", "true", "--v4-signing-enabled", "false",
 		"--out", to, from); err != nil {
-		return err
+		return "", err
 	}
 	if err := fitsUnsigned(to, from); err != nil {
-		return err
+		return "", err
 	}
-	certificate, err := a.certificate(to)
+	certificate, err = a.certificate(to)
 	if err != nil {
-		return err
+		return "", err
 	}
 	fmt.Println("the SHA-256 of the certificate:", certificate)
-	return nil
+	return certificate, nil
 }
 
 // certificate checks the signature of the APK, and returns the SHA-256 of the

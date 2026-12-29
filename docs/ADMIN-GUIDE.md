@@ -121,6 +121,11 @@ it went well:
     tuntap allow add 0.0.0.0/0 tcp 443
     tuntap deny add 203.0.113.0/24
 
+A deny rule for an IPv4 address also covers that address behind the common gateways
+from IPv6 to IPv4 (NAT64 with `64:ff9b::/96` or `64:ff9b:1::/48`, and 6to4). When your
+network has a NAT64 with a prefix of its own, CX TUNTAP cannot know it: deny that
+prefix too, or allow only the IPv6 networks that you need.
+
 In PowerShell end a command with `| Out-Host`, or it does not wait, and
 `$LASTEXITCODE` is not the one of the command.
 
@@ -191,6 +196,10 @@ into the folder of the CX programs, and say what it may do:
 - It has a limit of memory (256 MiB, `-memory`). On Windows a CX program needs
   about 150 MB of it to start: with less it ends at once, with the code 2. **It has no
   limit on the disk:** it can fill the disk with what it writes into its folder.
+- **With `-enable osproc` a program can leave work behind** on macOS and Linux: a job of
+  `cron` or `at` under the account of the CX programs, which runs after the program was
+  stopped. Give it only to a program that you trust, and look with
+  `sudo crontab -l -u _tuntap-cx` (macOS) or `sudo crontab -l -u tuntap-cx` (Linux).
 - On macOS and Linux all CX programs run under one account, so one can read and change
   the files of another. Programs that must not see each other belong on two machines,
   or on Windows.

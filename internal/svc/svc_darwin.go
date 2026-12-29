@@ -545,6 +545,10 @@ func startTheService() error {
 	return nil
 }
 
+// noNewPrivileges does nothing: macOS has no such setting, in the service
+// neither.
+func noNewPrivileges() error { return nil }
+
 // runService runs the server as the service of launchd. launchd must have
 // started the program for that: it gives each service it starts its name
 // in the environment (XPC_SERVICE_NAME). It returns when launchd stops

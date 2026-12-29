@@ -97,11 +97,12 @@ func TestTheUpdaterOfWailsTakesNoOrders(t *testing.T) {
 	}
 }
 
-// TestTheVariablesOfWailsAreForgotten: every one of them, however its
+// TestTheVariablesOfWailsAreForgotten: every one of them and of the web engine, however its
 // letters are written, and nothing else.
 func TestTheVariablesOfWailsAreForgotten(t *testing.T) {
-	gone := []string{"WAILS_UPDATER_HELPER", "WAILS_SOMETHING_NEW", "Wails_Mixed", "WAILS_"}
-	kept := []string{"TUNTAP_TEST_KEPT", "MY_WAILS_THING", "WAILS"}
+	gone := []string{"WAILS_UPDATER_HELPER", "WAILS_SOMETHING_NEW", "Wails_Mixed", "WAILS_",
+		"WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER", "WebView2_Release_Channels"}
+	kept := []string{"TUNTAP_TEST_KEPT", "MY_WAILS_THING", "WAILS", "WEBVIEW"}
 	for _, name := range append(gone, kept...) {
 		t.Setenv(name, "x")
 	}
@@ -140,5 +141,21 @@ func TestTheAppIsMadeInOnePlace(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Errorf("application.New( is called in %d places, want makeApp alone", calls)
+	}
+}
+
+// TestADevelopmentBuildHasNoRights: with the developer tools in it, the program
+// does not run as an administrator, unless a developer asked for that.
+func TestADevelopmentBuildHasNoRights(t *testing.T) {
+	for _, tc := range []struct{ production, admin, asked, starts bool }{
+		{production: true, admin: true, starts: true},
+		{production: true, starts: true},
+		{admin: true},
+		{admin: true, asked: true, starts: true},
+		{starts: true},
+	} {
+		if err := mayStart(tc.production, tc.admin, tc.asked); (err == nil) != tc.starts {
+			t.Errorf("%+v: %v", tc, err)
+		}
 	}
 }

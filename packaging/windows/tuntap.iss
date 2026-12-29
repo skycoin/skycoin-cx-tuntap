@@ -1,10 +1,15 @@
-; The setup program of Windows, for Inno Setup 6.4 or newer. tools/package gives
+; The setup program of Windows, for Inno Setup 6.6 or newer. tools/package gives
 ; Version, Arch (as Go names it), From (the folder of the files), Out and Name.
 ;
 ; It puts the files into the folder "tuntap" of Program Files, the one place where
 ; "tuntap install" takes them, and runs that. Before the files go it runs "tuntap
 ; uninstall". The state (%ProgramData%\tuntap) and the .cx files that somebody put
 ; into the folder stay, as they do with that command.
+
+; An older one guards the files that the setup unpacks for itself less well.
+#if Ver < 0x06060000
+#error tuntap needs Inno Setup 6.6 or newer
+#endif
 
 [Setup]
 ; What Windows knows the program by: it never changes, or an update would be

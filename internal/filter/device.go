@@ -142,7 +142,7 @@ func (d *Device) Verdicts(dst netip.Addr, proto uint8, port uint16) (denied, all
 	var p Packet
 	p.Proto, p.Dst, p.DstPort = proto, dst, port
 	remote := dst.Unmap()
-	return listed(set.deny, remote, &p, port), listed(set.allow, remote, &p, port)
+	return set.denied(remote, &p, port), listed(set.allow, remote, &p, port)
 }
 
 // Default is the default of the lists of the moment: what a connection
@@ -319,7 +319,7 @@ func (d *Device) passes(p *Packet, packet []byte, dir Direction,
 		remote = p.Src
 	}
 	if d.byConnection.Load() {
-		if listed(set.deny, remote, p, endPort(p, dir)) {
+		if set.denied(remote, p, endPort(p, dir)) {
 			if dir == Out && !p.Fragment {
 				d.table.denied(p, now)
 			}

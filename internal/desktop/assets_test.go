@@ -709,7 +709,7 @@ func TestThePageOffersWhatHelpsForADroppedConnection(t *testing.T) {
 		// The rule is looked for by the address, the protocol and the port.
 		"function denies(filter, addr, protocol, port) {",
 		"return filter.deny.find((rule) => {",
-		"if (!contains(rule, addr)) return false;",
+		"if (!stops(rule, addr)) return false;",
 		"if (proto && proto !== (protocol === 'icmpv6' ? 'icmp' : protocol)) return false;",
 		"return !ports || (first <= port && port <= last);",
 		// Beside the entry.

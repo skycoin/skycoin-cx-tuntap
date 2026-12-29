@@ -115,12 +115,17 @@ func takeDNSOff(name string) error {
 	return resolvectl("revert", name)
 }
 
-// isOurs says whether the file is the one of tuntap.
+// isOurs says whether the file is the one of tuntap. A link never is: tuntap
+// makes none, and what it leads to may be written by somebody else.
 func isOurs(file string) (bool, error) {
-	data, err := os.ReadFile(file)
+	info, err := os.Lstat(file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
+	if err != nil || !info.Mode().IsRegular() {
+		return false, err
+	}
+	data, err := os.ReadFile(file)
 	return strings.HasPrefix(string(data), ourResolvConf), err
 }
 

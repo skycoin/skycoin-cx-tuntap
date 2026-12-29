@@ -351,11 +351,35 @@ func (rs *ruleSet) verdict(remote netip.Addr, p *Packet, port uint16) Verdict {
 	// An address in the IPv6 form of an IPv4 one is the IPv4 address.
 	// Parse reads it as that, and a rule can be written only as that.
 	remote = remote.Unmap()
-	if listed(rs.deny, remote, p, port) ||
+	if rs.denied(remote, p, port) ||
 		(rs.def != Allow && !listed(rs.allow, remote, p, port)) {
 		return Deny
 	}
 	return Allow
+}
+
+// denied says whether the deny list names one end of a packet. An address of
+// IPv6 that stands for one of IPv4 (Inside) is denied by the rules for either:
+// what reaches the denied machine does not pass because it is written another
+// way. The allow list is not asked so: a rule allows what it names, and no more.
+func (rs *ruleSet) denied(remote netip.Addr, p *Packet, port uint16) bool {
+	if listed(rs.deny, remote, p, port) {
+		return true
+	}
+	inside := Inside(remote)
+	if len(inside) == 0 {
+		return false
+	}
+	as4 := *p
+	if as4.Proto == protoICMPv6 {
+		as4.Proto = protoICMP // a gateway makes the one of the other
+	}
+	for _, addr := range inside {
+		if listed(rs.deny, addr, &as4, port) {
+			return true
+		}
+	}
+	return false
 }
 
 // listed says whether a rule of list names one end of a packet. An IPv4

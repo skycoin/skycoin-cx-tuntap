@@ -113,8 +113,27 @@ const (
 // any longer: the window opens as it is.
 var pageWait = 2 * time.Second
 
+// developerVariable is the variable of the environment with which a developer
+// says that a development build is wanted.
+const developerVariable = "TUNTAP_GUI_DEV"
+
+// mayStart refuses a development build that has the rights of an
+// administrator, unless a developer asked for it. In such a build the web
+// engine has its developer tools and its context menu, and with them the page
+// can be told to do anything that the program may do.
+func mayStart(production, admin, asked bool) error {
+	if production || !admin || asked {
+		return nil
+	}
+	return errors.New("this is a development build, and it does not run with the rights of an " +
+		"administrator: build tuntap with \"go run ./tools/build\", or set " + developerVariable)
+}
+
 // start is the program of the tray. It returns when the user quit it.
 func start(opts Options) error {
+	if err := mayStart(production, state.IsAdmin(), os.Getenv(developerVariable) != ""); err != nil {
+		return shown(err, "CX TUNTAP does not start.")
+	}
 	// What the system asks of the program before it starts, and the folder
 	// that is its own. Until then there is no log, so none is pointed at.
 	folder, err := begin()
@@ -145,9 +164,7 @@ func start(opts Options) error {
 		return said(stop(err))
 	}
 
-	// Not a development build: in one, the web engine has its developer
-	// tools and its context menu, and neither may be in a program that
-	// runs as administrator. tools/build makes production builds only.
+	// tools/build makes production builds only.
 	if !production {
 		logger.Print("this is a development build of tuntap: the developer tools of the web engine are on")
 	}
@@ -262,8 +279,8 @@ func start(opts Options) error {
 }
 
 // wailsVariables is how the names of the variables begin that Wails reads
-// for itself. This program uses none of them.
-const wailsVariables = "WAILS_"
+// for itself, and the web engine of Windows. This program uses none of them.
+var wailsVariables = []string{"WAILS_", "WEBVIEW2_"}
 
 // makeApp makes the app of Wails, and is the only place that does. The
 // first thing application.New does is to look in the environment for the
@@ -272,7 +289,9 @@ const wailsVariables = "WAILS_"
 // the other, starts it, and ends. The window has the rights of the
 // administrator on Windows and of root on macOS, and the environment comes
 // from who started it, who may have neither. So the variables of Wails are
-// taken out first, and what this program starts does not get them either.
+// taken out first, and what this program starts does not get them either. So
+// are those of the web engine: Wails sets the ones it knows, and one that it
+// does not know can hold the page back until a debugger comes.
 func makeApp(options application.Options) (*application.App, error) {
 	if err := forgetWailsVariables(); err != nil {
 		return nil, err
@@ -280,13 +299,15 @@ func makeApp(options application.Options) (*application.App, error) {
 	return application.New(options), nil
 }
 
-// forgetWailsVariables takes every variable of Wails out of the environment
-// of this program. Windows does not tell large letters from small ones in
+// forgetWailsVariables takes the variables of wailsVariables out of the
+// environment of this program. Windows does not tell large letters from small ones in
 // the name of a variable, so neither does this.
 func forgetWailsVariables() error {
 	for _, variable := range os.Environ() {
 		name, _, _ := strings.Cut(variable, "=")
-		if len(name) < len(wailsVariables) || !strings.EqualFold(name[:len(wailsVariables)], wailsVariables) {
+		if !slices.ContainsFunc(wailsVariables, func(begin string) bool {
+			return len(name) >= len(begin) && strings.EqualFold(name[:len(begin)], begin)
+		}) {
 			continue
 		}
 		if err := os.Unsetenv(name); err != nil {

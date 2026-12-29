@@ -284,7 +284,7 @@ func (j job) windows(stage string) error {
 		// Its installer does not put it in the PATH.
 		iscc = filepath.Join(os.Getenv("ProgramFiles(x86)"), "Inno Setup 6", "ISCC.exe")
 		if _, err := os.Stat(iscc); err != nil {
-			return fmt.Errorf("the setup program needs Inno Setup 6.4 or newer: %w", err)
+			return fmt.Errorf("the setup program needs Inno Setup 6.6 or newer: %w", err)
 		}
 	}
 	name := j.name() + "-setup"

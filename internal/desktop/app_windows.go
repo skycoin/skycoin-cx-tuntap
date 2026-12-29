@@ -82,8 +82,23 @@ func windowOptions(o application.WebviewWindowOptions) application.WebviewWindow
 	o.Windows = application.WindowsWindow{
 		HiddenOnTaskbar:                   true,
 		DisableFramelessWindowDecorations: true,
+		Permissions:                       noPermissions(),
 	}
 	return o
+}
+
+// noPermissions refuses the page all that the web engine can ask the user for:
+// the microphone, the camera, the place, the clipboard and so on. The page asks
+// for none, and without a word on them Wails allows them all.
+func noPermissions() map[application.CoreWebView2PermissionKind]application.CoreWebView2PermissionState {
+	// COREWEBVIEW2_PERMISSION_KIND_WINDOW_MANAGEMENT. Wails has names for the
+	// first seven alone.
+	const last = 12
+	refused := make(map[application.CoreWebView2PermissionKind]application.CoreWebView2PermissionState, last+1)
+	for kind := application.CoreWebView2PermissionKindUnknownPermission; kind <= last; kind++ {
+		refused[kind] = application.CoreWebView2PermissionStateDeny
+	}
+	return refused
 }
 
 // traySizes are the sizes the icon of the tray is made in: Windows takes

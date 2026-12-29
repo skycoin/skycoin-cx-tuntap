@@ -219,6 +219,9 @@ func runConsole(to io.Writer, run RunFunc) error {
 	ctx, stop := signal.NotifyContext(context.Background(),
 		os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if err := noNewPrivileges(); err != nil {
+		fmt.Fprintln(to, "note: a CX program may get other rights here than in the service:", err)
+	}
 	fmt.Fprintln(to,
 		"the service of tuntap runs in this console until Ctrl+C is pressed.")
 	return guarded(run)(ctx, func() {

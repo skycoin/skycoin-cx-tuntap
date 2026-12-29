@@ -39,6 +39,11 @@ as the IPv4 address, so the rule `10.0.0.1` covers it. In a rule, that
 form is refused and the message gives the IPv4 spelling: a rule is
 written in one way only.
 
+An address of IPv6 can stand for one of IPv4: a gateway of NAT64
+(`64:ff9b::/96`, `64:ff9b:1::/48`) or of 6to4 (`2002::/16`) sends what
+goes there on to the address of IPv4 inside it. A deny rule for the IPv4
+address covers those too. An allow rule does not: it allows what it names.
+
 ## 4. A rule
 
 An address (`10.10.0.1`: one machine) or a network (`10.10.0.0/24`).

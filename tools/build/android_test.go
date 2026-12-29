@@ -262,3 +262,23 @@ func TestTheRecipeOfFDroid(t *testing.T) {
 		t.Errorf("the recipe takes skycoin-cx at %q, which MANIFEST.txt does not name", commit)
 	}
 }
+
+// TestAReleaseIsSignedWithItsKey: "-sign" makes no APK with another key. The
+// certificate is the one that everybody is told of.
+func TestAReleaseIsSignedWithItsKey(t *testing.T) {
+	if err := ofRelease(releaseCertificate); err != nil {
+		t.Error(err)
+	}
+	if err := ofRelease(strings.Repeat("0", 64)); err == nil {
+		t.Error("the certificate of another key is taken for the one of a release")
+	}
+	for _, file := range []string{"SECURITY.md", ".github/workflows/release.yml", "android/fdroid/com.skycoin.tuntap.yml"} {
+		text, err := os.ReadFile(filepath.Join("..", "..", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(text), releaseCertificate) {
+			t.Errorf("%s names another certificate than %s", file, releaseCertificate)
+		}
+	}
+}

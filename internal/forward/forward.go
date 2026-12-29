@@ -58,6 +58,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 	"gvisor.dev/gvisor/pkg/waiter"
 
+	"github.com/skycoin/skycoin-cx-tuntap/internal/filter"
 	"github.com/skycoin/skycoin-cx-tuntap/internal/tun"
 )
 
@@ -790,8 +791,16 @@ func (l *Local) forNobody(dst netip.Addr) bool {
 // forbiddenForward says whether dst cannot be the target of a "forward"
 // answer (section 5.2): unspecified, multicast, link-local, broadcast,
 // in the network of the adapter, or an address of this machine outside the
-// loopback. Loopback (127.0.0.0/8 except .255, and ::1) is permitted.
+// loopback. Loopback (127.0.0.0/8 except .255, and ::1) is permitted. An
+// address of IPv6 that stands for one of IPv4 (filter.Inside) cannot be it
+// when that one cannot, or is a loopback: that would be the one of the gateway.
 func (l *Local) forbiddenForward(dst netip.Addr) bool {
+	for _, addr := range filter.Inside(dst) {
+		// 0.0.0.0 is what a way of reading gives that is not the one meant.
+		if addr.IsLoopback() || !addr.IsUnspecified() && l.forbiddenForward(addr) {
+			return true
+		}
+	}
 	if !dst.IsValid() || dst.Zone() != "" || dst.Is4In6() ||
 		dst.IsUnspecified() || dst.IsMulticast() || dst.IsLinkLocalUnicast() ||
 		l.inAdapter(dst) {

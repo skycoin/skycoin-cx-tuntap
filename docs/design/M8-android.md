@@ -74,8 +74,10 @@ starts it as a process of its own.
   backups. There is no key and no password, so nothing for the Keystore.
 - **Kill switch:** the user turns on "Always-on VPN" and "Block connections
   without VPN" in Android. An app cannot do it; the screen shows the way.
-- **After an update of the app** tuntap is on again when it was on before
-  (`Updated.java`). Android ends the app for an update, and starts it again by
+- **After an update of the app** tuntap is on again when it was on until then
+  (`Updated.java`), and stays off when the phone was started again since, or
+  the user stopped the app: Android says how the process ended that tuntap was
+  on in. Android 10 does not; there a stop by the user is not seen. Android ends the app for an update, and starts it again by
   itself only as "Always-on VPN". After a start of the phone it is off, unless it
   is that.
 - **CX:** `cx` is a second program in the APK, started by tuntap as on the

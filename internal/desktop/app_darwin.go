@@ -66,7 +66,7 @@ func begin() (string, error) {
 // build never says yes: productionBuild is a constant there, and the
 // compiler takes the way out.
 func developing() bool {
-	return !productionBuild && os.Getenv("TUNTAP_GUI_DEV") != ""
+	return !productionBuild && os.Getenv(developerVariable) != ""
 }
 
 // devFolderName is the folder a development build keeps its log in when it

@@ -924,6 +924,26 @@ func TestNewNeedsTheLists(t *testing.T) {
 	}
 }
 
+// TestAForwardGoesToNoAddressInsideAnother: an address of IPv6 that a gateway
+// turns into one of IPv4 is refused as that one is, and as a loopback, which
+// would be the one of the gateway. A machine of the internet is reached so.
+func TestAForwardGoesToNoAddressInsideAnother(t *testing.T) {
+	l := &Local{opts: Options{Local: []netip.Addr{machine}, Adapter: adapterNet,
+		Own: func() ([]netip.Addr, error) { return []netip.Addr{mine}, nil }}}
+	for _, a := range []string{"64:ff9b::127.0.0.1", "64:ff9b::10.10.0.3", "64:ff9b::169.254.169.254",
+		"64:ff9b:1::10.10.0.3", "64:ff9b:1:a0a:0:300::", "2002:a0a:3::1", "2002:7f00:1::1"} {
+		if l.canForward(netip.MustParseAddr(a)) {
+			t.Errorf("a forward to %s is permitted; want it refused", a)
+		}
+	}
+	for _, a := range []string{"64:ff9b::203.0.113.5", "64:ff9b:1::203.0.113.5", "2002:cb00:7105::1",
+		"2001:db8::5", "::1", "127.0.0.1"} {
+		if !l.canForward(netip.MustParseAddr(a)) {
+			t.Errorf("a forward to %s is refused; want it permitted", a)
+		}
+	}
+}
+
 // TestForbiddenIsForNowhere: the addresses nothing is sent to, as
 // destinationOf and forbidden see them.
 func TestForbiddenIsForNowhere(t *testing.T) {

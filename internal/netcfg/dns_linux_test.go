@@ -148,6 +148,20 @@ func TestTheFileOfTheMachineComesBack(t *testing.T) {
 			t.Errorf("the link came back as %q, %v", link, err)
 		}
 	})
+	t.Run("a link to a file that says it is of tuntap", func(t *testing.T) {
+		dnsPlaces(t)
+		target := filepath.Join(filepath.Dir(resolvConf), "home", "resolv.conf")
+		write(t, target, ours)
+		if err := os.Symlink("home/resolv.conf", resolvConf); err != nil {
+			t.Fatal(err)
+		}
+		set(t, nil, ours, "none")
+		set(t, twoServers, ours, ours)
+		set(t, nil, ours, "none")
+		if link, err := os.Readlink(resolvConf); err != nil || link != "home/resolv.conf" {
+			t.Errorf("the link came back as %q, %v", link, err)
+		}
+	})
 	t.Run("none", func(t *testing.T) {
 		dnsPlaces(t)
 		set(t, twoServers, ours, "none")

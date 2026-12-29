@@ -1,11 +1,14 @@
 package com.skycoin.tuntap;
 
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.database.ContentObserver;
@@ -14,6 +17,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.os.Process;
 import android.provider.Settings;
 import android.util.Log;
 
@@ -39,8 +43,12 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
     private static final String TAG = "tuntap";
     private static final String CHANNEL = "on";
     private static final int NOTIFICATION = 1;
-    /** Whether tuntap is on, as a setting that outlives the app. */
-    private static final String WAS_ON = "on";
+    /**
+     * The process that tuntap is on in, and the start of the phone (its count)
+     * that it is of: settings that outlive the app. No process when it is off.
+     */
+    private static final String ON_IN = "onIn";
+    private static final String ON_BOOT = "onBoot";
 
     /**
      * Where Android keeps "Block connections without VPN". An app may not read
@@ -48,6 +56,9 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
      * screen asks when it is opened (LOOK).
      */
     private static final String LOCKDOWN = "always_on_vpn_lockdown";
+
+    /** How long an update may take from the end of the app until Android tells of it, in milliseconds. */
+    private static final long UPDATE_TAKES = 60_000;
 
     private static volatile boolean on;
 
@@ -79,13 +90,52 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
         return on;
     }
 
-    /** Whether tuntap was on when Android ended the app, as it does for an update. */
-    static boolean wasOn(Context context) {
-        return context.getSharedPreferences(TAG, MODE_PRIVATE).getBoolean(WAS_ON, false);
+    /**
+     * Whether tuntap was on until Android ended the app for an update. It was
+     * not when the phone was started since, or when the process that it was on
+     * in ended before: tuntap is off then, and the screen says so.
+     */
+    static boolean onUntilUpdate(Context context) {
+        SharedPreferences kept = context.getSharedPreferences(TAG, MODE_PRIVATE);
+        int pid = kept.getInt(ON_IN, 0);
+        if (pid == 0 || kept.getInt(ON_BOOT, 0) != boots(context)) {
+            return false;
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return true; // Android 10 does not say how a process ended
+        }
+        // The latest is the first.
+        for (ApplicationExitInfo end : context.getSystemService(ActivityManager.class)
+                .getHistoricalProcessExitReasons(context.getPackageName(), pid, 0)) {
+            if (context.getPackageName().equals(end.getProcessName())) {
+                return endedByUpdate(end);
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Android 14 and newer say that it was an update. Older ones say the same
+     * of it as of a stop by the user: there it is one that was just now, for
+     * Android tells of the update right after it.
+     */
+    private static boolean endedByUpdate(ApplicationExitInfo end) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return end.getReason() == ApplicationExitInfo.REASON_PACKAGE_UPDATED;
+        }
+        return Math.abs(System.currentTimeMillis() - end.getTimestamp()) < UPDATE_TAKES;
     }
 
     private void keepOn(boolean now) {
-        getSharedPreferences(TAG, MODE_PRIVATE).edit().putBoolean(WAS_ON, now).apply();
+        getSharedPreferences(TAG, MODE_PRIVATE).edit()
+                .putInt(ON_IN, now ? Process.myPid() : 0)
+                .putInt(ON_BOOT, boots(this))
+                .apply();
+    }
+
+    /** How often the phone was started. */
+    private static int boots(Context context) {
+        return Settings.Global.getInt(context.getContentResolver(), Settings.Global.BOOT_COUNT, 0);
     }
 
     @Override
@@ -150,7 +200,6 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
      * start that is on its way already stands: Android then keeps the service.
      */
     private synchronized void turnOff() {
-        keepOn(false);
         end();
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf(start);
@@ -164,6 +213,7 @@ public final class TuntapService extends VpnService implements Program.Owner, Ne
         if (program != null) {
             // Not without a program: a service after this one may be on.
             on = false;
+            keepOn(false);
             // The program stays when the screen has it too.
             program.send(Program.message("on", false), null);
             Program.leave(this);

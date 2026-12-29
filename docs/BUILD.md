@@ -380,7 +380,7 @@ a tool of their system besides:
 
 | System | Installer | Made with | Made on |
 |--------|-----------|-----------|---------|
-| Windows | `...-setup.exe` | Inno Setup 6.4 or newer | Windows |
+| Windows | `...-setup.exe` | Inno Setup 6.6 or newer | Windows |
 | macOS | `....pkg` | `pkgbuild`, `productbuild` | macOS |
 | Linux | `....deb` and `....rpm` | `dpkg-deb`, `rpmbuild` | Linux |
 | Android | `....apk` | what `tools/build` needs for it | any |
@@ -524,7 +524,7 @@ the JDK 25 in `ANDROID_HOME` and `JAVA_HOME`:
 `apksigner` of the build-tools 36.0.0 would write some of the APK anew if it were
 not told to leave it alone, and F-Droid would refuse the result. The second
 command tells it so, compares the two files after it, and prints the SHA-256 of the
-certificate.
+certificate. With another key than the one of the releases it makes no APK.
 
 ## What a built program says about itself
 
@@ -1781,8 +1781,9 @@ has it not can build the window without the tag `production` and set
 Then the window opens without the rights. The service answers it with
 403, as it does any program without the rights, so it says that the
 service is not running; the log goes to `~/Library/Caches/tuntap-gui/`.
-The build has the developer tools of the web engine. A production
-build never says yes to the variable.
+The build has the developer tools of the web engine, so without the
+variable it does not run with the rights of an administrator, on any
+system. A production build never says yes to the variable.
 
 ### What is where on macOS
 
@@ -2523,19 +2524,17 @@ match the SHA-256 hashes in `third_party/MANIFEST.txt`. CX publishes no
 
 The two `cx` of macOS are the programs of the release archives for
 `darwin-amd64` and `darwin-arm64`, checked against `SHA256SUMS` and
-against the hashes in `MANIFEST.txt`. They were not built again from
-the sources: Go 1.27.4 could not be had on the machine that took them
-(the module proxy answered 403). What says where they come from is in
-the files: `go version -m cx` names the module
+against the hashes in `MANIFEST.txt`. The one for `arm64` was built
+again from the sources with Go 1.27.4, as above with `GOOS=darwin`, and
+is the same byte for byte. Where they come from is in the files too: `go version -m cx` names the module
 `github.com/skycoin/skycoin-cx v0.9.0-alpha2`, the revision
 `020a6bf21557474977290dbf4029217b41eb8ce6` with nothing modified, Go
 1.27.4, `CGO_ENABLED=0` and `-trimpath`, as the build information of
-the two `cx.exe` does. To build them again as above, with `GOOS=darwin`
-and Go 1.27.4, is still to do.
+the two `cx.exe` does.
 
 The two `cx` of Linux are the programs of the release archives for
 `linux-amd64` and `linux-arm64`, checked in the same way on 2026-12-28.
-They were not built again from the sources either.
+The one for `arm64` was built again in the same way too.
 
 The `cx` of Android is in no release of CX, so it was built for this
 repository, on 2026-12-24, with Go 1.27.5, the version of our `go.mod`. In
