@@ -2492,7 +2492,7 @@ Hardening and release
            Git"). That proof found a test of S6 that failed about
            once in twenty runs, TestOnlyUDPCrossesInFragments: a
            fault of the test, fixed in e838a2c.
-  [ ] R10  Tech and code review of M10. Every "done when" list from
+  [x] R10  Tech and code review of M10. Every "done when" list from
            M1 to M9 is run again on the release build.
            Also on the Windows test machines, from R1 and S1: an
            updated image of Windows 10 and Windows 11 with Memory
